@@ -43,6 +43,15 @@ CONFIG_ESP32_WIFI_TX_BA_WIN=6
 CONFIG_ESP32_WIFI_RX_BA_WIN=16
 CONFIG_ESP32_WIFI_MGMT_SBUF_NUM=16
 
+# TCP receive window: 16 x MSS (1440), matching RX_BA_WIN=16 above. A larger
+# window lets the sender burst more segments than the WiFi RX buffers hold; the
+# overflow is dropped and every drop costs a retransmission timeout. Measured
+# 2026-11-28 on fujiloaf-rev0 (1 MB WebDAV PUT, 3 runs): 23040 gave 77-101 KB/s
+# to /sd and 216-440 KB/s network-only, 65534 gave 45-67 and 61-73 KB/s.
+# Non-PSRAM boards (RX_BA_WIN=6) set their own smaller window.
+CONFIG_LWIP_TCP_WND_DEFAULT=23040
+CONFIG_TCP_WND_DEFAULT=23040
+
 # Wear-levelling sector size. This project never uses wear levelling - internal
 # flash is LittleFS and no partition table declares a FAT partition - but this
 # value still drives FatFs: FF_MAX_SS = MAX(FF_SS_SDCARD, FF_SS_WL), and
