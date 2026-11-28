@@ -59,6 +59,10 @@ namespace WebDav
     // kept-alive connection starts fresh. Call once per request (all methods).
     void body_capture_reset(httpd_req_t *req);
 
+    // True when the recv override already answered this request's
+    // "Expect: 100-continue" (it does so as soon as the header block is in).
+    bool body_capture_continue_sent(httpd_req_t *req);
+
     // Hand back the captured raw request body for this request: the bytes after
     // the end-of-headers marker. Returns false when there is no capture
     // context, the CRLFCRLF was not found, or the capture overflowed -- in all

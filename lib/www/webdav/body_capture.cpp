@@ -17,7 +17,9 @@
 
 #include "body_capture.h"
 
+#include <cctype>
 #include <cstdlib>
+#include <strings.h>
 #include <cstring>
 #include <esp_heap_caps.h>
 
@@ -29,6 +31,7 @@
 // it (rather than calling recv() directly) keeps the component's timeout and
 // control-socket semantics intact.
 extern "C" int httpd_default_recv(httpd_handle_t hd, int sockfd, char *buf, size_t buf_len, int flags);
+extern "C" int httpd_default_send(httpd_handle_t hd, int sockfd, const char *buf, size_t buf_len, int flags);
 
 namespace WebDav
 {
@@ -41,7 +44,51 @@ namespace WebDav
             size_t len;
             bool   overflow;       // grew past cap: buffer no longer complete
             bool   reset_pending;  // clear on the next byte (new request)
+            bool   expect_checked; // header block of this request inspected
+            bool   continue_sent;  // "100 Continue" already sent for it
         };
+
+        // esp_http_server calls the URI handler only after it has parsed the
+        // FIRST BODY BYTE (cb_on_body sets PARSING_COMPLETE), so a handler can
+        // never answer "Expect: 100-continue" in time: the client waits out
+        // its own expect timeout (1 s for curl) before sending the body. The
+        // recv override sees the raw header block, so answer it here.
+        void maybe_send_continue(httpd_handle_t hd, int sockfd, BodyCapture *cap)
+        {
+            if (cap->expect_checked || cap->overflow)
+                return;
+            const char *b = cap->buf;
+            size_t end = 0;
+            for (size_t i = 3; i < cap->len; ++i)
+                if (b[i - 3] == '\r' && b[i - 2] == '\n' && b[i - 1] == '\r' && b[i] == '\n')
+                {
+                    end = i + 1;
+                    break;
+                }
+            if (end == 0)
+                return;                 // header block not complete yet
+            cap->expect_checked = true;
+            static const char key[] = "\r\nexpect:";
+            const size_t klen = sizeof(key) - 1;
+            for (size_t i = 0; i + klen <= end; ++i)
+            {
+                size_t k = 0;
+                while (k < klen && tolower((unsigned char)b[i + k]) == key[k])
+                    ++k;
+                if (k != klen)
+                    continue;
+                size_t v = i + klen;
+                while (v < end && (b[v] == ' ' || b[v] == '\t'))
+                    ++v;
+                if (v + 12 <= end && strncasecmp(b + v, "100-continue", 12) == 0)
+                {
+                    static const char resp[] = "HTTP/1.1 100 Continue\r\n\r\n";
+                    if (httpd_default_send(hd, sockfd, resp, sizeof(resp) - 1, 0) == (int)(sizeof(resp) - 1))
+                        cap->continue_sent = true;
+                }
+                return;
+            }
+        }
 
         void *cap_malloc(size_t n)
         {
@@ -71,6 +118,8 @@ namespace WebDav
                     cap->len = 0;
                     cap->overflow = false;
                     cap->reset_pending = false;
+                    cap->expect_checked = false;
+                    cap->continue_sent = false;
                 }
                 if (!cap->overflow)
                 {
@@ -84,6 +133,7 @@ namespace WebDav
                         cap->overflow = true;
                     }
                 }
+                maybe_send_continue(hd, sockfd, cap);
             }
             return r;
         }
@@ -104,6 +154,8 @@ namespace WebDav
         cap->len = 0;
         cap->overflow = false;
         cap->reset_pending = false;
+        cap->expect_checked = false;
+        cap->continue_sent = false;
 
         httpd_sess_set_transport_ctx(hd, sockfd, cap, body_capture_free);
         httpd_sess_set_recv_override(hd, sockfd, body_capture_recv);
@@ -117,6 +169,15 @@ namespace WebDav
                                                                        httpd_req_to_sockfd(req));
         if (cap)
             cap->reset_pending = true;
+    }
+
+    bool body_capture_continue_sent(httpd_req_t *req)
+    {
+        if (!req)
+            return false;
+        BodyCapture *cap = (BodyCapture *)httpd_sess_get_transport_ctx(req->handle,
+                                                                       httpd_req_to_sockfd(req));
+        return cap && cap->continue_sent;
     }
 
     bool body_capture_get(httpd_req_t *req, const char **body, size_t *body_len)
