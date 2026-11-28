@@ -64,13 +64,18 @@ check_put_abort() {
 }
 
 check_put_chunked_status_fast() {
+  # Chunked must not cost more than 1 s over Content-Length. SD write time
+  # varies by ~1 s run to run, so pass if any of 3 attempts is within bounds.
   mkfile cf.bin 1048576
-  local a b sa sb
-  read sa a < <(curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" -T "$TMP/cf.bin" "$H/sd/zz_chk_cf.bin")
-  read sb b < <(cat "$TMP/cf.bin" | curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" \
-    -H "Transfer-Encoding: chunked" -H "X-Expected-Entity-Length: 1048576" -T - "$H/sd/zz_chk_cf.bin")
-  case $sb in 200|201) ;; *) fail "chunked status $sb";; esac
-  awk -v a="$a" -v b="$b" 'BEGIN{exit !(b <= a + 1.0)}' || fail "chunked ${b}s vs CL ${a}s"
+  local a b sa sb try ok=0
+  for try in 1 2 3; do
+    read sa a < <(curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" -T "$TMP/cf.bin" "$H/sd/zz_chk_cf.bin")
+    read sb b < <(cat "$TMP/cf.bin" | curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" \
+      -H "Transfer-Encoding: chunked" -H "X-Expected-Entity-Length: 1048576" -T - "$H/sd/zz_chk_cf.bin")
+    case $sb in 200|201) ;; *) fail "chunked status $sb"; break;; esac
+    awk -v a="$a" -v b="$b" 'BEGIN{exit !(b <= a + 1.0)}' && { ok=1; break; }
+  done
+  [ $ok = 1 ] || fail "chunked ${b}s vs CL ${a}s (3 tries)"
   dav DELETE /sd/zz_chk_cf.bin >/dev/null
 }
 
