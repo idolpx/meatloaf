@@ -16,6 +16,8 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include "webdav_server.h"
+#include "dav_util.h"
+#include "../web_server.h"
 
 #include <stdio.h>
 #include <sstream>
@@ -670,6 +672,21 @@ int Server::doDelete(Request &req, Response &resp)
     return 200;
 }
 
+// Headers GET and HEAD share: validators, type, ranges.
+void Server::setFileHeaders(Response &resp, const std::string &path, MFile *mfile)
+{
+    std::string s = path + std::to_string(mfile->getLastWrite());
+    resp.setHeader("ETag", mstr::sha1(s));
+    resp.setHeader("Last-Modified", formatTime(mfile->getLastWrite()));
+    resp.setHeader("Content-Type", HttpServer::mime_type(path.c_str()));
+    resp.setHeader("Accept-Ranges", "bytes");
+}
+
+// Raw bytes of a file: no template substitution, no .gz swap. A known size
+// is sent with Content-Length (and honours a single Range); a stream that
+// reports size 0 but has data is sent chunked. Returns 200/206/416 when the
+// response has been sent, <0 when it failed part way (connection must
+// close), or an error status for the caller to send.
 int Server::doGet(Request &req, Response &resp)
 {
     std::string path = uriToPath(req.getPath());
@@ -679,8 +696,6 @@ int Server::doGet(Request &req, Response &resp)
 
     if (isFilteredJunkPath(path))
         return 404;
-
-    Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
     auto mfile = webdav_mfile(path);
     if (!mfile || !mfile->exists())
@@ -693,48 +708,118 @@ int Server::doGet(Request &req, Response &resp)
     if (!stream || !stream->isOpen())
         return 404;
 
-    std::string s = path + std::to_string(mfile->getLastWrite());
-
-    resp.setStatus(200);
-    resp.setHeader("ETag", mstr::sha1(s));
-    resp.setHeader("Last-Modified", formatTime(mfile->getLastWrite()));
-    resp.flushHeaders();
-
-    int ret = 0;
-    // 16 KB: halves the chunked-send round trips vs 8 KB. malloc lands in
-    // PSRAM (above the SPIRAM_MALLOC_ALWAYSINTERNAL threshold).
-    const int chunkSize = 16384;
-    uint8_t *chunk = (uint8_t *)malloc(chunkSize);
+    // Internal DMA-capable RAM, like doPut: from PSRAM the SD driver reads
+    // one bounced sector at a time.
+    const int chunkSize = 8192;
+    uint8_t *chunk = (uint8_t *)heap_caps_malloc(chunkSize, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (!chunk)
+        chunk = (uint8_t *)malloc(chunkSize);
     if (!chunk) {
         stream->close();
         return 500;
     }
 
-    uint32_t total = stream->size();
-    int remaining = total;
-    uint8_t percent = 0;
+    setFileHeaders(resp, path, mfile.get());
 
-    for (;;)
+    uint64_t size = stream->size();
+    uint32_t first_read = 0;
+    bool known = true;
+    if (size == 0)
     {
-        uint32_t r = stream->read(chunk, std::min(remaining, chunkSize));
-        if (r == 0)
-            break;
-        remaining -= r;
-        percent = (remaining * 100) / total;
+        // Either a 0-byte file or a stream that does not know its size.
+        first_read = stream->read(chunk, chunkSize);
+        known = (first_read == 0);
+    }
 
-        if (!resp.sendChunk((char *)chunk, r))
+    int status = 200;
+    uint64_t from = 0, to = size ? size - 1 : 0;   // inclusive
+    if (known && size > 0)
+    {
+        ByteRange r;
+        switch (parseRange(req.getHeader("Range"), size, r))
         {
-            ret = -1;
+        case RangeResult::Satisfiable:
+            if (stream->seek(r.first))
+            {
+                status = 206;
+                from = r.first;
+                to = r.last;
+                char cr[64];
+                snprintf(cr, sizeof(cr), "bytes %llu-%llu/%llu", (unsigned long long)from,
+                         (unsigned long long)to, (unsigned long long)size);
+                resp.setHeader("Content-Range", cr);
+            }
+            break;
+        case RangeResult::Unsatisfiable:
+        {
+            char cr[48];
+            snprintf(cr, sizeof(cr), "bytes */%llu", (unsigned long long)size);
+            resp.setHeader("Content-Range", cr);
+            free(chunk);
+            stream->close();
+            resp.sendHeadersRaw(416, 0, true);
+            return 416;
+        }
+        default:
             break;
         }
-        Debug_printf("sent: %u of %d (%d%%)\r\n", (total - remaining), total, percent);
+    }
+    else if (known)
+    {
+        ByteRange r;
+        if (parseRange(req.getHeader("Range"), 0, r) == RangeResult::Unsatisfiable)
+        {
+            resp.setHeader("Content-Range", "bytes */0");
+            free(chunk);
+            stream->close();
+            resp.sendHeadersRaw(416, 0, true);
+            return 416;
+        }
+    }
+
+    int64_t t0 = esp_timer_get_time();
+    uint64_t sent = 0;
+    bool ok;
+    if (known)
+    {
+        uint64_t want = size ? to - from + 1 : 0;
+        ok = resp.sendHeadersRaw(status, want, true);
+        while (ok && sent < want)
+        {
+            uint32_t n = stream->read(chunk, (uint32_t)std::min<uint64_t>(want - sent, chunkSize));
+            if (n == 0)
+            {
+                ok = false;   // file shorter than it said: the client sees a short body
+                break;
+            }
+            ok = resp.sendRaw((const char *)chunk, n);
+            sent += n;
+        }
+    }
+    else
+    {
+        // Unknown length: chunked framing by hand.
+        ok = resp.sendHeadersRaw(200, 0, false);
+        uint32_t n = first_read;
+        while (ok && n > 0)
+        {
+            char hex[16];
+            int hl = snprintf(hex, sizeof(hex), "%x\r\n", (unsigned)n);
+            ok = resp.sendRaw(hex, hl) && resp.sendRaw((const char *)chunk, n) && resp.sendRaw("\r\n", 2);
+            sent += n;
+            n = stream->read(chunk, chunkSize);
+        }
+        ok = ok && resp.sendRaw("0\r\n\r\n", 5);
     }
 
     free(chunk);
     stream->close();
-    resp.closeChunk();
 
-    return ret != 0 ? 500 : 200;
+    int64_t ms = (esp_timer_get_time() - t0) / 1000;
+    Debug_printv("GET %s %llu bytes in %lld ms (%u KB/s)%s", path.c_str(), (unsigned long long)sent, ms,
+                 ms > 0 ? (unsigned)(sent / ms) : 0, ok ? "" : " FAILED");
+
+    return ok ? status : -1;
 }
 
 int Server::doHead(Request &req, Response &resp)
@@ -747,21 +832,26 @@ int Server::doHead(Request &req, Response &resp)
     if (isFilteredJunkPath(path))
         return 404;
 
-    Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
-
-    std::unique_ptr<MFile> mfile;
-    if (path.find("://") != std::string::npos)
-        mfile.reset(MFSOwner::File(path));
-    else
-        mfile.reset(new FlashMFile(path));
+    auto mfile = webdav_mfile(path);
     if (!mfile || !mfile->exists())
         return 404;
 
-    std::string s = path + std::to_string(mfile->getLastWrite());
+    if (mfile->isDirectory())
+    {
+        resp.sendHeadersRaw(200, 0, true);
+        return 200;
+    }
 
-    resp.setHeader("ETag", mstr::sha1(s));
-    resp.setHeader("Last-Modified", formatTime(mfile->getLastWrite()));
+    uint64_t size = mfile->size;
+    auto stream = mfile->getSourceStream(std::ios_base::in);
+    if (stream && stream->isOpen())
+    {
+        size = stream->size();
+        stream->close();
+    }
 
+    setFileHeaders(resp, path, mfile.get());
+    resp.sendHeadersRaw(200, size, true);
     return 200;
 }
 

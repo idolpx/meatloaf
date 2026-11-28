@@ -40,6 +40,30 @@ static esp_err_t finish(WebDav::Request &req)
     return req.connectionReusable() ? ESP_OK : ESP_FAIL;
 }
 
+static WebDav::Server *s_dav_server = nullptr;
+
+esp_err_t webdav_get(httpd_req_t *httpd_req)
+{
+    if (!s_dav_server)
+        return ESP_FAIL;
+    WebDav::Request req(httpd_req);
+    WebDav::Response resp(httpd_req);
+    struct CaptureReset
+    {
+        httpd_req_t *r;
+        ~CaptureReset() { WebDav::body_capture_reset(r); }
+    } captureReset{httpd_req};
+
+    int ret = s_dav_server->doGet(req, resp);
+    if (ret == 200 || ret == 206 || ret == 416)
+        return finish(req);   // response already sent (raw)
+    if (ret < 0)
+        return ESP_FAIL;      // failed mid-body: drop the connection
+    resp.setStatus(ret);
+    HttpServer::send_http_error(httpd_req, ret);
+    return finish(req);
+}
+
 esp_err_t webdav_handler(httpd_req_t *httpd_req)
 {
     WebDav::Server *server = (WebDav::Server *)httpd_req->user_ctx;
@@ -77,11 +101,15 @@ esp_err_t webdav_handler(httpd_req_t *httpd_req)
         break;
     case HTTP_GET:
         ret = server->doGet(req, resp);
-        if ( ret == 200 )
+        if ( ret == 200 || ret == 206 || ret == 416 )
             return finish(req);
+        if ( ret < 0 )
+            return ESP_FAIL;
         break;
     case HTTP_HEAD:
         ret = server->doHead(req, resp);
+        if ( ret == 200 )
+            return finish(req);
         break;
     case HTTP_LOCK:
         ret = server->doLock(req, resp);
@@ -157,6 +185,7 @@ esp_err_t webdav_handler(httpd_req_t *httpd_req)
 void webdav_register(httpd_handle_t server, const char *root_uri, const char *root_path)
 {
     WebDav::Server *webDavServer = new WebDav::Server(root_uri, root_path);
+    s_dav_server = webDavServer;
 
     static std::string dav_uri_pattern;
     if (strlen(root_uri) > 1)

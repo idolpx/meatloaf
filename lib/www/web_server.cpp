@@ -29,6 +29,7 @@
 #endif
 
 #include "proxy/proxy.h"
+#include "webdav/dav_util.h"
 #include "template/template.h"
 #include "webdav/handler.h"
 #include "webdav/body_capture.h"
@@ -107,6 +108,17 @@ bool exists(std::string path)
     return make_mfile(path)->exists();
 }
 
+static std::string header_value(httpd_req_t *req, const char *name)
+{
+    size_t len = httpd_req_get_hdr_value_len(req, name);
+    if (len == 0)
+        return "";
+    std::string v(len, '\0');
+    if (httpd_req_get_hdr_value_str(req, name, &v[0], len + 1) != ESP_OK)
+        return "";
+    return v;
+}
+
 static esp_err_t get_handler(httpd_req_t *httpd_req)
 {
     Debug_printv("uri[%s]", httpd_req->uri);
@@ -120,6 +132,23 @@ static esp_err_t get_handler(httpd_req_t *httpd_req)
     if (!proxy_base_url().empty()) {
         std::string full_url = proxy_base_url() + mstr::urlDecode(httpd_req->uri);
         return proxy_fetch(httpd_req, full_url.c_str());
+    }
+
+    // Raw bytes for WebDAV clients everywhere, and for every file outside the
+    // web root: a copy made over WebDAV must be byte-exact, so no template
+    // substitution and no .gz swap. Browsers inside the web root, directory
+    // GETs and paths that only exist relative to the web root keep send_file.
+    if (uri.size() > 1 && uri.back() != '/')
+    {
+        auto mf = make_mfile(uri);
+        if (mf->exists() && !mf->isDirectory())
+        {
+            std::string ua = header_value(httpd_req, "User-Agent");
+            std::string tr = header_value(httpd_req, "Translate");
+            bool in_webroot = uri.compare(0, httpdocs.size(), httpdocs) == 0;
+            if (WebDav::isDavClient(ua, tr) || !in_webroot)
+                return webdav_get(httpd_req);
+        }
     }
 
     send_file(httpd_req, uri.c_str());
@@ -304,6 +333,11 @@ static char *get_extension(const char *filename)
     if (result != NULL)
         return ++result;
     return NULL;
+}
+
+const char *HttpServer::mime_type(const char *path)
+{
+    return find_mimetype_str(get_extension(path));
 }
 
 static void set_file_content_type(httpd_req_t *req, const char *filepath)

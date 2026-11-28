@@ -90,6 +90,76 @@ check_put_expect_prompt() {
   dav DELETE /sd/zz_chk_ex.bin >/dev/null
 }
 
+# put_file LOCALNAME REMOTEPATH
+put_file() { curl -s -m 120 -A "$UA" -o /dev/null -w "%{http_code}" -T "$TMP/$1" "$H$2"; }
+
+check_get_length() {
+  mkfile gl.bin 1048576; put_file gl.bin /sd/zz_chk_gl.bin >/dev/null
+  local s; s=$(dav GET /sd/zz_chk_gl.bin)
+  [ "$s" = 200 ] || fail "status $s"
+  [ "$(hdr Content-Length)" = 1048576 ] || fail "Content-Length [$(hdr Content-Length)]"
+  [ -z "$(hdr Transfer-Encoding)" ] || fail "Transfer-Encoding [$(hdr Transfer-Encoding)]"
+  cmp -s "$TMP/gl.bin" "$TMP/b" || fail "content differs"
+  dav DELETE /sd/zz_chk_gl.bin >/dev/null
+}
+
+check_get_zero() {
+  : > "$TMP/g0"; put_file g0 /sd/zz_chk_g0.bin >/dev/null
+  local s; s=$(dav GET /sd/zz_chk_g0.bin)
+  [ "$s" = 200 ] || fail "status $s"
+  [ "$(hdr Content-Length)" = 0 ] || fail "Content-Length [$(hdr Content-Length)]"
+  [ ! -s "$TMP/b" ] || fail "body not empty"
+  dav DELETE /sd/zz_chk_g0.bin >/dev/null
+}
+
+check_get_ranges() {
+  mkfile gr.bin 1000; put_file gr.bin /sd/zz_chk_gr.bin >/dev/null
+  local s
+  s=$(dav GET /sd/zz_chk_gr.bin -H "Range: bytes=0-0"); [ "$s" = 206 ] || fail "0-0 status $s"
+  [ "$(hdr Content-Range)" = "bytes 0-0/1000" ] || fail "0-0 Content-Range [$(hdr Content-Range)]"
+  cmp -s <(head -c 1 "$TMP/gr.bin") "$TMP/b" || fail "0-0 bytes"
+  s=$(dav GET /sd/zz_chk_gr.bin -H "Range: bytes=-1"); [ "$s" = 206 ] || fail "-1 status $s"
+  cmp -s <(tail -c 1 "$TMP/gr.bin") "$TMP/b" || fail "-1 bytes"
+  s=$(dav GET /sd/zz_chk_gr.bin -H "Range: bytes=999-"); [ "$s" = 206 ] || fail "999- status $s"
+  cmp -s <(tail -c 1 "$TMP/gr.bin") "$TMP/b" || fail "999- bytes"
+  s=$(dav GET /sd/zz_chk_gr.bin -H "Range: bytes=100-299"); [ "$s" = 206 ] || fail "100-299 status $s"
+  cmp -s <(tail -c +101 "$TMP/gr.bin" | head -c 200) "$TMP/b" || fail "100-299 bytes"
+  s=$(dav GET /sd/zz_chk_gr.bin -H "Range: bytes=1000-"); [ "$s" = 416 ] || fail "1000- status $s"
+  [ "$(hdr Content-Range)" = "bytes */1000" ] || fail "416 Content-Range [$(hdr Content-Range)]"
+  s=$(dav GET /sd/zz_chk_gr.bin -H "Range: bytes=-0"); [ "$s" = 416 ] || fail "-0 status $s"
+  s=$(dav GET /sd/zz_chk_gr.bin -H "Range: bytes=0-1,4-5"); [ "$s" = 200 ] || fail "multi status $s"
+  cmp -s "$TMP/gr.bin" "$TMP/b" || fail "multi bytes"
+  dav DELETE /sd/zz_chk_gr.bin >/dev/null
+}
+
+check_head() {
+  mkfile hd.bin 4321; put_file hd.bin /sd/zz_chk_hd.bin >/dev/null
+  dav GET /sd/zz_chk_hd.bin >/dev/null; local etag=$(hdr ETag) lm=$(hdr Last-Modified)
+  local s; s=$(dav HEAD /sd/zz_chk_hd.bin -I)
+  [ "$s" = 200 ] || fail "status $s"
+  [ "$(hdr Content-Length)" = 4321 ] || fail "Content-Length [$(hdr Content-Length)]"
+  [ "$(hdr Accept-Ranges)" = bytes ] || fail "Accept-Ranges [$(hdr Accept-Ranges)]"
+  [ -n "$etag" ] && [ "$(hdr ETag)" = "$etag" ] || fail "ETag [$(hdr ETag)] vs GET [$etag]"
+  [ -n "$lm" ] && [ "$(hdr Last-Modified)" = "$lm" ] || fail "Last-Modified differs"
+  dav DELETE /sd/zz_chk_hd.bin >/dev/null
+}
+
+check_webroot_raw() {
+  printf 'A{{DEVICE_HOSTNAME}}B' > "$TMP/tpl.html"; put_file tpl.html /.www/zz_tpl.html >/dev/null
+  dav GET /.www/zz_tpl.html >/dev/null
+  cmp -s "$TMP/tpl.html" "$TMP/b" || fail "DAV client got [$(cat "$TMP/b")], want raw"
+  curl -s -m 30 -A "Mozilla/5.0 (Macintosh)" -o "$TMP/br" "$H/.www/zz_tpl.html"
+  grep -q '{{' "$TMP/br" && fail "browser got the raw template [$(cat "$TMP/br")]"
+  dav DELETE /.www/zz_tpl.html >/dev/null
+}
+
+check_etag_full_length() {
+  # ETags are a SHA-1 in hex: always 40 digits, even when the digest has 0x00 bytes.
+  local s; s=$(dav PROPFIND /sd/ -H "Depth: 1"); [ "$s" = 207 ] || fail "status $s"
+  local bad; bad=$(grep -o 'getetag>[^<]*<' "$TMP/b" | sed 's/getetag>//; s/<$//' | grep -cvE '^[0-9A-F]{40}$')
+  [ "$bad" = 0 ] || fail "$bad of $(grep -c getetag "$TMP/b") etags not 40 hex digits"
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do

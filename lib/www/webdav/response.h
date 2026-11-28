@@ -68,63 +68,77 @@ namespace WebDav
         void flushHeaders();
 
         // Functions that depend on the underlying web server implementation
+        // Status line text for every code the server produces. Anything else
+        // is logged and reported as 500 - httpd_resp_set_status(NULL) crashes.
+        static const char *statusText(int code)
+        {
+            switch (code)
+            {
+                case 200: return "200 OK";
+                case 201: return "201 Created";
+                case 204: return "204 No Content";
+                case 206: return "206 Partial Content";
+                case 207: return "207 Multi-Status";
+                case 302: return "302 Found";
+                case 304: return "304 Not Modified";
+                case 400: return "400 Bad Request";
+                case 403: return "403 Forbidden";
+                case 404: return "404 Not Found";
+                case 405: return "405 Method Not Allowed";
+                case 408: return "408 Request Timeout";
+                case 409: return "409 Conflict";
+                case 412: return "412 Precondition Failed";
+                case 415: return "415 Unsupported Media Type";
+                case 416: return "416 Range Not Satisfiable";
+                case 423: return "423 Locked";
+                case 500: return "500 Internal Server Error";
+                case 501: return "501 Not Implemented";
+                case 502: return "502 Bad Gateway";
+                case 503: return "503 Service Unavailable";
+                case 507: return "507 Insufficient Storage";
+                default:
+                    Debug_printv("unhandled status [%d], sending 500", code);
+                    return "500 Internal Server Error";
+            }
+        }
+
         void setStatus(int ret)
         {
-            const char *status = NULL;
-            switch (ret)
-            {
-                case 200:
-                    status = HTTPD_200;
-                    break;
-                case 201:
-                    status = HTTPD_201;
-                    break;
-                case 204:
-                    status = HTTPD_204;
-                    break;
-                case 207:
-                    status = HTTPD_207;
-                    break;
-                case 400:
-                    status = HTTPD_400;
-                    break;
-                case 403:
-                    status = HTTPD_403;
-                    break;
-                case 404:
-                    status = HTTPD_404;
-                    break;
-                case 405:
-                    status = HTTPD_405;
-                    break;
-                case 408:
-                    status = HTTPD_408;
-                    break;
-                case 409:
-                    status = HTTPD_409;
-                    break;
-                case 412:
-                    status = HTTPD_412;
-                    break;
-                case 415:
-                    status = HTTPD_415;
-                    break;
-                case 500:
-                    status = HTTPD_500;
-                    break;
-                case 501:
-                    status = HTTPD_501;
-                    break;
-                case 507:
-                    status = HTTPD_507;
-                    break;
-                default:
-                    Debug_printv("unhandled[%d]", ret);
-            }
-
-            //Debug_printv("status[%s]", status);
-            httpd_resp_set_status(req, status);
+            httpd_resp_set_status(req, statusText(ret));
             setDavHeaders();
+        }
+
+        // Write the status line and headers ourselves (httpd_resp_send_chunk
+        // always uses chunked encoding, so a streamed body with a real
+        // Content-Length needs this). The body then goes out via sendRaw().
+        // Nothing may be sent through httpd_resp_* afterwards.
+        bool sendHeadersRaw(int status, uint64_t contentLength, bool hasLength)
+        {
+            setDavHeaders();
+            std::string h = "HTTP/1.1 ";
+            h += statusText(status);
+            h += "\r\n";
+            for (const auto &kv : headers)
+                h += kv.first + ": " + kv.second + "\r\n";
+            if (hasLength)
+                h += "Content-Length: " + std::to_string(contentLength) + "\r\n";
+            else
+                h += "Transfer-Encoding: chunked\r\n";
+            h += "\r\n";
+            return sendRaw(h.data(), h.size());
+        }
+
+        bool sendRaw(const char *buf, size_t len)
+        {
+            while (len > 0)
+            {
+                int n = httpd_send(req, buf, len);
+                if (n <= 0)
+                    return false;
+                buf += n;
+                len -= (size_t)n;
+            }
+            return true;
         }
 
         void setContentType(const char *ct)

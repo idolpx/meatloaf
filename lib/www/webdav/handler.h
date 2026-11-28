@@ -21,6 +21,10 @@
 #include <esp_http_server.h>
 
 esp_err_t webdav_handler(httpd_req_t *req);
+// GET of a file as raw bytes (no templates, no .gz substitution), with
+// Content-Length and Range. get_handler dispatches here for WebDAV clients
+// and for files outside the web root.
+esp_err_t webdav_get(httpd_req_t *req);
 void webdav_register(httpd_handle_t server, const char *root_uri = "/", const char *root_path = "/");
 
 #endif // MIN_CONFIG
