@@ -287,6 +287,56 @@ check_lockdiscovery() {
   unlock /sd/zz_chk_lkd.txt "$t" >/dev/null; dav DELETE /sd/zz_chk_lkd.txt >/dev/null
 }
 
+# move SRC DST -> status (Destination as an absolute URL, as clients send it)
+move() { dav MOVE "$1" -H "Destination: $H$2" -H "Overwrite: T"; }
+rmrf() { dav DELETE "$1" -H "Depth: infinity" >/dev/null; }
+
+check_move_same_fs() {
+  rmrf /sd/zz_mva; rmrf /sd/zz_mvb; dav MKCOL /sd/zz_mva >/dev/null; dav MKCOL /sd/zz_mvb >/dev/null
+  mkfile mv.bin 4194304; put_file mv.bin /sd/zz_mva/big.bin >/dev/null
+  local s t; read s t < <(curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" -X MOVE \
+    -H "Destination: $H/sd/zz_mvb/big.bin" "$H/sd/zz_mva/big.bin")
+  [ "$s" = 201 ] || fail "status $s"
+  awk -v t="$t" 'BEGIN{exit !(t < 1.0)}' || fail "4 MB move within /sd took ${t}s (copied, not renamed?)"
+  [ "$(getlen /sd/zz_mva/big.bin)" = missing ] || fail "source still there"
+  [ "$(getlen /sd/zz_mvb/big.bin)" = 4194304 ] || fail "destination length wrong"
+  rmrf /sd/zz_mva; rmrf /sd/zz_mvb
+}
+
+check_move_dir() {
+  rmrf /sd/zz_mvd; rmrf /sd/zz_mvd2; dav MKCOL /sd/zz_mvd >/dev/null
+  printf 'f' > "$TMP/f1"; local i; for i in $(seq 1 20); do put_file f1 /sd/zz_mvd/f$i.txt >/dev/null; done
+  local s; s=$(move /sd/zz_mvd /sd/zz_mvd2); [ "$s" = 201 ] || fail "status $s"
+  s=$(dav PROPFIND /sd/zz_mvd2/ -H "Depth: 1"); local n; n=$(grep -c '<D:response>' "$TMP/b")
+  [ "$n" = 21 ] || fail "moved folder has $n responses, want 21"
+  rmrf /sd/zz_mvd2
+}
+
+check_move_cross_fs() {
+  mkfile cx.bin 10240; put_file cx.bin /zz_chk_cx.bin >/dev/null
+  local s; s=$(move /zz_chk_cx.bin /sd/zz_chk_cx.bin); [ "$s" = 201 ] || fail "status $s"
+  curl -s -m 30 -A "$UA" -o "$TMP/cx.back" "$H/sd/zz_chk_cx.bin"; cmp -s "$TMP/cx.bin" "$TMP/cx.back" || fail "content differs"
+  [ "$(getlen /zz_chk_cx.bin)" = missing ] || fail "source still on flash"
+  dav DELETE /sd/zz_chk_cx.bin >/dev/null; dav DELETE /zz_chk_cx.bin >/dev/null
+}
+
+check_delete_status() {
+  printf 'd' > "$TMP/dd"; put_file dd /sd/zz_chk_dd.txt >/dev/null
+  local s; s=$(dav DELETE /sd/zz_chk_dd.txt); [ "$s" = 204 ] || fail "DELETE existing: $s, want 204"
+  s=$(dav DELETE /sd/zz_chk_dd.txt); [ "$s" = 404 ] || fail "DELETE missing: $s, want 404"
+}
+
+check_proppatch_props() {
+  printf 'p' > "$TMP/ppp"; put_file ppp /sd/zz_chk_ppp.txt >/dev/null
+  local body='<?xml version="1.0" encoding="utf-8"?><D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:"><D:set><D:prop><Z:Win32LastModifiedTime>Sat, 28 Nov 2026 13:00:00 GMT</Z:Win32LastModifiedTime><Z:Win32FileAttributes>00000020</Z:Win32FileAttributes></D:prop></D:set></D:propertyupdate>'
+  local s; s=$(dav PROPPATCH /sd/zz_chk_ppp.txt -H "Content-Type: application/xml" --data "$body")
+  [ "$s" = 207 ] || fail "status $s"
+  grep -q 'Win32LastModifiedTime' "$TMP/b" || fail "response does not name Win32LastModifiedTime"
+  grep -q 'Win32FileAttributes' "$TMP/b" || fail "response does not name Win32FileAttributes"
+  grep -q 'HTTP/1.1 200 OK' "$TMP/b" || fail "no 200 propstat"
+  dav DELETE /sd/zz_chk_ppp.txt >/dev/null
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do

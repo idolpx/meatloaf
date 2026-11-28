@@ -410,6 +410,16 @@ static bool resolveUnderRoot(const std::string &normalizedRoot, const std::strin
     return true;
 }
 
+// True when both paths are local and on the same filesystem: both under
+// /sd, or both on internal flash. POSIX rename() only works within one.
+static bool sameLocalFs(const std::string &a, const std::string &b)
+{
+    if (a.find("://") != std::string::npos || b.find("://") != std::string::npos)
+        return false;
+    auto onSd = [](const std::string &p) { return p == "/sd" || p.compare(0, 4, "/sd/") == 0; };
+    return onSd(a) == onSd(b);
+}
+
 static bool isInsideRoot(const std::string &path, const std::string &root)
 {
     if (root == "/")
@@ -791,7 +801,7 @@ int Server::doDelete(Request &req, Response &resp)
 
     locks.release(path, extractLockToken(req.getHeader("If")), lockNow());
 
-    return 200;
+    return 204;
 }
 
 // Headers GET and HEAD share: validators, type, ranges.
@@ -1182,6 +1192,26 @@ int Server::doMove(Request &req, Response &resp)
         mfile_rm_rf(destination);
     }
 
+    if (!sameLocalFs(source, destination))
+    {
+        // Across filesystems (flash <-> /sd) or on a network path: copy, and
+        // remove the source only once the whole copy has succeeded.
+        int ret = mfile_copy_recursive(source, destination, 32, true);
+        if (ret == 0)
+        {
+            if (mfile_rm_rf(source) < 0)
+                Debug_printv("moved but could not remove source [%s]", source.c_str());
+            return destinationExists ? 204 : 201;
+        }
+        switch (ret)
+        {
+        case -ENOENT: return 409;
+        case -ENOSPC: return 507;
+        default:      return 500;
+        }
+    }
+
+    // Same local filesystem: an instant rename, for files and whole folders.
     int ret = ::rename(source.c_str(), destination.c_str());
 
     if (ret == 0)
@@ -1274,29 +1304,87 @@ int Server::doPropfind(Request &req, Response &resp)
     return 207;
 }
 
+// The direct children of every <...:prop> element in a PROPPATCH body:
+// the properties the client set or removed, as qualified names.
+static std::vector<std::string> proppatchNames(const std::string &body)
+{
+    std::vector<std::string> names;
+    size_t pos = 0;
+    int depth = -1;   // -1 = outside a prop element
+    while ((pos = body.find('<', pos)) != std::string::npos)
+    {
+        size_t end = body.find('>', pos);
+        if (end == std::string::npos)
+            break;
+        std::string tag = body.substr(pos + 1, end - pos - 1);
+        pos = end + 1;
+        if (tag.empty() || tag[0] == '?' || tag[0] == '!')
+            continue;
+        bool closing = tag[0] == '/';
+        bool selfClosing = tag.back() == '/';
+        std::string name = tag.substr(closing ? 1 : 0);
+        name = name.substr(0, name.find_first_of(" \t\r\n/"));
+        std::string local = name.substr(name.find(':') == std::string::npos ? 0 : name.find(':') + 1);
+        if (depth < 0)
+        {
+            if (!closing && local == "prop" && !selfClosing)
+                depth = 0;
+            continue;
+        }
+        if (closing)
+        {
+            if (depth == 0)
+                depth = -1;   // </prop>
+            else
+                --depth;
+            continue;
+        }
+        if (depth == 0)
+            names.push_back(name);
+        if (!selfClosing)
+            ++depth;
+    }
+    return names;
+}
+
+// xmlns declarations from the body, so the echoed names keep their prefixes.
+static std::string namespaceDecls(const std::string &body)
+{
+    std::string out;
+    size_t pos = 0;
+    while ((pos = body.find("xmlns:", pos)) != std::string::npos)
+    {
+        size_t eq = body.find('=', pos);
+        if (eq == std::string::npos || eq + 1 >= body.size())
+            break;
+        char q = body[eq + 1];
+        size_t close = body.find(q, eq + 2);
+        if (close == std::string::npos)
+            break;
+        std::string decl = body.substr(pos, close + 1 - pos);
+        if (decl.compare(0, 8, "xmlns:D=") != 0 && out.find(decl) == std::string::npos)
+            out += " " + decl;
+        pos = close + 1;
+    }
+    return out;
+}
+
 int Server::doProppatch(Request &req, Response &resp)
 {
+    std::string body = readSmallBody(req, 4096);
     std::string path = uriToPath(req.getPath());
 
     if (path.empty())
         return 403;
 
     if (isFilteredJunkPath(path))
-    {
-        discardRequestBody(req);
         return 404;
-    }
 
     {
         auto mfile = webdav_mfile(path);
         if (!mfile || !mfile->exists())
-        {
-            discardRequestBody(req);
             return 404;
-        }
     }
-
-    discardRequestBody(req);
 
     if (isLocked(req, path))
         return 423;
@@ -1305,25 +1393,24 @@ int Server::doProppatch(Request &req, Response &resp)
     if (href.empty())
         return 403;
 
+    // Dead properties are not stored, but each one the client sent is
+    // reported as set: Explorer checks the response names its Win32* props.
+    std::string s;
+    s += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n";
+    s += "<D:multistatus xmlns:D=\"DAV:\"" + namespaceDecls(body) + ">\r\n";
+    s += "<D:response>\r\n";
+    xmlElement(s, "D:href", xmlEscape(href));
+    s += "<D:propstat>\r\n<D:prop>";
+    for (const auto &n : proppatchNames(body))
+        s += "<" + n + "/>";
+    s += "</D:prop>\r\n";
+    xmlElement(s, "D:status", "HTTP/1.1 200 OK");
+    s += "</D:propstat>\r\n</D:response>\r\n</D:multistatus>\r\n";
+
     resp.setStatus(207);
     resp.setContentType("application/xml;charset=utf-8");
     resp.flushHeaders();
-
-    std::string s;
-    s += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n";
-    s += "<D:multistatus xmlns:D=\"DAV:\">\r\n";
-    s += "<D:response>\r\n";
-    xmlElement(s, "D:href", xmlEscape(href));
-    s += "<D:propstat>\r\n";
-    s += "<D:prop/>\r\n";
-    xmlElement(s, "D:status", "HTTP/1.1 200 OK");
-    s += "</D:propstat>\r\n";
-    s += "</D:response>\r\n";
-    s += "</D:multistatus>\r\n";
-
-    resp.sendChunk(s.c_str());
-    resp.closeChunk();
-
+    resp.sendBody(s.c_str(), s.size());
     return 207;
 }
 
