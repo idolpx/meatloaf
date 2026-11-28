@@ -101,6 +101,10 @@ void Request::handleExpect() {
         return;
     if (getHeader("Expect").empty())
         return;
+    if (body_capture_continue_sent(req)) {   // already sent by the recv override
+        continueSent = true;
+        return;
+    }
     sendContinue();
     continueSent = true;
 }

@@ -63,6 +63,33 @@ check_put_abort() {
   local n; n=$(getlen /sd/zz_chk_abort.bin); [ "$n" = missing ] || { fail "partial file left, length $n"; dav DELETE /sd/zz_chk_abort.bin >/dev/null; }
 }
 
+check_put_chunked_status_fast() {
+  mkfile cf.bin 1048576
+  local a b sa sb
+  read sa a < <(curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" -T "$TMP/cf.bin" "$H/sd/zz_chk_cf.bin")
+  read sb b < <(cat "$TMP/cf.bin" | curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" \
+    -H "Transfer-Encoding: chunked" -H "X-Expected-Entity-Length: 1048576" -T - "$H/sd/zz_chk_cf.bin")
+  case $sb in 200|201) ;; *) fail "chunked status $sb";; esac
+  awk -v a="$a" -v b="$b" 'BEGIN{exit !(b <= a + 1.0)}' || fail "chunked ${b}s vs CL ${a}s"
+  dav DELETE /sd/zz_chk_cf.bin >/dev/null
+}
+
+check_put_expect_prompt() {
+  # The server must answer "Expect: 100-continue" before the body arrives;
+  # otherwise the client sits out its whole expect timeout (5 s here).
+  mkfile ex.bin 262144
+  local s t
+  read s t < <(curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" --expect100-timeout 5 \
+    -H "Expect: 100-continue" -T "$TMP/ex.bin" "$H/sd/zz_chk_ex.bin")
+  case $s in 200|201) ;; *) fail "CL status $s";; esac
+  awk -v t="$t" 'BEGIN{exit !(t < 4.0)}' || fail "CL took ${t}s"
+  read s t < <(cat "$TMP/ex.bin" | curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code} %{time_total}" --expect100-timeout 5 \
+    -H "Transfer-Encoding: chunked" -H "X-Expected-Entity-Length: 262144" -T - "$H/sd/zz_chk_ex.bin")
+  case $s in 200|201) ;; *) fail "chunked status $s";; esac
+  awk -v t="$t" 'BEGIN{exit !(t < 4.0)}' || fail "chunked took ${t}s"
+  dav DELETE /sd/zz_chk_ex.bin >/dev/null
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do
