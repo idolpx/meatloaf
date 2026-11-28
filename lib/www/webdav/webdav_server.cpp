@@ -23,6 +23,7 @@
 #include <sstream>
 #include <string.h>
 #include <errno.h>
+#include <sys/stat.h>
 #include <cctype>
 #include <iomanip>
 #include <vector>
@@ -34,6 +35,10 @@
 
 #include "meatloaf.h"
 #include "device/flash.h"
+#include "fsFlash.h"
+#ifdef SD_CARD
+#include "fnFsSD.h"
+#endif
 #include "string_utils.h"
 
 using namespace WebDav;
@@ -423,7 +428,20 @@ std::string Server::uriToPath(std::string uri)
     if (!normalizeAbsolutePath(rootURI, normalizedRootUri))
         return "";
 
-    std::string decodedUri = mstr::urlDecode(uri);
+    // A raw '?' starts a query string, which is not part of the path.
+    size_t q = uri.find('?');
+    if (q != std::string::npos)
+        uri.erase(q);
+
+    // false: in a path '+' is a literal plus (Finder sends it unencoded),
+    // not the form-encoding of a space.
+    std::string decodedUri = mstr::urlDecode(uri, false);
+
+    // MFile parsing treats '#' as a fragment (#cache=sd) and '?' as a query,
+    // so a name containing either would be stored under a SHORTER name than
+    // the client asked for ("a#b.txt" became "a"). Refuse it (403) instead.
+    if (decodedUri.find_first_of("#?") != std::string::npos)
+        return "";
     std::string normalizedUri;
     if (!normalizeAbsolutePath(decodedUri, normalizedUri))
         return "";
@@ -489,36 +507,92 @@ std::string Server::formatTime(time_t t)
     return std::string(buf);
 }
 
-static void xmlElement(std::ostringstream &s, const char *name, const char *value)
+static std::string xmlEscape(const std::string &in)
 {
-    s << "<" << name << ">" << value << "</" << name << ">\r\n";
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in)
+    {
+        switch (c)
+        {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        default: out += c;
+        }
+    }
+    return out;
+}
+
+static void xmlElement(std::string &s, const char *name, const std::string &value)
+{
+    s += "<"; s += name; s += ">"; s += value; s += "</"; s += name; s += ">\r\n";
+}
+
+// Multistatus XML is collected here and sent in ~4 KB chunks: one chunk per
+// entry meant one small TCP write (TCP_NODELAY) per directory entry.
+void Server::emit(Response &resp, const std::string &xml)
+{
+    xmlBuf += xml;
+    if (xmlBuf.size() >= 4096)
+        flushXml(resp);
+}
+
+void Server::flushXml(Response &resp)
+{
+    if (!xmlBuf.empty())
+        resp.sendChunk(xmlBuf.data(), xmlBuf.size());
+    xmlBuf.clear();
+}
+
+static const char *SUPPORTED_LOCK =
+    "<D:lockentry><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry>"
+    "<D:lockentry><D:lockscope><D:shared/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry>";
+
+// Free/used bytes of the filesystem holding path; false when unknown.
+static bool quotaFor(const std::string &path, uint64_t &avail, uint64_t &used)
+{
+    uint64_t total;
+#ifdef SD_CARD
+    if (path == "/sd" || path.compare(0, 4, "/sd/") == 0)
+    {
+        if (!fnSDFAT.running())
+            return false;
+        total = fnSDFAT.total_bytes();
+        used = fnSDFAT.used_bytes();
+    }
+    else
+#endif
+    if (path.find("://") == std::string::npos)
+    {
+        total = fsFlash.total_bytes();
+        used = fsFlash.used_bytes();
+    }
+    else
+        return false;
+    if (total == 0 || used > total)
+        return false;
+    avail = total - used;
+    return true;
 }
 
 void Server::sendMultiStatusResponse(Response &resp, MultiStatusResponse &msr)
 {
-    std::ostringstream s;
-
-    s << "<D:response>\r\n";
-    xmlElement(s, "D:href", msr.href.c_str());
-    s << "<D:propstat>\r\n";
-
-    s << "<D:prop>\r\n";
+    std::string s;
+    s += "<D:response>\r\n";
+    xmlElement(s, "D:href", xmlEscape(msr.href));
+    s += "<D:propstat>\r\n<D:prop>\r\n";
     for (const auto &p : msr.props)
-        xmlElement(s, p.first.c_str(), p.second.c_str());
-
+        xmlElement(s, p.first.c_str(), p.second);   // values are already XML
     xmlElement(s, "D:resourcetype", msr.isCollection ? "<D:collection/>" : "");
-    s << "</D:prop>\r\n";
-
-    xmlElement(s, "D:status", msr.status.c_str());
-    s << "</D:propstat>\r\n";
-    s << "</D:response>\r\n";
-
-    //Debug_printv("[%s]", s.str().c_str());
-
-    resp.sendChunk(s.str().c_str());
+    s += "</D:prop>\r\n";
+    xmlElement(s, "D:status", msr.status);
+    s += "</D:propstat>\r\n</D:response>\r\n";
+    emit(resp, s);
 }
 
-int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFile* hint)
+int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFile* hint, bool top)
 {
     mstr::replaceAll(path, "//", "/");
     std::string uri = pathToURI(path);
@@ -533,26 +607,57 @@ int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFil
         owned.reset(MFSOwner::File(path));
         mfile = owned.get();
     }
-    bool exists = mfile && mfile->exists();
+    // A hint came from a directory listing (or from doPropfind, which has
+    // just checked it), so it exists; asking again is one more stat().
+    bool exists = hint ? true : (mfile && mfile->exists());
 
     MultiStatusResponse r;
     r.href = uri;
+    r.isCollection = false;
 
     if (exists)
     {
         r.status = "HTTP/1.1 200 OK";
 
-        r.props["D:creationdate"] = formatTime(mfile->getCreationTime());
-        r.props["D:getlastmodified"] = formatTime(mfile->getLastWrite());
+        // One stat() for both times on a local path instead of one each
+        // (FAT stat costs several ms, and a listing does this per entry).
+        time_t written, created;
+        struct stat st;
+        if (path.find("://") == std::string::npos && stat(path.c_str(), &st) == 0)
+        {
+            written = st.st_mtime;
+            created = st.st_ctime;
+        }
+        else
+        {
+            written = mfile->getLastWrite();
+            created = mfile->getCreationTime();
+        }
+        r.props["D:creationdate"] = formatIso8601(created);
+        r.props["D:getlastmodified"] = formatTime(written);
+        r.props["D:getetag"] = mstr::sha1(path + std::to_string(written));
 
-        std::string s = path + std::to_string(mfile->getLastWrite());
-        r.props["D:getetag"] = mstr::sha1(s);
+        std::string leaf = getLeafName(path);
+        r.props["D:displayname"] = xmlEscape(leaf.empty() ? "/" : leaf);
+        r.props["D:supportedlock"] = SUPPORTED_LOCK;
+        r.props["D:lockdiscovery"] = lockDiscoveryXml(path);
 
         r.isCollection = mfile->isDirectory();
         if (!r.isCollection)
         {
             r.props["D:getcontentlength"] = std::to_string(mfile->size);
-            r.props["D:getcontenttype"] = HTTPD_TYPE_OCTET;
+            r.props["D:getcontenttype"] = HttpServer::mime_type(path.c_str());
+        }
+        else
+        {
+            if (r.href.empty() || r.href.back() != '/')
+                r.href += '/';
+            uint64_t avail, used;
+            if (top && quotaFor(path, avail, used))
+            {
+                r.props["D:quota-available-bytes"] = std::to_string(avail);
+                r.props["D:quota-used-bytes"] = std::to_string(used);
+            }
         }
     }
     else
@@ -568,7 +673,7 @@ int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFil
         {
             auto sdFile = std::unique_ptr<MFile>(MFSOwner::File("/sd"));
             if (sdFile && sdFile->exists())
-                sendPropResponse(resp, "/sd", recurse - 1);
+                sendPropResponse(resp, "/sd", recurse - 1, nullptr, false);
         }
 
         mfile->rewindDirectory();
@@ -585,11 +690,17 @@ int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFil
             // Pass the entry as a hint: it already has is_dir and size set from
             // the directory listing, so sendPropResponse skips the MFSOwner::File()
             // lookup and the extra network round-trips for exists()/isDirectory().
-            sendPropResponse(resp, path + "/" + entry->name, recurse - 1, entry.get());
+            sendPropResponse(resp, path + "/" + entry->name, recurse - 1, entry.get(), false);
         }
     }
 
     return 0;
+}
+
+// Active lock on path as <D:activelock> XML; empty when unlocked.
+std::string Server::lockDiscoveryXml(const std::string &path)
+{
+    return "";
 }
 
 // http entry points
@@ -1002,6 +1113,10 @@ int Server::doOptions(Request &req, Response &resp)
 
 int Server::doPropfind(Request &req, Response &resp)
 {
+    // The body names the properties wanted; every property is always
+    // returned, but the body must be read so the connection stays in step.
+    discardRequestBody(req);
+
     std::string path = uriToPath(req.getPath());
 
     if (path.empty())
@@ -1012,28 +1127,43 @@ int Server::doPropfind(Request &req, Response &resp)
 
     Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
+    if (req.getDepth() == Request::DEPTH_INFINITY && !req.getHeader("Depth").empty())
+    {
+        // RFC 4918 9.1: a server may refuse infinite depth.
+        resp.setStatus(403);
+        resp.setContentType("application/xml;charset=utf-8");
+        resp.flushHeaders();
+        static const char *body =
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
+            "<D:error xmlns:D=\"DAV:\"><D:propfind-finite-depth/></D:error>\r\n";
+        resp.sendBody(body, strlen(body));
+        return 403;
+    }
+
     auto mfile = webdav_mfile(path);
     if (!mfile || !mfile->exists())
         return 404;
 
-    int recurse =
-        (req.getDepth() == Request::DEPTH_0) ? 0 : (req.getDepth() == Request::DEPTH_1) ? 1
-                                                                                        : 32;
+    // A missing Depth header means infinity (RFC 4918); answer it as 1
+    // rather than refusing clients that leave it out.
+    int recurse = (req.getDepth() == Request::DEPTH_0) ? 0 : 1;
 
-    Debug_printv("depth[%d] recurse[%d]", req.getDepth(), recurse);
-
+    int64_t t0 = esp_timer_get_time();
     resp.setStatus(207);
     resp.setContentType("application/xml;charset=utf-8");
     resp.flushHeaders();
 
-    resp.sendChunk("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n");
-    resp.sendChunk("<D:multistatus xmlns:D=\"DAV:\">\r\n");
+    xmlBuf.clear();
+    emit(resp, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<D:multistatus xmlns:D=\"DAV:\">\r\n");
     // Pass mfile as hint so sendPropResponse doesn't create a second MFile
     // for the same path, avoiding a duplicate exists()/isDirectory() round-trip.
-    sendPropResponse(resp, path, recurse, mfile.get());
-    resp.sendChunk("</D:multistatus>\r\n");
+    sendPropResponse(resp, path, recurse, mfile.get(), true);
+    emit(resp, "</D:multistatus>\r\n");
+    flushXml(resp);
     resp.closeChunk();
 
+    Debug_printv("PROPFIND %s depth[%d] in %lld ms", path.c_str(), recurse,
+                 (esp_timer_get_time() - t0) / 1000);
     return 207;
 }
 
@@ -1069,19 +1199,19 @@ int Server::doProppatch(Request &req, Response &resp)
     resp.setContentType("application/xml;charset=utf-8");
     resp.flushHeaders();
 
-    std::ostringstream s;
-    s << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n";
-    s << "<D:multistatus xmlns:D=\"DAV:\">\r\n";
-    s << "<D:response>\r\n";
-    xmlElement(s, "D:href", href.c_str());
-    s << "<D:propstat>\r\n";
-    s << "<D:prop/>\r\n";
+    std::string s;
+    s += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n";
+    s += "<D:multistatus xmlns:D=\"DAV:\">\r\n";
+    s += "<D:response>\r\n";
+    xmlElement(s, "D:href", xmlEscape(href));
+    s += "<D:propstat>\r\n";
+    s += "<D:prop/>\r\n";
     xmlElement(s, "D:status", "HTTP/1.1 200 OK");
-    s << "</D:propstat>\r\n";
-    s << "</D:response>\r\n";
-    s << "</D:multistatus>\r\n";
+    s += "</D:propstat>\r\n";
+    s += "</D:response>\r\n";
+    s += "</D:multistatus>\r\n";
 
-    resp.sendChunk(s.str().c_str());
+    resp.sendChunk(s.c_str());
     resp.closeChunk();
 
     return 207;

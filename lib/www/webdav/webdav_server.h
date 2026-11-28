@@ -49,7 +49,11 @@ private:
 
         std::string formatTime(time_t t);
         void setFileHeaders(Response &resp, const std::string &path, MFile *mfile);
-        int sendPropResponse(Response &resp, std::string path, int recurse, MFile* hint = nullptr);
+        int sendPropResponse(Response &resp, std::string path, int recurse, MFile* hint = nullptr, bool top = false);
+        void emit(Response &resp, const std::string &xml);
+        void flushXml(Response &resp);
+        std::string lockDiscoveryXml(const std::string &path);
+        std::string xmlBuf;
         void sendMultiStatusResponse(Response &resp, MultiStatusResponse &msr);
 };
 

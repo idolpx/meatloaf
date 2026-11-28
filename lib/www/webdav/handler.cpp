@@ -145,6 +145,10 @@ esp_err_t webdav_handler(httpd_req_t *httpd_req)
         return ESP_ERR_HTTPD_INVALID_REQ;
     }
 
+    // The method already sent its own response (e.g. an error with a body).
+    if ( resp.wasSent() )
+        return finish(req);
+
     // A successful mutating request may have created, changed, moved or
     // deleted a .config file; drop the cached lookups so base_url redirects
     // take effect immediately instead of after the cache TTL.

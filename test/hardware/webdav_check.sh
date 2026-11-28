@@ -165,6 +165,69 @@ check_etag_full_length() {
   [ "$bad" = 0 ] || fail "$bad of $(grep -c getetag "$TMP/b") etags not 40 hex digits"
 }
 
+check_propfind_infinity() {
+  local s; s=$(dav PROPFIND /sd/ -H "Depth: infinity")
+  [ "$s" = 403 ] || fail "status $s"
+  grep -q 'propfind-finite-depth' "$TMP/b" || fail "no propfind-finite-depth in body"
+}
+
+check_propfind_collection_href() {
+  local s; s=$(dav PROPFIND /sd/ -H "Depth: 1"); [ "$s" = 207 ] || fail "status $s"
+  local first; first=$(grep -o '<D:href>[^<]*</D:href>' "$TMP/b" | head -1 | sed 's/<[^>]*>//g')
+  [ "$first" = "/sd/" ] || fail "first href [$first]"
+  # every collection response's href ends in /
+  python3 - "$TMP/b" <<'PY' || fail "a collection href lacks trailing /"
+import re,sys
+x=open(sys.argv[1]).read()
+for r in re.findall(r'<D:response>(.*?)</D:response>', x, re.S):
+    if '<D:collection/>' in r:
+        h=re.search(r'<D:href>([^<]*)</D:href>', r).group(1)
+        if not h.endswith('/'): sys.exit(1)
+PY
+}
+
+check_propfind_props() {
+  printf 'x' > "$TMP/pp.txt"; put_file pp.txt /sd/zz_chk_pp.txt >/dev/null
+  local s; s=$(dav PROPFIND /sd/zz_chk_pp.txt -H "Depth: 0"); [ "$s" = 207 ] || fail "file status $s"
+  for p in displayname supportedlock lockdiscovery; do grep -q "D:$p" "$TMP/b" || fail "missing $p"; done
+  grep -qE 'creationdate>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z<' "$TMP/b" || fail "creationdate not ISO 8601"
+  grep -q 'displayname>zz_chk_pp.txt<' "$TMP/b" || fail "displayname wrong"
+  s=$(dav PROPFIND /sd/ -H "Depth: 0"); [ "$s" = 207 ] || fail "dir status $s"
+  local q; q=$(grep -o 'quota-available-bytes>[0-9]*<' "$TMP/b" | grep -o '[0-9]*')
+  [ -n "$q" ] && [ "$q" -gt 0 ] || fail "quota-available-bytes [$q]"
+  dav DELETE /sd/zz_chk_pp.txt >/dev/null
+}
+
+check_names() {
+  # '#' and '?' cannot be stored (MFile reads them as fragment/query) and must
+  # be refused rather than silently truncated.
+  local s; printf 'h' > "$TMP/hx"; s=$(put_file hx "/sd/zz%20h%23x.txt"); [ "$s" = 403 ] || fail "PUT with # answered $s, want 403"
+  s=$(put_file hx "/sd/zz%20h%3Fx.txt"); [ "$s" = 403 ] || fail "PUT with ? answered $s, want 403"
+  local name='zz a b+c%é┴.txt'
+  local enc; enc=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$name")
+  printf 'named' > "$TMP/nm"; s=$(put_file nm "/sd/$enc"); case $s in 200|201) ;; *) fail "PUT $s";; esac
+  s=$(dav PROPFIND /sd/ -H "Depth: 1"); [ "$s" = 207 ] || fail "PROPFIND $s"
+  python3 - "$TMP/b" "$name" <<'PY' || fail "no href decodes to [$name]"
+import re,sys,urllib.parse
+x=open(sys.argv[1]).read()
+names=[urllib.parse.unquote(h).rstrip('/').rsplit('/',1)[-1] for h in re.findall(r'<D:href>([^<]*)</D:href>',x)]
+sys.exit(0 if sys.argv[2] in names else 1)
+PY
+  curl -s -m 30 -A "$UA" -o "$TMP/nmb" "$H/sd/$enc"; cmp -s "$TMP/nm" "$TMP/nmb" || fail "GET content"
+  # Finder sends + unencoded: it must still mean +, not space
+  s=$(put_file nm "/sd/zz_p+q.txt"); case $s in 200|201) ;; *) fail "PUT plus $s";; esac
+  s=$(dav PROPFIND "/sd/zz_p%2Bq.txt" -H "Depth: 0"); [ "$s" = 207 ] || fail "plus name stored as something else ($s)"
+  dav DELETE "/sd/zz_p%2Bq.txt" >/dev/null; dav DELETE "/sd/zz_p+q.txt" >/dev/null
+  s=$(dav DELETE "/sd/$enc"); case $s in 200|204) ;; *) fail "DELETE $s";; esac
+}
+
+check_propfind_speed() {
+  local t; t=$(curl -s -m 30 -A "$UA" -o "$TMP/b" -w "%{time_total}" -X PROPFIND -H "Depth: 1" "$H/sd/")
+  local n; n=$(grep -c '<D:response>' "$TMP/b")
+  [ "$n" -ge 30 ] || fail "only $n entries"
+  awk -v t="$t" 'BEGIN{exit !(t < 1.0)}' || fail "Depth 1 /sd/ ($n entries) took ${t}s"
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do
