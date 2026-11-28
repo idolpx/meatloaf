@@ -220,6 +220,11 @@ static void ipconfig_wlan()
     Serial.printf("\r\n");
     Serial.printf("SSID: %s\r\n", fnWiFi.get_current_ssid().c_str());
     Serial.printf("BSSID: %s\r\n", fnWiFi.get_current_bssid_str().c_str());
+    wifi_ap_record_t ap = {};
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        Serial.printf("Channel: %d\r\n", ap.primary);
+        Serial.printf("RSSI: %d dBm\r\n", ap.rssi);
+    }
 
     Serial.printf("\r\n");
     uint8_t mac[6];
