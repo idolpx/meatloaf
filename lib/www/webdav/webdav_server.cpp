@@ -161,6 +161,16 @@ static std::unique_ptr<MFile> webdav_mfile(const std::string &path)
     return std::make_unique<FlashMFile>(path);
 }
 
+// RFC 4918: creating a resource whose parent collection is missing is 409.
+static bool parentIsCollection(const std::string &path)
+{
+    size_t slash = path.rfind('/');
+    if (slash == std::string::npos || slash == 0)
+        return true;   // parent is the root
+    auto parent = webdav_mfile(path.substr(0, slash));
+    return parent && parent->exists() && parent->isDirectory();
+}
+
 static int mfile_copy_recursive(const std::string &source, const std::string &destination,
                                 int recurse, bool overwrite)
 {
@@ -745,8 +755,8 @@ int Server::doCopy(Request &req, Response &resp)
     if (source == destination)
         return 403;
 
-    if (isLocked(req, destination))
-        return 423;
+    if (int ls = lockStatus(req, destination, false))
+        return ls;
 
     int recurse =
         (req.getDepth() == Request::DEPTH_0) ? 0 : (req.getDepth() == Request::DEPTH_1) ? 1
@@ -755,7 +765,19 @@ int Server::doCopy(Request &req, Response &resp)
     auto dstCheck = webdav_mfile(destination);
     bool destinationExists = dstCheck && dstCheck->exists();
 
-    int ret = mfile_copy_recursive(source, destination, recurse, req.getOverwrite());
+    if (!parentIsCollection(destination))
+        return 409;
+
+    if (destinationExists)
+    {
+        if (!req.getOverwrite())
+            return 412;
+        // Overwrite: T means DELETE the destination first (RFC 4918 9.8.4),
+        // so a file can replace a folder and vice versa.
+        mfile_rm_rf(destination);
+    }
+
+    int ret = mfile_copy_recursive(source, destination, recurse, true);
 
     switch (ret)
     {
@@ -798,8 +820,8 @@ int Server::doDelete(Request &req, Response &resp)
 
     Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
-    if (isLocked(req, path))
-        return 423;
+    if (int ls = lockStatus(req, path, true))
+        return ls;
 
     if (mfile_rm_rf(path) < 0)
         return 404;
@@ -813,10 +835,27 @@ int Server::doDelete(Request &req, Response &resp)
 }
 
 // Headers GET and HEAD share: validators, type, ranges.
+// The ETag of a resource: GET/HEAD send it and If-header [etag] conditions
+// compare against it, so both must come from here. "" when it does not exist.
+std::string Server::etagFor(const std::string &path)
+{
+    time_t written;
+    struct stat st;
+    if (path.find("://") == std::string::npos && stat(path.c_str(), &st) == 0)
+        written = st.st_mtime;
+    else
+    {
+        auto mf = webdav_mfile(path);
+        if (!mf || !mf->exists())
+            return "";
+        written = mf->getLastWrite();
+    }
+    return mstr::sha1(path + std::to_string(written));
+}
+
 void Server::setFileHeaders(Response &resp, const std::string &path, MFile *mfile)
 {
-    std::string s = path + std::to_string(mfile->getLastWrite());
-    resp.setHeader("ETag", mstr::sha1(s));
+    resp.setHeader("ETag", etagFor(path));
     resp.setHeader("Last-Modified", formatTime(mfile->getLastWrite()));
     resp.setHeader("Content-Type", HttpServer::mime_type(path.c_str()));
     resp.setHeader("Accept-Ranges", "bytes");
@@ -1022,11 +1061,38 @@ static std::string readSmallBody(Request &req, size_t cap = 2048)
     return body;
 }
 
-// True when a lock the request does not hold covers path.
-bool Server::isLocked(Request &req, const std::string &path)
+// 0 when the request may modify path, else the status to answer.
+// primary: path is the request URI. Only there is the If header evaluated
+// (RFC 4918 10.4; false -> 412); a destination is only checked for locks it
+// is not allowed past (423).
+int Server::lockStatus(Request &req, const std::string &path, bool primary)
 {
     std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
-    return locks.blocks(path, req.getHeader("If") + " " + req.getHeader("Lock-Token"), lockNow());
+    time_t now = lockNow();
+    std::string ifh = req.getHeader("If");
+    if (primary && !ifh.empty())
+    {
+        auto held = [&](const std::string &t) { return locks.tokenCovers(t, path, now); };
+        if (!evalIfHeader(ifh, held, etagFor(path)))
+            return 412;
+    }
+    if (locks.blocks(path, ifh + " " + req.getHeader("Lock-Token"), now))
+        return 423;
+    return 0;
+}
+
+std::string Server::activeLockXml(const Lock &l, time_t now)
+{
+    std::string s = "<D:activelock><D:locktype><D:write/></D:locktype>";
+    s += l.shared ? "<D:lockscope><D:shared/></D:lockscope>" : "<D:lockscope><D:exclusive/></D:lockscope>";
+    s += l.deep ? "<D:depth>infinity</D:depth>" : "<D:depth>0</D:depth>";
+    if (!l.owner.empty())
+        s += "<D:owner>" + l.owner + "</D:owner>";
+    s += "<D:timeout>Second-" + std::to_string((long)(l.expires - now)) + "</D:timeout>";
+    s += "<D:locktoken><D:href>" + l.token + "</D:href></D:locktoken>";
+    s += "<D:lockroot><D:href>" + xmlEscape(pathToURI(l.path)) + "</D:href></D:lockroot>";
+    s += "</D:activelock>";
+    return s;
 }
 
 std::string Server::lockDiscoveryXml(const std::string &path)
@@ -1034,18 +1100,7 @@ std::string Server::lockDiscoveryXml(const std::string &path)
     std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     time_t now = lockNow();
     const Lock *l = locks.find(path, now);
-    if (!l)
-        return "";
-    std::string s = "<D:activelock><D:locktype><D:write/></D:locktype>"
-                    "<D:lockscope><D:exclusive/></D:lockscope>";
-    s += l->deep ? "<D:depth>infinity</D:depth>" : "<D:depth>0</D:depth>";
-    if (!l->owner.empty())
-        s += "<D:owner>" + l->owner + "</D:owner>";
-    s += "<D:timeout>Second-" + std::to_string((long)(l->expires - now)) + "</D:timeout>";
-    s += "<D:locktoken><D:href>" + l->token + "</D:href></D:locktoken>";
-    s += "<D:lockroot><D:href>" + xmlEscape(pathToURI(path)) + "</D:href></D:lockroot>";
-    s += "</D:activelock>";
-    return s;
+    return l ? activeLockXml(*l, now) : "";
 }
 
 int Server::doLock(Request &req, Response &resp)
@@ -1068,7 +1123,10 @@ int Server::doLock(Request &req, Response &resp)
     if (body.find("lockinfo") == std::string::npos)
     {
         // No lockinfo: a refresh of a lock named in the If header.
-        if (ifToken.empty() || locks.refresh(ifToken, timeout, now) != LockTable::Status::Ok)
+        // The refresh may be addressed to any resource the lock covers
+        // (litmus indirect_refresh: a file inside a deep-locked folder).
+        if (ifToken.empty() || !locks.tokenCovers(ifToken, path, now) ||
+            locks.refresh(ifToken, timeout, now) != LockTable::Status::Ok)
             return 412;
         token = ifToken;
     }
@@ -1089,8 +1147,10 @@ int Server::doLock(Request &req, Response &resp)
             }
         }
         bool deep = req.getHeader("Depth") != "0";
+        bool shared = body.find("shared") != std::string::npos &&
+                      body.find("exclusive") == std::string::npos;
 
-        switch (locks.acquire(path, deep, owner, timeout, now, token))
+        switch (locks.acquire(path, deep, owner, timeout, now, token, shared))
         {
         case LockTable::Status::Conflict: return 423;
         case LockTable::Status::Full:     return 503;
@@ -1117,8 +1177,11 @@ int Server::doLock(Request &req, Response &resp)
         }
     }
 
+    // Report the lock by its token: a refresh may name a resource below the
+    // lock's root, where find(path) would see nothing.
+    const Lock *held = locks.findToken(token, now);
     std::string xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
-                      "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>" + lockDiscoveryXml(path) +
+                      "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>" + (held ? activeLockXml(*held, now) : std::string()) +
                       "</D:lockdiscovery></D:prop>\r\n";
 
     resp.setStatus(created ? 201 : 200);
@@ -1189,11 +1252,16 @@ int Server::doMove(Request &req, Response &resp)
         return destinationExists ? 204 : 201;
     }
 
-    if (isLocked(req, source) || isLocked(req, destination))
-        return 423;
+    if (int ls = lockStatus(req, source, true))
+        return ls;
+    if (int ls = lockStatus(req, destination, false))
+        return ls;
 
     auto dstFile = webdav_mfile(destination);
     bool destinationExists = dstFile && dstFile->exists();
+
+    if (!parentIsCollection(destination))
+        return 409;
 
     if (destinationExists)
     {
@@ -1262,8 +1330,12 @@ int Server::doOptions(Request &req, Response &resp)
 int Server::doPropfind(Request &req, Response &resp)
 {
     // The body names the properties wanted; every property is always
-    // returned, but the body must be read so the connection stays in step.
-    discardRequestBody(req);
+    // returned, but it must be read so the connection stays in step, and a
+    // malformed one is a 400 (RFC 4918 9.1).
+    const size_t bodyCap = 8192;
+    std::string body = readSmallBody(req, bodyCap);
+    if (body.size() < bodyCap && !xmlWellFormed(body))
+        return 400;
 
     std::string path = uriToPath(req.getPath());
 
@@ -1397,8 +1469,8 @@ int Server::doProppatch(Request &req, Response &resp)
             return 404;
     }
 
-    if (isLocked(req, path))
-        return 423;
+    if (int ls = lockStatus(req, path, true))
+        return ls;
 
     std::string href = pathToURI(path);
     if (href.empty())
@@ -1449,10 +1521,18 @@ int Server::doPut(Request &req, Response &resp)
 
     Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
-    if (isLocked(req, path))
+    if (int ls = lockStatus(req, path, true))
     {
         discardRequestBody(req);
-        return 423;
+        return ls;
+    }
+
+    // RFC 4918 9.7.1: a PUT whose parent collection does not exist is 409.
+    // The write stream would otherwise create the missing folders.
+    if (!parentIsCollection(path))
+    {
+        discardRequestBody(req);
+        return 409;
     }
 
     bool exists = mfile && mfile->exists();

@@ -54,11 +54,26 @@ namespace WebDav
     // The "opaquelocktoken:..." inside <...> of an If or Lock-Token header, or "".
     std::string extractLockToken(const std::string &header);
 
+    // Well-formedness check for small request bodies (PROPFIND, PROPPATCH,
+    // LOCK): balanced tags, and every element prefix bound by a non-empty
+    // xmlns:prefix declaration. An empty body is well-formed (no body).
+    bool xmlWellFormed(const std::string &body);
+
+    // RFC 4918 10.4 If header: true when any list holds. A list holds when
+    // every condition in it does; "Not" negates one. A state token holds when
+    // tokenHeld(token) says so (DAV:no-lock never does); an entity tag holds
+    // when it equals etag (quotes ignored). Resource tags are ignored - every
+    // list is applied to the request URI. An empty header holds.
+    bool evalIfHeader(const std::string &header,
+                      const std::function<bool(const std::string &)> &tokenHeld,
+                      const std::string &etag);
+
     struct Lock
     {
         std::string path, token, owner;
         bool deep;
         time_t expires;
+        bool shared;
     };
 
     class LockTable
@@ -68,17 +83,25 @@ namespace WebDav
 
         LockTable(size_t capacity, std::function<uint32_t()> rng);
 
+        // Shared locks coexist with each other; anything else conflicts.
         Status acquire(const std::string &path, bool deep, const std::string &owner,
-                       uint32_t timeoutSec, time_t now, std::string &tokenOut);
+                       uint32_t timeoutSec, time_t now, std::string &tokenOut, bool shared = false);
         Status refresh(const std::string &token, uint32_t timeoutSec, time_t now);
         Status release(const std::string &path, const std::string &token, time_t now);
 
         // True when path is locked (directly, or by a deep lock on an ancestor)
-        // and ifHeader carries none of the blocking locks' tokens.
+        // and ifHeader carries none of the covering locks' tokens.
         bool blocks(const std::string &path, const std::string &ifHeader, time_t now) const;
 
         // The lock on exactly this path, or nullptr.
         const Lock *find(const std::string &path, time_t now) const;
+
+        // The lock with this token, or nullptr.
+        const Lock *findToken(const std::string &token, time_t now) const;
+
+        // True when the lock with this token covers path (its own path, or
+        // below it for a deep lock).
+        bool tokenCovers(const std::string &token, const std::string &path, time_t now) const;
 
     private:
         void reap(time_t now) const;

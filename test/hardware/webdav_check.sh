@@ -358,6 +358,13 @@ check_concurrent_listing() {
   dav DELETE /sd/zz_chk_cc.bin >/dev/null; dav DELETE /sd/zz_chk_cc2.bin >/dev/null
 }
 
+check_put_no_parent() {
+  rmrf /sd/zz_chk_np
+  printf 'x' > "$TMP/np"; local s; s=$(put_file np /sd/zz_chk_np/missing/f.txt)
+  [ "$s" = 409 ] || fail "PUT into a missing folder: $s, want 409"
+  [ "$(getlen /sd/zz_chk_np)" = missing ] || { fail "PUT created the missing folder"; rmrf /sd/zz_chk_np; }
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do

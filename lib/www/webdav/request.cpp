@@ -56,6 +56,10 @@ std::string Request::getDestination() {
     std::string destination = getHeader("Destination");
     std::string host = getHeader("Host");
 
+    // RFC 4918 10.3 allows an absolute path as well as an absolute URI.
+    if (!destination.empty() && destination[0] == '/')
+        return destination;
+
     if (destination.empty() || host.empty())
         return "";
 

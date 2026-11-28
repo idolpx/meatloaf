@@ -126,6 +126,83 @@ static void test_lock_deep_and_capacity()
     TEST_ASSERT(t.acquire("/sd/c", false, "", 600, 101, x) == LockTable::Status::Ok); // /sd/b expired
 }
 
+static void test_lock_shared()
+{
+    LockTable t(32, next_rand);
+    std::string a, b, c;
+    TEST_ASSERT(t.acquire("/sd/s", false, "", 600, 0, a, true) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/s", false, "", 600, 0, b, true) == LockTable::Status::Ok);   // shared + shared
+    TEST_ASSERT(t.acquire("/sd/s", false, "", 600, 0, c, false) == LockTable::Status::Conflict); // exclusive vs shared
+    TEST_ASSERT_TRUE(t.find("/sd/s", 0)->shared);
+    // a shared lock still blocks writers that hold none of the tokens
+    TEST_ASSERT_TRUE(t.blocks("/sd/s", "", 0));
+    TEST_ASSERT_FALSE(t.blocks("/sd/s", "(<" + b + ">)", 0));
+    std::string x;
+    TEST_ASSERT(t.acquire("/sd/e", false, "", 600, 0, x) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/e", false, "", 600, 0, c, true) == LockTable::Status::Conflict); // shared vs exclusive
+}
+
+static void test_lock_find_token_and_covering()
+{
+    LockTable t(32, next_rand);
+    std::string tok;
+    TEST_ASSERT(t.acquire("/sd/coll", true, "", 600, 0, tok) == LockTable::Status::Ok);
+    const Lock *l = t.findToken(tok, 0);
+    TEST_ASSERT_NOT_NULL(l);
+    TEST_ASSERT_EQUAL_STRING("/sd/coll", l->path.c_str());
+    TEST_ASSERT_NULL(t.findToken("opaquelocktoken:nope", 0));
+    TEST_ASSERT_TRUE(t.tokenCovers(tok, "/sd/coll/file.txt", 0));
+    TEST_ASSERT_FALSE(t.tokenCovers(tok, "/sd/other", 0));
+    TEST_ASSERT_FALSE(t.tokenCovers("opaquelocktoken:nope", "/sd/coll", 0));
+}
+
+static void test_xml_well_formed()
+{
+    TEST_ASSERT_TRUE(xmlWellFormed(""));
+    TEST_ASSERT_TRUE(xmlWellFormed("<?xml version=\"1.0\"?><D:propfind xmlns:D=\"DAV:\"><D:allprop/></D:propfind>"));
+    TEST_ASSERT_TRUE(xmlWellFormed("<propfind xmlns=\"DAV:\"><prop><getetag/></prop></propfind>"));
+    TEST_ASSERT_FALSE(xmlWellFormed("<foo>"));                                     // unclosed
+    TEST_ASSERT_FALSE(xmlWellFormed("<D:propfind xmlns:D=\"DAV:\"></D:prop>"));     // mismatched close
+    TEST_ASSERT_FALSE(xmlWellFormed("<D:propfind><D:allprop/></D:propfind>"));      // undeclared prefix
+    TEST_ASSERT_FALSE(xmlWellFormed("<D:propfind xmlns:D=\"\"><D:allprop/></D:propfind>")); // empty prefix binding
+    TEST_ASSERT_FALSE(xmlWellFormed("plain text"));
+}
+
+// RFC 4918 10.4 If-header evaluation: lists are ORed, conditions in a list
+// ANDed, Not negates, DAV:no-lock is never a held token.
+static void test_if_header()
+{
+    auto held = [](const std::string &t) { return t == "opaquelocktoken:good"; };
+    const std::string etag = "ABC123";
+    TEST_ASSERT_TRUE(evalIfHeader("(<opaquelocktoken:good>)", held, etag));
+    TEST_ASSERT_FALSE(evalIfHeader("(<opaquelocktoken:bad>)", held, etag));
+    TEST_ASSERT_FALSE(evalIfHeader("(<DAV:no-lock>)", held, etag));
+    TEST_ASSERT_TRUE(evalIfHeader("(Not <DAV:no-lock>)", held, etag));
+    TEST_ASSERT_TRUE(evalIfHeader("(<opaquelocktoken:good> [ABC123])", held, etag));
+    TEST_ASSERT_TRUE(evalIfHeader("(<opaquelocktoken:good> [\"ABC123\"])", held, etag));   // quoted etag
+    TEST_ASSERT_FALSE(evalIfHeader("(<opaquelocktoken:good> [WRONG])", held, etag));
+    // litmus fail_complex_cond_put: both lists false
+    TEST_ASSERT_FALSE(evalIfHeader("(<opaquelocktoken:good> [WRONG]) (Not <DAV:no-lock> [WRONG])", held, etag));
+    // OR across lists
+    TEST_ASSERT_TRUE(evalIfHeader("(<opaquelocktoken:bad>) (<opaquelocktoken:good>)", held, etag));
+    // tagged list: the resource tag is ignored, the list still evaluates
+    TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/a> (<opaquelocktoken:good>)", held, etag));
+    TEST_ASSERT_TRUE(evalIfHeader("", held, etag));   // no header: no precondition
+}
+
+// A token in the If header must match EXACTLY: a corrupted token that merely
+// contains the real one (litmus cond_put_corrupt_token) does not unlock.
+static void test_lock_token_exact_match()
+{
+    LockTable t(32, next_rand);
+    std::string tok;
+    TEST_ASSERT(t.acquire("/sd/x", false, "", 600, 0, tok) == LockTable::Status::Ok);
+    TEST_ASSERT_TRUE(t.blocks("/sd/x", "(<" + tok + "x>) (Not <DAV:no-lock>)", 0));
+    TEST_ASSERT_TRUE(t.blocks("/sd/x", tok, 0));                 // bare, not in <>
+    TEST_ASSERT_FALSE(t.blocks("/sd/x", "(<" + tok + ">)", 0));
+    TEST_ASSERT_FALSE(t.blocks("/sd/x", " <" + tok + ">", 0));   // Lock-Token header form
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -138,5 +215,10 @@ int main(int, char **)
     RUN_TEST(test_lock_cycle);
     RUN_TEST(test_lock_tokens_unique);
     RUN_TEST(test_lock_deep_and_capacity);
+    RUN_TEST(test_lock_shared);
+    RUN_TEST(test_lock_find_token_and_covering);
+    RUN_TEST(test_xml_well_formed);
+    RUN_TEST(test_if_header);
+    RUN_TEST(test_lock_token_exact_match);
     return UNITY_END();
 }

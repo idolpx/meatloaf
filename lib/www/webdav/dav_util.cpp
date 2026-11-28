@@ -144,6 +144,155 @@ namespace WebDav
         return h.substr(s + 1, e - s - 1);
     }
 
+    static std::string unquote(std::string s)
+    {
+        if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
+            s = s.substr(1, s.size() - 2);
+        if (s.compare(0, 2, "W/") == 0)
+            s = unquote(s.substr(2));
+        return s;
+    }
+
+    bool evalIfHeader(const std::string &h,
+                      const std::function<bool(const std::string &)> &tokenHeld,
+                      const std::string &etag)
+    {
+        size_t i = 0;
+        bool sawList = false;
+        while (i < h.size())
+        {
+            char c = h[i];
+            if (c == '<')
+            {
+                // Resource tag before a list: skip it.
+                size_t e = h.find('>', i);
+                if (e == std::string::npos)
+                    return false;
+                i = e + 1;
+                continue;
+            }
+            if (c != '(')
+            {
+                ++i;
+                continue;
+            }
+            size_t close = h.find(')', i);
+            if (close == std::string::npos)
+                return false;
+            std::string list = h.substr(i + 1, close - i - 1);
+            i = close + 1;
+            sawList = true;
+
+            bool listOk = true;
+            bool negate = false;
+            size_t j = 0;
+            while (j < list.size())
+            {
+                if (list.compare(j, 3, "Not") == 0)
+                {
+                    negate = true;
+                    j += 3;
+                    continue;
+                }
+                char d = list[j];
+                bool cond;
+                if (d == '<' || d == '[')
+                {
+                    size_t e = list.find(d == '<' ? '>' : ']', j);
+                    if (e == std::string::npos)
+                        return false;
+                    std::string v = list.substr(j + 1, e - j - 1);
+                    j = e + 1;
+                    if (d == '<')
+                        cond = v != "DAV:no-lock" && tokenHeld(v);
+                    else
+                        cond = unquote(v) == unquote(etag);
+                    if (negate)
+                        cond = !cond;
+                    negate = false;
+                    if (!cond)
+                        listOk = false;
+                    continue;
+                }
+                ++j;
+            }
+            if (listOk)
+                return true;
+        }
+        return !sawList;
+    }
+
+    bool xmlWellFormed(const std::string &x)
+    {
+        size_t i = 0;
+        while (i < x.size() && isspace((unsigned char)x[i]))
+            ++i;
+        if (i == x.size())
+            return true;          // no body
+        if (x[i] != '<')
+            return false;
+        std::vector<std::string> stack;        // open element names
+        std::vector<std::string> declared;     // prefixes bound so far (flat: bodies are tiny)
+        auto prefixOk = [&](const std::string &name) {
+            size_t c = name.find(':');
+            if (c == std::string::npos)
+                return true;
+            std::string p = name.substr(0, c);
+            for (const auto &d : declared)
+                if (d == p)
+                    return true;
+            return false;
+        };
+        while ((i = x.find('<', i)) != std::string::npos)
+        {
+            size_t end = x.find('>', i);
+            if (end == std::string::npos)
+                return false;
+            std::string tag = x.substr(i + 1, end - i - 1);
+            i = end + 1;
+            if (tag.empty())
+                return false;
+            if (tag[0] == '?' || tag[0] == '!')
+                continue;
+            if (tag[0] == '/')
+            {
+                std::string name = tag.substr(1);
+                while (!name.empty() && isspace((unsigned char)name.back()))
+                    name.pop_back();
+                if (stack.empty() || stack.back() != name)
+                    return false;
+                stack.pop_back();
+                continue;
+            }
+            bool selfClosing = tag.back() == '/';
+            if (selfClosing)
+                tag.pop_back();
+            std::string name = tag.substr(0, tag.find_first_of(" \t\r\n"));
+            // collect xmlns:p="..." declarations on this element first
+            size_t a = 0;
+            while ((a = tag.find("xmlns:", a)) != std::string::npos)
+            {
+                size_t eq = tag.find('=', a);
+                if (eq == std::string::npos || eq + 2 > tag.size())
+                    return false;
+                std::string p = tag.substr(a + 6, eq - a - 6);
+                char q = tag[eq + 1];
+                size_t close = tag.find(q, eq + 2);
+                if ((q != '"' && q != '\'') || close == std::string::npos)
+                    return false;
+                if (close == eq + 2)
+                    return false;   // xmlns:p="" is not allowed
+                declared.push_back(p);
+                a = close + 1;
+            }
+            if (name.empty() || !prefixOk(name))
+                return false;
+            if (!selfClosing)
+                stack.push_back(name);
+        }
+        return stack.empty();
+    }
+
     LockTable::LockTable(size_t capacity, std::function<uint32_t()> rng)
         : capacity(capacity), rng(std::move(rng)) {}
 
@@ -186,22 +335,38 @@ namespace WebDav
     }
 
     LockTable::Status LockTable::acquire(const std::string &path, bool deep, const std::string &owner,
-                                         uint32_t timeoutSec, time_t now, std::string &tokenOut)
+                                         uint32_t timeoutSec, time_t now, std::string &tokenOut, bool shared)
     {
         reap(now);
         for (const Lock &l : locks)
         {
-            // Conflicts: an existing lock covering this path, or (for a deep
-            // request) an existing lock somewhere below it.
-            Lock probe{path, "", "", deep, 0};
-            if (covers(l, path) || covers(probe, l.path))
+            // Overlap: an existing lock covering this path, or (for a deep
+            // request) an existing lock somewhere below it. Two shared locks
+            // may overlap; anything involving an exclusive one may not.
+            Lock probe{path, "", "", deep, 0, shared};
+            if ((covers(l, path) || covers(probe, l.path)) && !(shared && l.shared))
                 return Status::Conflict;
         }
         if (locks.size() >= capacity)
             return Status::Full;
         tokenOut = newToken();
-        locks.push_back(Lock{path, tokenOut, owner, deep, now + (time_t)timeoutSec});
+        locks.push_back(Lock{path, tokenOut, owner, deep, now + (time_t)timeoutSec, shared});
         return Status::Ok;
+    }
+
+    const Lock *LockTable::findToken(const std::string &token, time_t now) const
+    {
+        reap(now);
+        for (const Lock &l : locks)
+            if (l.token == token)
+                return &l;
+        return nullptr;
+    }
+
+    bool LockTable::tokenCovers(const std::string &token, const std::string &path, time_t now) const
+    {
+        const Lock *l = findToken(token, now);
+        return l && covers(*l, path);
     }
 
     LockTable::Status LockTable::refresh(const std::string &token, uint32_t timeoutSec, time_t now)
@@ -230,11 +395,32 @@ namespace WebDav
 
     bool LockTable::blocks(const std::string &path, const std::string &ifHeader, time_t now) const
     {
+        // Blocked when the path is covered by locks and the request presents
+        // none of their tokens. Holding one is enough: several covering locks
+        // can only all be shared ones, and a shared holder may write.
         reap(now);
+        // Tokens are the <...> items of the header, compared exactly: a
+        // substring test let a corrupted token that contains the real one
+        // through.
+        std::vector<std::string> presented;
+        for (size_t p = 0; (p = ifHeader.find('<', p)) != std::string::npos;)
+        {
+            size_t e = ifHeader.find('>', p);
+            if (e == std::string::npos)
+                break;
+            presented.push_back(ifHeader.substr(p + 1, e - p - 1));
+            p = e + 1;
+        }
+        bool covered = false;
         for (const Lock &l : locks)
-            if (covers(l, path) && ifHeader.find(l.token) == std::string::npos)
-                return true;
-        return false;
+            if (covers(l, path))
+            {
+                for (const auto &t : presented)
+                    if (t == l.token)
+                        return false;
+                covered = true;
+            }
+        return covered;
     }
 
     const Lock *LockTable::find(const std::string &path, time_t now) const
