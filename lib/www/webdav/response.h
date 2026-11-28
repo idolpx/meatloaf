@@ -130,6 +130,7 @@ namespace WebDav
 
         bool sendRaw(const char *buf, size_t len)
         {
+            sent = true;
             while (len > 0)
             {
                 int n = httpd_send(req, buf, len);
@@ -156,26 +157,35 @@ namespace WebDav
 
             //Debug_printv("\r\n%x\r\n%s\r\n", len, buf);
 
+            sent = true;
             return httpd_resp_send_chunk(req, buf, len) == ESP_OK;
         }
 
         void closeChunk()
         {
+            sent = true;
             httpd_resp_send_chunk(req, NULL, 0);
             chunked = false;
         }
 
         void sendBody(const char *buf, ssize_t len = -1)
         {
+            sent = true;
             httpd_resp_send(req, buf, len);
         }
 
         void closeBody()
         {
+            sent = true;
             httpd_resp_send(req, "", 0);
         }
 
+        // True once any part of the response has gone out; the handler then
+        // must not send a status of its own.
+        bool wasSent() const { return sent; }
+
 private:
+        bool sent = false;
         void writeHeader(const char *header, const char *value)
         {
             httpd_resp_set_hdr(req, header, value);
