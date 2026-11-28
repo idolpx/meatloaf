@@ -44,6 +44,11 @@
 
 using namespace WebDav;
 
+// GET/PUT body buffer: internal DMA-capable RAM, alive only while a transfer
+// runs. Measured on fujiloaf-rev0 (4 MB, SDSPI): 8 KB = PUT 281-304 KB/s,
+// GET 197 KB/s; 4 KB = PUT 233-257, GET 169-182; 16 KB = same as 8 KB.
+static const int DAV_IO_BUF = 8192;
+
 // Lock timeouts run on the monotonic clock: wall time jumps when SNTP syncs.
 static time_t lockNow()
 {
@@ -799,7 +804,10 @@ int Server::doDelete(Request &req, Response &resp)
     if (mfile_rm_rf(path) < 0)
         return 404;
 
-    locks.release(path, extractLockToken(req.getHeader("If")), lockNow());
+    {
+        std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
+        locks.release(path, extractLockToken(req.getHeader("If")), lockNow());
+    }
 
     return 204;
 }
@@ -842,7 +850,7 @@ int Server::doGet(Request &req, Response &resp)
 
     // Internal DMA-capable RAM, like doPut: from PSRAM the SD driver reads
     // one bounced sector at a time.
-    const int chunkSize = 8192;
+    const int chunkSize = DAV_IO_BUF;
     uint8_t *chunk = (uint8_t *)heap_caps_malloc(chunkSize, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
     if (!chunk)
         chunk = (uint8_t *)malloc(chunkSize);
@@ -1017,11 +1025,13 @@ static std::string readSmallBody(Request &req, size_t cap = 2048)
 // True when a lock the request does not hold covers path.
 bool Server::isLocked(Request &req, const std::string &path)
 {
+    std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     return locks.blocks(path, req.getHeader("If") + " " + req.getHeader("Lock-Token"), lockNow());
 }
 
 std::string Server::lockDiscoveryXml(const std::string &path)
 {
+    std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     time_t now = lockNow();
     const Lock *l = locks.find(path, now);
     if (!l)
@@ -1048,6 +1058,7 @@ int Server::doLock(Request &req, Response &resp)
 
     Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
+    std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     time_t now = lockNow();
     uint32_t timeout = parseLockTimeout(req.getHeader("Timeout"));
     std::string ifToken = extractLockToken(req.getHeader("If"));
@@ -1456,8 +1467,8 @@ int Server::doPut(Request &req, Response &resp)
     // buffer the SD driver bounces every 512-byte sector through its own
     // buffer as a separate single-block write. Measured on fujiloaf-rev0
     // (SDSPI, 4 MB PUT): 38.6 s inside write() from PSRAM, 11-12 s from DMA
-    // RAM; 8 KB measured the same as 16 KB, so 8 KB. PSRAM is the fallback.
-    const int chunkSize = 8192;
+    // RAM (see DAV_IO_BUF for the sizes measured). PSRAM is the fallback.
+    const int chunkSize = DAV_IO_BUF;
     uint8_t *chunk = (uint8_t *)heap_caps_malloc(chunkSize, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
     if (!chunk)
         chunk = (uint8_t *)malloc(chunkSize);
@@ -1535,6 +1546,7 @@ int Server::doPut(Request &req, Response &resp)
 
 int Server::doUnlock(Request &req, Response &resp)
 {
+    std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     std::string path = uriToPath(req.getPath());
     if (path.empty())
         return 403;
