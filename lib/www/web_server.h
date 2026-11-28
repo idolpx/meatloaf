@@ -47,6 +47,8 @@ private:
 public:
     static httpd_handle_t s_server;
     static void send_http_error(httpd_req_t *req, int errnum);
+    // MIME type for a path, by extension (application/octet-stream if unknown).
+    static const char *mime_type(const char *path);
 
     void updateNetworkState();
     void start();

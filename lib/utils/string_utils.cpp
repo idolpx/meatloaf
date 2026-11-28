@@ -675,7 +675,9 @@ namespace mstr {
         // size_t outlen;
         // mbedtls_base64_encode(output, 64, &outlen, hash, 20);
 
-        std::string o(reinterpret_cast< char const* >(hash));
+        // All 20 bytes: the digest can contain 0x00, and constructing from a
+        // C string stopped at the first one (truncated or empty ETags).
+        std::string o(reinterpret_cast< char const* >(hash), 20);
         return toHex(o);
     }
 #endif // TEST_NATIVE
