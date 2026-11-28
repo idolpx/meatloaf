@@ -1,0 +1,142 @@
+// Native tests for lib/www/webdav/dav_util: byte ranges, ISO 8601 dates,
+// WebDAV client detection, lock timeouts/tokens and the lock table.
+#include <unity.h>
+#include <string>
+#include "../../../lib/www/webdav/dav_util.h"
+
+using namespace WebDav;
+
+void setUp() {}
+void tearDown() {}
+
+static void test_range_basic()
+{
+    ByteRange r;
+    TEST_ASSERT(parseRange("bytes=0-0", 10, r) == RangeResult::Satisfiable);
+    TEST_ASSERT_EQUAL_UINT64(0, r.first);
+    TEST_ASSERT_EQUAL_UINT64(0, r.last);
+    TEST_ASSERT(parseRange("bytes=2-", 10, r) == RangeResult::Satisfiable);
+    TEST_ASSERT_EQUAL_UINT64(2, r.first);
+    TEST_ASSERT_EQUAL_UINT64(9, r.last);
+    TEST_ASSERT(parseRange("bytes=-3", 10, r) == RangeResult::Satisfiable);
+    TEST_ASSERT_EQUAL_UINT64(7, r.first);
+    TEST_ASSERT_EQUAL_UINT64(9, r.last);
+    TEST_ASSERT(parseRange("bytes=5-100", 10, r) == RangeResult::Satisfiable);
+    TEST_ASSERT_EQUAL_UINT64(5, r.first);
+    TEST_ASSERT_EQUAL_UINT64(9, r.last);
+    TEST_ASSERT(parseRange("bytes=-30", 10, r) == RangeResult::Satisfiable);
+    TEST_ASSERT_EQUAL_UINT64(0, r.first);
+}
+
+static void test_range_edges()
+{
+    ByteRange r;
+    TEST_ASSERT(parseRange("bytes=10-", 10, r) == RangeResult::Unsatisfiable);
+    TEST_ASSERT(parseRange("bytes=-0", 10, r) == RangeResult::Unsatisfiable);
+    TEST_ASSERT(parseRange("bytes=0-", 0, r) == RangeResult::Unsatisfiable);
+    TEST_ASSERT(parseRange("bytes=5-2", 10, r) == RangeResult::None);
+    TEST_ASSERT(parseRange("", 10, r) == RangeResult::None);
+    TEST_ASSERT(parseRange("items=0-1", 10, r) == RangeResult::None);
+    TEST_ASSERT(parseRange("bytes=x-1", 10, r) == RangeResult::None);
+    TEST_ASSERT(parseRange("bytes=0-1,4-5", 10, r) == RangeResult::Whole);
+}
+
+static void test_iso8601()
+{
+    TEST_ASSERT_EQUAL_STRING("1970-01-01T00:00:00Z", formatIso8601(0).c_str());
+    TEST_ASSERT_EQUAL_STRING("2026-11-28T13:33:57Z", formatIso8601(1795872837).c_str());
+}
+
+static void test_dav_client()
+{
+    TEST_ASSERT_TRUE(isDavClient("WebDAVFS/3.0.0 (03008000) Darwin/22.6.0", ""));
+    TEST_ASSERT_TRUE(isDavClient("Microsoft-WebDAV-MiniRedir/10.0.19045", ""));
+    TEST_ASSERT_TRUE(isDavClient("litmus/0.13 neon/0.32", ""));
+    TEST_ASSERT_TRUE(isDavClient("Mozilla/5.0", "f"));
+    TEST_ASSERT_TRUE(isDavClient("Mozilla/5.0", "F"));
+    TEST_ASSERT_FALSE(isDavClient("Mozilla/5.0 (Macintosh) Safari/605", ""));
+    TEST_ASSERT_FALSE(isDavClient("", "t"));
+}
+
+static void test_timeout()
+{
+    TEST_ASSERT_EQUAL_UINT32(600, parseLockTimeout(""));
+    TEST_ASSERT_EQUAL_UINT32(120, parseLockTimeout("Second-120"));
+    TEST_ASSERT_EQUAL_UINT32(3600, parseLockTimeout("Infinite, Second-4100000000"));
+    TEST_ASSERT_EQUAL_UINT32(3600, parseLockTimeout("Second-99999"));
+    TEST_ASSERT_EQUAL_UINT32(600, parseLockTimeout("Second-abc"));
+}
+
+static void test_extract_token()
+{
+    TEST_ASSERT_EQUAL_STRING("opaquelocktoken:abc", extractLockToken("(<opaquelocktoken:abc>)").c_str());
+    TEST_ASSERT_EQUAL_STRING("opaquelocktoken:abc", extractLockToken("<opaquelocktoken:abc>").c_str());
+    TEST_ASSERT_EQUAL_STRING("opaquelocktoken:abc",
+        extractLockToken("<http://h/sd/a> (<opaquelocktoken:abc>)").c_str());
+    TEST_ASSERT_EQUAL_STRING("", extractLockToken("(Not <DAV:no-lock>)").c_str());
+}
+
+static uint32_t counter = 0;
+static uint32_t next_rand() { return ++counter * 0x9E3779B9u; }
+
+static void test_lock_cycle()
+{
+    LockTable t(32, next_rand);
+    const time_t now = 1000;
+    std::string tok, tok2;
+    TEST_ASSERT(t.acquire("/sd/a", false, "me", 600, now, tok) == LockTable::Status::Ok);
+    TEST_ASSERT_EQUAL(0, tok.rfind("opaquelocktoken:", 0));
+    TEST_ASSERT_EQUAL(16 + 36, tok.size());
+    TEST_ASSERT(t.acquire("/sd/a", false, "you", 600, now, tok2) == LockTable::Status::Conflict);
+    TEST_ASSERT_TRUE(t.blocks("/sd/a", "", now));
+    TEST_ASSERT_FALSE(t.blocks("/sd/a", "(<" + tok + ">)", now));
+    TEST_ASSERT_FALSE(t.blocks("/sd/b", "", now));
+    TEST_ASSERT(t.refresh(tok, 600, now + 500) == LockTable::Status::Ok);
+    TEST_ASSERT_TRUE(t.blocks("/sd/a", "", now + 1000));
+    TEST_ASSERT_FALSE(t.blocks("/sd/a", "", now + 1101));   // expired
+    TEST_ASSERT(t.acquire("/sd/a", false, "me", 600, now, tok) == LockTable::Status::Ok);
+    TEST_ASSERT(t.release("/sd/a", "opaquelocktoken:nope", now) == LockTable::Status::NotFound);
+    TEST_ASSERT(t.release("/sd/a", tok, now) == LockTable::Status::Ok);
+    TEST_ASSERT_NULL(t.find("/sd/a", now));
+    TEST_ASSERT(t.refresh("opaquelocktoken:nope", 600, now) == LockTable::Status::NotFound);
+}
+
+static void test_lock_tokens_unique()
+{
+    LockTable t(32, next_rand);
+    std::string a, b;
+    TEST_ASSERT(t.acquire("/sd/a", false, "", 600, 0, a) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/b", false, "", 600, 0, b) == LockTable::Status::Ok);
+    TEST_ASSERT_TRUE(a != b);
+    const Lock *l = t.find("/sd/a", 0);
+    TEST_ASSERT_NOT_NULL(l);
+    TEST_ASSERT_EQUAL_STRING(a.c_str(), l->token.c_str());
+}
+
+static void test_lock_deep_and_capacity()
+{
+    LockTable t(2, next_rand);
+    std::string tok, x;
+    TEST_ASSERT(t.acquire("/sd/dir", true, "", 600, 0, tok) == LockTable::Status::Ok);
+    TEST_ASSERT_TRUE(t.blocks("/sd/dir/x", "", 0));
+    TEST_ASSERT_FALSE(t.blocks("/sd/dirx", "", 0));
+    TEST_ASSERT(t.acquire("/sd/dir/y", false, "", 600, 0, x) == LockTable::Status::Conflict);
+    TEST_ASSERT(t.acquire("/sd/b", false, "", 100, 0, x) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/c", false, "", 600, 0, x) == LockTable::Status::Full);
+    TEST_ASSERT(t.acquire("/sd/c", false, "", 600, 101, x) == LockTable::Status::Ok); // /sd/b expired
+}
+
+int main(int, char **)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_range_basic);
+    RUN_TEST(test_range_edges);
+    RUN_TEST(test_iso8601);
+    RUN_TEST(test_dav_client);
+    RUN_TEST(test_timeout);
+    RUN_TEST(test_extract_token);
+    RUN_TEST(test_lock_cycle);
+    RUN_TEST(test_lock_tokens_unique);
+    RUN_TEST(test_lock_deep_and_capacity);
+    return UNITY_END();
+}
