@@ -31,6 +31,7 @@
 
 #include <esp_http_server.h>
 #include <esp_timer.h>
+#include <esp_random.h>
 #include <esp_heap_caps.h>
 
 #include "meatloaf.h"
@@ -42,6 +43,13 @@
 #include "string_utils.h"
 
 using namespace WebDav;
+
+// Lock timeouts run on the monotonic clock: wall time jumps when SNTP syncs.
+static time_t lockNow()
+{
+    return (time_t)(esp_timer_get_time() / 1000000);
+}
+
 
 static std::string toLowerCopy(std::string value)
 {
@@ -416,7 +424,8 @@ static bool isInsideRoot(const std::string &path, const std::string &root)
     return path.size() == root.size() || path[root.size()] == '/';
 }
 
-Server::Server(std::string rootURI, std::string rootPath) : rootURI(rootURI), rootPath(rootPath)  {}
+Server::Server(std::string rootURI, std::string rootPath)
+    : rootURI(rootURI), rootPath(rootPath), locks(32, [] { return (uint32_t)esp_random(); }) {}
 
 std::string Server::uriToPath(std::string uri)
 {
@@ -697,12 +706,6 @@ int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFil
     return 0;
 }
 
-// Active lock on path as <D:activelock> XML; empty when unlocked.
-std::string Server::lockDiscoveryXml(const std::string &path)
-{
-    return "";
-}
-
 // http entry points
 int Server::doCopy(Request &req, Response &resp)
 {
@@ -726,6 +729,9 @@ int Server::doCopy(Request &req, Response &resp)
 
     if (source == destination)
         return 403;
+
+    if (isLocked(req, destination))
+        return 423;
 
     int recurse =
         (req.getDepth() == Request::DEPTH_0) ? 0 : (req.getDepth() == Request::DEPTH_1) ? 1
@@ -777,8 +783,13 @@ int Server::doDelete(Request &req, Response &resp)
 
     Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
+    if (isLocked(req, path))
+        return 423;
+
     if (mfile_rm_rf(path) < 0)
         return 404;
+
+    locks.release(path, extractLockToken(req.getHeader("If")), lockNow());
 
     return 200;
 }
@@ -966,42 +977,135 @@ int Server::doHead(Request &req, Response &resp)
     return 200;
 }
 
+// Read a small request body (a LOCK's lockinfo) into a string.
+static std::string readSmallBody(Request &req, size_t cap = 2048)
+{
+    std::string body;
+    char buf[256];
+    req.handleExpect();
+    if (req.isChunked())
+    {
+        int r;
+        while ((r = req.readBodyChunked(buf, sizeof(buf))) > 0)
+            if (body.size() < cap)
+                body.append(buf, std::min<size_t>(r, cap - body.size()));
+        return body;
+    }
+    int remaining = req.getContentLength();
+    while (remaining > 0)
+    {
+        int r = req.readBody(buf, std::min(remaining, (int)sizeof(buf)));
+        if (r <= 0)
+            break;
+        if (body.size() < cap)
+            body.append(buf, std::min<size_t>(r, cap - body.size()));
+        remaining -= r;
+    }
+    return body;
+}
+
+// True when a lock the request does not hold covers path.
+bool Server::isLocked(Request &req, const std::string &path)
+{
+    return locks.blocks(path, req.getHeader("If") + " " + req.getHeader("Lock-Token"), lockNow());
+}
+
+std::string Server::lockDiscoveryXml(const std::string &path)
+{
+    time_t now = lockNow();
+    const Lock *l = locks.find(path, now);
+    if (!l)
+        return "";
+    std::string s = "<D:activelock><D:locktype><D:write/></D:locktype>"
+                    "<D:lockscope><D:exclusive/></D:lockscope>";
+    s += l->deep ? "<D:depth>infinity</D:depth>" : "<D:depth>0</D:depth>";
+    if (!l->owner.empty())
+        s += "<D:owner>" + l->owner + "</D:owner>";
+    s += "<D:timeout>Second-" + std::to_string((long)(l->expires - now)) + "</D:timeout>";
+    s += "<D:locktoken><D:href>" + l->token + "</D:href></D:locktoken>";
+    s += "<D:lockroot><D:href>" + xmlEscape(pathToURI(path)) + "</D:href></D:lockroot>";
+    s += "</D:activelock>";
+    return s;
+}
+
 int Server::doLock(Request &req, Response &resp)
 {
-    Debug_printv("req[%s]", req.getPath().c_str());
+    std::string path = uriToPath(req.getPath());
+    std::string body = readSmallBody(req);
 
-    static const char *lockToken = "opaquelocktoken:26e57cb3-834d-191a-00de-000042bdecf9";
+    if (path.empty())
+        return 403;
 
-    resp.setStatus(200);
+    Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
+
+    time_t now = lockNow();
+    uint32_t timeout = parseLockTimeout(req.getHeader("Timeout"));
+    std::string ifToken = extractLockToken(req.getHeader("If"));
+    std::string token;
+    bool created = false;
+
+    if (body.find("lockinfo") == std::string::npos)
+    {
+        // No lockinfo: a refresh of a lock named in the If header.
+        if (ifToken.empty() || locks.refresh(ifToken, timeout, now) != LockTable::Status::Ok)
+            return 412;
+        token = ifToken;
+    }
+    else
+    {
+        // Owner is echoed back verbatim (it is XML the client sent).
+        std::string owner;
+        size_t o = body.find("owner>");
+        if (o != std::string::npos)
+        {
+            size_t start = o + 6;
+            size_t close = body.find("owner>", start);
+            if (close != std::string::npos)
+            {
+                size_t lt = body.rfind('<', close);
+                if (lt != std::string::npos && lt > start)
+                    owner = body.substr(start, lt - start);
+            }
+        }
+        bool deep = req.getHeader("Depth") != "0";
+
+        switch (locks.acquire(path, deep, owner, timeout, now, token))
+        {
+        case LockTable::Status::Conflict: return 423;
+        case LockTable::Status::Full:     return 503;
+        default: break;
+        }
+
+        // LOCK on an unmapped URL creates an empty resource (RFC 4918 7.3).
+        auto mfile = webdav_mfile(path);
+        if (!mfile || !mfile->exists())
+        {
+            std::unique_ptr<MFile> nf;
+            if (path.find("://") != std::string::npos)
+                nf.reset(MFSOwner::File(path));
+            else
+                nf.reset(new FlashMFile(path));
+            auto st = nf ? nf->getSourceStream(std::ios_base::out) : nullptr;
+            if (!st || !st->isOpen())
+            {
+                locks.release(path, token, now);
+                return 409;   // parent collection missing
+            }
+            st->close();
+            created = true;
+        }
+    }
+
+    std::string xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
+                      "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>" + lockDiscoveryXml(path) +
+                      "</D:lockdiscovery></D:prop>\r\n";
+
+    resp.setStatus(created ? 201 : 200);
     resp.setContentType("application/xml;charset=utf-8");
-    resp.setHeader("Lock-Token", std::string("<") + lockToken + ">");
+    resp.setHeader("Lock-Token", "<" + token + ">");
     resp.flushHeaders();
-
-    resp.sendChunk("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n");
-
-    std::ostringstream s;
-
-    s << "<D:prop xmlns:D=\"DAV:\">\r\n";
-    s << "<D:lockdiscovery>\r\n";
-    s << "<D:activelock>\r\n";
-    s << "<D:locktype><D:write/></D:locktype>\r\n";
-    s << "<D:lockscope><D:exclusive/></D:lockscope>\r\n";
-    s << "<D:depth>0</D:depth>\r\n";
-    s << "<D:owner><a:href xmlns:a=\"DAV:\">http://meatloaf.cc</a:href></D:owner>\r\n";
-    s << "<D:timeout>Second-600</D:timeout>\r\n";
-    s << "<D:locktoken>\r\n";
-    s << "<D:href>" << lockToken << "</D:href>\r\n";
-    s << "</D:locktoken>\r\n";
-    s << "</D:activelock>\r\n";
-    s << "</D:lockdiscovery>\r\n";
-    s << "</D:prop>";
-
-    //Debug_printv("[%s]", s.str().c_str());
-
-    resp.sendChunk(s.str().c_str());
-    resp.closeChunk();
-
-    return 200;
+    resp.sendBody(xml.c_str(), xml.size());
+    return created ? 201 : 200;
 }
 
 int Server::doMkcol(Request &req, Response &resp)
@@ -1063,6 +1167,9 @@ int Server::doMove(Request &req, Response &resp)
         bool destinationExists = dstFile && dstFile->exists();
         return destinationExists ? 204 : 201;
     }
+
+    if (isLocked(req, source) || isLocked(req, destination))
+        return 423;
 
     auto dstFile = webdav_mfile(destination);
     bool destinationExists = dstFile && dstFile->exists();
@@ -1191,6 +1298,9 @@ int Server::doProppatch(Request &req, Response &resp)
 
     discardRequestBody(req);
 
+    if (isLocked(req, path))
+        return 423;
+
     std::string href = pathToURI(path);
     if (href.empty())
         return 403;
@@ -1240,6 +1350,12 @@ int Server::doPut(Request &req, Response &resp)
     }
 
     Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
+
+    if (isLocked(req, path))
+    {
+        discardRequestBody(req);
+        return 423;
+    }
 
     bool exists = mfile && mfile->exists();
 
@@ -1332,7 +1448,12 @@ int Server::doPut(Request &req, Response &resp)
 
 int Server::doUnlock(Request &req, Response &resp)
 {
-    Debug_printv("req[%s]", req.getPath().c_str());
-    resp.setHeader("Lock-Token", "<opaquelocktoken:26e57cb3-834d-191a-00de-000042bdecf9>");
+    std::string path = uriToPath(req.getPath());
+    if (path.empty())
+        return 403;
+    std::string token = extractLockToken(req.getHeader("Lock-Token"));
+    Debug_printv("req[%s] token[%s]", req.getPath().c_str(), token.c_str());
+    if (token.empty() || locks.release(path, token, lockNow()) != LockTable::Status::Ok)
+        return 409;
     return 204;
 }

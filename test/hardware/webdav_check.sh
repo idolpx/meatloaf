@@ -228,6 +228,65 @@ check_propfind_speed() {
   awk -v t="$t" 'BEGIN{exit !(t < 1.0)}' || fail "Depth 1 /sd/ ($n entries) took ${t}s"
 }
 
+LOCKBODY='<?xml version="1.0" encoding="utf-8"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner><D:href>check</D:href></D:owner></D:lockinfo>'
+# lock PATH -> sets LS (status) and TOK (token); not for use in $(...)
+lock() { LS=$(dav LOCK "$1" -H "Content-Type: application/xml" -H "Timeout: Second-60" --data "$LOCKBODY")
+  TOK=$(hdr Lock-Token | tr -d '<>'); }
+unlock() { dav UNLOCK "$1" -H "Lock-Token: <$2>"; }
+
+check_lock_create() {
+  dav DELETE /sd/zz_chk_lk1.txt >/dev/null; dav DELETE /sd/zz_chk_lk2.txt >/dev/null
+  local s; lock /sd/zz_chk_lk1.txt; s=$LS; [ "$s" = 201 ] || fail "LOCK missing file: $s"
+  local t1=$TOK; [ -n "$t1" ] || fail "no Lock-Token"
+  [ "$(getlen /sd/zz_chk_lk1.txt)" = 0 ] || fail "locked file not created empty"
+  lock /sd/zz_chk_lk2.txt; s=$LS; local t2=$TOK
+  [ -n "$t2" ] && [ "$t1" != "$t2" ] || fail "tokens not unique [$t1] [$t2]"
+  unlock /sd/zz_chk_lk1.txt "$t1" >/dev/null; unlock /sd/zz_chk_lk2.txt "$t2" >/dev/null
+  dav DELETE /sd/zz_chk_lk1.txt >/dev/null; dav DELETE /sd/zz_chk_lk2.txt >/dev/null
+}
+
+check_lock_put() {
+  printf 'locked' > "$TMP/lk"
+  local s; lock /sd/zz_chk_lkp.txt; s=$LS; case $s in 200|201) ;; *) fail "LOCK $s";; esac
+  local t=$TOK
+  s=$(put_file lk /sd/zz_chk_lkp.txt); [ "$s" = 423 ] || fail "PUT without token: $s, want 423"
+  s=$(curl -s -m 30 -A "$UA" -o /dev/null -w "%{http_code}" -H "If: (<$t>)" -T "$TMP/lk" "$H/sd/zz_chk_lkp.txt")
+  case $s in 200|201|204) ;; *) fail "PUT with token: $s";; esac
+  s=$(dav DELETE /sd/zz_chk_lkp.txt); [ "$s" = 423 ] || fail "DELETE without token: $s, want 423"
+  s=$(unlock /sd/zz_chk_lkp.txt "$t"); [ "$s" = 204 ] || fail "UNLOCK $s"
+  s=$(put_file lk /sd/zz_chk_lkp.txt); case $s in 200|201|204) ;; *) fail "PUT after unlock: $s";; esac
+  dav DELETE /sd/zz_chk_lkp.txt >/dev/null
+}
+
+check_lock_conflict() {
+  local s; lock /sd/zz_chk_lkc.txt; s=$LS; local t=$TOK
+  lock /sd/zz_chk_lkc.txt; s=$LS; [ "$s" = 423 ] || fail "second LOCK: $s, want 423"
+  unlock /sd/zz_chk_lkc.txt "$t" >/dev/null; dav DELETE /sd/zz_chk_lkc.txt >/dev/null
+}
+
+check_lock_refresh() {
+  local s; lock /sd/zz_chk_lkr.txt; s=$LS; local t=$TOK
+  s=$(dav LOCK /sd/zz_chk_lkr.txt -H "If: (<$t>)" -H "Timeout: Second-120")
+  [ "$s" = 200 ] || fail "refresh: $s"
+  grep -q "$t" "$TMP/b" || fail "refresh body lacks token"
+  grep -q "Second-120" "$TMP/b" || fail "refresh timeout not echoed"
+  unlock /sd/zz_chk_lkr.txt "$t" >/dev/null; dav DELETE /sd/zz_chk_lkr.txt >/dev/null
+}
+
+check_unlock_unknown() {
+  printf 'u' > "$TMP/uu"; put_file uu /sd/zz_chk_uu.txt >/dev/null
+  local s; s=$(unlock /sd/zz_chk_uu.txt "opaquelocktoken:00000000-0000-4000-8000-000000000000")
+  [ "$s" = 409 ] || fail "UNLOCK unknown: $s, want 409"
+  dav DELETE /sd/zz_chk_uu.txt >/dev/null
+}
+
+check_lockdiscovery() {
+  local s; lock /sd/zz_chk_lkd.txt; s=$LS; local t=$TOK
+  s=$(dav PROPFIND /sd/zz_chk_lkd.txt -H "Depth: 0"); [ "$s" = 207 ] || fail "PROPFIND $s"
+  grep -q "$t" "$TMP/b" || fail "lockdiscovery lacks the token"
+  unlock /sd/zz_chk_lkd.txt "$t" >/dev/null; dav DELETE /sd/zz_chk_lkd.txt >/dev/null
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do

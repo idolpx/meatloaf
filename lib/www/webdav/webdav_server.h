@@ -20,12 +20,15 @@
 #include "request.h"
 #include "response.h"
 #include "meatloaf.h"
+#include "dav_util.h"
 
 namespace WebDav {
 
 class Server {
 public:
         Server(std::string rootURI, std::string rootPath);
+        // True when a lock the request does not hold covers path (-> 423).
+        bool isLocked(Request &req, const std::string &path);
         ~Server() {};
 
         std::string pathToURI(std::string path);
@@ -54,6 +57,7 @@ private:
         void flushXml(Response &resp);
         std::string lockDiscoveryXml(const std::string &path);
         std::string xmlBuf;
+        LockTable locks;
         void sendMultiStatusResponse(Response &resp, MultiStatusResponse &msr);
 };
 
