@@ -21,6 +21,7 @@
 #include "response.h"
 #include "meatloaf.h"
 #include "dav_util.h"
+#include <mutex>
 
 namespace WebDav {
 
@@ -58,6 +59,7 @@ private:
         std::string lockDiscoveryXml(const std::string &path);
         std::string xmlBuf;
         LockTable locks;
+        std::recursive_mutex lockMu;   // locks is used from the httpd task and the webdav_io worker
         void sendMultiStatusResponse(Response &resp, MultiStatusResponse &msr);
 };
 

@@ -59,8 +59,10 @@ check_put_abort() {
   sleep 3; kill $pid 2>/dev/null; wait $pid 2>/dev/null
   local t0=$(date +%s); local s; s=$(curl -s -m 5 -o /dev/null -w "%{http_code}" -X OPTIONS "$H/")
   [ "$s" = 200 ] || fail "OPTIONS after abort: $s"
-  sleep 3
-  local n; n=$(getlen /sd/zz_chk_abort.bin); [ "$n" = missing ] || { fail "partial file left, length $n"; dav DELETE /sd/zz_chk_abort.bin >/dev/null; }
+  # The upload runs on the webdav_io worker, so the server may still be
+  # draining what was in flight; give it up to 10 s to notice and clean up.
+  local n i; for i in $(seq 1 20); do n=$(getlen /sd/zz_chk_abort.bin); [ "$n" = missing ] && break; sleep 0.5; done
+  [ "$n" = missing ] || { fail "partial file left, length $n"; dav DELETE /sd/zz_chk_abort.bin >/dev/null; }
 }
 
 check_put_chunked_status_fast() {
@@ -335,6 +337,25 @@ check_proppatch_props() {
   grep -q 'Win32FileAttributes' "$TMP/b" || fail "response does not name Win32FileAttributes"
   grep -q 'HTTP/1.1 200 OK' "$TMP/b" || fail "no 200 propstat"
   dav DELETE /sd/zz_chk_ppp.txt >/dev/null
+}
+
+check_concurrent_listing() {
+  # A listing must not wait for a big transfer to finish (one httpd task).
+  mkfile cc.bin 4194304; put_file cc.bin /sd/zz_chk_cc.bin >/dev/null
+  local op t pid
+  for op in get put; do
+    if [ $op = get ]; then
+      curl -s -m 120 -A "$UA" -o /dev/null "$H/sd/zz_chk_cc.bin" & pid=$!
+    else
+      curl -s -m 120 -A "$UA" -o /dev/null -T "$TMP/cc.bin" "$H/sd/zz_chk_cc2.bin" & pid=$!
+    fi
+    sleep 1.5
+    kill -0 $pid 2>/dev/null || fail "$op finished before the listing was tried (test inconclusive)"
+    t=$(curl -s -m 120 -A "$UA" -o /dev/null -w "%{time_total}" -X PROPFIND -H "Depth: 1" "$H/sd/")
+    awk -v t="$t" 'BEGIN{exit !(t < 3.0)}' || fail "listing during a 4 MB $op took ${t}s"
+    wait $pid
+  done
+  dav DELETE /sd/zz_chk_cc.bin >/dev/null; dav DELETE /sd/zz_chk_cc2.bin >/dev/null
 }
 
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')

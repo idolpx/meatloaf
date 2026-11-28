@@ -29,6 +29,14 @@
 #include "body_capture.h"
 
 #include <cstring>
+#include <cstdlib>
+#include <string>
+#include <sys/stat.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+#include <esp_heap_caps.h>
 
 // A non-ESP_OK return makes esp_http_server close the socket, required when the
 // request body was not read to its end: a chunked body has no Content-Length
@@ -42,7 +50,7 @@ static esp_err_t finish(WebDav::Request &req)
 
 static WebDav::Server *s_dav_server = nullptr;
 
-esp_err_t webdav_get(httpd_req_t *httpd_req)
+static esp_err_t serve_get(httpd_req_t *httpd_req)
 {
     if (!s_dav_server)
         return ESP_FAIL;
@@ -64,7 +72,7 @@ esp_err_t webdav_get(httpd_req_t *httpd_req)
     return finish(req);
 }
 
-esp_err_t webdav_handler(httpd_req_t *httpd_req)
+static esp_err_t serve_dav(httpd_req_t *httpd_req)
 {
     WebDav::Server *server = (WebDav::Server *)httpd_req->user_ctx;
     WebDav::Request req(httpd_req);
@@ -184,6 +192,140 @@ esp_err_t webdav_handler(httpd_req_t *httpd_req)
     }
 
     return finish(req);
+}
+
+// ---- Big transfers on a worker task -----------------------------------------
+// esp_http_server runs every handler on its one task, so a 20 MB GET held up
+// every other request for its whole duration (a Depth 1 PROPFIND waited
+// 106 s). GETs and PUTs larger than DAV_ASYNC_MIN are handed to one worker
+// task with httpd_req_async_handler_begin(); the httpd task then goes back to
+// listings and small requests while the transfer runs (it skips a socket that
+// an async request owns, for select() and LRU purge alike). Big transfers run
+// one at a time, in order. The worker is created on first use and exits after
+// DAV_WORKER_IDLE_MS with nothing to do: its stack is internal DRAM (no PSRAM
+// fallback for task stacks), and a resident one split the largest free
+// internal block from 32 KB to 11 KB. s_dav_mu makes "queue a job" and "the
+// worker decides to exit" mutually exclusive, so no job is left behind.
+
+static const size_t   DAV_ASYNC_MIN = 65536;
+static const int      DAV_QUEUE_LEN = 4;
+static const uint32_t DAV_WORKER_IDLE_MS = 30000;
+
+struct DavJob
+{
+    httpd_req_t *req;     // async copy, owned by the worker until complete()
+    bool get;
+};
+
+static QueueHandle_t s_dav_jobs = nullptr;
+static SemaphoreHandle_t s_dav_mu = nullptr;
+static TaskHandle_t s_dav_worker = nullptr;
+
+static void dav_worker(void *)
+{
+    DavJob job;
+    for (;;)
+    {
+        if (xQueueReceive(s_dav_jobs, &job, pdMS_TO_TICKS(DAV_WORKER_IDLE_MS)) != pdTRUE)
+        {
+            xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+            if (uxQueueMessagesWaiting(s_dav_jobs) == 0)
+            {
+                s_dav_worker = nullptr;
+                xSemaphoreGive(s_dav_mu);
+                vTaskDelete(NULL);
+            }
+            xSemaphoreGive(s_dav_mu);
+            continue;
+        }
+        esp_err_t r = job.get ? serve_get(job.req) : serve_dav(job.req);
+        if (r != ESP_OK)   // the handler asked for the connection to close
+            httpd_sess_trigger_close(job.req->handle, httpd_req_to_sockfd(job.req));
+        httpd_req_async_handler_complete(job.req);
+    }
+}
+
+// True when the request was handed to the worker; false means serve it here.
+static bool dav_offload(httpd_req_t *req, bool get)
+{
+    if (!s_dav_jobs)
+    {
+        s_dav_jobs = xQueueCreate(DAV_QUEUE_LEN, sizeof(DavJob));
+        s_dav_mu = xSemaphoreCreateMutex();
+        if (!s_dav_jobs || !s_dav_mu)
+            return false;
+    }
+    xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+    bool ok = true;
+    if (!s_dav_worker &&
+        xTaskCreatePinnedToCore(dav_worker, "webdav_io", 8192, nullptr, 11, &s_dav_worker, 0) != pdPASS)
+    {
+        s_dav_worker = nullptr;
+        Debug_printv("webdav_io task not created (free internal %u, largest %u) - serving inline",
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        ok = false;
+    }
+    // Check for room BEFORE begin(): once begin() succeeds the original
+    // request can no longer read its body, so falling back is impossible.
+    httpd_req_t *copy = nullptr;
+    if (ok && (uxQueueSpacesAvailable(s_dav_jobs) == 0 || httpd_req_async_handler_begin(req, &copy) != ESP_OK))
+        ok = false;
+    if (ok)
+    {
+        DavJob job{copy, get};
+        xQueueSend(s_dav_jobs, &job, 0);   // cannot fail: space checked under s_dav_mu
+    }
+    xSemaphoreGive(s_dav_mu);
+    return ok;
+}
+
+static std::string req_header(httpd_req_t *req, const char *name)
+{
+    size_t len = httpd_req_get_hdr_value_len(req, name);
+    if (len == 0)
+        return "";
+    std::string v(len, '\0');
+    if (httpd_req_get_hdr_value_str(req, name, &v[0], len + 1) != ESP_OK)
+        return "";
+    return v;
+}
+
+static bool put_is_big(httpd_req_t *req)
+{
+    if (req->content_len > DAV_ASYNC_MIN)
+        return true;
+    std::string te = req_header(req, "Transfer-Encoding");
+    if (te.find("chunked") == std::string::npos)
+        return false;
+    // Chunked (Finder): use the length it announces; unknown counts as big.
+    std::string x = req_header(req, "X-Expected-Entity-Length");
+    if (x.empty())
+        return true;
+    return strtoull(x.c_str(), nullptr, 10) > DAV_ASYNC_MIN;
+}
+
+static bool get_is_big(httpd_req_t *req)
+{
+    if (!s_dav_server)
+        return false;
+    std::string path = s_dav_server->uriToPath(req->uri);
+    struct stat st;
+    return !path.empty() && stat(path.c_str(), &st) == 0 && (size_t)st.st_size > DAV_ASYNC_MIN;
+}
+
+esp_err_t webdav_get(httpd_req_t *httpd_req)
+{
+    if (get_is_big(httpd_req) && dav_offload(httpd_req, true))
+        return ESP_OK;
+    return serve_get(httpd_req);
+}
+
+esp_err_t webdav_handler(httpd_req_t *httpd_req)
+{
+    if (httpd_req->method == HTTP_PUT && put_is_big(httpd_req) && dav_offload(httpd_req, false))
+        return ESP_OK;
+    return serve_dav(httpd_req);
 }
 
 void webdav_register(httpd_handle_t server, const char *root_uri, const char *root_path)
