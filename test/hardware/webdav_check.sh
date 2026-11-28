@@ -22,6 +22,47 @@ check_options() {
   hdr DAV | grep -q 1 && hdr DAV | grep -q 2 || fail "DAV header [$(hdr DAV)]"
 }
 
+# getlen PATH -> getcontentlength from a Depth 0 PROPFIND, or "missing"
+getlen() { local s; s=$(dav PROPFIND "$1" -H "Depth: 0")
+  [ "$s" = 207 ] || { echo missing; return; }
+  grep -o 'getcontentlength>[0-9]*<' "$TMP/b" | grep -o '[0-9]*' | head -1; }
+
+check_put_zero_cl() {
+  : > "$TMP/z"; local s; s=$(dav PUT /sd/zz_chk_zero_cl.bin -T "$TMP/z")
+  [ "$s" = 201 ] || [ "$s" = 200 ] || fail "PUT status $s"
+  local n; n=$(getlen /sd/zz_chk_zero_cl.bin); [ "$n" = 0 ] || fail "length [$n]"
+  dav DELETE /sd/zz_chk_zero_cl.bin >/dev/null
+}
+
+check_put_zero_chunked() {
+  dav DELETE /sd/zz_chk_zero_ch.bin >/dev/null
+  local s; s=$(printf '' | curl -s -m 30 -A "$UA" -o /dev/null -w "%{http_code}" -H "Transfer-Encoding: chunked" \
+    -H "X-Expected-Entity-Length: 0" -T - "$H/sd/zz_chk_zero_ch.bin")
+  [ "$s" = 201 ] || fail "PUT status $s"
+  local n; n=$(getlen /sd/zz_chk_zero_ch.bin); [ "$n" = 0 ] || fail "length [$n]"
+  dav DELETE /sd/zz_chk_zero_ch.bin >/dev/null
+}
+
+check_put_roundtrip_1m() {
+  mkfile rt.bin 1048576
+  local s; s=$(dav PUT /sd/zz_chk_rt.bin -T "$TMP/rt.bin"); case $s in 200|201) ;; *) fail "CL PUT $s";; esac
+  curl -s -m 60 -A "$UA" -o "$TMP/rt.back" "$H/sd/zz_chk_rt.bin"; cmp -s "$TMP/rt.bin" "$TMP/rt.back" || fail "CL content differs"
+  s=$(cat "$TMP/rt.bin" | curl -s -m 60 -A "$UA" -o /dev/null -w "%{http_code}" -H "Transfer-Encoding: chunked" \
+    -H "X-Expected-Entity-Length: 1048576" -T - "$H/sd/zz_chk_rt.bin"); case $s in 200|201) ;; *) fail "chunked PUT $s";; esac
+  curl -s -m 60 -A "$UA" -o "$TMP/rt.back" "$H/sd/zz_chk_rt.bin"; cmp -s "$TMP/rt.bin" "$TMP/rt.back" || fail "chunked content differs"
+  dav DELETE /sd/zz_chk_rt.bin >/dev/null
+}
+
+check_put_abort() {
+  mkfile big.bin 20971520
+  curl -s -m 120 -A "$UA" -o /dev/null -T "$TMP/big.bin" "$H/sd/zz_chk_abort.bin" & local pid=$!
+  sleep 3; kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  local t0=$(date +%s); local s; s=$(curl -s -m 5 -o /dev/null -w "%{http_code}" -X OPTIONS "$H/")
+  [ "$s" = 200 ] || fail "OPTIONS after abort: $s"
+  sleep 3
+  local n; n=$(getlen /sd/zz_chk_abort.bin); [ "$n" = missing ] || { fail "partial file left, length $n"; dav DELETE /sd/zz_chk_abort.bin >/dev/null; }
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do

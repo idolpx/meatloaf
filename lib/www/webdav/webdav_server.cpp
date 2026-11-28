@@ -27,6 +27,8 @@
 #include <memory>
 
 #include <esp_http_server.h>
+#include <esp_timer.h>
+#include <esp_heap_caps.h>
 
 #include "meatloaf.h"
 #include "device/flash.h"
@@ -1025,21 +1027,38 @@ int Server::doPut(Request &req, Response &resp)
     if (!stream || !stream->isOpen())
         return 404;
 
-    // 16 KB: fewer read/write iterations per PUT; buffer lives in PSRAM.
-    // (The Content-Length case declares its own `remaining` below; the chunked
-    // case has no Content-Length to work from.)
-    const int chunkSize = 16384;
-    uint8_t *chunk = (uint8_t *)malloc(chunkSize);
+    // Received bytes are collected into one buffer and written to the stream
+    // only when it is full: httpd_req_recv returns about one TCP segment per
+    // call. The buffer is internal DMA-capable RAM on purpose: from a PSRAM
+    // buffer the SD driver bounces every 512-byte sector through its own
+    // buffer as a separate single-block write. Measured on fujiloaf-rev0
+    // (SDSPI, 4 MB PUT): 38.6 s inside write() from PSRAM, 11-12 s from DMA
+    // RAM; 8 KB measured the same as 16 KB, so 8 KB. PSRAM is the fallback.
+    const int chunkSize = 8192;
+    uint8_t *chunk = (uint8_t *)heap_caps_malloc(chunkSize, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (!chunk)
+        chunk = (uint8_t *)malloc(chunkSize);
     if (!chunk) {
         stream->close();
         return 500;
     }
 
-    int ret = 0;
-
     req.handleExpect();
 
-    uint32_t total = 0;
+    int64_t t0 = esp_timer_get_time();
+    uint32_t total = 0;      // bytes received
+    int fill = 0;            // bytes waiting in chunk
+    int status = 0;          // 0 = ok, else the HTTP status to return
+
+    auto flush = [&]() -> bool {
+        if (fill == 0)
+            return true;
+        if ((int)stream->write(chunk, fill) != fill)
+            return false;
+        fill = 0;
+        return true;
+    };
+
     if (req.isChunked())
     {
         // Transfer-Encoding: chunked (macOS Finder) -- no Content-Length; the
@@ -1047,52 +1066,46 @@ int Server::doPut(Request &req, Response &resp)
         // connection is desynchronized; webdav_handler closes it.
         for (;;)
         {
-            int r = req.readBodyChunked((char *)chunk, chunkSize);
+            int r = req.readBodyChunked((char *)chunk + fill, chunkSize - fill);
             if (r == 0)
                 break;
-            if (r < 0 || (int)stream->write(chunk, r) != r)
-            {
-                ret = -1;
-                break;
-            }
+            if (r < 0) { status = 500; break; }
+            fill += r;
             total += r;
-            Debug_printf("received: %u\r\n", total);
+            if (fill == chunkSize && !flush()) { status = 507; break; }
         }
     }
     else
     {
-        uint32_t total = req.getContentLength();
-        int remaining = total;
-        uint8_t percent = 0;
-
-        while (remaining > 0)
+        uint32_t expected = req.getContentLength();
+        while (total < expected)
         {
-            int r = req.readBody((char *)chunk, std::min<uint32_t>(remaining, chunkSize));
-            if (r <= 0)
-                break;
-
-            if ((int)stream->write(chunk, r) != r)
-            {
-                ret = -1;
-                break;
-            }
-
-            remaining -= r;
-
-            percent = ((total - remaining) * 100) / total;
-            Debug_printf("received: %u of %d (%d%%)\r\n", (total - remaining), total, percent);
+            int want = std::min<uint32_t>(expected - total, chunkSize - fill);
+            int r = req.readBody((char *)chunk + fill, want);
+            if (r <= 0) { status = 500; break; }   // peer gone or recv timeout
+            fill += r;
+            total += r;
+            if (fill == chunkSize && !flush()) { status = 507; break; }
         }
-
-        if (remaining > 0 && ret == 0)
-            ret = -1;   // truncated body (recv timeout): report it, don't
-                        // return 201 for a short file
     }
+
+    if (status == 0 && !flush())
+        status = 507;
 
     free(chunk);
     stream->close();
 
-    if (ret < 0)
-        return 500;
+    int64_t ms = (esp_timer_get_time() - t0) / 1000;
+    Debug_printv("PUT %s %u bytes in %lld ms (%u KB/s)%s", path.c_str(), total, ms,
+                 ms > 0 ? (unsigned)(total / ms) : 0, status ? " FAILED" : "");
+
+    if (status != 0)
+    {
+        // Never leave a truncated file behind that looks like a good one.
+        if (!mfile->remove())
+            Debug_printv("could not remove partial file [%s]", path.c_str());
+        return status;
+    }
 
     return exists ? 200 : 201;
 }
