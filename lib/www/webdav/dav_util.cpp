@@ -393,6 +393,17 @@ namespace WebDav
         return Status::NotFound;
     }
 
+    void LockTable::releaseUnder(const std::string &path, time_t now)
+    {
+        reap(now);
+        Lock probe;
+        probe.path = path;
+        probe.deep = true;
+        for (size_t i = locks.size(); i-- > 0;)
+            if (covers(probe, locks[i].path))
+                locks.erase(locks.begin() + i);
+    }
+
     bool LockTable::blocks(const std::string &path, const std::string &ifHeader, time_t now) const
     {
         // Blocked when the path is covered by locks and the request presents

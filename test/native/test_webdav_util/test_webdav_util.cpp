@@ -203,6 +203,33 @@ static void test_lock_token_exact_match()
     TEST_ASSERT_FALSE(t.blocks("/sd/x", " <" + tok + ">", 0));   // Lock-Token header form
 }
 
+static void test_lock_release_under()
+{
+    // A removed resource takes its locks, and those of everything below it,
+    // with it; a sibling whose name merely shares the prefix keeps its lock.
+    LockTable t(8, next_rand);
+    std::string a, b, c, d;
+    TEST_ASSERT(t.acquire("/sd/dir", false, "", 600, 0, a) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/dir/f", false, "", 600, 0, b) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/dir/s/g", false, "", 600, 0, c) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/dirx", false, "", 600, 0, d) == LockTable::Status::Ok);
+    t.releaseUnder("/sd/dir", 0);
+    TEST_ASSERT_NULL(t.findToken(a, 0));
+    TEST_ASSERT_NULL(t.findToken(b, 0));
+    TEST_ASSERT_NULL(t.findToken(c, 0));
+    TEST_ASSERT_NOT_NULL(t.findToken(d, 0));
+}
+
+static void test_lock_release_under_keeps_ancestor()
+{
+    // Removing a file inside a deep-locked folder leaves the folder's lock.
+    LockTable t(8, next_rand);
+    std::string a;
+    TEST_ASSERT(t.acquire("/sd/dir", true, "", 600, 0, a) == LockTable::Status::Ok);
+    t.releaseUnder("/sd/dir/f", 0);
+    TEST_ASSERT_NOT_NULL(t.findToken(a, 0));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -220,5 +247,7 @@ int main(int, char **)
     RUN_TEST(test_xml_well_formed);
     RUN_TEST(test_if_header);
     RUN_TEST(test_lock_token_exact_match);
+    RUN_TEST(test_lock_release_under);
+    RUN_TEST(test_lock_release_under_keeps_ancestor);
     return UNITY_END();
 }

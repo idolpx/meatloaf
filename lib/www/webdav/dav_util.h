@@ -89,6 +89,10 @@ namespace WebDav
         Status refresh(const std::string &token, uint32_t timeoutSec, time_t now);
         Status release(const std::string &path, const std::string &token, time_t now);
 
+        // Drops every lock on path or below it: the resource is gone (DELETE,
+        // the source of a MOVE). Locks on its ancestors stay.
+        void releaseUnder(const std::string &path, time_t now);
+
         // True when path is locked (directly, or by a deep lock on an ancestor)
         // and ifHeader carries none of the covering locks' tokens.
         bool blocks(const std::string &path, const std::string &ifHeader, time_t now) const;

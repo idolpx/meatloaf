@@ -31,6 +31,8 @@ public:
         // 0 when the request may modify path, else 412 (If names no lock
         // covering it; only for the request URI) or 423 (locked).
         int lockStatus(Request &req, const std::string &path, bool primary);
+        // Drops the locks on path and below it (after DELETE, MOVE's source).
+        void dropLocks(const std::string &path);
         ~Server() {};
 
         std::string pathToURI(std::string path);

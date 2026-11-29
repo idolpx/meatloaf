@@ -381,7 +381,9 @@ bool FlashMStream::open(std::ios_base::openmode mode) {
 };
 
 void FlashMStream::close() {
-    if(isOpen()) handle->dispose();
+    // fclose() writes out what is still buffered, so a full card or a dead
+    // card reports here; error() is how a writer learns of it.
+    if(isOpen() && !handle->dispose()) _error = EIO;
 };
 
 uint32_t FlashMStream::read(uint8_t* buf, uint32_t size) {
@@ -455,14 +457,16 @@ FlashHandle::~FlashHandle() {
     dispose();
 }
 
-void FlashHandle::dispose() {
+bool FlashHandle::dispose() {
     //Debug_printv("file_h[%d]", file_h);
+    bool ok = true;
     if (file_h != nullptr) {
 
-        fclose( file_h );
+        ok = fclose( file_h ) == 0;
         file_h = nullptr;
         // rc = -255;
     }
+    return ok;
 }
 
 void FlashHandle::obtain(std::string m_path, std::string mode) {
