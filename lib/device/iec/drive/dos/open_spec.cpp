@@ -1,5 +1,6 @@
 #include <cctype>
 #include "open_spec.h"
+#include <cstring>
 
 OpenRequest parseOpenSpec(uint8_t channel, const std::string& rawIn)
 {
@@ -164,4 +165,66 @@ int parseBlockParams(const std::string& command, int out[4])
     if (n == 4 && i < command.size() && isalnum((unsigned char)command[i]))
         return -1;
     return n;
+}
+
+// --- CP / C<shift-P> / G-P ------------------------------------------------------
+
+bool isPartitionCommand(const uint8_t* data, int len)
+{
+    return data != nullptr && len >= 2 && data[0] == 'C' &&
+           (data[1] == 'P' || data[1] == 0xD0);
+}
+
+int parsePartitionCommand(const uint8_t* data, int len)
+{
+    if ( !isPartitionCommand(data, len) )
+        return -1;
+    if ( data[1] == 0xD0 )                       // binary: the byte, whatever it is
+        return len > 2 ? data[2] : -1;
+
+    // text: digits right after "CP", then nothing but spaces / a CR
+    int i = 2, v = 0, digits = 0;
+    while ( i < len && data[i] >= '0' && data[i] <= '9' && digits < 4 )
+        v = v * 10 + (data[i++] - '0'), digits++;
+    if ( digits == 0 )
+        return -1;
+    while ( i < len && (data[i] == ' ' || data[i] == '\r') )
+        i++;
+    return i == len ? v : -1;
+}
+
+void buildSinglePartitionInfo(uint8_t part, uint8_t type, uint8_t out[31])
+{
+    memset(out, 0, 31);
+    out[30] = 0x0D;
+    if ( part == 0 )
+    {
+        static const uint8_t sys[19] = { 0xFF, 0xE2, 0x00, 'S', 'Y', 'S', 'T', 'E', 'M',
+                                         0xA0, 0xA0, 0xA0, 0xA0, 0xA0, 0xA0, 0xA0, 0xA0, 0xA0, 0xA0 };
+        memcpy(out, sys, sizeof(sys));
+        return;
+    }
+    if ( part != 1 )
+        return;
+    out[0] = type;
+    out[1] = 0xE2;
+    out[2] = 1;
+    memset(&out[3], 0xA0, 16);
+}
+
+// --- $:pattern ------------------------------------------------------------------
+
+bool parseDirectoryPattern(const std::string& name, std::string& pattern)
+{
+    if ( name.size() < 2 || name[0] != '$' || name[1] == '=' )
+        return false;
+    size_t start = (name[1] == ':') ? 2 : 1;
+    std::string p = name.substr(start);
+    size_t eq = p.find('=');
+    if ( eq != std::string::npos )
+        p.erase(eq);
+    if ( p.empty() )
+        return false;
+    pattern = p;
+    return true;
 }

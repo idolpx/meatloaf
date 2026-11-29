@@ -35,4 +35,25 @@ bool parsePositionCommand(const uint8_t* data, uint8_t len, PositionCommand& out
 // fifth one follows the fourth (CBM DOS answers 30 for both).
 int parseBlockParams(const std::string& command, int out[4]);
 
+// CP<n> (text) and C<shift-P><byte> (binary; the second byte is $D0) - the
+// partition commands. data is the raw command starting at 'C'.
+bool isPartitionCommand(const uint8_t* data, int len);
+// The partition number asked for, or -1 when the argument is not a number.
+// The binary byte is taken as is ($0D included); a value over 255 from the
+// text form is returned for the caller to reject.
+int parsePartitionCommand(const uint8_t* data, int len);
+
+// The 31-byte G-P reply (30 bytes + CR) for media without a partition table,
+// which sd2iec presents as a single partition 1: type, $E2, number, a 16-byte
+// $A0-padded name, start, reserved, size. Partition 0 is sd2iec's fixed
+// SYSTEM entry; any other number gets the empty answer (30 zeros + CR).
+void buildSinglePartitionInfo(uint8_t part, uint8_t type, uint8_t out[31]);
+
+// A directory request with a name pattern - "$:NAME", "$NAME*" (what
+// "$0:NAME*" becomes after iecNormalizeDirectoryDrivePrefix()), "$*" - lists
+// only the matching entries on a CBM drive. Returns true and the pattern, with
+// any "=<type>" filter dropped; false for a plain "$", "$:", a CMD "$=..."
+// listing, or anything that is not a directory request.
+bool parseDirectoryPattern(const std::string& name, std::string& pattern);
+
 #endif

@@ -110,7 +110,7 @@ bool CbmDos::cmdCbm(std::string& command, uint8_t media, size_t colon_position)
 
         case 'C':
             // C[d]:new=[d:]old[,[d:]old2...] - CD and CP are handled elsewhere
-            if ( command[1] != 'D' && command[1] != 'P' && command[1] != 'p' && colon_position )
+            if ( command[1] != 'D' && !isPartitionCommand(m_raw, m_rawLen) && command[1] != 'p' && colon_position )
             {
                 cmdCopy(command.substr(colon_position + 1));
                 return true;

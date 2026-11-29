@@ -26,6 +26,7 @@
 #if defined(BUILD_IEC)
 
 #include "cbm_dos.h"
+#include "open_spec.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -51,7 +52,9 @@ bool CbmDos::cmdSd2iec(std::string& command, size_t colon_position)
     switch ( command[0] )
     {
         case 'C':
-            if ( command[1] == 'P' || command[1] == 'p' ) // CP<n> / C{Shift-P}<byte>
+            // CP<n> / C{Shift-P}<byte>. The binary form's second byte is $D0 on
+            // the wire (C64 OS sends it); testing for 'p' never matched it.
+            if ( isPartitionCommand(m_raw, m_rawLen) || command[1] == 'p' )
                 return cmdChangePartition(command);
             break;
 
@@ -136,9 +139,18 @@ bool CbmDos::cmdSd2iec(std::string& command, size_t colon_position)
             break;
 
         case 'X':
-            // XR:{name} loads a drive ROM. The other X commands (X{0-4},
-            // XE+/-, XB+/-, X{0-7}={0-15}, XD?, XJ+/-, XF+/-, XS, XW, X?)
-            // are not implemented.
+            // XR:{name} loads a drive ROM. X? answers sd2iec's long version
+            // status, 09 (ERROR_LONGVERSION): it is how software tells an
+            // sd2iec-class drive from the rest - C64 OS's IEC.LIB.R takes a
+            // reply starting "09" as SD2IEC, and nothing else a plain DNP
+            // could answer marks the drive as one that holds subdirectories.
+            // The other X commands (X{0-4}, XE+/-, XB+/-, X{0-7}={0-15}, XD?,
+            // XJ+/-, XF+/-, XS, XW) are not implemented.
+            if ( command == "X?" )
+            {
+                m_host.dosSetStatus(ST_LONGVERSION);
+                return true;
+            }
             if ( command[1] == 'R' && colon_position )
             {
                 cmdSetRom(command.substr(colon_position + 1));
@@ -310,12 +322,22 @@ void CbmDos::cmdSetTimezone(const std::string& command, size_t colon_position)
 }
 
 // CP / C{Shift-P} on media with no partition table (anything but a CMD or CFS
-// image): "31 INVALID COMMAND", exactly what iecDrive::changePartition() answers
-// when hdpart::targetFor() finds no table. CmdHdDos and Ide64Dos override this.
+// image). sd2iec presents such a device as ONE partition, number 1: CP1 answers
+// 02,PARTITION SELECTED,01,00 and changes nothing, any other number 77. C64 OS
+// selects the partition of every file reference this way before its CD and
+// requires the 02 - a 31 here stopped it loading its drivers from a plain DNP.
+// CmdHdDos and Ide64Dos override this.
 bool CbmDos::cmdChangePartition(const std::string& command)
 {
-    (void) command;
-    m_host.dosSetStatus(ST_SYNTAX_INVALID);
+    int pnum = parsePartitionCommand(m_raw, m_rawLen);
+    if ( pnum < 0 && command.size() > 2 && command[1] == 'p' )   // already-decoded form
+        pnum = (uint8_t) command[2];
+    if ( pnum < 0 || pnum > 255 )
+        m_host.dosSetStatus(ST_SYNTAX_UNKNOWN);                 // 30 - not a partition number
+    else if ( pnum == 1 )
+        m_host.dosSetStatus(ST_PARTITION_SELECTED, 1, 0);
+    else
+        m_host.dosSetStatus(ST_PARTITION_ILLEGAL, (uint8_t) pnum, 0);
     return true;
 }
 
@@ -323,33 +345,14 @@ bool CbmDos::cmdChangePartition(const std::string& command)
 // CP<n> (text) and C{Shift-P}<byte> (binary), for media that have partitions.
 bool CbmDos::partitionFromCommand(const std::string& command)
 {
-    if ( command[1] == 'P') // Change Partition text: CP<n>
-    {
-        // Digits must start right after "CP" - find_first_of over the
-        // whole string would let "CPX5" parse as partition 5. strtol
-        // (not atoi) per the project rule against atoi/std::stoi on
-        // C64-sourced input; leave pnum = -1 on any parse failure so
-        // hdpart::select() (called via changePartition()) rejects it,
-        // range-checking per format.
-        int pnum = -1;
-        char *end = nullptr;
-        const char *start = command.c_str() + 2;
-        long v = strtol(start, &end, 10);
-        if ( end != start )
-        {
-            while ( *end == ' ' || *end == '\r' )
-                end++;
-            if ( *end == '\0' )
-                pnum = (int)v;
-        }
-        m_host.dosChangePartition(pnum);
-        return true;
-    }
-    else // command[1] == 'p': Change Partition binary: C{Shift-P}<byte>
-    {
-        m_host.dosChangePartition(command.size() > 2 ? (uint8_t)command[2] : -1);
-        return true;
-    }
+    // Binary arguments come from m_raw: `command` is CR-stripped, and $0D is a
+    // valid partition byte in the C{Shift-P} form.
+    int pnum = parsePartitionCommand(m_raw, m_rawLen);
+    if ( pnum < 0 && command.size() > 2 && command[1] == 'p' )
+        pnum = (uint8_t) command[2];
+    // -1 (unparseable) and >255 are rejected by changePartition() with 30.
+    m_host.dosChangePartition(pnum);
+    return true;
 }
 
 
@@ -401,9 +404,28 @@ void CbmDos::cmdSetTime(const std::string& command, size_t colon)
 
 
 
-// G-P, R-P, D-P on media with no partition table: 31. CmdHdDos overrides.
-void CbmDos::cmdGetPartitionInfo() { m_host.dosSetStatus(ST_SYNTAX_INVALID); }
-void CbmDos::cmdGeos()             { m_host.dosSetStatus(ST_SYNTAX_INVALID); }
+// R-P, D-P on media with no partition table: 31. CmdHdDos overrides them and G-P.
+// G-P[<partition>] with no partition table: sd2iec's single-partition answer
+// (buildSinglePartitionInfo()). No byte, or 255, means the current one - 1.
+void CbmDos::cmdGetPartitionInfo()
+{
+    uint8_t len = m_rawLen;
+    if ( m_raw != nullptr && len > 0 && m_raw[len - 1] == 0x0D )
+        len--;
+    if ( m_raw == nullptr || len < 3 || len > 4 )
+    {
+        m_host.dosSetStatus(ST_SYNTAX_INVALID);
+        return;
+    }
+    uint8_t part = (len == 4) ? m_raw[3] : 1;
+    if ( part == 255 )
+        part = 1;
+    uint8_t reply[31];
+    buildSinglePartitionInfo(part, 1 /* native */, reply);
+    m_host.dosSetStatusData((const char *) reply, sizeof(reply));
+}
+
+void CbmDos::cmdGeos() { m_host.dosSetStatus(ST_SYNTAX_INVALID); }
 void CbmDos::cmdRenamePartition(const std::string& arg) { (void) arg; m_host.dosSetStatus(ST_SYNTAX_INVALID); }
 void CbmDos::cmdDeletePartition() { m_host.dosSetStatus(ST_SYNTAX_INVALID); }
 

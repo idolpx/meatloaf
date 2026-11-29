@@ -230,7 +230,12 @@ private:
 
 class DNPMFile: public D64MFile {
 public:
-    DNPMFile(std::string path) : D64MFile(path) {};
+    // A standalone native partition lists as partition 1 - the line number of
+    // a CMD-style directory header - exactly as sd2iec reports a mounted DNP.
+    // C64 OS's setup reads that byte with GET#/ASC() and a 0 there is an
+    // ILLEGAL QUANTITY. Inside a DHD, DHDPartitionMFile::rewindDirectory()
+    // sets the real partition number and overrides this.
+    DNPMFile(std::string path) : D64MFile(path) { media_partition = 1; };
 
     std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> is) override
     {

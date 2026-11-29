@@ -233,9 +233,16 @@ public:
   virtual uint8_t readBufferData();
   virtual uint8_t writeBufferData();
 
+  // "$:NAME" / "$NAME*": list only entries matching the pattern (UTF-8), as a
+  // CBM drive does - and, like one, without Meatloaf's NFO lines and
+  // synthetic SD/NETWORK entries, which a program reading the first entry
+  // after the header would take for the file it asked for.
+  void setPattern(const std::string &pattern);
+
 private:
   void addExtraInfo(std::string title, std::string text);
   
+  std::string m_pattern;
   MFile   *m_dir;
   uint8_t  m_headerLine;
   bool     m_x00_names = false;
@@ -426,6 +433,12 @@ protected:
   // before it delegates). Nothing else deletes m_dos.
   void selectDos();
   void ensureDos();
+  // A bus RESET returns the drive to the root of the mounted image, as a CMD
+  // drive returns to its partition's root (sd2iec reboots outright). reset()
+  // runs on the real-time IEC task, so it only records it; applyResetCwd()
+  // makes the move at the same two points ensureDos() runs.
+  void applyResetCwd();
+  bool m_resetCwdPending = false;
   std::unique_ptr<CbmDos> m_dos;
   hdpart::Kind m_dosKind = hdpart::Kind::None;
 
