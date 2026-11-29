@@ -87,7 +87,6 @@ static esp_err_t serve_dav(httpd_req_t *httpd_req)
         ~CaptureReset() { WebDav::body_capture_reset(r); }
     } captureReset{httpd_req};
 
-    Debug_printv("uri[%s]", httpd_req->uri);
 
     if ( !req.parseRequest() )
     {
