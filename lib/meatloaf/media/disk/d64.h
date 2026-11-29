@@ -385,6 +385,27 @@ public:
     // leaves track/sector on the file's first block, not its directory sector).
     bool removeFile(std::string path);
 
+    // MD inside a CMD native partition, laid out as VICE's
+    // vdrive_command_mkdir() does. Returns a CBM status: 0 OK, 31 where the
+    // medium has no native directories, 30 for a wildcard name, 62 for a
+    // missing parent, 63 when the name exists, 72 when fewer than 4 blocks
+    // are free.
+    uint8_t makeDirectory(std::string path);
+    // CMD native partitions (DNP, and the native partitions of CMD HD/FD
+    // images) hold DIR entries; a 1581's CBM partitions are not directories.
+    virtual bool hasNativeDirectories() const { return false; }
+    // RD, as VICE's vdrive_command_rmdir(): only an EMPTY native DIR is
+    // removed (its header and directory chain freed, the entry scratched).
+    // Returns the files-scratched count for "01,FILES SCRATCHED,<n>" - 1, or 0
+    // when the directory is not empty - and -1 when there is no such directory.
+    int removeDirectory(std::string path);
+
+    // The header block of the directory seekDirectory() left us in: 0/0 means
+    // the partition's own header (a CMD native DIR has its own, see
+    // enterDirectory()).
+    uint8_t dir_header_track = 0;
+    uint8_t dir_header_sector = 0;
+
     // Recover a scratched file, the way a CBM unscratch utility does. A scratch
     // only zeroes the entry's type byte, so the name, start track/sector and
     // block count all survive - the file is recoverable until either its
@@ -975,6 +996,8 @@ public:
     bool exists() override;
     bool remove() override;
     bool rename(std::string dest) override;
+    bool mkDir() override;      // MD inside a CMD native partition
+    bool rmDir() override;      // RD of an empty CMD native DIR
     std::shared_ptr<D64MStream> openForUpdate();
     bool toggleLock() override;
     bool setDiskName(std::string name) override;

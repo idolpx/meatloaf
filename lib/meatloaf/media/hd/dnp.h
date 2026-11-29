@@ -35,6 +35,8 @@ class DNPMStream : public D64MStream {
     // override everything that requires overriding here
 
 public:
+    bool hasNativeDirectories() const override { return true; }
+
     DNPMStream(std::shared_ptr<MStream> is) : D64MStream(is) 
     {
         // DNP Partition Info
