@@ -25,6 +25,8 @@ esp_err_t webdav_handler(httpd_req_t *req);
 // Content-Length and Range. get_handler dispatches here for WebDAV clients
 // and for files outside the web root.
 esp_err_t webdav_get(httpd_req_t *req);
+// End big transfers on the worker; call before httpd_stop().
+void webdav_shutdown();
 void webdav_register(httpd_handle_t server, const char *root_uri = "/", const char *root_path = "/");
 
 #endif // MIN_CONFIG

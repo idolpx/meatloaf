@@ -82,7 +82,11 @@ namespace WebDav
             // unterminated: we stopped on the expected length without reading
             // the trailing framing, so the byte stream is out of step and the
             // socket must not be reused for another request.
-            return !broken && !unterminated && (!isChunked() || chunksDone);
+            // A Content-Length body not read to its end is out of step too:
+            // httpd cannot drain it for an async (offloaded) request, and the
+            // leftover bytes would be parsed as the next request.
+            bool bodyLeft = !isChunked() && req && req->content_len > bodyRead;
+            return !broken && !unterminated && !bodyLeft && (!isChunked() || chunksDone);
         }
 
         std::string getPath() { return path; }
@@ -126,6 +130,8 @@ namespace WebDav
             for (int tries = 0; tries < RECV_TIMEOUT_RETRIES; ++tries)
             {
                 int ret = httpd_req_recv(req, buf, len);
+                if (ret > 0)
+                    bodyRead += ret;
                 if (ret != HTTPD_SOCK_ERR_TIMEOUT)
                     return ret;
             }
@@ -145,6 +151,7 @@ namespace WebDav
         bool chunksDone = false;    // body complete
         bool broken = false;        // socket/protocol error mid-body
         bool continueSent = false;  // "100 Continue" already sent
+        size_t bodyRead = 0;        // Content-Length body bytes read so far
         bool unterminated = false;  // stopped on the expected length, framing unread
         size_t bodyDone = 0;        // data bytes delivered so far
         bool expectedKnown = false;

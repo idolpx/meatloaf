@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <string>
 #include <sys/stat.h>
+#include <sys/socket.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
@@ -206,6 +207,12 @@ struct DavJob
 static QueueHandle_t s_dav_jobs = nullptr;
 static SemaphoreHandle_t s_dav_mu = nullptr;
 static TaskHandle_t s_dav_worker = nullptr;
+// webdav_shutdown(): set while the server stops. The worker then completes
+// queued jobs without touching their sockets, and the running job's socket is
+// shut down so it ends at once. Guarded by s_dav_mu.
+static bool s_dav_stopping = false;
+static bool s_dav_busy = false;
+static int s_dav_current_fd = -1;
 
 static void dav_worker(void *)
 {
@@ -224,10 +231,31 @@ static void dav_worker(void *)
             xSemaphoreGive(s_dav_mu);
             continue;
         }
-        esp_err_t r = job.get ? serve_get(job.req) : serve_dav(job.req);
-        if (r != ESP_OK)   // the handler asked for the connection to close
-            httpd_sess_trigger_close(job.req->handle, httpd_req_to_sockfd(job.req));
+        int fd = httpd_req_to_sockfd(job.req);
+        xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+        bool stopping = s_dav_stopping;
+        s_dav_busy = true;
+        s_dav_current_fd = stopping ? -1 : fd;
+        xSemaphoreGive(s_dav_mu);
+
+        esp_err_t r = stopping ? ESP_FAIL : (job.get ? serve_get(job.req) : serve_dav(job.req));
+
+        xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+        s_dav_current_fd = -1;
+        xSemaphoreGive(s_dav_mu);
+        // The handler asked for the connection to close (a body left unread,
+        // or a failed transfer). Shut the READ side before complete(): the
+        // response has been sent, httpd sees end-of-stream when it resumes and
+        // closes the session itself. Triggering a close instead races either
+        // way - before complete() httpd can reuse the slot while for_async_req
+        // is still set; after it, httpd parses the leftover body first.
+        if (r != ESP_OK)
+            shutdown(fd, SHUT_RD);
         httpd_req_async_handler_complete(job.req);
+
+        xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+        s_dav_busy = false;
+        xSemaphoreGive(s_dav_mu);
     }
 }
 
@@ -242,12 +270,12 @@ static bool dav_offload(httpd_req_t *req, bool get)
             return false;
     }
     xSemaphoreTake(s_dav_mu, portMAX_DELAY);
-    bool ok = true;
-    if (!s_dav_worker &&
+    bool ok = !s_dav_stopping;
+    if (ok && !s_dav_worker &&
         xTaskCreatePinnedToCore(dav_worker, "webdav_io", 8192, nullptr, 11, &s_dav_worker, 0) != pdPASS)
     {
         s_dav_worker = nullptr;
-        Debug_printv("webdav_io task not created (free internal %u, largest %u) - serving inline",
+        Debug_printv("webdav_io: no task (free %u, largest %u)",
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         ok = false;
@@ -264,6 +292,32 @@ static bool dav_offload(httpd_req_t *req, bool get)
     }
     xSemaphoreGive(s_dav_mu);
     return ok;
+}
+
+// Call before httpd_stop(): httpd_stop() frees every session and the server
+// state without waiting for async requests, so a transfer still running on the
+// worker would use freed memory or a recycled socket. Ends the running job (its
+// socket is shut down, so recv/send fail at once), lets queued ones complete
+// without serving them, and waits for the worker to be idle.
+void webdav_shutdown()
+{
+    if (!s_dav_jobs || !s_dav_mu)
+        return;
+    xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+    s_dav_stopping = true;
+    int fd = s_dav_current_fd;
+    xSemaphoreGive(s_dav_mu);
+    if (fd >= 0)
+        shutdown(fd, SHUT_RDWR);
+    for (int waited = 0; waited < 10000; waited += 10)
+    {
+        xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+        bool idle = !s_dav_busy && uxQueueMessagesWaiting(s_dav_jobs) == 0;
+        xSemaphoreGive(s_dav_mu);
+        if (idle)
+            return;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 }
 
 static std::string req_header(httpd_req_t *req, const char *name)
@@ -318,6 +372,12 @@ void webdav_register(httpd_handle_t server, const char *root_uri, const char *ro
 {
     WebDav::Server *webDavServer = new WebDav::Server(root_uri, root_path);
     s_dav_server = webDavServer;
+    if (s_dav_mu)
+    {
+        xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+        s_dav_stopping = false;   // a new server instance accepts offloads again
+        xSemaphoreGive(s_dav_mu);
+    }
 
     static std::string dav_uri_pattern;
     if (strlen(root_uri) > 1)

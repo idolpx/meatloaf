@@ -377,6 +377,47 @@ check_missing_fast() {
   [ "$worst" = 0 ] || fail "PROPFIND of a missing file took ${worst}s"
 }
 
+check_get_plus() {
+  # Finder and Explorer send '+' unencoded; on a GET it must still mean '+'.
+  printf 'plus' > "$TMP/pl"; put_file pl "/sd/zz_p%2Bg.txt" >/dev/null
+  local s; s=$(dav GET "/sd/zz_p+g.txt"); [ "$s" = 200 ] || fail "GET with raw + : $s"
+  cmp -s "$TMP/pl" "$TMP/b" || fail "GET with raw + returned other content"
+  dav DELETE "/sd/zz_p%2Bg.txt" >/dev/null
+}
+
+check_refused_put_body() {
+  # An upload refused before its body is read must not leave the body on the
+  # connection to be parsed as requests (offloaded PUTs, > 64 KB).
+  python3 - "$HOST" <<'PY' || fail "body of a refused PUT was parsed as a request"
+import socket, sys
+host = sys.argv[1]
+body = b"DELETE /sd/zz_never HTTP/1.1\r\n\r\n" * 4000          # ~130 KB of request-like text
+s = socket.create_connection((host, 80), timeout=20)
+s.sendall(("PUT /sd/zz%23refused.bin HTTP/1.1\r\nHost: x\r\nUser-Agent: WebDAVFS/3\r\n"
+          "Content-Length: " + str(len(body)) + "\r\n\r\n").encode())
+try:
+    s.sendall(body)
+    s.sendall(b"OPTIONS / HTTP/1.1\r\nHost: x\r\n\r\n")
+except OSError:
+    pass                                           # server closed: fine
+data = b""
+try:
+    while True:
+        d = s.recv(4096)
+        if not d:
+            break
+        data += d
+        if data.count(b"HTTP/1.1 ") >= 3:
+            break
+except OSError:
+    pass
+statuses = [l.split(b" ")[1] for l in data.split(b"\r\n") if l.startswith(b"HTTP/1.1 ")]
+print("statuses", statuses, file=sys.stderr)
+bad = [x for x in statuses if x not in (b"403", b"200", b"100")]
+sys.exit(1 if bad else 0)
+PY
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do
