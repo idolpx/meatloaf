@@ -19,10 +19,10 @@ What the checks cover, by group:
 
 | group | checks |
 |---|---|
-| uploads | `put_zero_cl`, `put_zero_chunked`, `put_roundtrip_1m`, `put_abort`, `put_chunked_status_fast`, `put_expect_prompt`, `put_no_parent` |
+| uploads | `put_zero_cl`, `put_zero_chunked`, `put_roundtrip_1m`, `put_abort`, `put_chunked_status_fast`, `put_expect_prompt`, `put_no_parent`, `put_on_collection` |
 | downloads | `get_length`, `get_zero`, `get_ranges`, `head`, `webroot_raw`, `etag_full_length` |
 | listings | `propfind_infinity`, `propfind_collection_href`, `propfind_props`, `propfind_speed`, `missing_fast`, `names` |
-| locking | `lock_create`, `lock_put`, `lock_conflict`, `lock_refresh`, `unlock_unknown`, `lockdiscovery` |
+| locking | `lock_create`, `lock_put`, `lock_conflict`, `lock_refresh`, `unlock_unknown`, `lockdiscovery`, `lock_token_header_not_a_pass`, `delete_drops_member_locks`, `move_drops_source_lock` |
 | other methods | `move_same_fs`, `move_dir`, `move_cross_fs`, `delete_status`, `proppatch_props`, `options` |
 | concurrency | `concurrent_listing` (a listing must answer during a 4 MB GET and PUT) |
 
