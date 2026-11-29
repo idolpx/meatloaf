@@ -74,7 +74,9 @@ Finder and Explorer themselves have NOT been exercised yet - every measurement a
 ## Constraints
 
 - esp_http_server, single `httpd` task (priority 12, core 0, 8 KB stack), `max_open_sockets` 10,
-  `lru_purge_enable`. This IDF has no `httpd_req_async_handler_begin`.
+  `lru_purge_enable`. *(Correction, found while building: this IDF (5.5.3) DOES have
+  `httpd_req_async_handler_begin`/`_complete`; the first search only looked at the `.c` sources.
+  Approach B uses it.)*
 - Task stacks are internal DRAM only (AGENTS.md); ~35 KB internal free at idle on this board.
 - `httpd_resp_send_chunk()` always uses chunked encoding; sending a real `Content-Length` with a
   streamed body means writing the status line and headers ourselves with `httpd_send()`.
