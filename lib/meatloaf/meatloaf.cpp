@@ -1414,7 +1414,16 @@ MFile* MFile::cd(std::string newDir)
     else 
     {
         //Debug_printv("url[%s] newDir[%s]", url.c_str(), newDir.c_str());
-        if (newDir[0] == '/' && !url.empty() && url[0] == '/') {
+        // Inside a container image a single leading '/' is CMD DOS's
+        // "descend from the current directory" (CD/OS/, CD/OS/SETTINGS/ -
+        // C64 OS does this on every boot); only `//` goes to the image root.
+        // Outside one it stays an absolute host path, which is how a C64
+        // reaches CD/sd/games. sourceFile->pathInStream is set exactly when
+        // this file IS a container (see cdLocalRoot()); pathInStream when it
+        // is somewhere inside one.
+        bool in_container = !pathInStream.empty() ||
+                            (sourceFile != nullptr && !sourceFile->pathInStream.empty());
+        if (newDir[0] == '/' && !url.empty() && url[0] == '/' && !in_container) {
             // Absolute local path; don't append to current URL
             return MFSOwner::File(newDir);
         }
