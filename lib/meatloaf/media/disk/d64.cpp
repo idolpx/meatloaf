@@ -1483,6 +1483,135 @@ uint8_t D64MStream::validate()
     return 0;
 }
 
+uint8_t D64MStream::makeDirectory(std::string path)
+{
+    if (!hasNativeDirectories())
+        return ST_SYNTAX_INVALID;
+
+    auto parts = splitPathComponents(path);
+    if (parts.empty())
+        return ST_SYNTAX_UNKNOWN;
+    std::string name = parts.back();
+    if (name.find_first_of("*?") != std::string::npos)
+        return ST_SYNTAX_UNKNOWN;
+    std::string parent;
+    for (size_t i = 0; i + 1 < parts.size(); i++)
+    {
+        if (i) parent += '/';
+        parent += parts[i];
+    }
+
+    if (!seekDirectory(parent))
+        return ST_FILE_NOT_FOUND;
+    if (seekEntry(name))
+        return ST_FILE_EXISTS;
+    if (!seekDirectory(parent))                 // seekEntry() moved the cursor
+        return ST_FILE_NOT_FOUND;
+    if (blocksFree() < 4)                       // header, directory, room to grow the parent
+        return ST_DISK_FULL;
+
+    // The parent: its header block (for the back pointer) and directory chain
+    uint8_t pht = dir_header_track ? dir_header_track : curPartition().header_track;
+    uint8_t phs = dir_header_track ? dir_header_sector : curPartition().header_sector;
+    uint8_t st0 = dir_track ? dir_track : curPartition().directory_track;
+    uint8_t ss0 = dir_track ? dir_sector : curPartition().directory_sector;
+    if (st0 == 1 && ss0 < 63)                   // VICE: keep clear of the root's own blocks
+        ss0 = 63;
+
+    uint8_t ht, hs, dt, ds;
+    if (!getNextFreeBlock(st0, ss0, &ht, &hs) || !allocateBlock(ht, hs))
+        return ST_DISK_FULL;
+    if (!getNextFreeBlock(ht, hs, &dt, &ds) || !allocateBlock(dt, ds))
+    {
+        deallocateBlock(ht, hs);
+        return ST_DISK_FULL;
+    }
+
+    uint8_t et, es, slot;
+    uint8_t st = addDirectoryEntry(name, 0x86, ht, hs, 0, 0, 0, 2, &et, &es, &slot);
+    if (st != 0)
+    {
+        deallocateBlock(ht, hs);
+        deallocateBlock(dt, ds);
+        return st;
+    }
+
+    // Every directory header carries the partition's id, as VICE copies it
+    std::string root = readBlock(curPartition().header_track, curPartition().header_sector);
+    uint8_t ho = curPartition().header_offset;
+    std::string pname = mstr::toPETSCII2(name);
+    if (pname.size() > 16)
+        pname = pname.substr(0, 16);
+
+    std::string hb(block_size, '\0');
+    hb[0] = dt;
+    hb[1] = ds;
+    hb[2] = 0x48;
+    memset(&hb[ho], 0xA0, 25);
+    memcpy(&hb[ho], pname.data(), pname.size());
+    if (root.size() == block_size)
+    {
+        hb[ho + 0x12] = root[ho + 0x12];        // id at $16
+        hb[ho + 0x13] = root[ho + 0x13];
+    }
+    hb[ho + 0x15] = '1';                        // DOS type "1H" at $19
+    hb[ho + 0x16] = 'H';
+    hb[0x20] = ht;
+    hb[0x21] = hs;
+    hb[0x22] = pht;
+    hb[0x23] = phs;
+    hb[0x24] = et;
+    hb[0x25] = es;
+    hb[0x26] = slot * 32 + 2;
+
+    std::string db(block_size, '\0');
+    db[1] = (char)0xFF;
+
+    if (!writeBlock(ht, hs, hb) || !writeBlock(dt, ds, db))
+        return ST_WRITE_VERIFY;
+    return 0;
+}
+
+int D64MStream::removeDirectory(std::string path)
+{
+    if (!hasNativeDirectories())
+        return -1;
+    auto parts = splitPathComponents(path);
+    if (parts.empty() || parts.back().find_first_of("*?") != std::string::npos)
+        return -1;
+
+    // Is it a DIR, and is its directory chain free of live entries?
+    if (!seekDirectory(path))
+        return -1;
+    {
+        uint8_t t = dir_track, s = dir_sector;
+        uint16_t safety = 0;
+        while (t != 0 && safety++ < 1000)
+        {
+            std::string b = readBlock(t, s);
+            if (b.size() != block_size)
+                return -1;
+            for (int i = 0; i < 8; i++)
+                if ((uint8_t)b[i * 32 + 2] != 0)
+                    return 0;                   // not empty: nothing scratched
+            t = (uint8_t)b[0];
+            s = (uint8_t)b[1];
+        }
+    }
+
+    // Back in the parent, scratch the entry. The header block links to the
+    // directory chain, so freeing the entry's chain frees all of it.
+    std::string parent;
+    for (size_t i = 0; i + 1 < parts.size(); i++)
+    {
+        if (i) parent += '/';
+        parent += parts[i];
+    }
+    if (!seekDirectory(parent) || !seekEntry(parts.back()) || (entry.file_type & 0x07) != 6)
+        return -1;
+    return scratchEntry() ? 1 : -1;
+}
+
 bool D64MStream::removeFile(std::string path)
 {
     // resolvePath() leaves track/sector on the entry's DIRECTORY sector, which
@@ -1876,6 +2005,8 @@ bool D64MStream::enterDirectory(std::string name)
                 bam.track = entry.start_track;
         partitions.push_back(p);
         partition = (uint8_t)(partitions.size() - 1);
+        dir_header_track = 0;
+        dir_header_sector = 0;
         readHeader();
     }
     else
@@ -1885,6 +2016,8 @@ bool D64MStream::enterDirectory(std::string name)
         // Header_Track/Sector on CD) lists the directory with IT - name, id
         // and DOS type - not the partition root's. On a short read keep what
         // is there; the listing itself does not depend on the header.
+        dir_header_track = entry.start_track;
+        dir_header_sector = entry.start_sector;
         Header h;
         if (seekSector(entry.start_track, entry.start_sector, curPartition().header_offset) &&
             readContainer((uint8_t*)&h, sizeof(h)) == sizeof(h))
@@ -1913,6 +2046,8 @@ bool D64MStream::seekDirectory(std::string path)
     // enterDirectory() pushed
     dir_track = 0;
     dir_sector = 0;
+    dir_header_track = 0;
+    dir_header_sector = 0;
     entry_index = 0;
     if (partitions.size() > 1)
     {
@@ -2908,6 +3043,39 @@ bool D64MFile::remove()
         ImageBroker::disposeFor("d64", brokerUrl());
 
     return ok;
+}
+
+// MD inside the image: a CMD native DIR (D64MStream::makeDirectory()). Same
+// shape as remove(): a private in|out stream, then drop the broker's listing.
+bool D64MFile::mkDir()
+{
+    if (pathInStream.empty() || pathInStream == "/")
+        return MFile::mkDir();
+    auto stream = openForUpdate();
+    if (stream == nullptr)
+        return false;
+    uint8_t st = stream->makeDirectory(pathInStream);
+    stream->close();
+    if (st == 0)
+        ImageBroker::disposeFor("d64", brokerUrl());
+    else
+        Debug_printv("MD [%s] failed status[%d]", pathInStream.c_str(), st);
+    return st == 0;
+}
+
+// RD inside the image (D64MStream::removeDirectory()): only an empty DIR.
+bool D64MFile::rmDir()
+{
+    if (pathInStream.empty() || pathInStream == "/")
+        return MFile::rmDir();
+    auto stream = openForUpdate();
+    if (stream == nullptr)
+        return false;
+    int n = stream->removeDirectory(pathInStream);
+    stream->close();
+    if (n > 0)
+        ImageBroker::disposeFor("d64", brokerUrl());
+    return n > 0;
 }
 
 // R, L and R-H all rewrite one directory or header block in place, so they

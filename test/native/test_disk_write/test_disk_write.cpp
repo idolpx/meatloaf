@@ -1478,6 +1478,184 @@ void test_dnp_unreadable_subdirectory_header_keeps_listing(void)
     remove(path.c_str());
 }
 
+// ---- MD inside a CMD native partition ----------------------------------------
+// Layout as VICE's vdrive_command_mkdir() writes it: a header block (link to the
+// directory block, $02='H', name at $04, the partition id at $16, "1H" at $19,
+// own t/s at $20, parent header t/s at $22, parent entry t/s/offset at $24) and
+// an empty directory block (00 FF), entered as a closed 2-block DIR ($86).
+static const FormatFixture* dnp_fixture()
+{
+    for (const auto& f : all_formats())
+        if (std::string(f.name) == "dnp") return &f;
+    return nullptr;
+}
+static std::string make_blank_dnp(const char* path)
+{
+    const FormatFixture* dnp = dnp_fixture();
+    TEST_ASSERT_NOT_NULL(dnp);
+    remove(path);
+    auto src = std::make_shared<FileContainerStream>(path, dnp->size);
+    auto image = dnp->make(src);
+    TEST_ASSERT_TRUE(image->formatImage("c64 os", "cm"));
+    return path;
+}
+static uint8_t md(const std::string& path, const std::string& dir)
+{
+    auto src = std::make_shared<FileContainerStream>(path);
+    auto image = dnp_fixture()->make(src);
+    image->mode = std::ios_base::in | std::ios_base::out;
+    return image->makeDirectory(dir);
+}
+static std::string dnp_block(const std::string& raw, int t, int s)
+{
+    return raw.substr(((size_t)(t - 1) * 256 + s) * 256, 256);
+}
+static std::string read_all(const std::string& path)
+{
+    FILE* fp = fopen(path.c_str(), "rb");
+    std::string out;
+    char buf[4096]; size_t n;
+    while (fp && (n = fread(buf, 1, sizeof(buf), fp)) > 0) out.append(buf, n);
+    if (fp) fclose(fp);
+    return out;
+}
+
+void test_dnp_md_creates_native_directory(void)
+{
+    auto path = make_blank_dnp("build_dnp_md1.dnp");
+    uint16_t free_before = blocks_free_of(*dnp_fixture(), path);
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub"));
+
+    std::string raw = read_all(path);
+    std::string root = dnp_block(raw, 1, 34);
+    TEST_ASSERT_EQUAL_HEX8(0x86, (uint8_t)root[2]);                 // closed DIR
+    TEST_ASSERT_EQUAL_MEMORY("SUB\xA0", &root[5], 4);
+    TEST_ASSERT_EQUAL_UINT8(2, (uint8_t)root[30]);                  // 2 blocks
+    int ht = (uint8_t)root[3], hs = (uint8_t)root[4];
+    std::string hb = dnp_block(raw, ht, hs);
+    TEST_ASSERT_EQUAL_HEX8(0x48, (uint8_t)hb[2]);
+    TEST_ASSERT_EQUAL_MEMORY("SUB\xA0", &hb[4], 4);
+    TEST_ASSERT_EQUAL_MEMORY("CM", &hb[0x16], 2);                   // the partition id
+    TEST_ASSERT_EQUAL_MEMORY("1H", &hb[0x19], 2);
+    TEST_ASSERT_EQUAL_UINT8(ht, (uint8_t)hb[0x20]);
+    TEST_ASSERT_EQUAL_UINT8(hs, (uint8_t)hb[0x21]);
+    TEST_ASSERT_EQUAL_UINT8(1, (uint8_t)hb[0x22]);                  // parent header = 1/1
+    TEST_ASSERT_EQUAL_UINT8(1, (uint8_t)hb[0x23]);
+    TEST_ASSERT_EQUAL_UINT8(1, (uint8_t)hb[0x24]);                  // parent entry at 1/34 slot 0
+    TEST_ASSERT_EQUAL_UINT8(34, (uint8_t)hb[0x25]);
+    TEST_ASSERT_EQUAL_UINT8(2, (uint8_t)hb[0x26]);
+    std::string db = dnp_block(raw, (uint8_t)hb[0], (uint8_t)hb[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, (uint8_t)db[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, (uint8_t)db[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, (uint8_t)db[2]);                   // no entries
+
+    TEST_ASSERT_EQUAL_UINT16(free_before - 2, blocks_free_of(*dnp_fixture(), path));
+    {
+        auto src = std::make_shared<FileContainerStream>(path);
+        auto image = dnp_fixture()->make(src);
+        image->mode = std::ios_base::in;
+        TEST_ASSERT_TRUE(image->seekDirectory("sub"));
+        TEST_ASSERT_EQUAL_MEMORY("SUB\xA0", image->header.name, 4);
+    }
+    remove(path.c_str());
+}
+
+void test_dnp_md_nested_and_save_inside(void)
+{
+    auto path = make_blank_dnp("build_dnp_md2.dnp");
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub"));
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub/inner"));
+
+    std::string raw = read_all(path);
+    std::string root = dnp_block(raw, 1, 34);
+    int sht = (uint8_t)root[3], shs = (uint8_t)root[4];
+    std::string shb = dnp_block(raw, sht, shs);
+    std::string sdb = dnp_block(raw, (uint8_t)shb[0], (uint8_t)shb[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x86, (uint8_t)sdb[2]);
+    TEST_ASSERT_EQUAL_MEMORY("INNER\xA0", &sdb[5], 6);
+    std::string ihb = dnp_block(raw, (uint8_t)sdb[3], (uint8_t)sdb[4]);
+    TEST_ASSERT_EQUAL_UINT8(sht, (uint8_t)ihb[0x22]);               // parent header = SUB's
+    TEST_ASSERT_EQUAL_UINT8(shs, (uint8_t)ihb[0x23]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)shb[0], (uint8_t)ihb[0x24]);   // entry in SUB's dir block
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)shb[1], (uint8_t)ihb[0x25]);
+
+    std::vector<uint8_t> data(600, 0x5A);
+    TEST_ASSERT_TRUE(open_and_save(*dnp_fixture(), path, "sub/inner/hello", data));
+    TEST_ASSERT_TRUE(file_present(*dnp_fixture(), path, "sub/inner/hello"));
+    TEST_ASSERT_FALSE(file_present(*dnp_fixture(), path, "hello"));
+    remove(path.c_str());
+}
+
+void test_dnp_md_existing_name_is_63(void)
+{
+    auto path = make_blank_dnp("build_dnp_md3.dnp");
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub"));
+    uint16_t free_before = blocks_free_of(*dnp_fixture(), path);
+    TEST_ASSERT_EQUAL_UINT8(63, md(path, "sub"));
+    TEST_ASSERT_EQUAL_UINT16(free_before, blocks_free_of(*dnp_fixture(), path));
+    std::vector<uint8_t> data(10, 1);
+    TEST_ASSERT_TRUE(open_and_save(*dnp_fixture(), path, "file", data));
+    TEST_ASSERT_EQUAL_UINT8(63, md(path, "file"));
+    remove(path.c_str());
+}
+
+static int rd(const std::string& path, const std::string& dir)
+{
+    auto src = std::make_shared<FileContainerStream>(path);
+    auto image = dnp_fixture()->make(src);
+    image->mode = std::ios_base::in | std::ios_base::out;
+    return image->removeDirectory(dir);
+}
+
+void test_dnp_rd_removes_empty_directory(void)
+{
+    auto path = make_blank_dnp("build_dnp_rd1.dnp");
+    uint16_t free_before = blocks_free_of(*dnp_fixture(), path);
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub"));
+    TEST_ASSERT_EQUAL_INT(1, rd(path, "sub"));                      // files scratched: 1
+    TEST_ASSERT_EQUAL_UINT16(free_before, blocks_free_of(*dnp_fixture(), path));
+    std::string root = dnp_block(read_all(path), 1, 34);
+    TEST_ASSERT_EQUAL_HEX8(0x00, (uint8_t)root[2]);                 // entry scratched
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub"));                    // and can be made again
+    remove(path.c_str());
+}
+
+void test_dnp_rd_refuses_non_empty_and_missing(void)
+{
+    auto path = make_blank_dnp("build_dnp_rd2.dnp");
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub"));
+    std::vector<uint8_t> data(10, 1);
+    TEST_ASSERT_TRUE(open_and_save(*dnp_fixture(), path, "sub/file", data));
+    uint16_t free_before = blocks_free_of(*dnp_fixture(), path);
+    TEST_ASSERT_EQUAL_INT(0, rd(path, "sub"));                      // not empty: nothing scratched
+    TEST_ASSERT_EQUAL_UINT16(free_before, blocks_free_of(*dnp_fixture(), path));
+    TEST_ASSERT_TRUE(file_present(*dnp_fixture(), path, "sub/file"));
+    TEST_ASSERT_EQUAL_INT(-1, rd(path, "nope"));                    // not found
+    TEST_ASSERT_TRUE(open_and_save(*dnp_fixture(), path, "plain", data));
+    TEST_ASSERT_EQUAL_INT(-1, rd(path, "plain"));                   // not a directory
+    remove(path.c_str());
+}
+
+void test_md_refused_without_subdirectories(void)
+{
+    for (const auto& f : all_formats())
+    {
+        if (std::string(f.name) == "dnp") continue;
+        std::string path = std::string("build_md_") + f.name + "." + f.ext;
+        remove(path.c_str());
+        {
+            auto src = std::make_shared<FileContainerStream>(path, f.size);
+            auto image = f.make(src);
+            TEST_ASSERT_TRUE(image->formatImage("x", "01"));
+        }
+        auto src = std::make_shared<FileContainerStream>(path);
+        auto image = f.make(src);
+        image->mode = std::ios_base::in | std::ios_base::out;
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(31, image->makeDirectory("sub"), f.name);
+        remove(path.c_str());
+    }
+}
+
 // track_count selects the geometry at format time; 0 means the media default.
 // error_info appends one status byte per sector after the data area. The
 // expected sizes below are the canonical ones the D64MStream constructor
@@ -2713,6 +2891,12 @@ void process()
     RUN_TEST(test_dnp_nested_subdirectory_has_its_own_header);
     RUN_TEST(test_dnp_root_header_after_leaving_subdirectory);
     RUN_TEST(test_dnp_unreadable_subdirectory_header_keeps_listing);
+    RUN_TEST(test_dnp_md_creates_native_directory);
+    RUN_TEST(test_dnp_md_nested_and_save_inside);
+    RUN_TEST(test_dnp_md_existing_name_is_63);
+    RUN_TEST(test_md_refused_without_subdirectories);
+    RUN_TEST(test_dnp_rd_removes_empty_directory);
+    RUN_TEST(test_dnp_rd_refuses_non_empty_and_missing);
     RUN_TEST(test_format_honours_track_count_and_error_info);
     RUN_TEST(test_extended_d64_bam_lives_at_dolphin_offset);
     RUN_TEST(test_dnp_bam_is_msb_first);

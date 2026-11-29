@@ -191,6 +191,20 @@ void CbmDos::cmdMakeDirectory(const std::string& arg)
         return;
     }
 
+    // Inside a disk image: a CMD native subdirectory (D64MFile::mkDir()).
+    if ( !f->pathInStream.empty() )
+    {
+        if ( f->exists() )
+            m_host.dosSetStatus(ST_FILE_EXISTS);
+        else if ( !f->isWritable )
+            m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        else if ( f->mkDir() )
+            invalidateListings();
+        else
+            m_host.dosSetStatus(ST_WRITE_VERIFY);
+        return;
+    }
+
     if ( f->sourceFile != nullptr )
     {
         if ( f->sourceFile->exists() )
@@ -238,6 +252,21 @@ void CbmDos::cmdRemoveDirectory(const std::string& arg)
     std::unique_ptr<MFile> f(m_host.dosCwd()->cd(path));
     if ( f == nullptr )
         return;
+    // Inside a disk image: a CMD native DIR. VICE answers 01,FILES SCRATCHED
+    // with 1 when it went and 0 when the directory is not empty.
+    if ( !f->pathInStream.empty() )
+    {
+        if ( f->rmDir() )
+        {
+            m_host.dosSetStatus(ST_SCRATCHED, 1, 0);
+            invalidateListings();
+        }
+        else if ( f->isDirectory() )
+            m_host.dosSetStatus(ST_SCRATCHED, 0, 0);    // not empty
+        else
+            m_host.dosSetStatus(ST_FILE_NOT_FOUND);
+        return;
+    }
     if ( !f->exists() )
         m_host.dosSetStatus(ST_FILE_NOT_FOUND);
     else if ( !f->isWritable )
