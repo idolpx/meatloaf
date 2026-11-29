@@ -6,7 +6,7 @@ Board fujiloaf-rev0 (192.168.1.144), C64 Ultimate fw 1.2.1 (192.168.1.64), image
 
 ## Header oracle
 
-c1541's `dir` ignores `@ cd/...` and always prints the root header, so it cannot answer
+c1541's `dir` ignores `@ cd/...` and always prints the root header, so it cannot answer (checked;
 this. VICE's vdrive running on the device (`VD+`) can, and its directory code
 (`vdrive-dir.c:663`) is the one x64sc uses. Inside the DHD partition it lists:
 
@@ -15,6 +15,9 @@ this. VICE's vdrive running on the device (`VD+`) can, and its directory code
 | root | `1 "C64 OS          " CM 1H` | same |
 | `/OS/` | `1 "OS              " H    ` | same |
 | `/OS/SETTINGS/` | `1 "SETTINGS        " H    ` | same |
+
+Sequence on the console: `use 8`, `cd /sd/c64os/oracle.dhd`, `exec vd+`, `open 0 $` +
+`close 0` (attaches VDrive), `exec cp1`, `exec cd/os/`, `open 0 $`, `read 0 32`, `close 0`.
 
 On the plain `.dnp` Meatloaf prints the same lines with line number `0` (no partition).
 
