@@ -1103,7 +1103,19 @@ bool D64MStream::unremoveFile(std::string path)
 // entry_index one past its slot - the same contract scratchEntry() relies on.
 bool D64MStream::renameFile(std::string path, std::string new_name)
 {
-    if (resolvePath(path) != PATH_FILE)
+    // Position on the ENTRY in its parent directory. resolvePath() enters a
+    // DIR, which loses the entry's place - and R: of a directory (C64 OS
+    // setup's R:OS.BAK=OS) is as valid as of a file.
+    auto parts = splitPathComponents(path);
+    if (parts.empty())
+        return false;
+    std::string parent;
+    for (size_t i = 0; i + 1 < parts.size(); i++)
+    {
+        if (i) parent += '/';
+        parent += parts[i];
+    }
+    if (!seekDirectory(parent) || !seekEntry(parts.back()))
         return false;
 
     uint8_t dt = track, ds = sector;
@@ -3083,8 +3095,15 @@ bool D64MFile::rmDir()
 // read-only one), then dispose the broker entry so listings re-read.
 std::shared_ptr<D64MStream> D64MFile::openForUpdate()
 {
+    // Open the CONTAINER, not the entry: every caller hands the path to the
+    // stream method itself, and getSourceStream(in|out) on the entry's path
+    // makes seekPath() take its write branch - which creates a FILE when the
+    // name does not exist yet (MD) and fails outright on a DIR (R, RD).
+    std::string entry_path = pathInStream;
+    pathInStream.clear();
     auto stream = std::static_pointer_cast<D64MStream>(
         getSourceStream(std::ios_base::in | std::ios_base::out));
+    pathInStream = entry_path;
     if (stream == nullptr || !stream->isOpen())
         return nullptr;
     return stream;
