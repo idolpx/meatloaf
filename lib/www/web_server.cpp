@@ -140,13 +140,16 @@ static esp_err_t get_handler(httpd_req_t *httpd_req)
     // web root: a copy made over WebDAV must be byte-exact, so no template
     // substitution and no .gz swap. Browsers inside the web root, directory
     // GETs and paths that only exist relative to the web root keep send_file.
+    // Decode with '+' kept literal, as WebDAV clients send it unencoded; the
+    // form-style decode above turns it into a space ("a+b" -> "a b").
+    std::string fsPath = mstr::urlDecode(std::string(httpd_req->uri).substr(0, std::string(httpd_req->uri).find('?')), false);
     struct stat st;
-    if (uri.size() > 1 && uri.back() != '/' && stat(uri.c_str(), &st) == 0 && !S_ISDIR(st.st_mode))
+    if (fsPath.size() > 1 && fsPath.back() != '/' && stat(fsPath.c_str(), &st) == 0 && !S_ISDIR(st.st_mode))
     {
         {
             std::string ua = header_value(httpd_req, "User-Agent");
             std::string tr = header_value(httpd_req, "Translate");
-            bool in_webroot = uri.compare(0, httpdocs.size(), httpdocs) == 0;
+            bool in_webroot = fsPath.compare(0, httpdocs.size(), httpdocs) == 0;
             if (WebDav::isDavClient(ua, tr) || !in_webroot)
                 return webdav_get(httpd_req);
         }
@@ -819,6 +822,7 @@ void HttpServer::stop()
 
     if (state.hServer != nullptr)
     {
+        webdav_shutdown();   // the worker must be done before httpd_stop() frees its sessions
         Debug_print("Stopping web service...");
         if (httpd_stop(state.hServer) == ESP_OK)
         {

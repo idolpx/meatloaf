@@ -1371,8 +1371,7 @@ int Server::doMove(Request &req, Response &resp)
         int ret = mfile_copy_recursive(source, destination, 32, true);
         if (ret == 0)
         {
-            if (mfile_rm_rf(source) < 0)
-                Debug_printv("moved but could not remove source [%s]", source.c_str());
+            mfile_rm_rf(source);
             return destinationExists ? 204 : 201;
         }
         switch (ret)
@@ -1459,7 +1458,6 @@ int Server::doPropfind(Request &req, Response &resp)
     // rather than refusing clients that leave it out.
     int recurse = (req.getDepth() == Request::DEPTH_0) ? 0 : 1;
 
-    int64_t t0 = esp_timer_get_time();
     resp.setStatus(207);
     resp.setContentType("application/xml;charset=utf-8");
     resp.flushHeaders();
@@ -1473,8 +1471,6 @@ int Server::doPropfind(Request &req, Response &resp)
     flushXml(resp);
     resp.closeChunk();
 
-    Debug_printv("PROPFIND %s depth[%d] in %lld ms", path.c_str(), recurse,
-                 (esp_timer_get_time() - t0) / 1000);
     return 207;
 }
 
@@ -1709,8 +1705,7 @@ int Server::doPut(Request &req, Response &resp)
     if (status != 0)
     {
         // Never leave a truncated file behind that looks like a good one.
-        if (!mfile->remove())
-            Debug_printv("could not remove partial file [%s]", path.c_str());
+        mfile->remove();
         return status;
     }
 
