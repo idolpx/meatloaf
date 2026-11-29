@@ -224,6 +224,8 @@ PY
 }
 
 check_propfind_speed() {
+  # The first listing after idle reads cold SD/FAT caches; time a warm one.
+  curl -s -m 30 -A "$UA" -o /dev/null -X PROPFIND -H "Depth: 1" "$H/sd/"
   local t; t=$(curl -s -m 30 -A "$UA" -o "$TMP/b" -w "%{time_total}" -X PROPFIND -H "Depth: 1" "$H/sd/")
   local n; n=$(grep -c '<D:response>' "$TMP/b")
   [ "$n" -ge 30 ] || fail "only $n entries"
@@ -363,6 +365,16 @@ check_put_no_parent() {
   printf 'x' > "$TMP/np"; local s; s=$(put_file np /sd/zz_chk_np/missing/f.txt)
   [ "$s" = 409 ] || fail "PUT into a missing folder: $s, want 409"
   [ "$(getlen /sd/zz_chk_np)" = missing ] || { fail "PUT created the missing folder"; rmrf /sd/zz_chk_np; }
+}
+
+check_missing_fast() {
+  # Finder asks about missing paths around every PUT and DELETE.
+  local t i worst=0
+  for i in 1 2 3; do
+    t=$(curl -s -m 30 -A "$UA" -o /dev/null -w "%{time_total}" -X PROPFIND -H "Depth: 0" "$H/sd/zz_chk_missing_$i.prg")
+    awk -v t="$t" 'BEGIN{exit !(t < 0.12)}' || worst=$t
+  done
+  [ "$worst" = 0 ] || fail "PROPFIND of a missing file took ${worst}s"
 }
 
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')

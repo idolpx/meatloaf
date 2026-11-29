@@ -38,6 +38,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <esp_heap_caps.h>
 //#include "esp_log.h"
 #include <esp_http_server.h>
@@ -45,6 +46,7 @@
 #include <esp_log.h>
 #include <sys/socket.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sstream>
 
 #include "meatloaf.h"
@@ -138,10 +140,9 @@ static esp_err_t get_handler(httpd_req_t *httpd_req)
     // web root: a copy made over WebDAV must be byte-exact, so no template
     // substitution and no .gz swap. Browsers inside the web root, directory
     // GETs and paths that only exist relative to the web root keep send_file.
-    if (uri.size() > 1 && uri.back() != '/')
+    struct stat st;
+    if (uri.size() > 1 && uri.back() != '/' && stat(uri.c_str(), &st) == 0 && !S_ISDIR(st.st_mode))
     {
-        auto mf = make_mfile(uri);
-        if (mf->exists() && !mf->isDirectory())
         {
             std::string ua = header_value(httpd_req, "User-Agent");
             std::string tr = header_value(httpd_req, "Translate");
