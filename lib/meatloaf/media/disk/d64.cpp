@@ -1878,6 +1878,18 @@ bool D64MStream::enterDirectory(std::string name)
         partition = (uint8_t)(partitions.size() - 1);
         readHeader();
     }
+    else
+    {
+        // A CMD native DIR has a header block of its own, laid out like the
+        // partition header, and a CMD drive (and VICE, which moves
+        // Header_Track/Sector on CD) lists the directory with IT - name, id
+        // and DOS type - not the partition root's. On a short read keep what
+        // is there; the listing itself does not depend on the header.
+        Header h;
+        if (seekSector(entry.start_track, entry.start_sector, curPartition().header_offset) &&
+            readContainer((uint8_t*)&h, sizeof(h)) == sizeof(h))
+            header = h;
+    }
 
     //Debug_printv("entered dir[%s] chain[%d/%d]", name.c_str(), dir_track, dir_sector);
     return true;
@@ -1906,8 +1918,11 @@ bool D64MStream::seekDirectory(std::string path)
     {
         partitions.resize(1);
         partition = 0;
-        readHeader();
     }
+    // Always re-read the root header: entering a CMD native DIR replaces it
+    // with the DIR's own (see enterDirectory()), and a listing of the root
+    // after one must not show the last subdirectory's name.
+    readHeader();
 
     auto parts = splitPathComponents(path);
     for (size_t i = 0; i < parts.size(); i++)

@@ -1353,6 +1353,131 @@ void test_dnp_does_not_grow_by_default(void)
     remove(path);
 }
 
+// ---- CMD native subdirectory headers ----------------------------------------
+// A CMD native DIR has a header block of its own, laid out like the partition
+// header (name at $04, id + DOS type at $16). VICE lists a subdirectory with
+// THAT header (vdrive-command.c moves Header_Track/Sector on CD); Meatloaf
+// used to switch only the directory chain and kept showing the root's.
+static void dnp_put(FILE* fp, int t, int s, int off, const std::vector<uint8_t>& b)
+{
+    fseek(fp, ((long)(t - 1) * 256 + s) * 256 + off, SEEK_SET);
+    fwrite(b.data(), 1, b.size(), fp);
+}
+static std::vector<uint8_t> a0name(const char* n, size_t len)
+{
+    std::vector<uint8_t> v(len, 0xA0);
+    for (size_t i = 0; n[i] && i < len; i++) v[i] = (uint8_t)n[i];
+    return v;
+}
+// Writes a DIR entry into slot `slot` of directory block t/s, pointing at a
+// header block hdr_t/hdr_s that links to directory block dir_t/dir_s.
+static void dnp_make_dir(FILE* fp, int t, int s, int slot, const char* name,
+                         int hdr_t, int hdr_s, int dir_t, int dir_s, bool header_links)
+{
+    std::vector<uint8_t> e(30, 0);
+    e[0] = 0x86; e[1] = (uint8_t)hdr_t; e[2] = (uint8_t)hdr_s;
+    auto n = a0name(name, 16);
+    std::copy(n.begin(), n.end(), e.begin() + 3);
+    e[28] = 2;                                   // blocks lo
+    dnp_put(fp, t, s, slot * 32 + 2, e);
+
+    std::vector<uint8_t> h(256, 0);
+    h[0] = header_links ? (uint8_t)dir_t : 0; h[1] = header_links ? (uint8_t)dir_s : 0;
+    h[2] = 0x48;
+    auto hn = a0name(name, 16);
+    std::copy(hn.begin(), hn.end(), h.begin() + 4);
+    h[0x14] = 0xA0; h[0x15] = 0xA0;
+    h[0x16] = 0x48; h[0x17] = 0xA0; h[0x18] = 0xA0; h[0x19] = 0xA0; h[0x1A] = 0xA0;
+    dnp_put(fp, hdr_t, hdr_s, 0, h);
+
+    std::vector<uint8_t> d(256, 0);
+    d[0] = 0; d[1] = 0xFF;
+    dnp_put(fp, dir_t, dir_s, 0, d);
+}
+// Root (1/34) -> OS (header 1/100, dir 1/101) -> SETTINGS (header 1/102,
+// dir 1/103); and a broken DIR "BAD" whose header has no directory link.
+static std::string make_dnp_with_subdirs(const char* path)
+{
+    const FormatFixture* dnp = nullptr;
+    for (const auto& f : all_formats())
+        if (std::string(f.name) == "dnp") { dnp = &f; break; }
+    TEST_ASSERT_NOT_NULL(dnp);
+    remove(path);
+    {
+        auto src = std::make_shared<FileContainerStream>(path, dnp->size);
+        auto image = dnp->make(src);
+        TEST_ASSERT_TRUE(image->formatImage("c64 os", "cm"));
+    }
+    FILE* fp = fopen(path, "r+b");
+    TEST_ASSERT_NOT_NULL(fp);
+    dnp_make_dir(fp, 1, 34, 0, "OS", 1, 100, 1, 101, true);
+    dnp_make_dir(fp, 1, 101, 0, "SETTINGS", 1, 102, 1, 103, true);
+    dnp_make_dir(fp, 1, 34, 1, "BAD", 1, 104, 1, 105, false);
+    fclose(fp);
+    return path;
+}
+static std::shared_ptr<D64MStream> open_dnp(const std::string& path)
+{
+    auto src = std::make_shared<FileContainerStream>(path);
+    auto image = make_dnp(src);
+    image->mode = std::ios_base::in;
+    return image;
+}
+
+void test_dnp_subdirectory_has_its_own_header(void)
+{
+    auto path = make_dnp_with_subdirs("build_dnp_subhdr1.dnp");
+    {
+        auto image = open_dnp(path);
+        TEST_ASSERT_TRUE(image->seekDirectory("os"));
+        TEST_ASSERT_EQUAL_MEMORY("OS\xA0\xA0", image->header.name, 4);
+        TEST_ASSERT_EQUAL_HEX8(0x48, (uint8_t)image->header.id_dos[0]);
+    }
+    remove(path.c_str());
+}
+
+void test_dnp_nested_subdirectory_has_its_own_header(void)
+{
+    auto path = make_dnp_with_subdirs("build_dnp_subhdr2.dnp");
+    {
+        auto image = open_dnp(path);
+        TEST_ASSERT_TRUE(image->seekDirectory("os/settings"));
+        TEST_ASSERT_EQUAL_MEMORY("SETTINGS\xA0", image->header.name, 9);
+    }
+    remove(path.c_str());
+}
+
+void test_dnp_root_header_after_leaving_subdirectory(void)
+{
+    auto path = make_dnp_with_subdirs("build_dnp_subhdr3.dnp");
+    {
+        auto image = open_dnp(path);
+        TEST_ASSERT_TRUE(image->seekDirectory(""));
+        auto root = image->header;
+        TEST_ASSERT_EQUAL_MEMORY("C64 OS", root.name, 6);
+        TEST_ASSERT_TRUE(image->seekDirectory("os/settings"));
+        TEST_ASSERT_TRUE(image->seekDirectory(""));
+        TEST_ASSERT_EQUAL_MEMORY(root.name, image->header.name, sizeof(root.name));
+        TEST_ASSERT_EQUAL_MEMORY(root.id_dos, image->header.id_dos, sizeof(root.id_dos));
+    }
+    remove(path.c_str());
+}
+
+void test_dnp_unreadable_subdirectory_header_keeps_listing(void)
+{
+    auto path = make_dnp_with_subdirs("build_dnp_subhdr4.dnp");
+    {
+        auto image = open_dnp(path);
+        TEST_ASSERT_TRUE(image->seekDirectory(""));
+        auto root = image->header;
+        TEST_ASSERT_FALSE(image->seekDirectory("bad"));
+        TEST_ASSERT_TRUE(image->seekDirectory(""));
+        TEST_ASSERT_EQUAL_MEMORY(root.name, image->header.name, sizeof(root.name));
+        TEST_ASSERT_TRUE(image->seekDirectory("os"));
+    }
+    remove(path.c_str());
+}
+
 // track_count selects the geometry at format time; 0 means the media default.
 // error_info appends one status byte per sector after the data area. The
 // expected sizes below are the canonical ones the D64MStream constructor
@@ -2584,6 +2709,10 @@ void process()
     RUN_TEST(test_invariants_pass_on_blank_image);
     RUN_TEST(test_dnp_grows_beyond_its_initial_track);
     RUN_TEST(test_dnp_does_not_grow_by_default);
+    RUN_TEST(test_dnp_subdirectory_has_its_own_header);
+    RUN_TEST(test_dnp_nested_subdirectory_has_its_own_header);
+    RUN_TEST(test_dnp_root_header_after_leaving_subdirectory);
+    RUN_TEST(test_dnp_unreadable_subdirectory_header_keeps_listing);
     RUN_TEST(test_format_honours_track_count_and_error_info);
     RUN_TEST(test_extended_d64_bam_lives_at_dolphin_offset);
     RUN_TEST(test_dnp_bam_is_msb_first);
