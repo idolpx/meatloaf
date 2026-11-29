@@ -187,15 +187,15 @@ static esp_err_t serve_dav(httpd_req_t *httpd_req)
 // 106 s). GETs and PUTs larger than DAV_ASYNC_MIN are handed to one worker
 // task with httpd_req_async_handler_begin(); the httpd task then goes back to
 // listings and small requests while the transfer runs (it skips a socket that
-// an async request owns, for select() and LRU purge alike). Big transfers run
-// one at a time, in order. The worker is created on first use and exits after
+// an async request owns, for select() and LRU purge alike). One big transfer
+// runs on the worker; one that arrives meanwhile runs on the httpd task. The worker is created on first use and exits after
 // DAV_WORKER_IDLE_MS with nothing to do: its stack is internal DRAM (no PSRAM
 // fallback for task stacks), and a resident one split the largest free
 // internal block from 32 KB to 11 KB. s_dav_mu makes "queue a job" and "the
 // worker decides to exit" mutually exclusive, so no job is left behind.
 
 static const size_t   DAV_ASYNC_MIN = 65536;
-static const int      DAV_QUEUE_LEN = 4;
+static const int      DAV_QUEUE_LEN = 1;   // the worker takes a job only when idle
 static const uint32_t DAV_WORKER_IDLE_MS = 30000;
 
 struct DavJob
@@ -262,10 +262,14 @@ static void dav_worker(void *)
 // True when the request was handed to the worker; false means serve it here.
 static bool dav_offload(httpd_req_t *req, bool get)
 {
-    if (!s_dav_jobs)
+    if (!s_dav_jobs || !s_dav_mu)
     {
-        s_dav_jobs = xQueueCreate(DAV_QUEUE_LEN, sizeof(DavJob));
-        s_dav_mu = xSemaphoreCreateMutex();
+        // Both or neither: a queue without its mutex would be taken as ready
+        // on the next call and the null mutex dereferenced.
+        if (!s_dav_jobs)
+            s_dav_jobs = xQueueCreate(DAV_QUEUE_LEN, sizeof(DavJob));
+        if (!s_dav_mu)
+            s_dav_mu = xSemaphoreCreateMutex();
         if (!s_dav_jobs || !s_dav_mu)
             return false;
     }
@@ -280,15 +284,23 @@ static bool dav_offload(httpd_req_t *req, bool get)
                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         ok = false;
     }
-    // Check for room BEFORE begin(): once begin() succeeds the original
-    // request can no longer read its body, so falling back is impossible.
+    // Only an IDLE worker takes a job. A transfer queued behind a running
+    // one would send nothing until that one ended - a 20 MB transfer is
+    // ~100 s, longer than client timeouts - so a second big transfer runs
+    // here instead, at the cost of holding up listings while it does.
+    // Checked BEFORE begin(): once begin() succeeds the original request can
+    // no longer read its body, so falling back is impossible.
     httpd_req_t *copy = nullptr;
-    if (ok && (uxQueueSpacesAvailable(s_dav_jobs) == 0 || httpd_req_async_handler_begin(req, &copy) != ESP_OK))
+    if (ok && (s_dav_busy || uxQueueMessagesWaiting(s_dav_jobs) != 0 ||
+               httpd_req_async_handler_begin(req, &copy) != ESP_OK))
         ok = false;
     if (ok)
     {
         DavJob job{copy, get};
-        xQueueSend(s_dav_jobs, &job, 0);   // cannot fail: space checked under s_dav_mu
+        // Busy from now on, not from when the worker dequeues it: in between
+        // the queue is empty and a second job would be queued behind this one.
+        s_dav_busy = true;
+        xQueueSend(s_dav_jobs, &job, 0);   // cannot fail: queue empty, checked under s_dav_mu
     }
     xSemaphoreGive(s_dav_mu);
     return ok;

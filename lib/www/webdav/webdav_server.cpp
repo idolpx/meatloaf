@@ -160,6 +160,7 @@ struct NoConfigSlot { std::string dir; uint64_t seen = 0; };
 static NoConfigSlot s_noConfig[8];
 static unsigned s_noConfigNext = 0;
 static portMUX_TYPE s_noConfigMux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_noConfigGen = 0;
 static const uint64_t NO_CONFIG_TTL_US = 10000000;
 
 static bool dirHasConfig(const std::string &dir)
@@ -173,6 +174,11 @@ static bool dirHasConfig(const std::string &dir)
     taskEXIT_CRITICAL(&s_noConfigMux);
     if (known)
         return false;
+    // configTouched() bumps the generation; an answer that a .config write
+    // overtook while stat() ran must not be cached.
+    taskENTER_CRITICAL(&s_noConfigMux);
+    uint32_t gen = s_noConfigGen;
+    taskEXIT_CRITICAL(&s_noConfigMux);
     struct stat st;
     bool has = stat((dir == "/" ? std::string("/.config") : dir + "/.config").c_str(), &st) == 0;
     if (!has)
@@ -185,7 +191,8 @@ static bool dirHasConfig(const std::string &dir)
         taskEXIT_CRITICAL(&s_noConfigMux);
         s_noConfig[i].dir.swap(fresh.dir);
         taskENTER_CRITICAL(&s_noConfigMux);
-        s_noConfig[i].seen = now;
+        if (gen == s_noConfigGen)
+            s_noConfig[i].seen = now;
         taskEXIT_CRITICAL(&s_noConfigMux);
     }
     return has;
@@ -201,6 +208,7 @@ static void configTouched(const std::string &path, bool isDir)
         taskENTER_CRITICAL(&s_noConfigMux);
         for (auto &slot : s_noConfig)
             slot.seen = 0;
+        s_noConfigGen++;
         taskEXIT_CRITICAL(&s_noConfigMux);
     }
 }
@@ -915,10 +923,7 @@ int Server::doDelete(Request &req, Response &resp)
 
     configTouched(path, isDir);
 
-    {
-        std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
-        locks.release(path, extractLockToken(req.getHeader("If")), lockNow());
-    }
+    dropLocks(path);
 
     return 204;
 }
@@ -1150,6 +1155,13 @@ static std::string readSmallBody(Request &req, size_t cap = 2048)
     return body;
 }
 
+// The resource at path is gone: its locks, and those below it, go too.
+void Server::dropLocks(const std::string &path)
+{
+    std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
+    locks.releaseUnder(path, lockNow());
+}
+
 // 0 when the request may modify path, else the status to answer.
 // primary: path is the request URI. Only there is the If header evaluated
 // (RFC 4918 10.4; false -> 412); a destination is only checked for locks it
@@ -1165,7 +1177,9 @@ int Server::lockStatus(Request &req, const std::string &path, bool primary)
         if (!evalIfHeader(ifh, held, etagFor(path)))
             return 412;
     }
-    if (locks.blocks(path, ifh + " " + req.getHeader("Lock-Token"), now))
+    // Only the If header submits tokens (RFC 4918 10.4); Lock-Token is
+    // UNLOCK's argument and means nothing on a write.
+    if (locks.blocks(path, ifh, now))
         return 423;
     return 0;
 }
@@ -1372,6 +1386,7 @@ int Server::doMove(Request &req, Response &resp)
         if (ret == 0)
         {
             mfile_rm_rf(source);
+            dropLocks(source);
             return destinationExists ? 204 : 201;
         }
         switch (ret)
@@ -1387,6 +1402,7 @@ int Server::doMove(Request &req, Response &resp)
 
     if (ret == 0)
     {
+        dropLocks(source);
         if (destinationExists)
             return 204;
 
@@ -1623,9 +1639,23 @@ int Server::doPut(Request &req, Response &resp)
 
     bool exists = mfile && mfile->exists();
 
+    errno = 0;
     auto stream = mfile ? mfile->getSourceStream(std::ios_base::out) : nullptr;
     if (!stream || !stream->isOpen())
-        return 404;
+    {
+        // The parent exists (checked above), so this is never a 404.
+        int err = errno;
+        discardRequestBody(req);
+        if (exists && mfile->isDirectory())
+            return 405;                 // RFC 4918 9.7.2: PUT on a collection
+        switch (err)
+        {
+        case ENOSPC: return 507;
+        case EACCES:
+        case EROFS:  return 403;
+        default:     return 500;
+        }
+    }
 
     // Received bytes are collected into one buffer and written to the stream
     // only when it is full: httpd_req_recv returns about one TCP segment per
@@ -1694,6 +1724,8 @@ int Server::doPut(Request &req, Response &resp)
 
     free(chunk);
     stream->close();
+    if (status == 0 && stream->error())
+        status = 507;                   // the final flush inside fclose() failed
 
     int64_t ms = (esp_timer_get_time() - t0) / 1000;
     Debug_printv("PUT %s %u bytes in %lld ms (%u KB/s)%s", path.c_str(), total, ms,

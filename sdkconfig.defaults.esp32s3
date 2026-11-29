@@ -48,7 +48,9 @@ CONFIG_ESP32_WIFI_MGMT_SBUF_NUM=16
 # overflow is dropped and every drop costs a retransmission timeout. Measured
 # 2026-11-28 on fujiloaf-rev0 (1 MB WebDAV PUT, 3 runs): 23040 gave 77-101 KB/s
 # to /sd and 216-440 KB/s network-only, 65534 gave 45-67 and 61-73 KB/s.
-# Non-PSRAM boards (RX_BA_WIN=6) set their own smaller window.
+# This value is for PSRAM boards. Of the non-PSRAM boards (RX_BA_WIN=6)
+# only esp32-wroom32 sets a smaller window (5760, for its heap); the other
+# five still carry 65534 in their own sdkconfig, untested here.
 CONFIG_LWIP_TCP_WND_DEFAULT=23040
 CONFIG_TCP_WND_DEFAULT=23040
 

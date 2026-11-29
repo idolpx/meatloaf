@@ -45,7 +45,7 @@ public:
     };
     ~FlashHandle();
     void obtain(std::string path, std::string mode);
-    void dispose();
+    bool dispose();     // false when fclose() failed (unflushed data was lost)
 
 private:
     int flags = 0;
