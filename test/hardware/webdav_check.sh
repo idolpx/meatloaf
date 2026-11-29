@@ -418,6 +418,44 @@ sys.exit(1 if bad else 0)
 PY
 }
 
+check_lock_token_header_not_a_pass() {
+  # Only If submits a token on a write; Lock-Token on a PUT means nothing.
+  printf 'x' > "$TMP/lk"
+  local s; lock /sd/zz_chk_lkh.txt; local t=$TOK
+  s=$(curl -s -m 30 -A "$UA" -o /dev/null -w "%{http_code}" -H "Lock-Token: <$t>" -T "$TMP/lk" "$H/sd/zz_chk_lkh.txt")
+  [ "$s" = 423 ] || fail "PUT with Lock-Token only: $s, want 423"
+  unlock /sd/zz_chk_lkh.txt "$t" >/dev/null; dav DELETE /sd/zz_chk_lkh.txt >/dev/null
+}
+
+check_delete_drops_member_locks() {
+  printf 'x' > "$TMP/lk"
+  dav DELETE /sd/zz_chk_dl >/dev/null; dav MKCOL /sd/zz_chk_dl >/dev/null
+  put_file lk /sd/zz_chk_dl/f >/dev/null
+  local s; lock /sd/zz_chk_dl/f
+  dav DELETE /sd/zz_chk_dl >/dev/null
+  dav MKCOL /sd/zz_chk_dl >/dev/null
+  s=$(put_file lk /sd/zz_chk_dl/f); [ "$s" = 201 ] || fail "PUT after folder delete: $s, want 201 (stale lock)"
+  dav DELETE /sd/zz_chk_dl >/dev/null
+}
+
+check_move_drops_source_lock() {
+  printf 'x' > "$TMP/lk"
+  dav DELETE /sd/zz_chk_ms.txt >/dev/null; dav DELETE /sd/zz_chk_md.txt >/dev/null
+  put_file lk /sd/zz_chk_ms.txt >/dev/null
+  local s; lock /sd/zz_chk_ms.txt; local t=$TOK
+  s=$(dav MOVE /sd/zz_chk_ms.txt -H "Destination: $H/sd/zz_chk_md.txt" -H "If: (<$t>)")
+  [ "$s" = 201 ] || fail "MOVE $s"
+  s=$(put_file lk /sd/zz_chk_ms.txt); [ "$s" = 201 ] || fail "PUT to moved-away name: $s, want 201 (stale lock)"
+  dav DELETE /sd/zz_chk_ms.txt >/dev/null; dav DELETE /sd/zz_chk_md.txt >/dev/null
+}
+
+check_put_on_collection() {
+  printf 'x' > "$TMP/lk"
+  dav MKCOL /sd/zz_chk_pc >/dev/null
+  local s; s=$(put_file lk /sd/zz_chk_pc); [ "$s" = 405 ] || fail "PUT on a folder: $s, want 405"
+  dav DELETE /sd/zz_chk_pc >/dev/null
+}
+
 ALL=$(declare -F | awk '{print $3}' | grep '^check_' | sed 's/^check_//')
 LIST=${@:-$ALL}
 for c in $LIST; do
