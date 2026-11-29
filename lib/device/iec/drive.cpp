@@ -789,6 +789,13 @@ iecChannelHandlerDir::iecChannelHandlerDir(iecDrive *drive, MFile *dir) : iecCha
 }
 
 
+void iecChannelHandlerDir::setPattern(const std::string &pattern)
+{
+    m_pattern = pattern;
+    if ( !m_pattern.empty() )
+        m_headers.clear();
+}
+
 iecChannelHandlerDir::~iecChannelHandlerDir()
 {
     delete m_dir;
@@ -917,6 +924,13 @@ uint8_t iecChannelHandlerDir::readBufferData()
                     skip = true;
                 else if ( mstr::isJunk(entry->name) )
                     skip = true;
+                else if ( !m_pattern.empty() )
+                {
+                    std::string n = entry->name;
+                    bool wild = m_pattern.find_first_of("*?") != std::string::npos;
+                    if ( !mstr::compareFilename(n, m_pattern, wild, false) )
+                        skip = true;
+                }
                 else if ( m_x00_names && !x00ReadHeader(entry.get(), x00_name, x00_letter) )
                     x00_letter = 0;
 
@@ -1177,6 +1191,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 
     // The DOS is never swapped while it is executing; this is one of the two
     // points where a pending change of media kind is applied.
+    applyResetCwd();
     ensureDos();
 
 #ifdef ENABLE_DISPLAY
@@ -1311,7 +1326,15 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 
             // Handle CMD-style directory filters by preserving them in URL
             bool wasDirListing = false;
-            if ( name[0] == '$' ) {
+            std::string dirPattern;
+            // A name pattern on local media ("$:NAME", "$0:NAME*") is filtered
+            // here; a network listing still hands it to its server below.
+            if ( name[0] == '$' && m_cwd->scheme.empty() && parseDirectoryPattern(name, dirPattern) ) {
+                dirPattern = mstr::toUTF8(dirPattern);
+                name.clear();
+                wasDirListing = true;
+            }
+            else if ( name[0] == '$' ) {
                 // Check if this is a CMD-style filter (e.g., $=P, $GAME*, $=P:GAME*)
                 if (name.length() > 1 && (name[1] == '=' || isalnum(name[1]))) {
                     // This looks like a CMD filter - preserve it for the server
@@ -1402,7 +1425,11 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                                     delete normalized;
                                 }
 
-                                m_channels[channel] = new iecChannelHandlerDir(this, f);
+                                {
+                                    auto *dh = new iecChannelHandlerDir(this, f);
+                                    dh->setPattern(dirPattern);
+                                    m_channels[channel] = dh;
+                                }
                                 m_channels[channel]->setName(f->fullUrl());
                                 m_numOpenChannels++;
                                 Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "Change Directory Here! channel[%d] numChannels[%d] dir[%s]", channel, m_numOpenChannels, f->url.c_str());
@@ -2164,6 +2191,7 @@ void iecDrive::executeData(const uint8_t *data, uint8_t dataLen)
 //#endif
 
     // Everything from here on is the DOS: CBM 2.6, SD2IEC and Meatloaf commands.
+    applyResetCwd();
     ensureDos();
     if ( m_dos == nullptr )
         return;
@@ -2428,6 +2456,7 @@ void iecDrive::getStatus(char *buffer, uint8_t bufferSize)
         // track/sector; without a case here it printed "UNKNOWN ERROR", the
         // same gap code 30 had.
         case ST_ILLEGAL_TS_COMMAND  : msg = "ILLEGAL TRACK OR SECTOR"; break;
+        case ST_LONGVERSION         :   // 09, the sd2iec X? reply
         case ST_DOSVERSION          :
             dosVersionMsg = std::string(PRODUCT_ID " ") + ESP.getFirmwareVersion().c_str();
             //dosVersionMsg = "CBM DOS V2.6 1541";
@@ -2468,6 +2497,9 @@ void iecDrive::reset()
     // to sleep at runtime via `iec sleep <id>` — restore it to its persisted
     // enabled state (a config-disabled device correctly stays disabled).
     restoreActiveFromConfig();
+
+    // Back to the image's root at the next open/command (applyResetCwd()).
+    m_resetCwdPending = true;
 
     // close all open channels
     for(int i=0; i<16; i++)
@@ -2633,6 +2665,23 @@ void iecDrive::selectDos()
     m_dosKind = hdpart::targetFor(m_cwd != nullptr ? m_cwd->url : "").kind;
 }
 
+void iecDrive::applyResetCwd()
+{
+    if ( !m_resetCwdPending )
+        return;
+    m_resetCwdPending = false;
+    if ( m_cwd == nullptr || m_cwd->pathInStream.empty() )
+        return;   // not inside a container, or already at its root
+    // m_cwd->url is the container itself; set_cwd() would answer "already
+    // there" for it, so the move is made directly.
+    MFile *root = MFSOwner::File(m_cwd->url);
+    if ( root == nullptr )
+        return;
+    Debug_printv("reset: back to image root [%s]", root->url.c_str());
+    m_cwd.reset(root);
+    selectDos();
+}
+
 // The only place m_dos is created or replaced. Called at the top of open() and
 // in executeData() before the DOS runs.
 void iecDrive::ensureDos()
@@ -2660,7 +2709,23 @@ void iecDrive::dosSetStatusMessage(uint8_t code, const std::string &msg) { setSt
 void iecDrive::dosSetStatusData(const char *data, uint8_t len) { SystemFileDevice::setStatus(data, len); }
 uint8_t iecDrive::dosStatusCode() { return m_statusCode; }
 MFile *iecDrive::dosCwd() { return m_cwd.get(); }
-void iecDrive::dosSetCwd(const std::string &path) { set_cwd(path); }
+// The DOS's CD. Inside a container image a single leading '/' is CMD DOS's
+// "descend from the current directory" (CD/OS/, CD/OS/SETTINGS/ - C64 OS does
+// this on every boot); only '//' is the image root. MFile::cd() reads a single
+// '/' on a local URL as an absolute host path, which every non-DOS caller of
+// set_cwd() (mount, reloadConfig, the console) depends on, so the CBM meaning
+// is applied here, at the DOS boundary, and nowhere else. Outside an image a C64
+// still reaches CD/sd/games as a host path.
+void iecDrive::dosSetCwd(const std::string &path)
+{
+    bool in_container = m_cwd != nullptr &&
+                        (!m_cwd->pathInStream.empty() ||
+                         (m_cwd->sourceFile != nullptr && !m_cwd->sourceFile->pathInStream.empty()));
+    if ( in_container && path.size() > 1 && path[0] == '/' && path[1] != '/' )
+        set_cwd(path.substr(1));
+    else
+        set_cwd(path);
+}
 iecChannelHandler *iecDrive::dosChannel(uint32_t n) { return n < 16 ? m_channels[n] : nullptr; }
 void iecDrive::dosClearReadBuffer(uint8_t channel) { clearReadBuffer(channel); }
 bool iecDrive::dosPositionChannel(uint32_t ch, uint32_t pos, bool within_block) { return positionChannel(ch, pos, within_block); }

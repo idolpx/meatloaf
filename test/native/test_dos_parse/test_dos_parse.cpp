@@ -1,5 +1,6 @@
 #include <unity.h>
 #include <string>
+#include <cstring>
 
 #include "../../../lib/device/iec/drive/dos/open_spec.cpp"
 
@@ -192,6 +193,71 @@ void test_bp_hash_and_paren(void)
     TEST_ASSERT_EQUAL(0, v[0]); TEST_ASSERT_EQUAL(18, v[1]); TEST_ASSERT_EQUAL(1, v[2]);
 }
 
+// ---- CP / C<shift-P> / G-P (sd2iec semantics on media with no partition table)
+static int PC(const char* s, int n = -1) { return parsePartitionCommand((const uint8_t*) s, n < 0 ? (int) strlen(s) : n); }
+static bool IPC(const char* s, int n = -1) { return isPartitionCommand((const uint8_t*) s, n < 0 ? (int) strlen(s) : n); }
+void test_partition_command_detect(void)
+{
+    TEST_ASSERT_TRUE(IPC("CP1"));
+    TEST_ASSERT_TRUE(IPC("C\xD0\x01", 3));      // binary C<shift-P>: the byte is $D0, not 'p'
+    TEST_ASSERT_FALSE(IPC("CD//OS"));
+    TEST_ASSERT_FALSE(IPC("C:NEW=OLD"));
+    TEST_ASSERT_FALSE(IPC("C"));
+}
+void test_partition_command_text(void)
+{
+    TEST_ASSERT_EQUAL(1, PC("CP1"));
+    TEST_ASSERT_EQUAL(12, PC("CP12\r"));
+    TEST_ASSERT_EQUAL(256, PC("CP256"));        // range is the caller's call (30)
+    TEST_ASSERT_EQUAL(-1, PC("CPX5"));
+    TEST_ASSERT_EQUAL(-1, PC("CP"));
+}
+void test_partition_command_binary(void)
+{
+    TEST_ASSERT_EQUAL(1, PC("C\xD0\x01", 3));
+    TEST_ASSERT_EQUAL(13, PC("C\xD0\x0D", 3));  // $0D is a partition number here, not a CR
+    TEST_ASSERT_EQUAL(44, PC("C\xD0,", 3));
+    TEST_ASSERT_EQUAL(-1, PC("C\xD0", 2));
+}
+void test_single_partition_info(void)
+{
+    uint8_t r[31];
+    buildSinglePartitionInfo(1, 1, r);
+    TEST_ASSERT_EQUAL_HEX8(0x01, r[0]);         // type: native
+    TEST_ASSERT_EQUAL_HEX8(0xE2, r[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, r[2]);         // partition number - C64 OS reads this byte
+    for (int i = 3; i < 19; i++) TEST_ASSERT_EQUAL_HEX8(0xA0, r[i]);
+    TEST_ASSERT_EQUAL_HEX8(0x0D, r[30]);
+
+    buildSinglePartitionInfo(0, 1, r);          // the system partition, as sd2iec
+    TEST_ASSERT_EQUAL_HEX8(0xFF, r[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, r[2]);
+    TEST_ASSERT_EQUAL_MEMORY("SYSTEM", &r[3], 6);
+    TEST_ASSERT_EQUAL_HEX8(0x0D, r[30]);
+
+    buildSinglePartitionInfo(2, 1, r);          // no such partition: empty answer
+    for (int i = 0; i < 30; i++) TEST_ASSERT_EQUAL_HEX8(0x00, r[i]);
+    TEST_ASSERT_EQUAL_HEX8(0x0D, r[30]);
+}
+
+// ---- $:pattern directory requests (after iecNormalizeDirectoryDrivePrefix)
+static std::string DPAT(const char* s, bool* ok = nullptr)
+{
+    std::string p; bool r = parseDirectoryPattern(s, p); if (ok) *ok = r; return r ? p : std::string("<none>");
+}
+void test_dir_pattern(void)
+{
+    TEST_ASSERT_EQUAL_STRING("UTILITIES.M", DPAT("$:UTILITIES.M").c_str());   // C64 OS's form
+    TEST_ASSERT_EQUAL_STRING("NAME*", DPAT("$NAME*").c_str());                // $0:NAME* after normalising
+    TEST_ASSERT_EQUAL_STRING("*", DPAT("$*").c_str());
+    TEST_ASSERT_EQUAL_STRING("GAME*", DPAT("$:GAME*=P").c_str());             // type filter dropped
+    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("$").c_str());                    // plain listing
+    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("$:").c_str());
+    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("$=P").c_str());                  // CMD partition listing
+    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("$=P:NAME*").c_str());
+    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("FILE").c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -205,5 +271,8 @@ int main(int, char **)
     RUN_TEST(test_p_full); RUN_TEST(test_p_defaults); RUN_TEST(test_p_cr); RUN_TEST(test_p_bad);
     RUN_TEST(test_bp_spaces); RUN_TEST(test_bp_colon_commas); RUN_TEST(test_bp_basic_str); RUN_TEST(test_bp_long_word);
     RUN_TEST(test_bp_fewer); RUN_TEST(test_bp_bad); RUN_TEST(test_bp_hash_and_paren);
+    RUN_TEST(test_partition_command_detect); RUN_TEST(test_partition_command_text);
+    RUN_TEST(test_partition_command_binary); RUN_TEST(test_single_partition_info);
+    RUN_TEST(test_dir_pattern);
     return UNITY_END();
 }
