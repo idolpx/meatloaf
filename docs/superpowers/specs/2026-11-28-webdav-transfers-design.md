@@ -1,6 +1,6 @@
 # WebDAV transfers: fast, reliable, Finder and Explorer clean
 
-Date: 2026-11-28. Branch: `fix/webdav-transfers` (from `feature/cmdhd-geos` HEAD `5f19a9ae`).
+Date: 2026-11-28. Branch: `fix/webdav-transfers` (from `main`, `b55808ef`).
 Board used for every measurement: `fujiloaf-rev0` (ESP32-WROVER, 8 MB PSRAM, PCB antenna),
 WiFi mesh with a node in the same room, client a Mac on the same SSID (5 GHz, -50 dBm).
 
