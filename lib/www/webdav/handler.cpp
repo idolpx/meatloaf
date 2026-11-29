@@ -157,23 +157,10 @@ static esp_err_t serve_dav(httpd_req_t *httpd_req)
     if ( resp.wasSent() )
         return finish(req);
 
-    // A successful mutating request may have created, changed, moved or
-    // deleted a .config file; drop the cached lookups so base_url redirects
-    // take effect immediately instead of after the cache TTL.
-    if ( ret < 300 )
-    {
-        switch (httpd_req->method)
-        {
-        case HTTP_PUT:
-        case HTTP_DELETE:
-        case HTTP_MOVE:
-        case HTTP_COPY:
-            MFSOwner::invalidateConfigCache();
-            break;
-        default:
-            break;
-        }
-    }
+    // .config cache invalidation happens inside the methods themselves
+    // (Server::configTouched): only they know whether a folder or a .config
+    // file was involved. Clearing it after every PUT/DELETE made each file of
+    // a Finder copy or delete re-probe every parent folder on the SD card.
 
     resp.setStatus(ret);
 

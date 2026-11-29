@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <cstdio>
+#include <cstring>
 
 #include <esp_http_server.h>
 
@@ -104,15 +106,26 @@ namespace WebDav
 
         void setStatus(int ret)
         {
+            statusCode = ret;
             httpd_resp_set_status(req, statusText(ret));
             setDavHeaders();
         }
 
-        // Write the status line and headers ourselves (httpd_resp_send_chunk
-        // always uses chunked encoding, so a streamed body with a real
-        // Content-Length needs this). The body then goes out via sendRaw().
+        // Every WebDAV response is written by hand in as few writes as
+        // possible. httpd_resp_send()/_send_chunk() put the status line,
+        // each header and each chunk's framing in separate writes, and with
+        // TCP_NODELAY each became its own WiFi packet: ~55 ms per response
+        // even with no body, and a Finder copy makes ~12 requests per file.
+        void setContentType(const char *ct)
+        {
+            headers["Content-Type"] = ct;
+        }
+
+        // Status line + headers (+ body, when given) in one write. With
+        // hasLength false the body follows as chunks via sendChunk().
         // Nothing may be sent through httpd_resp_* afterwards.
-        bool sendHeadersRaw(int status, uint64_t contentLength, bool hasLength)
+        bool sendHeadersRaw(int status, uint64_t contentLength, bool hasLength,
+                            const char *body = nullptr, size_t bodyLen = 0)
         {
             setDavHeaders();
             std::string h = "HTTP/1.1 ";
@@ -125,6 +138,9 @@ namespace WebDav
             else
                 h += "Transfer-Encoding: chunked\r\n";
             h += "\r\n";
+            if (body && bodyLen)
+                h.append(body, bodyLen);
+            headersSent = true;
             return sendRaw(h.data(), h.size());
         }
 
@@ -142,42 +158,43 @@ namespace WebDav
             return true;
         }
 
-        void setContentType(const char *ct)
-        {
-            //Debug_printv("%s", ct);
-            httpd_resp_set_type(req, ct);
-        }
-
+        // One chunk of a chunked body, framing and data in one write. The
+        // first call sends the status line and headers.
         bool sendChunk(const char *buf, ssize_t len = -1)
         {
-            chunked = true;
-
             if (len == -1)
                 len = strlen(buf);
-
-            //Debug_printv("\r\n%x\r\n%s\r\n", len, buf);
-
-            sent = true;
-            return httpd_resp_send_chunk(req, buf, len) == ESP_OK;
+            if (!headersSent && !sendHeadersRaw(statusCode, 0, false))
+                return false;
+            if (len == 0)
+                return true;   // an empty chunk would end the body
+            char hex[16];
+            int hl = snprintf(hex, sizeof(hex), "%x\r\n", (unsigned)len);
+            std::string c;
+            c.reserve(hl + len + 2);
+            c.append(hex, hl);
+            c.append(buf, len);
+            c.append("\r\n", 2);
+            return sendRaw(c.data(), c.size());
         }
 
         void closeChunk()
         {
-            sent = true;
-            httpd_resp_send_chunk(req, NULL, 0);
-            chunked = false;
+            if (!headersSent)
+                sendHeadersRaw(statusCode, 0, false);
+            sendRaw("0\r\n\r\n", 5);
         }
 
         void sendBody(const char *buf, ssize_t len = -1)
         {
-            sent = true;
-            httpd_resp_send(req, buf, len);
+            if (len == -1)
+                len = strlen(buf);
+            sendHeadersRaw(statusCode, len, true, buf, len);
         }
 
         void closeBody()
         {
-            sent = true;
-            httpd_resp_send(req, "", 0);
+            sendHeadersRaw(statusCode, 0, true);
         }
 
         // True once any part of the response has gone out; the handler then
@@ -186,6 +203,8 @@ namespace WebDav
 
 private:
         bool sent = false;
+        bool headersSent = false;
+        int statusCode = 200;
         void writeHeader(const char *header, const char *value)
         {
             httpd_resp_set_hdr(req, header, value);

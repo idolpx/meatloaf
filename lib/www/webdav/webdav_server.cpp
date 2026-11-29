@@ -110,6 +110,14 @@ static bool isFilteredJunkPath(const std::string &path)
     return isJunkLeafName(getLeafName(path));
 }
 
+// A redirect only changes when a .config file is written, removed or moved,
+// or when a folder (which may hold one) is. Clear the cache only then.
+static void configTouched(const std::string &path, bool isDir)
+{
+    if (isDir || getLeafName(path) == ".config")
+        MFSOwner::invalidateConfigCache();
+}
+
 static int mfile_rm_rf(const std::string &path)
 {
     // Use FlashMFile for local paths so .gz files aren't routed to ArchiveMFileSystem,
@@ -153,6 +161,31 @@ static std::unique_ptr<MFile> webdav_mfile(const std::string &path)
 {
     if (path.find("://") != std::string::npos)
         return std::unique_ptr<MFile>(MFSOwner::File(path));
+
+    // A path that exists locally is served locally, the same precedence
+    // send_file() uses: MFSOwner::File() probes every parent folder for a
+    // .config redirect, 30-50 ms on SD, on every request of a Finder copy.
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0)
+        return std::make_unique<FlashMFile>(path);
+
+    // A missing path can only be redirected if some parent folder holds a
+    // .config; when none does, it is a plain missing local file. Finder asks
+    // about missing paths constantly (before every PUT, after every DELETE)
+    // and MFSOwner::File() cost ~150 ms each; a stat per level costs ~4 ms.
+    bool configAbove = false;
+    for (std::string dir = path; !configAbove;)
+    {
+        size_t slash = dir.rfind('/');
+        if (slash == std::string::npos)
+            break;
+        dir.erase(slash);
+        configAbove = stat(((dir.empty() ? std::string() : dir) + "/.config").c_str(), &st) == 0;
+        if (dir.empty())
+            break;
+    }
+    if (!configAbove)
+        return std::make_unique<FlashMFile>(path);
 
     auto mf = std::unique_ptr<MFile>(MFSOwner::File(path));
     if (mf && !mf->scheme.empty())
@@ -778,6 +811,11 @@ int Server::doCopy(Request &req, Response &resp)
     }
 
     int ret = mfile_copy_recursive(source, destination, recurse, true);
+    {
+        struct stat st;
+        bool isDir = stat(source.c_str(), &st) == 0 ? S_ISDIR(st.st_mode) : true;
+        configTouched(destination, isDir || destinationExists);
+    }
 
     switch (ret)
     {
@@ -823,8 +861,13 @@ int Server::doDelete(Request &req, Response &resp)
     if (int ls = lockStatus(req, path, true))
         return ls;
 
+    struct stat st;
+    bool isDir = stat(path.c_str(), &st) == 0 ? S_ISDIR(st.st_mode) : true;   // unknown: assume a folder
+
     if (mfile_rm_rf(path) < 0)
         return 404;
+
+    configTouched(path, isDir);
 
     {
         std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
@@ -1263,6 +1306,13 @@ int Server::doMove(Request &req, Response &resp)
     if (!parentIsCollection(destination))
         return 409;
 
+    {
+        struct stat st;
+        bool isDir = stat(source.c_str(), &st) == 0 ? S_ISDIR(st.st_mode) : true;
+        configTouched(source, isDir || destinationExists);
+        configTouched(destination, false);
+    }
+
     if (destinationExists)
     {
         if (!req.getOverwrite())
@@ -1612,6 +1662,9 @@ int Server::doPut(Request &req, Response &resp)
     int64_t ms = (esp_timer_get_time() - t0) / 1000;
     Debug_printv("PUT %s %u bytes in %lld ms (%u KB/s)%s", path.c_str(), total, ms,
                  ms > 0 ? (unsigned)(total / ms) : 0, status ? " FAILED" : "");
+
+    if (status == 0)
+        configTouched(path, false);
 
     if (status != 0)
     {
