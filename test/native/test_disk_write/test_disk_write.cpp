@@ -1636,6 +1636,25 @@ void test_dnp_rd_refuses_non_empty_and_missing(void)
     remove(path.c_str());
 }
 
+void test_dnp_rename_directory(void)
+{
+    // C64 OS setup's fresh install renames the existing system dir: R:OS.BAK=OS
+    auto path = make_blank_dnp("build_dnp_rn.dnp");
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "os"));
+    std::vector<uint8_t> data(10, 1);
+    TEST_ASSERT_TRUE(open_and_save(*dnp_fixture(), path, "os/file", data));
+    {
+        auto src = std::make_shared<FileContainerStream>(path);
+        auto image = dnp_fixture()->make(src);
+        image->mode = std::ios_base::in | std::ios_base::out;
+        TEST_ASSERT_TRUE(image->renameFile("os", "os.bak"));
+    }
+    TEST_ASSERT_TRUE(file_present(*dnp_fixture(), path, "os.bak/file"));
+    TEST_ASSERT_FALSE(file_present(*dnp_fixture(), path, "os/file"));
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "os"));                     // the name is free again
+    remove(path.c_str());
+}
+
 void test_md_refused_without_subdirectories(void)
 {
     for (const auto& f : all_formats())
@@ -2894,6 +2913,7 @@ void process()
     RUN_TEST(test_dnp_md_creates_native_directory);
     RUN_TEST(test_dnp_md_nested_and_save_inside);
     RUN_TEST(test_dnp_md_existing_name_is_63);
+    RUN_TEST(test_dnp_rename_directory);
     RUN_TEST(test_md_refused_without_subdirectories);
     RUN_TEST(test_dnp_rd_removes_empty_directory);
     RUN_TEST(test_dnp_rd_refuses_non_empty_and_missing);
