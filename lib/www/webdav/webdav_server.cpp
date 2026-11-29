@@ -27,6 +27,7 @@
 #include <cctype>
 #include <iomanip>
 #include <vector>
+#include <freertos/FreeRTOS.h>
 #include <memory>
 
 #include <esp_http_server.h>
@@ -110,14 +111,6 @@ static bool isFilteredJunkPath(const std::string &path)
     return isJunkLeafName(getLeafName(path));
 }
 
-// A redirect only changes when a .config file is written, removed or moved,
-// or when a folder (which may hold one) is. Clear the cache only then.
-static void configTouched(const std::string &path, bool isDir)
-{
-    if (isDir || getLeafName(path) == ".config")
-        MFSOwner::invalidateConfigCache();
-}
-
 static int mfile_rm_rf(const std::string &path)
 {
     // Use FlashMFile for local paths so .gz files aren't routed to ArchiveMFileSystem,
@@ -157,6 +150,61 @@ static int mfile_rm_rf(const std::string &path)
 //   If MFSOwner resolves to a network scheme, return that.
 //   If it resolves to a local/media filesystem (empty scheme, e.g. D64MFile),
 //   fall back to FlashMFile so .d64/.gz/etc. check real file existence via stat().
+// Does dir hold a .config? Absence is remembered per folder for 10 s,
+// because every file of a Finder copy asks again about the same parents, and
+// on FAT a stat() scans the whole directory (~30 ms in a 200-file folder).
+// Cleared with the MFSOwner cache by configTouched().
+// A handful of slots is enough: a copy works in one folder at a time. A
+// fixed array rather than a map - flash text on the ESP32 boards is tight.
+struct NoConfigSlot { std::string dir; uint64_t seen = 0; };
+static NoConfigSlot s_noConfig[8];
+static unsigned s_noConfigNext = 0;
+static portMUX_TYPE s_noConfigMux = portMUX_INITIALIZER_UNLOCKED;
+static const uint64_t NO_CONFIG_TTL_US = 10000000;
+
+static bool dirHasConfig(const std::string &dir)
+{
+    uint64_t now = esp_timer_get_time();
+    bool known = false;
+    taskENTER_CRITICAL(&s_noConfigMux);
+    for (auto &slot : s_noConfig)
+        if (slot.seen && now - slot.seen < NO_CONFIG_TTL_US && slot.dir == dir)
+            known = true;
+    taskEXIT_CRITICAL(&s_noConfigMux);
+    if (known)
+        return false;
+    struct stat st;
+    bool has = stat((dir == "/" ? std::string("/.config") : dir + "/.config").c_str(), &st) == 0;
+    if (!has)
+    {
+        // The string is assigned outside the critical section (it allocates).
+        NoConfigSlot fresh{dir, now};
+        taskENTER_CRITICAL(&s_noConfigMux);
+        unsigned i = s_noConfigNext++ % 8;
+        s_noConfig[i].seen = 0;   // invalid while being replaced
+        taskEXIT_CRITICAL(&s_noConfigMux);
+        s_noConfig[i].dir.swap(fresh.dir);
+        taskENTER_CRITICAL(&s_noConfigMux);
+        s_noConfig[i].seen = now;
+        taskEXIT_CRITICAL(&s_noConfigMux);
+    }
+    return has;
+}
+
+// A redirect only changes when a .config file is written, removed or moved,
+// or when a folder (which may hold one) is. Clear the cache only then.
+static void configTouched(const std::string &path, bool isDir)
+{
+    if (isDir || getLeafName(path) == ".config")
+    {
+        MFSOwner::invalidateConfigCache();
+        taskENTER_CRITICAL(&s_noConfigMux);
+        for (auto &slot : s_noConfig)
+            slot.seen = 0;
+        taskEXIT_CRITICAL(&s_noConfigMux);
+    }
+}
+
 static std::unique_ptr<MFile> webdav_mfile(const std::string &path)
 {
     if (path.find("://") != std::string::npos)
@@ -180,7 +228,7 @@ static std::unique_ptr<MFile> webdav_mfile(const std::string &path)
         if (slash == std::string::npos)
             break;
         dir.erase(slash);
-        configAbove = stat(((dir.empty() ? std::string() : dir) + "/.config").c_str(), &st) == 0;
+        configAbove = dirHasConfig(dir.empty() ? "/" : dir);
         if (dir.empty())
             break;
     }
@@ -783,7 +831,6 @@ int Server::doCopy(Request &req, Response &resp)
         return destinationExists ? 204 : 201;
     }
 
-    Debug_printv("req[%s] source[%s]", req.getPath().c_str(), source.c_str());
 
     if (source == destination)
         return 403;
@@ -856,7 +903,6 @@ int Server::doDelete(Request &req, Response &resp)
     if (isFilteredJunkPath(path))
         return 204;
 
-    Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
     if (int ls = lockStatus(req, path, true))
         return ls;
@@ -1154,7 +1200,6 @@ int Server::doLock(Request &req, Response &resp)
     if (path.empty())
         return 403;
 
-    Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
     std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     time_t now = lockNow();
@@ -1248,7 +1293,6 @@ int Server::doMkcol(Request &req, Response &resp)
     if (isFilteredJunkPath(path))
         return 201;
 
-    Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
     auto mfile = webdav_mfile(path);
     if (mfile && mfile->exists())
@@ -1276,7 +1320,6 @@ int Server::doMove(Request &req, Response &resp)
     if (source.empty())
         return 403;
 
-    Debug_printv("req[%s] source[%s]", req.getPath().c_str(), source.c_str());
 
     {
         auto srcFile = webdav_mfile(source);
@@ -1373,7 +1416,6 @@ int Server::doMove(Request &req, Response &resp)
 
 int Server::doOptions(Request &req, Response &resp)
 {
-    Debug_printv("req[%s]", req.getPath().c_str());
     return 200;
 }
 
@@ -1395,7 +1437,6 @@ int Server::doPropfind(Request &req, Response &resp)
     if (isFilteredJunkPath(path))
         return 404;
 
-    Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
     if (req.getDepth() == Request::DEPTH_INFINITY && !req.getHeader("Depth").empty())
     {
@@ -1569,7 +1610,6 @@ int Server::doPut(Request &req, Response &resp)
         return exists ? 200 : 201;
     }
 
-    Debug_printv("req[%s] path[%s]", req.getPath().c_str(), path.c_str());
 
     if (int ls = lockStatus(req, path, true))
     {
@@ -1684,7 +1724,6 @@ int Server::doUnlock(Request &req, Response &resp)
     if (path.empty())
         return 403;
     std::string token = extractLockToken(req.getHeader("Lock-Token"));
-    Debug_printv("req[%s] token[%s]", req.getPath().c_str(), token.c_str());
     if (token.empty() || locks.release(path, token, lockNow()) != LockTable::Status::Ok)
         return 409;
     return 204;
