@@ -257,6 +257,9 @@ void test_dir_request(void)
     TEST_ASSERT_EQUAL_STRING("//OS/|*|", DR("$//OS/:*").c_str());             // CMD path + pattern
     TEST_ASSERT_EQUAL_STRING("/DIR/|PAT|U", DR("$/DIR/:PAT=U").c_str());
     TEST_ASSERT_EQUAL_STRING("//OS/|*|", DR("$//OS/:").c_str());              // a path alone lists it all
+    // "$0" is DRIVE 0, not a file named 0: a plain listing (sent by wedges and programs)
+    TEST_ASSERT_EQUAL_STRING("<none>", DR("$0").c_str());
+    TEST_ASSERT_EQUAL_STRING("|*|P", DR("$0=P").c_str());
     TEST_ASSERT_EQUAL_STRING("<none>", DR("$").c_str());                      // plain listing
     TEST_ASSERT_EQUAL_STRING("<none>", DR("$:").c_str());
     TEST_ASSERT_EQUAL_STRING("<none>", DR("$=P").c_str());                    // CMD partition listing

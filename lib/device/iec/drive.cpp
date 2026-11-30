@@ -680,6 +680,27 @@ static bool nfoHeaderEnabled()
     return json_int(dir, "nfo_header", 1) != 0;
 }
 
+// settings.directory.extension_types (default 1): a host file's listing type
+// is its own extension (D64, TXT, ...). Off, only the CBM types are shown: a
+// host extension that names one (del/seq/prg/usr/rel/cbm/dir/???) is kept, anything else
+// lists as DIR or PRG. Media entries already carry a CBM type.
+static bool extensionTypesEnabled()
+{
+    const psram_json &settings = mlConfig["settings"];
+    const psram_json &dir = (settings.is_object() && settings.contains("directory"))
+                                ? settings.at("directory") : mlConfig["_"];
+    return json_int(dir, "extension_types", 1) != 0;
+}
+
+static bool isCbmTypeName(const std::string &ext)
+{
+    if ( ext.size() != 3 )
+        return false;
+    std::string e = ext;
+    for ( auto &c : e ) c = tolower((unsigned char) c);
+    return e == "del" || e == "seq" || e == "prg" || e == "usr" || e == "rel" || e == "cbm" || e == "dir" || e == "???";
+}
+
 static bool x00HeaderNamesEnabled()
 {
     // const-safe: a missing or non-object node falls through to the static null
@@ -746,6 +767,7 @@ iecChannelHandlerDir::iecChannelHandlerDir(iecDrive *drive, MFile *dir) : iecCha
     m_dir = dir;
     m_headerLine = 1;
     m_x00_names = x00HeaderNamesEnabled();   // once per listing
+    m_ext_types = extensionTypesEnabled();   // once per listing
     
     std::string scheme = m_dir->scheme;
     std::string url = m_dir->host;
@@ -809,6 +831,9 @@ void iecChannelHandlerDir::setPattern(const std::string &pattern, char type)
     m_type = type;
     // A filtered listing has no room for the synthetic SD/NETWORK entries -
     // they are not files that matched. The NFO lines follow nfo_header.
+    // "$*" matches everything, so it is not a filter.
+    if ( m_pattern == "*" && !m_type )
+        m_pattern.clear();
     if ( !m_pattern.empty() || m_type )
     {
         std::vector<std::string> keep;
@@ -970,7 +995,7 @@ uint8_t iecChannelHandlerDir::readBufferData()
                         // the first letter of the type field (" PRG", "*SEQ<"
                         // or a host extension), else DIR or PRG as below.
                         char t = x00_letter;
-                        if ( !t )
+                        if ( !t && (m_dir->isCBM || m_ext_types || isCbmTypeName(entry->extension)) )
                             for ( char c : entry->extension )
                                 if ( isalpha((unsigned char) c) ) { t = c; break; }
                         if ( !t )
@@ -1022,6 +1047,8 @@ uint8_t iecChannelHandlerDir::readBufferData()
             }
             if ( ext[0] == '_' )
                 ext.clear();
+            if ( !m_dir->isCBM && !x00_letter && !m_ext_types && !isCbmTypeName(ext) )
+                ext.clear();   // DIR or PRG below
 
             // Set the extension, then convert to PETSCII. Only the EXTENSION
             // handling depends on where the entry came from - the name is
@@ -1384,7 +1411,9 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
             }
             else if ( name[0] == '$' ) {
                 // Check if this is a CMD-style filter (e.g., $=P, $GAME*, $=P:GAME*)
-                if (name.length() > 1 && (name[1] == '=' || isalnum(name[1]))) {
+                // Local media got here only if there is no filter ("$", "$0"):
+                // only a network listing keeps the name for its server.
+                if (!m_cwd->scheme.empty() && name.length() > 1 && (name[1] == '=' || isalnum(name[1]))) {
                     // This looks like a CMD filter - preserve it for the server
                     Debug_printv("CMD filter detected: [%s]", name.c_str());
                     // Don't clear the name - let the server handle CMD filtering
