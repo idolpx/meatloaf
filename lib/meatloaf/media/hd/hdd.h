@@ -44,6 +44,7 @@
 #include "meat_media.h"
 
 #include <ctime>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -349,8 +350,10 @@ private:
 //
 // Resolution order for the FIRST component: an in-range partition number
 // 0-16, then byName(), otherwise it is not a partition and the current
-// selection applies. A partition wins over a same-named file; such a file
-// stays reachable as "<image>/<number>/<file>".
+// selection applies. A NAME match is a partition reference only when isEntry
+// (if given) says the selected partition's root has no entry of that name: a
+// file wins over a same-named partition, which stays reachable by number.
+// C64 OS's installer names the partition C64OS and puts C64OS at its root.
 //
 // As in DHD, a partition number of 0 means "the currently selected
 // partition" - it is NOT a table entry, and must never reach byNumber().
@@ -361,12 +364,14 @@ private:
 const HDDPartition* hddResolvePartitionIn(const HDDImageRegistry::Image& img,
                                           const std::string& in_path,
                                           std::string* out_rest = nullptr,
-                                          bool* out_explicit = nullptr);
+                                          bool* out_explicit = nullptr,
+                                          const std::function<bool(const std::string&)>& isEntry = {});
 
 const HDDPartition* HDDResolvePartition(const std::string& containerUrl,
                                         const std::string& in_path,
                                         std::string* out_rest = nullptr,
-                                        bool* out_explicit = nullptr);
+                                        bool* out_explicit = nullptr,
+                                        const std::function<bool(const std::string&)>& isEntry = {});
 
 
 /********************************************************

@@ -598,8 +598,10 @@ bool CbmDos::cmdUser(const std::string& command)
             break;
         }
 
-        // U9 / UI / U;: UI+ and UI- set the bus speed; anything else is a warm
-        // reset - channels closed, DOS version answered.
+        // U9 / UI / U;: UI+ and UI- set the bus speed; anything else answers the
+        // DOS version and changes nothing, as sd2iec does ("Soft-reset - just
+        // return the dos version", doscmd.c). C64 OS 1.08 sends UI to every
+        // drive while probing them; a reset there moved the drive out of //OS.
         case '9': case 'I': case ';':
             if ( command.size() == 3 && (command[2] == '+' || command[2] == '-') )
             {
@@ -607,8 +609,8 @@ bool CbmDos::cmdUser(const std::string& command)
                 m_host.dosSetStatus(ST_OK);
                 break;
             }
-            Debug_printv("warm reset");
-            m_host.dosReset();
+            Debug_printv("soft reset: DOS version only");
+            m_host.dosSetStatus(ST_DOSVERSION);
             break;
 
         // UJ / U:: cold reset. A real drive takes a second to come back and

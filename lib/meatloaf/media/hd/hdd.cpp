@@ -1002,7 +1002,8 @@ bool HDDImageRegistry::select(const std::string &containerUrl, uint8_t number)
 const HDDPartition* hddResolvePartitionIn(const HDDImageRegistry::Image &img,
                                           const std::string &in_path,
                                           std::string *out_rest,
-                                          bool *out_explicit)
+                                          bool *out_explicit,
+                                          const std::function<bool(const std::string&)> &isEntry)
 {
     if (out_rest) *out_rest = in_path;
     if (out_explicit) *out_explicit = false;
@@ -1048,6 +1049,9 @@ const HDDPartition* hddResolvePartitionIn(const HDDImageRegistry::Image &img,
             else
             {
                 p = img.byName(comp);
+                // A file wins over a same-named partition.
+                if (p != nullptr && isEntry && isEntry(comp))
+                    p = nullptr;
             }
 
             if (p != nullptr)
@@ -1069,7 +1073,8 @@ const HDDPartition* hddResolvePartitionIn(const HDDImageRegistry::Image &img,
 const HDDPartition* HDDResolvePartition(const std::string &containerUrl,
                                         const std::string &in_path,
                                         std::string *out_rest,
-                                        bool *out_explicit)
+                                        bool *out_explicit,
+                                        const std::function<bool(const std::string&)> &isEntry)
 {
     if (out_rest) *out_rest = in_path;
     if (out_explicit) *out_explicit = false;
@@ -1078,7 +1083,7 @@ const HDDPartition* HDDResolvePartition(const std::string &containerUrl,
     if (img == nullptr)
         return nullptr;
 
-    return hddResolvePartitionIn(*img, in_path, out_rest, out_explicit);
+    return hddResolvePartitionIn(*img, in_path, out_rest, out_explicit, isEntry);
 }
 
 /********************************************************
@@ -1104,8 +1109,15 @@ void HDDMFile::normalizePath()
 
     std::string rest;
     bool explicit_part = false;
+    // A file in the selected partition's root wins over a same-named
+    // partition: "0/<name>" is that partition (no name lookup, no recursion).
+    const std::string container = HDDImageRegistry::containerOf(url);
     const HDDPartition *p = HDDResolvePartition(
-        HDDImageRegistry::containerOf(url), pathInStream, &rest, &explicit_part);
+        container, pathInStream, &rest, &explicit_part,
+        [&container](const std::string &name) {
+            std::unique_ptr<MFile> f(MFSOwner::File(container + "/0/" + name));
+            return f != nullptr && f->exists();
+        });
 
     if (p != nullptr && explicit_part)
     {

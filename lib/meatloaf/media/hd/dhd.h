@@ -56,6 +56,7 @@
 #include "../disk/d81.h"
 #include "dnp.h"
 
+#include <functional>
 #include <map>
 
 
@@ -214,18 +215,26 @@ private:
 //
 // Resolution order for the FIRST component: an in-range number, then byName(),
 // otherwise it is not a partition and the currently selected one applies.
-// Partition wins over a same-named file; such a file stays reachable as
-// "<image>/<partition-number>/<file>".
+// A file wins over a same-named partition (isEntry, below); such a partition
+// stays reachable by number: "<image>/<partition-number>/...".
 //
 // NOTE the two meanings of 0: a partition NUMBER of 0 in a path means "the
 // currently selected partition" (as vdrive.c:1324 does it), NOT table entry 0,
 // which is the system partition. Never resolve 0 through byNumber().
 //
 // Returns nullptr only if the image has no usable partition table.
+// True if the SELECTED partition's root holds an entry called name: resolves
+// "<container>/0/<name>" (0 = the selected partition, so no name lookup and
+// no recursion) and asks exists().
+bool DHDRootHasEntry(const std::string& containerUrl, const std::string& name);
+
+// isEntry (if given): a NAME match is a partition reference only when the
+// selected partition's root has no entry of that name - a file wins.
 const DHDPartition* DHDResolvePartition(const std::string& containerUrl,
                                         const std::string& in_path,
                                         std::string* out_rest = nullptr,
-                                        bool* out_explicit = nullptr);
+                                        bool* out_explicit = nullptr,
+                                        const std::function<bool(const std::string&)>& isEntry = {});
 
 
 /********************************************************
@@ -465,8 +474,10 @@ protected:
             // partitions part-way through.
             std::string rest;
             bool explicit_part = false;
+            const std::string container = DHDImageRegistry::containerOf(this->url);
             const DHDPartition *p = DHDResolvePartition(
-                DHDImageRegistry::containerOf(this->url), this->pathInStream, &rest, &explicit_part);
+                container, this->pathInStream, &rest, &explicit_part,
+                [&container](const std::string &name) { return DHDRootHasEntry(container, name); });
 
             if (p != nullptr && explicit_part)
             {
