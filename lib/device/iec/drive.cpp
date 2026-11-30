@@ -2854,7 +2854,9 @@ bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
     Debug_printv("resident fast loader %s: %s", armed ? "armed" : "unavailable (not built or disabled)", iecFastLoadName(variant));
     return armed;
 }
-void iecDrive::dosReset() { reset(); }
+// A DOS command reset (I, UJ, U<shift-J>) is not a bus RESET: the drive stays
+// where it is. Only a bus RESET returns it to the image root.
+void iecDrive::dosReset() { reset(); m_resetCwdPending = false; }
 uint8_t iecDrive::dosDeviceNumber() { return m_devnr; }
 bool iecDrive::dosUseVDrive() { return Meatloaf.use_vdrive; }
 bool iecDrive::dosCreateDiskImage(const std::string &url, const std::string &diskname) { return VDrive::createDiskImage(url.c_str(), NULL, diskname.c_str(), false); }

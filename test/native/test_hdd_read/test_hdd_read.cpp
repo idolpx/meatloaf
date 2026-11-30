@@ -371,6 +371,40 @@ void test_resolve_binds_partition_without_selecting(void)
         "resolving a path must not change the selected partition");
 }
 
+// A file (or directory) in the selected partition's root beats a partition of
+// the same name: C64 OS's installer names the partition C64OS and puts the
+// C64OS booter at its root, and LOAD"C64OS" has to load that file. Built in
+// memory, so it runs without the sample images.
+void test_resolve_entry_beats_partition_name(void)
+{
+    HDDImageRegistry::Image img;
+    img.valid = true;
+    img.parts.push_back(HDDPartition{1, 0, 1, "C64OS", 5, 1u << 20, false, true});
+    img.parts.push_back(HDDPartition{2, 1, 1, "GAMES", 9, 1u << 20, false, true});
+    img.selected = 1;
+
+    int calls = 0;
+    auto isEntry = [&](const std::string &name) { ++calls; return name == "C64OS"; };
+
+    std::string rest;
+    bool explicit_part = true;
+    const HDDPartition* p = hddResolvePartitionIn(img, "C64OS", &rest, &explicit_part, isEntry);
+    TEST_ASSERT_FALSE_MESSAGE(explicit_part, "a same-named root entry must win");
+    TEST_ASSERT_EQUAL_STRING("C64OS", rest.c_str());
+    TEST_ASSERT_EQUAL_UINT8(1, p->number);              // the selection applies
+
+    p = hddResolvePartitionIn(img, "GAMES/X", &rest, &explicit_part, isEntry);
+    TEST_ASSERT_TRUE(explicit_part);                     // no entry GAMES: partition
+    TEST_ASSERT_EQUAL_UINT8(2, p->number);
+    TEST_ASSERT_EQUAL_STRING("X", rest.c_str());
+
+    calls = 0;
+    p = hddResolvePartitionIn(img, "1/C64OS", &rest, &explicit_part, isEntry);
+    TEST_ASSERT_TRUE(explicit_part);                     // a number is always a partition
+    TEST_ASSERT_EQUAL_STRING("C64OS", rest.c_str());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, calls, "a partition number must not ask isEntry");
+}
+
 void test_resolve_by_number(void)
 {
     HDDImageRegistry::Image img;
@@ -506,6 +540,7 @@ int main(int argc, char** argv)
     UNITY_BEGIN();
 
     RUN_TEST(test_containerOf_finds_the_hdd_component);
+    RUN_TEST(test_resolve_entry_beats_partition_name);
 
     if (!imageAvailable())
     {

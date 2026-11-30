@@ -1099,10 +1099,17 @@ void DHDImageRegistry::disposeCachedStream(const std::string &containerUrl)
     ImageBroker::disposeFor("d64", containerUrl);
 }
 
+bool DHDRootHasEntry(const std::string &containerUrl, const std::string &name)
+{
+    std::unique_ptr<MFile> f(MFSOwner::File(containerUrl + "/0/" + name));
+    return f != nullptr && f->exists();
+}
+
 const DHDPartition* DHDResolvePartition(const std::string &containerUrl,
                                         const std::string &in_path,
                                         std::string *out_rest,
-                                        bool *out_explicit)
+                                        bool *out_explicit,
+                                        const std::function<bool(const std::string&)> &isEntry)
 {
     if (out_rest) *out_rest = in_path;
     if (out_explicit) *out_explicit = false;
@@ -1149,6 +1156,9 @@ const DHDPartition* DHDResolvePartition(const std::string &containerUrl,
                 // byName() honours wildcards, so a bare "*" can match the
                 // system partition (entry 0). It is not mountable.
                 if (p != nullptr && p->number == 0)
+                    p = nullptr;
+                // A file wins over a same-named partition.
+                if (p != nullptr && isEntry && isEntry(comp))
                     p = nullptr;
             }
 
