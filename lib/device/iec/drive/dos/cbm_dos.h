@@ -69,9 +69,12 @@ protected:
   void cmdPosition();                                                         // P (REL record)
   bool cmdMemory(const std::string& command);                                 // M-R / M-W / M-E
   void cmdMemoryRead(uint16_t address);
-  // Identifying bytes the real drive holds at $0000 and M-R reports over drive
-  // memory (overlayMemoryIdentity); nullptr = none. Ide64Dos: "IDE64".
-  virtual const char* memoryIdentity() const { return nullptr; }
+  // Identifying bytes the real drive holds in its memory, which M-R reports
+  // over drive memory (overlayMemoryIdentity). C64 OS 1.08 identifies drives
+  // this way: $FEA4 "HD"/"FD" = CMD, $0000 "IDE64" = IDE64. bytes nullptr =
+  // none. Here: a plain .dnp is a CMD native partition, so "HD".
+  struct MemoryIdentity { uint16_t address; const char* bytes; };
+  virtual MemoryIdentity memoryIdentity() const;
   void cmdMemoryWrite(uint16_t address);
   void cmdNew(const std::string& command, size_t colon);                      // N
   void cmdLock(const std::string& arg);                                       // L

@@ -293,6 +293,7 @@ struct HDDPartition {
     uint32_t    size;        // bytes: (end - start + 1) * 512
     bool        hidden;      // @Start bit 5: excluded from a plain listing
     bool        writeable;   // @Start bit 4 (recorded; CFS support is read-only)
+    uint32_t    start_lba = 0; // @Start LBA (G-P)
 };
 
 // Per-image partition table and selection state, keyed by container URL.

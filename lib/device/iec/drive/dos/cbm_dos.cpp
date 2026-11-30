@@ -381,6 +381,19 @@ bool CbmDos::cmdMemory(const std::string& command)
     return true;
 }
 
+CbmDos::MemoryIdentity CbmDos::memoryIdentity() const
+{
+    MFile *cwd = m_host.dosCwd();
+    if ( cwd != nullptr )
+    {
+        std::string u = cwd->url;
+        mstr::toLower(u);
+        if ( mstr::endsWith(u, ".dnp") || u.find(".dnp/") != std::string::npos )
+            return { 0xFEA4, "HD" };
+    }
+    return { 0, nullptr };
+}
+
 // vdrive_command_memory_read: no count byte means one; 0 means 256 (the status
 // buffer holds 255 of them).
 void CbmDos::cmdMemoryRead(uint16_t address)
@@ -395,8 +408,9 @@ void CbmDos::cmdMemoryRead(uint16_t address)
     // bytes regardless would hand the caller buffer contents for an address
     // that is not mapped.
     size_t got = m_host.dosMemory().read(address, data, count);
-    if ( const char* id = memoryIdentity() )
-        got = overlayMemoryIdentity(id, 0x0000, address, data, got, count);
+    MemoryIdentity id = memoryIdentity();
+    if ( id.bytes != nullptr )
+        got = overlayMemoryIdentity(id.bytes, id.address, address, data, got, count);
     m_host.dosSetStatusData((char *) data, got);
     Debug_printv("address[%04X] data[%s]", address, mstr::toHex(data, got).c_str());
 }

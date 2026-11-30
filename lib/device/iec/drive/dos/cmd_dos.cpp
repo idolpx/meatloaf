@@ -50,6 +50,16 @@ bool CmdHdDos::cmdChangePartition(const std::string& command)
     return partitionFromCommand(command);
 }
 
+CbmDos::MemoryIdentity CmdHdDos::memoryIdentity() const
+{
+    MFile *cwd = m_host.dosCwd();
+    std::string c = cwd != nullptr ? DHDImageRegistry::containerOf(cwd->url) : std::string();
+    mstr::toLower(c);
+    if ( mstr::endsWith(c, ".d1m") || mstr::endsWith(c, ".d2m") || mstr::endsWith(c, ".d4m") )
+        return { 0xFEA4, "FD" };
+    return { 0xFEA4, "HD" };
+}
+
 std::string CmdHdDos::container()
 {
     MFile *cwd = m_host.dosCwd();

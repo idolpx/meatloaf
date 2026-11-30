@@ -19,15 +19,45 @@
 
 #include "ide64_dos.h"
 #include "../../../../../include/cbm_defines.h"
+#include "open_spec.h"
+#include "../../../../meatloaf/media/hd/hdd.h"
+
+#include <cstring>
 
 bool Ide64Dos::cmdChangePartition(const std::string& command)
 {
     return partitionFromCommand(command);
 }
 
+// G-P[<partition>] on a CFS image, in the CMD record layout (C64 OS reads the
+// partition number from byte 2). A CFS partition is reported as type 1, the
+// CMD "native" type, the nearest CMD equivalent. No partition byte (or 255)
+// means the selected one; a number with no CFS partition answers 77.
 void Ide64Dos::cmdGetPartitionInfo()
 {
-    m_host.dosSetStatus(ST_SYNTAX_INVALID);
+    int arg = parseGetPartition(m_raw, m_rawLen);
+    if ( arg == -2 )
+    {
+        m_host.dosSetStatus(ST_SYNTAX_INVALID);
+        return;
+    }
+    MFile *cwd = m_host.dosCwd();
+    HDDImageRegistry::Image *img = cwd != nullptr
+        ? HDDImageRegistry::obtain(HDDImageRegistry::containerOf(cwd->url)) : nullptr;
+    if ( img == nullptr )
+    {
+        m_host.dosSetStatus(ST_SYNTAX_INVALID);
+        return;
+    }
+    const HDDPartition *p = (arg < 0 || arg == 255) ? img->current() : img->byNumber((uint8_t) arg);
+    if ( p == nullptr )
+    {
+        m_host.dosSetStatus(ST_PARTITION_ILLEGAL);
+        return;
+    }
+    uint8_t reply[31];
+    buildPartitionInfo(p->number, 0x01, p->name, p->start_lba, p->size / 512, reply);
+    m_host.dosSetStatusData((const char *) reply, sizeof(reply));
 }
 
 #endif

@@ -302,6 +302,36 @@ void test_memory_identity_overlay(void)
     TEST_ASSERT_EQUAL_HEX8(0x11, d[0]);
 }
 
+// G-P record for a partition that is not read raw from a CMD table (IDE64 CFS):
+// type 0, number 2, name $A0-padded 3-18, start 19-21 and size 27-29
+// big-endian (in 512-byte LBAs), CR at 30 - the CMD layout.
+void test_build_partition_info(void)
+{
+    uint8_t r[31];
+    buildPartitionInfo(2, 0x01, "GAMES", 0x012345, 0x000800, r);
+    TEST_ASSERT_EQUAL_HEX8(0x01, r[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, r[2]);
+    TEST_ASSERT_EQUAL_MEMORY("GAMES", &r[3], 5);
+    for (int i = 8; i < 19; i++) TEST_ASSERT_EQUAL_HEX8(0xA0, r[i]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, r[19]); TEST_ASSERT_EQUAL_HEX8(0x23, r[20]); TEST_ASSERT_EQUAL_HEX8(0x45, r[21]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, r[27]); TEST_ASSERT_EQUAL_HEX8(0x08, r[28]); TEST_ASSERT_EQUAL_HEX8(0x00, r[29]);
+    TEST_ASSERT_EQUAL_HEX8(0x0D, r[30]);
+}
+
+// C64 OS 1.08 identifies CMD drives by M-R $FEA4 = "HD"/"FD".
+void test_memory_identity_overlay_at_fea4(void)
+{
+    uint8_t d[4] = {0x11, 0x11, 0x11, 0x11};
+    size_t got = overlayMemoryIdentity("HD", 0xFEA4, 0xFEA4, d, 0, 2);
+    TEST_ASSERT_EQUAL(2, got);
+    TEST_ASSERT_EQUAL_MEMORY("HD", d, 2);
+    uint8_t e[3] = {0x22, 0x22, 0x22};
+    got = overlayMemoryIdentity("HD", 0xFEA4, 0xFEA3, e, 3, 3);
+    TEST_ASSERT_EQUAL(3, got);
+    TEST_ASSERT_EQUAL_HEX8(0x22, e[0]);
+    TEST_ASSERT_EQUAL_MEMORY("HD", &e[1], 2);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -319,5 +349,7 @@ int main(int, char **)
     RUN_TEST(test_partition_command_binary); RUN_TEST(test_single_partition_info);
     RUN_TEST(test_dir_request); RUN_TEST(test_get_partition_arg);
     RUN_TEST(test_memory_identity_overlay);
+    RUN_TEST(test_build_partition_info);
+    RUN_TEST(test_memory_identity_overlay_at_fea4);
     return UNITY_END();
 }

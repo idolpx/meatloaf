@@ -888,6 +888,7 @@ bool HDDImageRegistry::parseInto(MStream* s, Image& img)
         p.type = pe.getType();
         p.name = trimEntryName(pe.name, 16, '\0');
         p.root_lba = pe.root_dir.getLBA();
+        p.start_lba = pe.start.getLBA();
         p.size = 0;
         if (pe.end.getLBA() >= pe.start.getLBA())
             p.size = (pe.end.getLBA() - pe.start.getLBA() + 1) * 512;
