@@ -1063,8 +1063,11 @@ def build_and_flash(*, port: str = "") -> None:
     """Build Meatloaf firmware and flash to device.
 
     WARNING: This takes 30-60 seconds and reboots the ESP32.
-    The serial capture will lose connection during flash and
-    auto-reconnect after the ESP reboots.
+
+    The serial capture holds the port, and esptool cannot sync while it does
+    (see SKILL.md "When to stop it") - so a running capture is stopped for the
+    flash and started again afterwards, also when the flash fails. A capture
+    that was not running is left stopped.
     """
     env = get_build_env()
     upload_port = port or UPLOAD_PORT
@@ -1072,11 +1075,20 @@ def build_and_flash(*, port: str = "") -> None:
     if upload_port:
         # Otherwise let PlatformIO use platformio.ini's own upload_port.
         cmd += ["--upload-port", upload_port]
-    print(f"[build] Building and flashing ({env})...")
-    print(f"[build] {' '.join(cmd)}")
-    subprocess.run(cmd, cwd=str(MEATLOAF_DIR), check=True)
-    print("[build] Flash complete. ESP32 rebooting...")
-    time.sleep(2)
+    was_capturing = is_capture_running()
+    if was_capturing:
+        print("[build] Releasing the serial port: stopping capture for the flash")
+        stop_capture()
+    try:
+        print(f"[build] Building and flashing ({env})...")
+        print(f"[build] {' '.join(cmd)}")
+        subprocess.run(cmd, cwd=str(MEATLOAF_DIR), check=True)
+        print("[build] Flash complete. ESP32 rebooting...")
+        time.sleep(2)
+    finally:
+        if was_capturing:
+            print("[build] Restarting capture")
+            start_capture()
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -1502,6 +1514,9 @@ def main():
             if running:
                 print("--- last 10 lines ---")
                 print(read_log(10))
+            # Exit status is the answer (0 = running), as SKILL.md documents:
+            # scripts and "did I release the port?" checks rely on it.
+            sys.exit(0 if running else 1)
         elif args.action == "tail":
             print(read_log(args.lines))
         elif args.action == "grep":
