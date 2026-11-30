@@ -669,6 +669,17 @@ void iecChannelHandlerRel::endOfWrite()
 // settings.directory.x00_header_names: list and look up .p00/.s00/.u00/.r00 on a plain
 // filesystem by the CBM name in their P00 header. Read once per OPEN or listing,
 // before any header is read, so the default (off) costs one config lookup.
+// settings.directory.nfo_header (default 1): Meatloaf's [PATH]/[IMAGE]/[DIR]
+// NFO lines at the top of a listing. Programs that read a listing as files -
+// C64 OS among them - need it off; a CBM drive never sends such lines.
+static bool nfoHeaderEnabled()
+{
+    const psram_json &settings = mlConfig["settings"];
+    const psram_json &dir = (settings.is_object() && settings.contains("directory"))
+                                ? settings.at("directory") : mlConfig["_"];
+    return json_int(dir, "nfo_header", 1) != 0;
+}
+
 static bool x00HeaderNamesEnabled()
 {
     // const-safe: a missing or non-object node falls through to the static null
@@ -763,18 +774,15 @@ iecChannelHandlerDir::iecChannelHandlerDir(iecDrive *drive, MFile *dir) : iecCha
     inImage = mstr::toPETSCII2(inImage);
 
     m_headers.clear();
-    if( url.size()>0 )     addExtraInfo(scheme, url);
-    if( path.size()>1 )    addExtraInfo("PATH", path);
-    if( archive.size()>1 ) addExtraInfo("ARCHIVE", archive);
-    if( image.size()>0 )   addExtraInfo("IMAGE", image);
-    if( inImage.size()>0 ) addExtraInfo("DIR", inImage);
-    if( m_headers.size()>0 ) m_headers.push_back("NFO ----------------");
-
-    // Inside a disk image the listing is the image's own, as a CMD drive,
-    // sd2iec or VICE sends it: header, entries, blocks free. Programs read
-    // the entries - C64 OS takes every one as a file and opened ":[PATH]".
-    if( !m_dir->media_image.empty() || !m_dir->pathInStream.empty() )
-        m_headers.clear();
+    if( nfoHeaderEnabled() )
+    {
+        if( url.size()>0 )     addExtraInfo(scheme, url);
+        if( path.size()>1 )    addExtraInfo("PATH", path);
+        if( archive.size()>1 ) addExtraInfo("ARCHIVE", archive);
+        if( image.size()>0 )   addExtraInfo("IMAGE", image);
+        if( inImage.size()>0 ) addExtraInfo("DIR", inImage);
+        if( m_headers.size()>0 ) m_headers.push_back("NFO ----------------");
+    }
 
     // If SD Card is available and we are at the root path show it as a directory at the top
     if(m_dir->url.size() < 2 ) {
@@ -795,11 +803,20 @@ iecChannelHandlerDir::iecChannelHandlerDir(iecDrive *drive, MFile *dir) : iecCha
 }
 
 
-void iecChannelHandlerDir::setPattern(const std::string &pattern)
+void iecChannelHandlerDir::setPattern(const std::string &pattern, char type)
 {
     m_pattern = pattern;
-    if ( !m_pattern.empty() )
-        m_headers.clear();
+    m_type = type;
+    // A filtered listing has no room for the synthetic SD/NETWORK entries -
+    // they are not files that matched. The NFO lines follow nfo_header.
+    if ( !m_pattern.empty() || m_type )
+    {
+        std::vector<std::string> keep;
+        for ( auto &h : m_headers )
+            if ( mstr::startsWith(h, "NFO") )
+                keep.push_back(h);
+        m_headers.swap(keep);
+    }
 }
 
 iecChannelHandlerDir::~iecChannelHandlerDir()
@@ -930,15 +947,38 @@ uint8_t iecChannelHandlerDir::readBufferData()
                     skip = true;
                 else if ( mstr::isJunk(entry->name) )
                     skip = true;
-                else if ( !m_pattern.empty() )
+                else
                 {
-                    std::string n = entry->name;
-                    bool wild = m_pattern.find_first_of("*?") != std::string::npos;
-                    if ( !mstr::compareFilename(n, m_pattern, wild, false) )
-                        skip = true;
+                    if ( m_x00_names && !x00ReadHeader(entry.get(), x00_name, x00_letter) )
+                        x00_letter = 0;
+
+                    // "$:NAME" / "$*=P": match what is LISTED - the x00 header
+                    // name and type when that is what the listing shows.
+                    if ( !m_pattern.empty() )
+                    {
+                        // compareFilename() overwrites its pattern argument
+                        // with the name it matched: always hand it a copy.
+                        std::string n = x00_letter ? x00_name : entry->name;
+                        std::string pat = m_pattern;
+                        bool wild = pat.find_first_of("*?") != std::string::npos;
+                        if ( !mstr::compareFilename(n, pat, wild, false) )
+                            skip = true;
+                    }
+                    if ( !skip && m_type )
+                    {
+                        // The type as the listing shows it: the x00 type, else
+                        // the first letter of the type field (" PRG", "*SEQ<"
+                        // or a host extension), else DIR or PRG as below.
+                        char t = x00_letter;
+                        if ( !t )
+                            for ( char c : entry->extension )
+                                if ( isalpha((unsigned char) c) ) { t = c; break; }
+                        if ( !t )
+                            t = entry->isDirectory() ? 'D' : 'P';
+                        if ( tolower((unsigned char) t) != tolower((unsigned char) m_type) )
+                            skip = true;
+                    }
                 }
-                else if ( m_x00_names && !x00ReadHeader(entry.get(), x00_name, x00_letter) )
-                    x00_letter = 0;
 
                 //Debug_printv("name[%s] skip[%d]", entry->name.c_str(), skip);
             }
@@ -1332,12 +1372,14 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 
             // Handle CMD-style directory filters by preserving them in URL
             bool wasDirListing = false;
-            std::string dirPattern;
-            // A name pattern on local media ("$:NAME", "$0:NAME*") is filtered
-            // here; a network listing still hands it to its server below.
-            if ( name[0] == '$' && m_cwd->scheme.empty() && parseDirectoryPattern(name, dirPattern) ) {
+            std::string dirPattern, dirPath;
+            char dirType = 0;
+            // A path and/or name pattern on local media ("$:NAME", "$0:NAME*",
+            // "$//OS/:*", "$*=P") is resolved and filtered here; a network
+            // listing still hands it to its server below.
+            if ( name[0] == '$' && m_cwd->scheme.empty() && parseDirectoryRequest(name, dirPath, dirPattern, dirType) ) {
                 dirPattern = mstr::toUTF8(dirPattern);
-                name.clear();
+                name = cmdPath(dirPath);       // "" lists the current directory
                 wasDirListing = true;
             }
             else if ( name[0] == '$' ) {
@@ -1433,14 +1475,17 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 
                                 {
                                     auto *dh = new iecChannelHandlerDir(this, f);
-                                    dh->setPattern(dirPattern);
+                                    dh->setPattern(dirPattern, dirType);
                                     m_channels[channel] = dh;
                                 }
                                 m_channels[channel]->setName(f->fullUrl());
                                 m_numOpenChannels++;
                                 Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "Change Directory Here! channel[%d] numChannels[%d] dir[%s]", channel, m_numOpenChannels, f->url.c_str());
                                 //m_cwd.reset(MFSOwner::File(f->url));
-                                set_cwd(f->url, true);
+                                // "$path:pattern" lists that directory and stays
+                                // where it is, as a CBM drive does.
+                                if ( dirPath.empty() )
+                                    set_cwd(f->url, true);
                                 Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "f.url[%s] m_cwd[%s]", f->url.c_str(), m_cwd->url.c_str());
                                 Debug_printv("Reading directory [%s]", f->url.c_str());
                                 setStatusCode(ST_OK);
@@ -2686,6 +2731,8 @@ void iecDrive::applyResetCwd()
     Debug_printv("reset: back to image root [%s]", root->url.c_str());
     m_cwd.reset(root);
     selectDos();
+    persistConfig();       // as set_cwd() does: a reboot comes back here too
+    notify_activity(activitySource(), "path", m_cwd->url);
 }
 
 // The only place m_dos is created or replaced. Called at the top of open() and
@@ -2715,22 +2762,47 @@ void iecDrive::dosSetStatusMessage(uint8_t code, const std::string &msg) { setSt
 void iecDrive::dosSetStatusData(const char *data, uint8_t len) { SystemFileDevice::setStatus(data, len); }
 uint8_t iecDrive::dosStatusCode() { return m_statusCode; }
 MFile *iecDrive::dosCwd() { return m_cwd.get(); }
-// The DOS's CD. Inside a container image a single leading '/' is CMD DOS's
-// "descend from the current directory" (CD/OS/, CD/OS/SETTINGS/ - C64 OS does
-// this on every boot); only '//' is the image root. MFile::cd() reads a single
-// '/' on a local URL as an absolute host path, which every non-DOS caller of
-// set_cwd() (mount, reloadConfig, the console) depends on, so the CBM meaning
-// is applied here, at the DOS boundary, and nowhere else. Outside an image a C64
-// still reaches CD/sd/games as a host path.
-void iecDrive::dosSetCwd(const std::string &path)
+// Inside a container image a single leading '/' is CMD DOS's "descend from
+// the current directory" (CD/OS/, CD/OS/SETTINGS/, $/DIR/:* - C64 OS does this
+// on every boot); only '//' is the image root and "/" alone is "here".
+// MFile::cd() reads a single '/' on a local URL as an absolute host path, which
+// every non-DOS caller of set_cwd() (mount, reloadConfig, the console) depends
+// on, so the CBM meaning is applied at the DOS boundary only. A leading ':' or
+// space (CD:/OS/) is dropped first, as set_cwd() would.
+bool iecDrive::cwdInContainer() const
 {
-    bool in_container = m_cwd != nullptr &&
-                        (!m_cwd->pathInStream.empty() ||
-                         (m_cwd->sourceFile != nullptr && !m_cwd->sourceFile->pathInStream.empty()));
-    if ( in_container && path.size() > 1 && path[0] == '/' && path[1] != '/' )
-        set_cwd(path.substr(1));
-    else
-        set_cwd(path);
+    return m_cwd != nullptr &&
+           (!m_cwd->pathInStream.empty() ||
+            (m_cwd->sourceFile != nullptr && !m_cwd->sourceFile->pathInStream.empty()));
+}
+
+std::string iecDrive::cmdPath(const std::string &raw) const
+{
+    std::string path = raw;
+    if ( !path.empty() && (path[0] == ':' || path[0] == ' ') )
+        path.erase(0, 1);
+    if ( cwdInContainer() && !path.empty() && path[0] == '/' && (path.size() == 1 || path[1] != '/') )
+        path.erase(0, 1);
+    return path;
+}
+
+// The DOS's CD. Outside an image a C64 still reaches CD/sd/games as a host
+// path; inside one, a relative path that is not found falls back to that host
+// reading, so CD/sd/games works from inside an image too.
+void iecDrive::dosSetCwd(const std::string &raw)
+{
+    std::string path = cmdPath(raw);
+    if ( path.empty() )
+    {
+        setStatusCode(ST_OK);          // "CD/" - the current directory
+        return;
+    }
+    std::string asked = raw;
+    if ( !asked.empty() && (asked[0] == ':' || asked[0] == ' ') )
+        asked.erase(0, 1);
+    set_cwd(path);
+    if ( path != asked && m_statusCode == ST_FILE_NOT_FOUND )
+        set_cwd(asked);
 }
 iecChannelHandler *iecDrive::dosChannel(uint32_t n) { return n < 16 ? m_channels[n] : nullptr; }
 void iecDrive::dosClearReadBuffer(uint8_t channel) { clearReadBuffer(channel); }
@@ -2760,6 +2832,10 @@ void iecDrive::set_cwd(std::string path, bool verified)
 #ifdef MEATLOAF_CARD_DETECT_HOTPLUG
     synchronizeSdMedia();
 #endif
+
+    // Any move of the working directory supersedes a pending reset-to-root
+    // (a console cd between a RESET and the next open must stand).
+    m_resetCwdPending = false;
 
     // Isolate path
     if ( mstr::startsWith(path, ":") || mstr::startsWith(path, " ") )

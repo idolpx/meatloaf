@@ -1,6 +1,7 @@
 #if defined(BUILD_IEC)
 
 #include "cmd_dos.h"
+#include "open_spec.h"
 
 #include <cstring>
 #include <vector>
@@ -42,10 +43,10 @@ std::string CmdHdDos::container()
 // status channel. No partition byte, or 255, means the selected partition.
 void CmdHdDos::cmdGetPartitionInfo()
 {
-    uint8_t len = m_rawLen;
-    if ( m_raw != nullptr && len > 0 && m_raw[len - 1] == 0x0D )
-        len--;
-    if ( m_raw == nullptr || len < 3 || len > 4 )
+    // parseGetPartition() keeps a partition byte of $0D (13) - stripping any
+    // trailing CR first used to turn it into "the selected partition".
+    int arg = parseGetPartition(m_raw, m_rawLen);
+    if ( arg == -2 )
     {
         m_host.dosSetStatus(ST_SYNTAX_INVALID);
         return;
@@ -59,9 +60,7 @@ void CmdHdDos::cmdGetPartitionInfo()
         return;
     }
 
-    uint8_t part = (len == 4) ? m_raw[3] : img->selected;
-    if ( part == 255 )
-        part = img->selected;
+    uint8_t part = (arg < 0) ? img->selected : (uint8_t) arg;
 
     uint8_t reply[31];
     memset(reply, 0, sizeof(reply));

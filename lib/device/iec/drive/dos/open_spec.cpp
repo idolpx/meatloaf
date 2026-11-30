@@ -214,17 +214,52 @@ void buildSinglePartitionInfo(uint8_t part, uint8_t type, uint8_t out[31])
 
 // --- $:pattern ------------------------------------------------------------------
 
-bool parseDirectoryPattern(const std::string& name, std::string& pattern)
+bool parseDirectoryRequest(const std::string& name, std::string& path, std::string& pattern, char& type)
 {
     if ( name.size() < 2 || name[0] != '$' || name[1] == '=' )
         return false;
-    size_t start = (name[1] == ':') ? 2 : 1;
-    std::string p = name.substr(start);
-    size_t eq = p.find('=');
+    std::string body = name.substr(1);
+    std::string p, pat;
+    size_t colon = body.rfind(':');
+    if ( colon != std::string::npos )
+    {
+        p = body.substr(0, colon);
+        pat = body.substr(colon + 1);
+    }
+    else
+        pat = body;
+
+    char t = 0;
+    size_t eq = pat.find('=');
     if ( eq != std::string::npos )
-        p.erase(eq);
-    if ( p.empty() )
-        return false;
-    pattern = p;
+    {
+        if ( eq + 1 < pat.size() )
+            t = pat[eq + 1];
+        pat.erase(eq);
+    }
+    if ( pat.empty() )
+    {
+        if ( p.empty() && t == 0 )
+            return false;               // "$:" lists the current directory
+        pat = "*";
+    }
+    path = p;
+    pattern = pat;
+    type = t;
     return true;
+}
+
+int parseGetPartition(const uint8_t* data, int len)
+{
+    if ( data == nullptr || len < 3 || data[0] != 'G' || data[1] != '-' || data[2] != 'P' )
+        return -2;
+    if ( len == 5 && data[4] == 0x0D )
+        len = 4;                        // "G-P" + byte + CR
+    else if ( len == 4 && data[3] == 0x0D )
+        len = 3;                        // "G-P" + CR
+    if ( len == 3 )
+        return -1;
+    if ( len != 4 )
+        return -2;
+    return data[3] == 0xFF ? -1 : data[3];
 }

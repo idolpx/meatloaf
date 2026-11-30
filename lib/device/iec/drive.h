@@ -237,12 +237,13 @@ public:
   // CBM drive does - and, like one, without Meatloaf's NFO lines and
   // synthetic SD/NETWORK entries, which a program reading the first entry
   // after the header would take for the file it asked for.
-  void setPattern(const std::string &pattern);
+  void setPattern(const std::string &pattern, char type = 0);
 
 private:
   void addExtraInfo(std::string title, std::string text);
   
   std::string m_pattern;
+  char m_type = 0;          // "=P" etc: list only that type
   MFile   *m_dir;
   uint8_t  m_headerLine;
   bool     m_x00_names = false;
@@ -438,6 +439,9 @@ protected:
   // runs on the real-time IEC task, so it only records it; applyResetCwd()
   // makes the move at the same two points ensureDos() runs.
   void applyResetCwd();
+  // CMD path semantics at the DOS boundary (see dosSetCwd()).
+  bool cwdInContainer() const;
+  std::string cmdPath(const std::string &raw) const;
   bool m_resetCwdPending = false;
   std::unique_ptr<CbmDos> m_dos;
   hdpart::Kind m_dosKind = hdpart::Kind::None;

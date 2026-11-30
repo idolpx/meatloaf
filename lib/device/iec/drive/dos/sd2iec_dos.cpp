@@ -440,17 +440,13 @@ void CbmDos::cmdSetTime(const std::string& command, size_t colon)
 // (buildSinglePartitionInfo()). No byte, or 255, means the current one - 1.
 void CbmDos::cmdGetPartitionInfo()
 {
-    uint8_t len = m_rawLen;
-    if ( m_raw != nullptr && len > 0 && m_raw[len - 1] == 0x0D )
-        len--;
-    if ( m_raw == nullptr || len < 3 || len > 4 )
+    int arg = parseGetPartition(m_raw, m_rawLen);
+    if ( arg == -2 )
     {
         m_host.dosSetStatus(ST_SYNTAX_INVALID);
         return;
     }
-    uint8_t part = (len == 4) ? m_raw[3] : 1;
-    if ( part == 255 )
-        part = 1;
+    uint8_t part = (arg < 0) ? 1 : (uint8_t) arg;
     uint8_t reply[31];
     buildSinglePartitionInfo(part, 1 /* native */, reply);
     m_host.dosSetStatusData((const char *) reply, sizeof(reply));

@@ -1691,6 +1691,69 @@ void test_dnp_md_failed_write_leaves_no_entry(void)
     TEST_ASSERT_TRUE(saw_failure);
 }
 
+void test_dnp_format_is_native_dos_type(void)
+{
+    // A CMD native partition's header carries 'H' at $02 and DOS type "1H" at
+    // $19 - partition:create,...,nat used to write the 1541's "2A".
+    auto path = make_blank_dnp("build_dnp_dostype.dnp");
+    std::string hb = dnp_block(read_all(path), 1, 1);
+    TEST_ASSERT_EQUAL_HEX8(0x48, (uint8_t)hb[2]);
+    TEST_ASSERT_EQUAL_MEMORY("1H", &hb[0x19], 2);
+    TEST_ASSERT_EQUAL_MEMORY("CM", &hb[0x16], 2);
+    remove(path.c_str());
+}
+
+void test_dnp_rename_directory_renames_its_header(void)
+{
+    auto path = make_blank_dnp("build_dnp_rnh.dnp");
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub"));
+    {
+        auto src = std::make_shared<FileContainerStream>(path);
+        auto image = dnp_fixture()->make(src);
+        image->mode = std::ios_base::in | std::ios_base::out;
+        TEST_ASSERT_TRUE(image->renameFile("sub", "new"));
+    }
+    std::string root = dnp_block(read_all(path), 1, 34);
+    std::string hb = dnp_block(read_all(path), (uint8_t)root[3], (uint8_t)root[4]);
+    TEST_ASSERT_EQUAL_MEMORY("NEW\xA0", &hb[4], 4);
+    remove(path.c_str());
+}
+
+void test_dnp_directory_block_count_grows_with_its_chain(void)
+{
+    // VICE (vdrive-dir.c, newnpsec) adds one to a sub-directory's entry block
+    // count for every directory block the sub-directory gains.
+    auto path = make_blank_dnp("build_dnp_grow_dir.dnp");
+    TEST_ASSERT_EQUAL_UINT8(0, md(path, "sub"));
+    std::vector<uint8_t> data(10, 1);
+    for (int i = 0; i < 9; i++)                 // 8 entries fill the first block
+    {
+        char n[16]; snprintf(n, sizeof(n), "sub/f%d", i);
+        TEST_ASSERT_TRUE(open_and_save(*dnp_fixture(), path, n, data));
+    }
+    std::string root = dnp_block(read_all(path), 1, 34);
+    TEST_ASSERT_EQUAL_UINT8(3, (uint8_t)root[30]);
+    TEST_ASSERT_TRUE(file_present(*dnp_fixture(), path, "sub/f8"));
+    remove(path.c_str());
+}
+
+void test_dnp_root_header_follows_a_header_rename(void)
+{
+    // seekDirectory() no longer re-reads the root header on every call; a
+    // change to that header must still show.
+    auto path = make_blank_dnp("build_dnp_rh.dnp");
+    {
+        auto src = std::make_shared<FileContainerStream>(path);
+        auto image = dnp_fixture()->make(src);
+        image->mode = std::ios_base::in | std::ios_base::out;
+        TEST_ASSERT_TRUE(image->seekDirectory(""));
+        TEST_ASSERT_TRUE(image->renameHeader("renamed"));
+        TEST_ASSERT_TRUE(image->seekDirectory(""));
+        TEST_ASSERT_EQUAL_MEMORY("RENAMED", image->header.name, 7);
+    }
+    remove(path.c_str());
+}
+
 void test_md_refused_without_subdirectories(void)
 {
     for (const auto& f : all_formats())
@@ -2951,6 +3014,10 @@ void process()
     RUN_TEST(test_dnp_md_existing_name_is_63);
     RUN_TEST(test_dnp_rename_directory);
     RUN_TEST(test_dnp_md_failed_write_leaves_no_entry);
+    RUN_TEST(test_dnp_format_is_native_dos_type);
+    RUN_TEST(test_dnp_rename_directory_renames_its_header);
+    RUN_TEST(test_dnp_directory_block_count_grows_with_its_chain);
+    RUN_TEST(test_dnp_root_header_follows_a_header_rename);
     RUN_TEST(test_md_refused_without_subdirectories);
     RUN_TEST(test_dnp_rd_removes_empty_directory);
     RUN_TEST(test_dnp_rd_refuses_non_empty_and_missing);
