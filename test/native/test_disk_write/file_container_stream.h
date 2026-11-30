@@ -61,9 +61,15 @@ public:
         return n;
     }
 
+    // Test hook: the write with this index (0-based, counted from now on)
+    // fails and writes nothing; every other write succeeds.
+    int fail_write_at = -1;
+    int writes = 0;
+
     uint32_t write(const uint8_t* buf, uint32_t size) override
     {
         if (m_fp == nullptr) return 0;
+        if (writes++ == fail_write_at) return 0;
         uint32_t n = (uint32_t)fwrite(buf, 1, size, m_fp);
         fflush(m_fp);
         _position += n;

@@ -548,6 +548,9 @@ public:
                             const std::function<uint32_t(uint8_t *, uint32_t)> &read)> &onEntry) { return false; };
 
     virtual bool mkDir() { return false; };
+    // The CBM status behind a failed mkDir()/rmDir() when the filesystem knows
+    // one (31 no directories here, 72 disk full ...); 0 when it does not.
+    uint8_t last_status = 0;
     virtual bool rmDir() { return false; };
     // L (lock/unlock) and R-H (rename the disk header): media with a CBM
     // directory override these; everything else has nothing to lock or name.

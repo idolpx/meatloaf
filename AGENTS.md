@@ -722,8 +722,8 @@ Notes above. Board fujiloaf-rev0, C64 Ultimate fw 1.2.1, JiffyDOS, device 30 asl
   inside an image; DNP partition byte 0; `X?`; reset left the drive in a subdirectory; `G-P` and
   `C<shift-P>` with no partition table (and `$D0` never recognised); `$:NAME` unfiltered with NFO
   lines; NFO lines in every in-image listing; `MD`/`RD`/`R:` of a DIR in native partitions.
-- **Tests:** `test_disk_write` 148 cases (143 pass, the 5 existing skips; 11 new for the subdirectory
-  header, MD, RD and renaming a DIR, each mutation-checked); `test_dos_parse` 35/35 (5 new). The
+- **Tests:** `test_disk_write` 149 cases (144 pass, the 5 existing skips; 12 new for the subdirectory
+  header, MD (incl. a failed write at every point), RD and renaming a DIR, each mutation-checked); `test_dos_parse` 35/35 (5 new). The
   `lib/device` changes (X?, CP/G-P wiring, `$:` filter, NFO suppression, reset, `dosSetCwd`) are
   hardware-verified only.
 - **Not verified:** a C64 OS boot with device 30 awake; real CMD HD or sd2iec hardware side by side;
