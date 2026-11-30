@@ -730,6 +730,7 @@ Notes above. Board fujiloaf-rev0, C64 Ultimate fw 1.2.1, JiffyDOS, device 30 asl
 - **Not verified:** a C64 OS boot with device 30 awake; real CMD HD or sd2iec hardware side by side;
   C64 OS updates 1.01-1.09; network-mounted images; cross-partition `R`/`L`/`MD` paths in a DHD.
 - **Follow-up the same day:** the NFO lines are governed by `settings.directory.nfo_header` (turn it off for C64 OS) instead of being suppressed inside images; `$*` listed one entry (`compareFilename()` mutated the shared pattern) - fixed; the review's deferred items fixed: `$path:pattern=type`, x00 names in filtered listings, reset persists and yields to a console `cd`, `CD/`/`CD:/OS/`/host fallback, no root-header re-read per lookup, `R:` renames a DIR's header, DIR block counts, `G-P` with `$0D`; and a native partition is formatted `1H`, not `2A`.
+- **fujiloaf-rev0 builds with `DISABLE_AFP`** (its section of `platformio.ini.sample`, decided 2026-11-30): merging `main` (WebDAV, CMD HD GEOS) with this work overflowed its `iram0_2_seg` by 6,841 bytes - `main` alone had left ~159 bytes. AFP (~48.8 KB) was chosen over `.7z` (~15.8 KB) or trimming debug text. **`afp://` is not available on fujiloaf-rev0**; lolin-d32-pro and the S3 boards still have it.
 - **Pitfall when testing:** naming the DHD partition `C64OS` made `LOAD"C64OS"` load the PARTITION
   (a partition name wins over a same-named file, by design) - name it something else.
 

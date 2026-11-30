@@ -343,6 +343,7 @@ build_flags =
     -D ENABLE_DISPLAY
     -D ENABLE_CONSOLE
     -D ENABLE_CONSOLE_TCP
+    -D DISABLE_AFP          ; flash text: main + C64 OS work overflowed iram0_2_seg by 6,841 bytes (2026-11-30)
     ;-D ENABLE_BLUETOOTH
     ;-D ENABLE_PS2
     ;-D PARALLEL_BUS
