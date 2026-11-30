@@ -275,13 +275,20 @@ This polls until new data appears in the serial log (up to 20s timeout).
 
 ### When to stop it
 
-**Stop the capture when the debug session ends** — it holds the serial port
-open, and on Windows that port is exclusive, so nothing else can attach until
-it lets go:
+**Release the serial port when you are done using it — before you hand back to
+the user at the end of every task, not only when the "session" ends.** It holds
+the port open, and on Windows that port is exclusive, so nothing else can attach
+until it lets go:
 
 ```bash
 python3 scripts/meatloaf_debug.py capture stop
 ```
+
+Do this even if the capture was **already running when you started**. Do not
+"leave it as you found it": a capture left running is exactly what blocks the
+user's own monitor and their next flash, and starting it again takes seconds
+(`capture start`), so the next task loses nothing. Confirm it is gone with
+`capture status` (exit code 1) - nothing else should hold the port afterwards.
 
 Leaving it running blocks the two things a person reaches for next: their own
 serial monitor (`pio device monitor`, PuTTY, the IDE terminal), and the next
@@ -303,7 +310,10 @@ shared there, so the capture keeps reading bytes out from under esptool's
 identical `pio run -t upload` succeeded seconds later once it was stopped.
 
 So the flash sequence is always: **stop capture, flash, start capture.**
-And the last thing any session does is stop it.
+`build --flash` now does that itself (stop, flash, restart - restart only if it
+had been running, and also after a failed flash). A bare `pio run -t upload`
+does not: stop the capture yourself first.
+And the last thing any task does is stop it.
 
 ### Per-line timestamps
 
