@@ -394,6 +394,12 @@ public:
     // CMD native partitions (DNP, and the native partitions of CMD HD/FD
     // images) hold DIR entries; a 1581's CBM partitions are not directories.
     virtual bool hasNativeDirectories() const { return false; }
+    // The two DOS-type characters a format writes into its header ("2A" for
+    // a 1541; a CMD native partition is "1H").
+    virtual const char* dosTypeChars() const { return "2A"; }
+    // seekDirectory("") re-reads the root header only when something may have
+    // replaced it (entering a DIR, a header rename, a format).
+    bool root_header_valid = false;
     // RD, as VICE's vdrive_command_rmdir(): only an EMPTY native DIR is
     // removed (its header and directory chain freed, the entry scratched).
     // Returns the files-scratched count for "01,FILES SCRATCHED,<n>" - 1, or 0
@@ -799,7 +805,9 @@ protected:
 
         // Set default values
         memset(&header, 0xA0, sizeof(header));
-        memcpy(header.id_dos, "\x30\x30\xA0\x32\x41", 5); // "00 2A"
+        memcpy(header.id_dos, "\x30\x30\xA0", 3);       // "00 " then the DOS type
+        memcpy(&header.id_dos[3], dosTypeChars(), 2);
+        root_header_valid = false;
 
         // Set values
         memcpy(header.name, name.c_str(), name.size());

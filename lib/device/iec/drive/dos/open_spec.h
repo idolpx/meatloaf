@@ -49,11 +49,19 @@ int parsePartitionCommand(const uint8_t* data, int len);
 // SYSTEM entry; any other number gets the empty answer (30 zeros + CR).
 void buildSinglePartitionInfo(uint8_t part, uint8_t type, uint8_t out[31]);
 
-// A directory request with a name pattern - "$:NAME", "$NAME*" (what
-// "$0:NAME*" becomes after iecNormalizeDirectoryDrivePrefix()), "$*" - lists
-// only the matching entries on a CBM drive. Returns true and the pattern, with
-// any "=<type>" filter dropped; false for a plain "$", "$:", a CMD "$=..."
-// listing, or anything that is not a directory request.
-bool parseDirectoryPattern(const std::string& name, std::string& pattern);
+// A directory request with a path and/or a name pattern, as CBM/CMD drives and
+// sd2iec take them: "$[path:]pattern[=type]". "$:NAME", "$NAME*" (what
+// "$0:NAME*" becomes after iecNormalizeDirectoryDrivePrefix()), "$*=P",
+// "$//OS/:*", "$/DIR/:PAT=U". A path with no pattern lists everything ("*").
+// type is the letter after '=' (P S U R ...), 0 when none. Returns false for a
+// plain "$", "$:", a CMD "$=..." partition listing, or anything that is not a
+// directory request.
+bool parseDirectoryRequest(const std::string& name, std::string& path, std::string& pattern, char& type);
+
+// G-P[<partition>]: the raw command bytes starting at 'G'. Returns the
+// partition asked for, -1 for "the current one" (no byte, or 255), -2 when it
+// is not a G-P command. One trailing CR is dropped only when it FOLLOWS the
+// partition byte, so partition 13 ($0D) is not taken for a CR.
+int parseGetPartition(const uint8_t* data, int len);
 
 #endif

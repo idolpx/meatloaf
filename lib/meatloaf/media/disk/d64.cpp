@@ -918,6 +918,28 @@ uint8_t D64MStream::addDirectoryEntry(const std::string& filename, uint8_t type,
             return ST_WRITE_VERIFY;
         }
 
+        // A CMD native sub-directory's entry counts its directory blocks:
+        // VICE (vdrive-dir.c, newnpsec) adds one for each block it gains. The
+        // header's back-pointer ($24-$26) says where that entry lives.
+        if (dir_header_track != 0 && hasNativeDirectories())
+        {
+            std::string hb = readBlock(dir_header_track, dir_header_sector);
+            if (hb.size() == block_size && (uint8_t)hb[0x24] != 0)
+            {
+                uint8_t et = hb[0x24], es = hb[0x25];
+                int off = (uint8_t)hb[0x26] - 2 + 30;
+                std::string eb = readBlock(et, es);
+                if (eb.size() == block_size && off + 1 < (int)block_size)
+                {
+                    uint16_t n = (uint8_t)eb[off] | ((uint8_t)eb[off + 1] << 8);
+                    n++;
+                    eb[off] = n & 0xFF;
+                    eb[off + 1] = n >> 8;
+                    writeBlock(et, es, eb);
+                }
+            }
+        }
+
         // Fresh directory sector: end-of-chain link, all entries free
         dirsec.assign(block_size, '\0');
         dirsec[0] = 0x00;
@@ -1130,7 +1152,23 @@ bool D64MStream::renameFile(std::string path, std::string new_name)
         return false;
     memset(&dirsec[slot * 32 + 5], 0xA0, 16);
     memcpy(&dirsec[slot * 32 + 5], name.data(), name.size());
-    return writeBlock(dt, ds, dirsec);
+    if (!writeBlock(dt, ds, dirsec))
+        return false;
+
+    // A CMD native DIR carries its name in its own header too - that is what
+    // a listing inside it shows - so rename both.
+    if ((entry.file_type & 0x07) == 6 && hasNativeDirectories())
+    {
+        uint8_t ho = curPartition().header_offset;
+        std::string hb = readBlock(entry.start_track, entry.start_sector);
+        if (hb.size() == block_size)
+        {
+            memset(&hb[ho], 0xA0, 16);
+            memcpy(&hb[ho], name.data(), name.size());
+            writeBlock(entry.start_track, entry.start_sector, hb);
+        }
+    }
+    return true;
 }
 
 bool D64MStream::toggleLock(std::string path)
@@ -1169,6 +1207,7 @@ bool D64MStream::renameHeader(std::string name)
     if (!writeBlock(ht, hs, hdr))
         return false;
 
+    root_header_valid = false;
     readHeader();
     return true;
 }
@@ -2041,6 +2080,7 @@ bool D64MStream::enterDirectory(std::string name)
         partition = (uint8_t)(partitions.size() - 1);
         dir_header_track = 0;
         dir_header_sector = 0;
+        root_header_valid = false;
         readHeader();
     }
     else
@@ -2052,6 +2092,7 @@ bool D64MStream::enterDirectory(std::string name)
         // is there; the listing itself does not depend on the header.
         dir_header_track = entry.start_track;
         dir_header_sector = entry.start_sector;
+        root_header_valid = false;
         Header h;
         if (seekSector(entry.start_track, entry.start_sector, curPartition().header_offset) &&
             readContainer((uint8_t*)&h, sizeof(h)) == sizeof(h))
@@ -2088,10 +2129,15 @@ bool D64MStream::seekDirectory(std::string path)
         partitions.resize(1);
         partition = 0;
     }
-    // Always re-read the root header: entering a CMD native DIR replaces it
-    // with the DIR's own (see enterDirectory()), and a listing of the root
-    // after one must not show the last subdirectory's name.
-    readHeader();
+    // Re-read the root header when something replaced it: entering a CMD
+    // native DIR (its own header, see enterDirectory()) or a 1581 partition,
+    // a header rename, a format. Otherwise it is current - and not reading it
+    // saves a block read per lookup, a round trip over the network.
+    if (!root_header_valid)
+    {
+        readHeader();
+        root_header_valid = true;
+    }
 
     auto parts = splitPathComponents(path);
     for (size_t i = 0; i < parts.size(); i++)

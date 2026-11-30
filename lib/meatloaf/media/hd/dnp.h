@@ -36,6 +36,7 @@ class DNPMStream : public D64MStream {
 
 public:
     bool hasNativeDirectories() const override { return true; }
+    const char* dosTypeChars() const override { return "1H"; }
 
     DNPMStream(std::shared_ptr<MStream> is) : D64MStream(is) 
     {
@@ -69,6 +70,7 @@ public:
         partitions.push_back(p);
         sectorsPerTrack = { 256 };
         has_subdirs = true;
+        dos_version = 0x48;   // 'H' at $02 of a native partition's header
 
         // A CMD native partition has no dedicated directory track: the
         // directory is a plain chain that may extend onto any track, and file

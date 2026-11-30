@@ -240,22 +240,42 @@ void test_single_partition_info(void)
     TEST_ASSERT_EQUAL_HEX8(0x0D, r[30]);
 }
 
-// ---- $:pattern directory requests (after iecNormalizeDirectoryDrivePrefix)
-static std::string DPAT(const char* s, bool* ok = nullptr)
+// ---- $[path:]pattern[=type] directory requests (after iecNormalizeDirectoryDrivePrefix)
+static std::string DR(const char* s)
 {
-    std::string p; bool r = parseDirectoryPattern(s, p); if (ok) *ok = r; return r ? p : std::string("<none>");
+    std::string path, pat; char type = 0;
+    if (!parseDirectoryRequest(s, path, pat, type)) return "<none>";
+    return path + "|" + pat + "|" + (type ? std::string(1, type) : std::string());
 }
-void test_dir_pattern(void)
+void test_dir_request(void)
 {
-    TEST_ASSERT_EQUAL_STRING("UTILITIES.M", DPAT("$:UTILITIES.M").c_str());   // C64 OS's form
-    TEST_ASSERT_EQUAL_STRING("NAME*", DPAT("$NAME*").c_str());                // $0:NAME* after normalising
-    TEST_ASSERT_EQUAL_STRING("*", DPAT("$*").c_str());
-    TEST_ASSERT_EQUAL_STRING("GAME*", DPAT("$:GAME*=P").c_str());             // type filter dropped
-    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("$").c_str());                    // plain listing
-    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("$:").c_str());
-    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("$=P").c_str());                  // CMD partition listing
-    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("$=P:NAME*").c_str());
-    TEST_ASSERT_EQUAL_STRING("<none>", DPAT("FILE").c_str());
+    TEST_ASSERT_EQUAL_STRING("|UTILITIES.M|", DR("$:UTILITIES.M").c_str());  // C64 OS's form
+    TEST_ASSERT_EQUAL_STRING("|NAME*|", DR("$NAME*").c_str());               // $0:NAME* normalised
+    TEST_ASSERT_EQUAL_STRING("|*|", DR("$*").c_str());
+    TEST_ASSERT_EQUAL_STRING("|GAME*|P", DR("$:GAME*=P").c_str());
+    TEST_ASSERT_EQUAL_STRING("|*|S", DR("$*=S").c_str());
+    TEST_ASSERT_EQUAL_STRING("//OS/|*|", DR("$//OS/:*").c_str());             // CMD path + pattern
+    TEST_ASSERT_EQUAL_STRING("/DIR/|PAT|U", DR("$/DIR/:PAT=U").c_str());
+    TEST_ASSERT_EQUAL_STRING("//OS/|*|", DR("$//OS/:").c_str());              // a path alone lists it all
+    TEST_ASSERT_EQUAL_STRING("<none>", DR("$").c_str());                      // plain listing
+    TEST_ASSERT_EQUAL_STRING("<none>", DR("$:").c_str());
+    TEST_ASSERT_EQUAL_STRING("<none>", DR("$=P").c_str());                    // CMD partition listing
+    TEST_ASSERT_EQUAL_STRING("<none>", DR("$=P:NAME*").c_str());
+    TEST_ASSERT_EQUAL_STRING("<none>", DR("FILE").c_str());
+}
+
+// ---- G-P[<partition>]: one trailing CR is dropped only when it follows the byte
+static int GP(const char* s, int n) { return parseGetPartition((const uint8_t*) s, n); }
+void test_get_partition_arg(void)
+{
+    TEST_ASSERT_EQUAL(-1, GP("G-P", 3));                // current partition
+    TEST_ASSERT_EQUAL(-1, GP("G-P\r", 4));              // BASIC's trailing CR, no byte
+    TEST_ASSERT_EQUAL(5, GP("G-P\x05", 4));
+    TEST_ASSERT_EQUAL(5, GP("G-P\x05\r", 5));
+    TEST_ASSERT_EQUAL(13, GP("G-P\x0D\r", 5));          // partition 13 is a CR byte
+    TEST_ASSERT_EQUAL(-1, GP("G-P\xFF", 4));            // 255 = current
+    TEST_ASSERT_EQUAL(-2, GP("G-", 2));                 // not G-P
+    TEST_ASSERT_EQUAL(-2, GP("G-P\x05\x06\x07", 6));    // too long
 }
 
 int main(int, char **)
@@ -273,6 +293,6 @@ int main(int, char **)
     RUN_TEST(test_bp_fewer); RUN_TEST(test_bp_bad); RUN_TEST(test_bp_hash_and_paren);
     RUN_TEST(test_partition_command_detect); RUN_TEST(test_partition_command_text);
     RUN_TEST(test_partition_command_binary); RUN_TEST(test_single_partition_info);
-    RUN_TEST(test_dir_pattern);
+    RUN_TEST(test_dir_request); RUN_TEST(test_get_partition_arg);
     return UNITY_END();
 }
