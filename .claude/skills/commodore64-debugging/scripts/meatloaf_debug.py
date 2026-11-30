@@ -18,6 +18,8 @@ import json
 import re
 import subprocess
 import signal
+import socket
+import zlib
 from pathlib import Path
 from typing import Optional
 
@@ -442,6 +444,95 @@ class U64Remote:
         """
         raw_screen = self._get_mem(SCREEN_ADDR, SCREEN_SIZE)
         return self._decode_screen(raw_screen)
+
+    # VIC-II palette (Pepto) for the video stream's 4-bit pixels
+    _VIC_PALETTE = [
+        (0, 0, 0), (255, 255, 255), (136, 57, 50), (103, 182, 189),
+        (139, 63, 150), (85, 160, 73), (64, 49, 141), (191, 206, 114),
+        (139, 84, 41), (87, 66, 0), (184, 105, 98), (80, 80, 80),
+        (120, 120, 120), (148, 224, 137), (120, 105, 196), (159, 159, 159),
+    ]
+
+    def screenshot(self, out_path: str, *, port: int = 0, timeout: float = 10.0) -> tuple:
+        """Grab one frame of what the C64 is DISPLAYING and write it as a PNG.
+
+        read_screen() reads text memory at $0400; a program that moves the
+        screen (C64 OS keeps it at $DC00, under the I/O area, where a REST read
+        returns the CIA registers) or draws a bitmap shows nothing useful
+        there. This uses the Ultimate's video stream instead: PUT
+        /v1/streams/video:start?ip=<this host>:<port>, collect UDP packets
+        until one full frame has arrived, then stop the stream.
+
+        Packet layout: 12-byte header (seq u16, frame u16, line u16 with bit
+        15 = last line of the frame, pixels/line u16, lines/packet u8, bits/
+        pixel u8, encoding u16), then 4-bit pixels, low nibble first.
+        port=0 lets the OS pick a free port (a viewer app may hold 11000).
+        Returns (width, height).
+        """
+        u64_host = self.base.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+        # The address the U64 can reach us on: the local end of a route to it.
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect((u64_host, 80))
+            host_ip = probe.getsockname()[0]
+        finally:
+            probe.close()
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("", port))
+        sock.settimeout(3)
+        port = sock.getsockname()[1]
+        lines, width, started = {}, None, False
+        try:
+            self._put("streams/video:start", {"ip": f"{host_ip}:{port}"})
+            t0 = time.time()
+            while time.time() - t0 < timeout:
+                try:
+                    pkt, _ = sock.recvfrom(2048)
+                except socket.timeout:
+                    break
+                if len(pkt) < 12:
+                    continue
+                _seq, _frame, line, ppl, lpp, bpp, _enc = struct.unpack("<HHHHBBH", pkt[:12])
+                last = line & 0x8000
+                line &= 0x7FFF
+                if not started:           # begin on a frame boundary
+                    started = bool(last)
+                    continue
+                width = ppl
+                bpl = ppl * bpp // 8
+                for i in range(lpp):
+                    lines[line + i] = pkt[12 + i * bpl: 12 + (i + 1) * bpl]
+                if last:
+                    break
+        finally:
+            try:
+                self._put("streams/video:stop", {})
+            except Exception:
+                pass
+            sock.close()
+
+        if not lines or width is None:
+            raise RuntimeError(
+                f"no video frame from {u64_host} to {host_ip}:{port} - check that a "
+                "firewall allows inbound UDP and that the U64 can reach this host")
+
+        height = max(lines) + 1
+        raw = bytearray()
+        for y in range(height):
+            raw.append(0)                 # PNG filter: none
+            for b in lines.get(y, bytes(width // 2)):
+                raw += bytes(self._VIC_PALETTE[b & 15]) + bytes(self._VIC_PALETTE[b >> 4])
+
+        def chunk(tag: bytes, data: bytes) -> bytes:
+            return (struct.pack(">I", len(data)) + tag + data +
+                    struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+        png = (b"\x89PNG\r\n\x1a\n" +
+               chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+               chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
+        Path(out_path).write_bytes(png)
+        return width, height
 
     def read_bus(self, *, include_srq: bool = False) -> dict:
         """Read CIA#2 $DD00-$DD03 and decode IEC bus + user port state.
@@ -1181,6 +1272,12 @@ def main():
     p = sub.add_parser("diag", help="Full setup diagnostic")
     p = sub.add_parser("screen", help="Read C64 screen")
     p.add_argument("--url", default="")
+    p = sub.add_parser("screenshot",
+                       help="Save what the C64 displays as a PNG (U64 video stream)")
+    p.add_argument("out", nargs="?", default="c64_screen.png", help="PNG to write")
+    p.add_argument("--port", type=int, default=0,
+                   help="UDP port to receive on (0 = any free port)")
+    p.add_argument("--url", default="")
     p = sub.add_parser("reset", help="Hardware reset C64")
     p.add_argument("--url", default="")
     p = sub.add_parser("stop", help="Press STOP key")
@@ -1294,6 +1391,10 @@ def main():
 
     elif args.command == "screen":
         print(cycle.u64.read_screen())
+
+    elif args.command == "screenshot":
+        w, h = cycle.u64.screenshot(args.out, port=args.port)
+        print(f"{args.out} {w}x{h}")
 
     elif args.command == "bus":
         if args.samples <= 1:

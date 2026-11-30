@@ -606,6 +606,26 @@ cl65 -t c64 -Oir -Os --mapfile foo.map -o foo.prg foo.c
 
 ---
 
+## Screenshots: when `screen` shows nothing useful
+
+`screen` reads text memory at `$0400` over REST. That is wrong in three common cases,
+and a screenshot is the only way to see what the user sees:
+
+- **The screen was moved.** C64 OS keeps its screen at `$DC00`, under the I/O area;
+  a REST read there returns the CIA registers, not RAM. Read `$D018`/`$DD00` to find
+  the screen, and if it is under `$D000-$DFFF`, use `screenshot`.
+- **Bitmap or graphics modes** (C64 OS, games, demos, KoalaScope): there is no text.
+- **Colour or layout matters** (a menu bar, a progress bar, a dialog).
+
+`screenshot` asks the Ultimate to start its video stream to this host
+(`PUT /v1/streams/video:start?ip=<host>:<port>`), keeps one full frame of the UDP
+packets (12-byte header, then 4-bit pixels, low nibble first), maps them to the VIC-II
+palette, writes a PNG and stops the stream - always, even on error. The host address
+is found from the route to the U64; `--port 0` (the default) takes any free UDP port,
+because a running Ultimate viewer app commonly holds 11000. If no frame arrives within
+10 s it fails with that message: check the host firewall for inbound UDP. Open the PNG
+with the Read tool to look at it.
+
 ## Quick Reference: All Commands
 
 ### C64 Control
@@ -613,6 +633,10 @@ cl65 -t c64 -Oir -Os --mapfile foo.map -o foo.prg foo.c
 ```bash
 # Read screen (40×25 PETSCII screen codes decoded to ASCII)
 python3 scripts/meatloaf_debug.py screen
+
+# Save what the C64 actually DISPLAYS as a PNG (U64 video stream; see below)
+python3 scripts/meatloaf_debug.py screenshot /tmp/c64.png
+python3 scripts/meatloaf_debug.py screenshot /tmp/c64.png --port 11002   # fixed UDP port
 
 # Inject BASIC from file (- = stdin)
 python3 scripts/meatloaf_debug.py inject test/http/my_test.bas
