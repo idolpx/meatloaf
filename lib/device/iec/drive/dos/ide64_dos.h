@@ -28,13 +28,11 @@ public:
   hdpart::Kind kind() const override { return hdpart::Kind::CFS; }
 protected:
   bool cmdChangePartition(const std::string& command) override;
-  // A CFS image HAS a partition table, so the base class's single-partition
-  // G-P answer (for media without one) would misreport it as partition 1.
-  // No CFS G-P is implemented: 31, as before.
+  // A CFS image HAS a partition table: G-P answers from it (CMD layout).
   void cmdGetPartitionInfo() override;
   // A real IDE64 holds "IDE64" at $0000; C64 OS 1.08 identifies it by M-R
   // $0002 = "E6" and only then uses paths and partitions with the drive.
-  const char* memoryIdentity() const override { return "IDE64"; }
+  MemoryIdentity memoryIdentity() const override { return { 0x0000, "IDE64" }; }
 };
 
 #endif

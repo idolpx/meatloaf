@@ -66,6 +66,13 @@ int parsePartitionCommand(const uint8_t* data, int len);
 // SYSTEM entry; any other number gets the empty answer (30 zeros + CR).
 void buildSinglePartitionInfo(uint8_t part, uint8_t type, uint8_t out[31]);
 
+// The CMD G-P record for a partition described by values rather than a raw CMD
+// table entry (IDE64 CFS): type at 0, number at 2, name (media bytes, $A0
+// padded to 16) at 3-18, start and size in 512-byte LBAs big-endian at 19-21
+// and 27-29 (clamped to 24 bits), CR at 30.
+void buildPartitionInfo(uint8_t number, uint8_t type, const std::string& name,
+                        uint32_t startLba, uint32_t sizeLba, uint8_t out[31]);
+
 // Lays a drive's identifying memory bytes (id, at idAddr) over an M-R reply of
 // count bytes read at address, of which got came from drive memory. Returns the
 // new length: the reply reaches at least the end of the id bytes it overlaps.

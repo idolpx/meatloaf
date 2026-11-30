@@ -35,6 +35,8 @@ protected:
   void cmdRenamePartition(const std::string& arg) override;
   void cmdDeletePartition() override;
   void cmdPartitionAdmin(const std::string& args) override;
+  // C64 OS 1.08: M-R $FEA4 "HD" on a CMD HD image, "FD" on a D1M/D2M/D4M.
+  MemoryIdentity memoryIdentity() const override;
 private:
   std::string container();
 };

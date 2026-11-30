@@ -1411,9 +1411,12 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
             }
             else if ( name[0] == '$' ) {
                 // Check if this is a CMD-style filter (e.g., $=P, $GAME*, $=P:GAME*)
-                // Local media got here only if there is no filter ("$", "$0"):
-                // only a network listing keeps the name for its server.
-                if (!m_cwd->scheme.empty() && name.length() > 1 && (name[1] == '=' || isalnum(name[1]))) {
+                // Local media got here only for "$", "$0" (a plain listing) or
+                // "$=..." (the partition list "$=P", resolved by the media);
+                // a network listing keeps any filter for its server.
+                bool keep = name.length() > 1 &&
+                            ( name[1] == '=' || (!m_cwd->scheme.empty() && isalnum(name[1])) );
+                if (keep) {
                     // This looks like a CMD filter - preserve it for the server
                     Debug_printv("CMD filter detected: [%s]", name.c_str());
                     // Don't clear the name - let the server handle CMD filtering

@@ -300,3 +300,18 @@ size_t overlayMemoryIdentity(const char* id, uint16_t idAddr, uint16_t address,
     }
     return got;
 }
+
+void buildPartitionInfo(uint8_t number, uint8_t type, const std::string& name,
+                        uint32_t startLba, uint32_t sizeLba, uint8_t out[31])
+{
+    memset(out, 0, 31);
+    out[0] = type;
+    out[2] = number;
+    memset(&out[3], 0xA0, 16);
+    memcpy(&out[3], name.data(), name.size() < 16 ? name.size() : 16);
+    if ( startLba > 0xFFFFFF ) startLba = 0xFFFFFF;
+    if ( sizeLba > 0xFFFFFF ) sizeLba = 0xFFFFFF;
+    out[19] = (uint8_t)(startLba >> 16); out[20] = (uint8_t)(startLba >> 8); out[21] = (uint8_t)startLba;
+    out[27] = (uint8_t)(sizeLba >> 16);  out[28] = (uint8_t)(sizeLba >> 8);  out[29] = (uint8_t)sizeLba;
+    out[30] = 0x0D;
+}
