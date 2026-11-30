@@ -395,6 +395,8 @@ void CbmDos::cmdMemoryRead(uint16_t address)
     // bytes regardless would hand the caller buffer contents for an address
     // that is not mapped.
     size_t got = m_host.dosMemory().read(address, data, count);
+    if ( const char* id = memoryIdentity() )
+        got = overlayMemoryIdentity(id, 0x0000, address, data, got, count);
     m_host.dosSetStatusData((char *) data, got);
     Debug_printv("address[%04X] data[%s]", address, mstr::toHex(data, got).c_str());
 }

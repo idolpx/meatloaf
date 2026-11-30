@@ -1,3 +1,20 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
 #include <cctype>
 #include "open_spec.h"
 #include <cstring>
@@ -266,4 +283,20 @@ int parseGetPartition(const uint8_t* data, int len)
     if ( len != 4 )
         return -2;
     return data[3] == 0xFF ? -1 : data[3];
+}
+
+size_t overlayMemoryIdentity(const char* id, uint16_t idAddr, uint16_t address,
+                             uint8_t* data, size_t got, unsigned count)
+{
+    size_t idLen = strlen(id);
+    for ( unsigned i = 0; i < count; i++ )
+    {
+        uint32_t a = (uint32_t) address + i;
+        if ( a >= idAddr && a < (uint32_t) idAddr + idLen )
+        {
+            data[i] = (uint8_t) id[a - idAddr];
+            if ( i + 1 > got ) got = i + 1;
+        }
+    }
+    return got;
 }

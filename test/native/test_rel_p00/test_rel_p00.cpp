@@ -211,6 +211,33 @@ void test_plain_p00_is_not_rel(void)
     TEST_ASSERT_EQUAL_UINT8(0x01, buf[0]);
 }
 
+// A .c64 (or misnamed .p00) without a "C64File" header is a plain file - C64
+// OS keeps its keyboard driver as KBD.C64. It must read whole, not lose 26 bytes.
+void test_c64_without_header_reads_raw(void)
+{
+    const char* path = "build_rel_p00_kbd.c64";
+    FILE* fp = fopen(path, "wb");
+    TEST_ASSERT_NOT_NULL(fp);
+    uint8_t data[40];
+    for (int i = 0; i < 40; i++) data[i] = (uint8_t)(i + 1);
+    data[0] = 0x00; data[1] = 0x20;                    // load address $2000
+    fwrite(data, 1, sizeof data, fp);
+    fclose(fp);
+    auto src = std::make_shared<FileContainerStream>(path);
+    src->mode = std::ios_base::in;
+    P00MFile pf(path);
+    auto st = std::static_pointer_cast<P00MStream>(pf.getDecodedStream(src));
+    TEST_ASSERT_EQUAL_UINT32(40, st->size());
+    uint8_t buf[64];
+    TEST_ASSERT_EQUAL_UINT32(40, st->read(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_MEMORY(data, buf, 40);
+    std::string name;
+    TEST_ASSERT_FALSE(st->x00Header(name));
+    st.reset();
+    src.reset();
+    remove(path);
+}
+
 // Byte 25 is the record length only in a .r00: a .p00 with a non-zero byte 25
 // is still a PRG, never opened as REL.
 void test_p00_with_byte25_set_is_not_rel(void)
@@ -361,6 +388,7 @@ void test_x00_header_name(void)
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_host_filename_basic);
+    RUN_TEST(test_c64_without_header_reads_raw);
     RUN_TEST(test_host_filename_replaces_bad_characters);
     RUN_TEST(test_host_filename_replaces_malformed_utf8);
     RUN_TEST(test_host_filename_empty);

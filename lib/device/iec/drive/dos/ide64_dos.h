@@ -1,3 +1,20 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
 #ifndef IEC_DOS_IDE64_DOS_H
 #define IEC_DOS_IDE64_DOS_H
 
@@ -15,6 +32,9 @@ protected:
   // G-P answer (for media without one) would misreport it as partition 1.
   // No CFS G-P is implemented: 31, as before.
   void cmdGetPartitionInfo() override;
+  // A real IDE64 holds "IDE64" at $0000; C64 OS 1.08 identifies it by M-R
+  // $0002 = "E6" and only then uses paths and partitions with the drive.
+  const char* memoryIdentity() const override { return "IDE64"; }
 };
 
 #endif
