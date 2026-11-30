@@ -770,6 +770,12 @@ iecChannelHandlerDir::iecChannelHandlerDir(iecDrive *drive, MFile *dir) : iecCha
     if( inImage.size()>0 ) addExtraInfo("DIR", inImage);
     if( m_headers.size()>0 ) m_headers.push_back("NFO ----------------");
 
+    // Inside a disk image the listing is the image's own, as a CMD drive,
+    // sd2iec or VICE sends it: header, entries, blocks free. Programs read
+    // the entries - C64 OS takes every one as a file and opened ":[PATH]".
+    if( !m_dir->media_image.empty() || !m_dir->pathInStream.empty() )
+        m_headers.clear();
+
     // If SD Card is available and we are at the root path show it as a directory at the top
     if(m_dir->url.size() < 2 ) {
         if( fnSDFAT.running() )
