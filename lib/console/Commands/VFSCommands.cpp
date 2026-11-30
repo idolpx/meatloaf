@@ -619,11 +619,140 @@ int mv(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// cp -r: copies the tree at src to dst (dst is created), through MFile, so
+// either side may be inside a disk image. A directory listing is read whole
+// before descending (one listing per network session, as rm_path() notes),
+// and whether an entry is a directory comes from that LISTING - resolving an
+// entry by name extension-sniffs it (a ".car" or ".d64" file inside an image
+// would come back as a container).
+// The FILE called name in the folder dirUrl, never a container. Resolving
+// "<dir>/name" extension-sniffs the name, so inside an image C64 OS's
+// "ft.prg.d64" (a 15-byte setting) became a D64 nested in the .hdd. Inside an
+// image (or at its root) the folder's own MFile is the image, and appending
+// the name to its pathInStream lets the image's decoder serve the bytes; on a
+// host folder the raw resolver does the same.
+static std::unique_ptr<MFile> entryAsFile(const std::string &dirUrl, const std::string &name)
+{
+    std::unique_ptr<MFile> host(MFSOwner::File(dirUrl, true));
+    if (host && host->exists() && host->isDirectory())
+        return std::unique_ptr<MFile>(MFSOwner::File(dirUrl + "/" + name, true));
+    std::unique_ptr<MFile> dir(MFSOwner::File(dirUrl));
+    if (!dir)
+        return nullptr;
+    if (!dir->pathInStream.empty() && !mstr::endsWith(dir->pathInStream, "/"))
+        dir->pathInStream += "/";
+    dir->pathInStream += name;
+    return dir;
+}
+
+// Bytes from one entry to another, both resolved with entryAsFile().
+static bool copy_entry(const std::string &srcDir, const std::string &dstDir,
+                       const std::string &name, size_t *total)
+{
+    *total = 0;
+    std::unique_ptr<MFile> sf(entryAsFile(srcDir, name));
+    std::unique_ptr<MFile> df(entryAsFile(dstDir, name));
+    if (!sf || !df)
+        return false;
+    auto in = sf->getSourceStream(std::ios_base::in);
+    if (in == nullptr)
+    {
+        Serial.printf("cp: cannot read '%s/%s'\r\n", srcDir.c_str(), name.c_str());
+        return false;
+    }
+    auto out = df->getSourceStream(std::ios_base::out);
+    if (out == nullptr)
+    {
+        Serial.printf("cp: cannot write '%s/%s'\r\n", dstDir.c_str(), name.c_str());
+        return false;
+    }
+    uint8_t buf[512];
+    bool ok = true;
+    for (;;)
+    {
+        uint32_t n = in->read(buf, sizeof(buf));
+        if (n == 0)
+            break;
+        if (out->write(buf, n) != n) { ok = false; break; }
+        *total += n;
+    }
+    out->close();
+    if (out->error() != 0)
+        ok = false;
+    if (!ok)
+        Serial.printf("cp: write failed '%s/%s'\r\n", dstDir.c_str(), name.c_str());
+    return ok;
+}
+
+static bool cp_tree(const std::string &src, const std::string &dst,
+                    size_t *bytes, int *files)
+{
+    std::unique_ptr<MFile> d(MFSOwner::File(dst));
+    if (!d || (!d->exists() && !d->mkDir()))
+    {
+        Serial.printf("cp: cannot create directory '%s'\r\n", dst.c_str());
+        return false;
+    }
+
+    std::unique_ptr<MFile> s(MFSOwner::File(src));
+    if (!s || !s->isDirectory())
+    {
+        Serial.printf("cp: '%s' is not a directory\r\n", src.c_str());
+        return false;
+    }
+    std::vector<std::pair<std::string, bool>> entries;
+    s->rewindDirectory();
+    MFile *rawEntry;
+    while ((rawEntry = s->getNextFileInDir()) != nullptr)
+    {
+        std::unique_ptr<MFile> entry(rawEntry);
+        if (entry->name.empty() || entry->name == "." || entry->name == ".." || entry->is_hidden)
+            continue;
+        entries.emplace_back(entry->name, entry->isDirectory());
+    }
+
+    bool ok = true;
+    for (const auto &e : entries)
+    {
+        if (ESP32Console::cancel_requested())
+            return false;
+        std::string from = src + "/" + e.first;
+        std::string to = dst + "/" + e.first;
+        if (e.second)
+        {
+            if (!cp_tree(from, to, bytes, files))
+                ok = false;
+            continue;
+        }
+        size_t total = 0;
+        if (copy_entry(src, dst, e.first, &total))
+        {
+            *bytes += total;
+            (*files)++;
+            Serial.printf("%s (%zu)\r\n", to.c_str(), total);
+        }
+        else
+            ok = false;
+    }
+    return ok;
+}
+
 int cp(int argc, char **argv)
 {
+    if (argc == 4 && (strcmp(argv[1], "-r") == 0 || strcmp(argv[1], "-R") == 0))
+    {
+        std::string src = resolve_path(argv[2]);
+        std::string dst = resolve_path(argv[3]);
+        ESP32Console::cancel_begin();
+        size_t bytes = 0;
+        int files = 0;
+        bool ok = cp_tree(src, dst, &bytes, &files);
+        Serial.printf("%d files, %zu bytes copied%s\r\n", files, bytes, ok ? "" : " (with errors)");
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc != 3)
     {
-        Serial.printf("Syntax is cp [ORIGIN] [TARGET]\r\n");
+        Serial.printf("Syntax is cp [-r] [ORIGIN] [TARGET]\r\n");
         return EXIT_FAILURE;
     }
 
