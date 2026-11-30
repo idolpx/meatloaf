@@ -1539,16 +1539,10 @@ uint8_t D64MStream::makeDirectory(std::string path)
         return ST_DISK_FULL;
     }
 
-    uint8_t et, es, slot;
-    uint8_t st = addDirectoryEntry(name, 0x86, ht, hs, 0, 0, 0, 2, &et, &es, &slot);
-    if (st != 0)
-    {
-        deallocateBlock(ht, hs);
-        deallocateBlock(dt, ds);
-        return st;
-    }
-
-    // Every directory header carries the partition's id, as VICE copies it
+    // The blocks are written BEFORE the entry exists, so a failure can leave
+    // at worst two allocated, unreferenced blocks (freed below) - never an
+    // entry pointing at a header that was never written. The header's
+    // back-pointer to its entry ($24-$26) is patched in once the entry is.
     std::string root = readBlock(curPartition().header_track, curPartition().header_sector);
     uint8_t ho = curPartition().header_offset;
     std::string pname = mstr::toPETSCII2(name);
@@ -1563,7 +1557,7 @@ uint8_t D64MStream::makeDirectory(std::string path)
     memcpy(&hb[ho], pname.data(), pname.size());
     if (root.size() == block_size)
     {
-        hb[ho + 0x12] = root[ho + 0x12];        // id at $16
+        hb[ho + 0x12] = root[ho + 0x12];        // the partition's id at $16
         hb[ho + 0x13] = root[ho + 0x13];
     }
     hb[ho + 0x15] = '1';                        // DOS type "1H" at $19
@@ -1572,15 +1566,43 @@ uint8_t D64MStream::makeDirectory(std::string path)
     hb[0x21] = hs;
     hb[0x22] = pht;
     hb[0x23] = phs;
-    hb[0x24] = et;
-    hb[0x25] = es;
-    hb[0x26] = slot * 32 + 2;
 
     std::string db(block_size, '\0');
     db[1] = (char)0xFF;
 
-    if (!writeBlock(ht, hs, hb) || !writeBlock(dt, ds, db))
+    if (!writeBlock(dt, ds, db) || !writeBlock(ht, hs, hb))
+    {
+        deallocateBlock(ht, hs);
+        deallocateBlock(dt, ds);
         return ST_WRITE_VERIFY;
+    }
+
+    uint8_t et, es, slot;
+    uint8_t st = addDirectoryEntry(name, 0x86, ht, hs, 0, 0, 0, 2, &et, &es, &slot);
+    if (st != 0)
+    {
+        deallocateBlock(ht, hs);
+        deallocateBlock(dt, ds);
+        return st;
+    }
+
+    hb[0x24] = et;
+    hb[0x25] = es;
+    hb[0x26] = slot * 32 + 2;
+    if (!writeBlock(ht, hs, hb))
+    {
+        // Take the entry back rather than leave one whose header does not
+        // know where it lives.
+        std::string dirsec = readBlock(et, es);
+        if (dirsec.size() == block_size)
+        {
+            dirsec[slot * 32 + 2] = 0x00;
+            writeBlock(et, es, dirsec);
+        }
+        deallocateBlock(ht, hs);
+        deallocateBlock(dt, ds);
+        return ST_WRITE_VERIFY;
+    }
     return 0;
 }
 
@@ -3067,6 +3089,7 @@ bool D64MFile::mkDir()
     if (stream == nullptr)
         return false;
     uint8_t st = stream->makeDirectory(pathInStream);
+    last_status = st;
     stream->close();
     if (st == 0)
         ImageBroker::disposeFor("d64", brokerUrl());
@@ -3099,6 +3122,10 @@ std::shared_ptr<D64MStream> D64MFile::openForUpdate()
     // stream method itself, and getSourceStream(in|out) on the entry's path
     // makes seekPath() take its write branch - which creates a FILE when the
     // name does not exist yet (MD) and fails outright on a DIR (R, RD).
+    // A DHD partition wrapper strips a leading partition component from
+    // pathInStream the first time anything asks; that must happen BEFORE the
+    // path is cleared, or the binding is latched to the selected partition.
+    bindPartition();
     std::string entry_path = pathInStream;
     pathInStream.clear();
     auto stream = std::static_pointer_cast<D64MStream>(

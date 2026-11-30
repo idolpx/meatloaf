@@ -435,6 +435,8 @@ public:
         return BASE::exists();
     }
 
+    void bindPartition() override { normalizePath(); }
+
 protected:
     // Handle the partition part of pathInStream once per MFile:
     // "$=P" switches to partition-list mode. A leading path component no

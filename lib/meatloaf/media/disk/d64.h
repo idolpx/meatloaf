@@ -999,6 +999,9 @@ public:
     bool mkDir() override;      // MD inside a CMD native partition
     bool rmDir() override;      // RD of an empty CMD native DIR
     std::shared_ptr<D64MStream> openForUpdate();
+    // Resolve any container-specific binding carried in pathInStream (a DHD
+    // partition) before openForUpdate() clears it. Nothing to do by default.
+    virtual void bindPartition() {}
     bool toggleLock() override;
     bool setDiskName(std::string name) override;
     time_t getLastWrite() override;

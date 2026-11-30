@@ -201,7 +201,7 @@ void CbmDos::cmdMakeDirectory(const std::string& arg)
         else if ( f->mkDir() )
             invalidateListings();
         else
-            m_host.dosSetStatus(ST_WRITE_VERIFY);
+            m_host.dosSetStatus(f->last_status ? f->last_status : ST_WRITE_VERIFY);
         return;
     }
 
@@ -256,7 +256,9 @@ void CbmDos::cmdRemoveDirectory(const std::string& arg)
     // with 1 when it went and 0 when the directory is not empty.
     if ( !f->pathInStream.empty() )
     {
-        if ( f->rmDir() )
+        if ( !f->isWritable )
+            m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        else if ( f->rmDir() )
         {
             m_host.dosSetStatus(ST_SCRATCHED, 1, 0);
             invalidateListings();

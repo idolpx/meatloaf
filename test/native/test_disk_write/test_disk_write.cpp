@@ -1655,6 +1655,42 @@ void test_dnp_rename_directory(void)
     remove(path.c_str());
 }
 
+void test_dnp_md_failed_write_leaves_no_entry(void)
+{
+    // Whichever single write fails, MD either succeeds completely or leaves
+    // no DIR entry behind - never one pointing at an unwritten header block.
+    bool saw_failure = false;
+    for (int k = 0; k < 40; k++)
+    {
+        auto path = make_blank_dnp("build_dnp_mdfail.dnp");
+        uint8_t st;
+        {
+            auto src = std::make_shared<FileContainerStream>(path);
+            auto image = dnp_fixture()->make(src);
+            image->mode = std::ios_base::in | std::ios_base::out;
+            src->fail_write_at = k;
+            st = image->makeDirectory("sub");
+        }
+        std::string root = dnp_block(read_all(path), 1, 34);
+        char msg[64];
+        snprintf(msg, sizeof(msg), "failing write #%d, status %d", k, st);
+        if (st == 0)
+        {
+            TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x86, (uint8_t)root[2], msg);
+            std::string hb = dnp_block(read_all(path), (uint8_t)root[3], (uint8_t)root[4]);
+            TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x48, (uint8_t)hb[2], msg);
+            TEST_ASSERT_EQUAL_UINT8_MESSAGE(34, (uint8_t)hb[0x25], msg);
+        }
+        else
+        {
+            saw_failure = true;
+            TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x00, (uint8_t)root[2], msg);
+        }
+        remove(path.c_str());
+    }
+    TEST_ASSERT_TRUE(saw_failure);
+}
+
 void test_md_refused_without_subdirectories(void)
 {
     for (const auto& f : all_formats())
@@ -2914,6 +2950,7 @@ void process()
     RUN_TEST(test_dnp_md_nested_and_save_inside);
     RUN_TEST(test_dnp_md_existing_name_is_63);
     RUN_TEST(test_dnp_rename_directory);
+    RUN_TEST(test_dnp_md_failed_write_leaves_no_entry);
     RUN_TEST(test_md_refused_without_subdirectories);
     RUN_TEST(test_dnp_rd_removes_empty_directory);
     RUN_TEST(test_dnp_rd_refuses_non_empty_and_missing);
