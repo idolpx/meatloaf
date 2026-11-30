@@ -281,6 +281,27 @@ void test_get_partition_arg(void)
     TEST_ASSERT_EQUAL(-2, GP("G-P\x05\x06\x07", 6));    // too long
 }
 
+// C64 OS 1.08 identifies an IDE64 by M-R $0002 answering "E6": the IDE64 holds
+// "IDE64" at $0000. The overlay lands only where the read overlaps it.
+void test_memory_identity_overlay(void)
+{
+    uint8_t d[8];
+    memset(d, 0, sizeof d);
+    size_t got = overlayMemoryIdentity("IDE64", 0x0000, 0x0002, d, 0, 2);
+    TEST_ASSERT_EQUAL(2, got);                       // unmapped read still answers
+    TEST_ASSERT_EQUAL_MEMORY("E6", d, 2);
+
+    memset(d, 0xAA, sizeof d);
+    got = overlayMemoryIdentity("IDE64", 0x0000, 0x0003, d, 4, 4);   // $0003-$0006
+    TEST_ASSERT_EQUAL(4, got);
+    TEST_ASSERT_EQUAL_MEMORY("64\xAA\xAA", d, 4);   // past the id: untouched
+
+    memset(d, 0x11, sizeof d);
+    got = overlayMemoryIdentity("IDE64", 0x0000, 0xFEA4, d, 2, 2);   // no overlap
+    TEST_ASSERT_EQUAL(2, got);
+    TEST_ASSERT_EQUAL_HEX8(0x11, d[0]);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -297,5 +318,6 @@ int main(int, char **)
     RUN_TEST(test_partition_command_detect); RUN_TEST(test_partition_command_text);
     RUN_TEST(test_partition_command_binary); RUN_TEST(test_single_partition_info);
     RUN_TEST(test_dir_request); RUN_TEST(test_get_partition_arg);
+    RUN_TEST(test_memory_identity_overlay);
     return UNITY_END();
 }

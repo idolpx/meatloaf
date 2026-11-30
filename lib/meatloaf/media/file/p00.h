@@ -56,10 +56,19 @@ public:
     P00MStream(std::shared_ptr<MStream> is) : MMediaStream(is) {
         entry_count = 1;
         readHeader();
+        // No "C64File" signature: not a PC64 file at all, just bytes behind a
+        // name that looks like one - C64 OS keeps its keyboard driver as
+        // KBD.C64, and .c64 is in this decoder's list. Serve it whole.
+        if (memcmp(header.signature, "C64File", 7) != 0)
+        {
+            header_size = 0;
+            header = Header{};
+            containerStream->seek(0x00);
+        }
         // A container shorter than its header (or one that failed to open) has
         // no data, not ~4 GB of it.
         uint32_t total = containerStream->size();
-        _size = total > sizeof(header) ? total - sizeof(header) : 0;
+        _size = total > header_size ? total - header_size : 0;
         Debug_printv("name[%s] size[%d]", header.filename, _size);
     };
 
@@ -105,6 +114,7 @@ protected:
     uint32_t writeFile(uint8_t* buf, uint32_t size) override { return 0; };
 
     Header header{};
+    uint32_t header_size = HEADER_SIZE;   // 0 when the file has no PC64 header
 
 private:
     bool isR00() const { return x00TypeLetter(url) == 'r'; }

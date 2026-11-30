@@ -1,3 +1,20 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
 #ifndef IEC_DOS_CBM_DOS_H
 #define IEC_DOS_CBM_DOS_H
 
@@ -52,6 +69,9 @@ protected:
   void cmdPosition();                                                         // P (REL record)
   bool cmdMemory(const std::string& command);                                 // M-R / M-W / M-E
   void cmdMemoryRead(uint16_t address);
+  // Identifying bytes the real drive holds at $0000 and M-R reports over drive
+  // memory (overlayMemoryIdentity); nullptr = none. Ide64Dos: "IDE64".
+  virtual const char* memoryIdentity() const { return nullptr; }
   void cmdMemoryWrite(uint16_t address);
   void cmdNew(const std::string& command, size_t colon);                      // N
   void cmdLock(const std::string& arg);                                       // L

@@ -843,9 +843,17 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
         }
         else
         {
-            // Recursively set the source file
+            // Recursively set the source file. sourcePath can itself end inside
+            // a container (".../image.hdd/os/drivers" for a ".c64" in that
+            // folder): its own pathInStream ("os/drivers") is the folder, so
+            // the entry is APPENDED to it - overwriting it looked the entry up
+            // at the image root.
             targetFile->sourceFile = File(sourcePath);
-            targetFile->sourceFile->pathInStream = sourcePathInStream;
+            std::string &inner = targetFile->sourceFile->pathInStream;
+            if ( inner.empty() || sourcePathInStream.empty() )
+                inner += sourcePathInStream;
+            else
+                inner = (mstr::endsWith(inner, "/") ? inner : inner + "/") + sourcePathInStream;
         }
         //Debug_printv( ANSI_RED_BOLD "sourcePath[%s] sourcePathInStream[%s]", sourcePath.c_str(), sourcePathInStream.c_str());
 

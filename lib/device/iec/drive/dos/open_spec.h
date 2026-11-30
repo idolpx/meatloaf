@@ -1,3 +1,20 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
 #ifndef IEC_DOS_OPEN_SPEC_H
 #define IEC_DOS_OPEN_SPEC_H
 
@@ -48,6 +65,14 @@ int parsePartitionCommand(const uint8_t* data, int len);
 // $A0-padded name, start, reserved, size. Partition 0 is sd2iec's fixed
 // SYSTEM entry; any other number gets the empty answer (30 zeros + CR).
 void buildSinglePartitionInfo(uint8_t part, uint8_t type, uint8_t out[31]);
+
+// Lays a drive's identifying memory bytes (id, at idAddr) over an M-R reply of
+// count bytes read at address, of which got came from drive memory. Returns the
+// new length: the reply reaches at least the end of the id bytes it overlaps.
+// C64 OS 1.08 asks M-R $0002 and takes "E6" for an IDE64, which holds "IDE64"
+// at $0000.
+size_t overlayMemoryIdentity(const char* id, uint16_t idAddr, uint16_t address,
+                             uint8_t* data, size_t got, unsigned count);
 
 // A directory request with a path and/or a name pattern, as CBM/CMD drives and
 // sd2iec take them: "$[path:]pattern[=type]". "$:NAME", "$NAME*" (what
