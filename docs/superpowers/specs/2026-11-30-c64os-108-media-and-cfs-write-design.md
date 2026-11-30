@@ -8,9 +8,17 @@ and C64 OS can save to the `.hdd` (settings, setup, files), as it can on a real 
 
 ## Work, in order
 
-1. **`LOAD"$=P"` lists partitions again on DHD/FD.** Regression from the 2026-11-30 `$0` fix: a
-   local `$=...` request no longer reaches the partition-list path (it is cleared as a plain
-   listing). Native test in `test_dos_parse` where reachable; hardware check on a DHD and a D1M.
+1. **Partitions list and change on DHD, FD and `.hdd`.**
+   - `LOAD"$=P"` lists partitions again. Regression from the 2026-11-30 `$0` fix: a local
+     `$=...` request is cleared into a plain listing. It hits `.hdd` too (the 2026-11-30 "partition
+     list" on the `.hdd` was really its root directory). Native test in `test_dos_parse`;
+     hardware check on a DHD, a D1M and a `.hdd`.
+   - `G-P` on a `.hdd` answers the CFS partition's record (number, type, name, start, size) in
+     the CMD layout, instead of 31; C64 OS and other software ask for it. The CMD record layout
+     is reused; CFS-specific values are recorded in findings.
+   - `CP<n>` / `C<shift-P>` on a `.hdd` are already implemented; they are verified on a
+     MULTI-partition `.hdd` (one on the SD card if there is one, otherwise one made for the
+     test), together with `$=P`, `G-P` and the console `partition` command.
 2. **CMD and DNP identify as CMD for C64 OS 1.08.** 1.08's `IEC.LIB.R` identifies a CMD drive by
    `M-R $FEA4` = `HD`/`FD`/`RD`/`RL` (no `X?` any more). `CmdHdDos` answers `HD` (DHD) or `FD`
    (D1M/D2M/D4M); a plain `.dnp` answers `HD` (decided: a DNP is a CMD native partition; C64 OS
