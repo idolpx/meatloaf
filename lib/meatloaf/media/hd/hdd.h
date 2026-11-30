@@ -184,7 +184,7 @@ public:
     // Cached; every allocation change below invalidates it.
     uint32_t countFreeBlocks();
 
-    // --- writing (hdd_write.cpp), procedures ported from fusecfs 2.0.4 ----
+    // --- writing (hdd.cpp "Writing"), procedures ported from fusecfs 2.0.4 ----
     // Paths are relative to the selected partition, as for reading.
     bool removeFile(std::string path);                          // S:
     bool renameFile(std::string path, std::string new_name);    // R: (new_name UTF-8)
@@ -457,7 +457,7 @@ public:
     bool isDirectory() override;
     bool exists() override;
 
-    // Writes inside the image (hdd_write.cpp); the container itself is an
+    // Writes inside the image (hdd.cpp "Writing"); the container itself is an
     // ordinary file on its backend.
     bool remove() override;
     bool rename(std::string dest) override;
