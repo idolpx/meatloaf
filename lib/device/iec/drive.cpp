@@ -1484,8 +1484,11 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                                 //m_cwd.reset(MFSOwner::File(f->url));
                                 // "$path:pattern" lists that directory and stays
                                 // where it is, as a CBM drive does.
+                                // fullUrl(), not url: inside an image url is the
+                                // CONTAINER, so LOAD"OS",8 listed the directory and
+                                // left the drive at the image root.
                                 if ( dirPath.empty() )
-                                    set_cwd(f->url, true);
+                                    set_cwd(f->fullUrl(), true);
                                 Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "f.url[%s] m_cwd[%s]", f->url.c_str(), m_cwd->url.c_str());
                                 Debug_printv("Reading directory [%s]", f->url.c_str());
                                 setStatusCode(ST_OK);
