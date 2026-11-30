@@ -80,6 +80,11 @@ static std::vector<std::string> splitPathComponents(const std::string &path)
     return parts;
 }
 
+std::vector<std::string> HDDMStream::splitPath(const std::string &path)
+{
+    return splitPathComponents(path);
+}
+
 static std::string trimEntryName(const char *name, size_t max, char pad)
 {
     std::string s(name, max);
@@ -151,8 +156,10 @@ bool HDDMStream::readHeader()
     return true;
 }
 
-void HDDMStream::setPartitionExtent(uint32_t start, uint32_t end)
+void HDDMStream::setPartitionExtent(uint32_t start, uint32_t end, uint8_t bam, bool writeable)
 {
+    part_bam = bam;
+    part_writeable = writeable;
     if (start == part_start_lba && end == part_end_lba)
         return;     // same partition, keep the cached free count
 
@@ -185,7 +192,7 @@ uint32_t HDDMStream::countFreeBlocks()
     uint32_t groups = 0;
     for (uint32_t base = part_start_lba; base <= part_end_lba; base += 4096)
     {
-        if (!readSector(base, buf))
+        if (!readSector(base + part_bam, buf))
         {
             Debug_printv("usage bitmap read failed at LBA %lu", base);
             break;
@@ -256,7 +263,8 @@ bool HDDMStream::selectPartitionByName(std::string name)
     partition_list = false;
     dir_start_lba = sel->root_dir.getLBA();
     dir_label = trimEntryName(sel->name, 16, '\0');
-    setPartitionExtent(sel->start.getLBA(), sel->end.getLBA());
+    setPartitionExtent(sel->start.getLBA(), sel->end.getLBA(),
+                       sel->root_dir.b[0] >> 7, (sel->start.b[0] & 0x10) != 0);
     restartDirWalk();
     entry_index = 0;
 
@@ -290,7 +298,8 @@ bool HDDMStream::selectPartitionByNumber(uint8_t number)
         partition_list = false;
         dir_start_lba = pe.root_dir.getLBA();
         dir_label = trimEntryName(pe.name, 16, '\0');
-        setPartitionExtent(pe.start.getLBA(), pe.end.getLBA());
+        setPartitionExtent(pe.start.getLBA(), pe.end.getLBA(),
+                           pe.root_dir.b[0] >> 7, (pe.start.b[0] & 0x10) != 0);
         restartDirWalk();
         entry_index = 0;
         return true;
@@ -361,6 +370,7 @@ uint32_t HDDMStream::nextDirSector()
 void HDDMStream::restartDirWalk()
 {
     walk_lba = 0;
+    walk_prev_lba = 0;
     walk_pos = 0;
     walk_count = 0;
 }
@@ -388,8 +398,10 @@ bool HDDMStream::seekEntry(uint16_t index)
             uint32_t nxt = nextDirSector();
             if (nxt == 0)
                 return false;
+            uint32_t prev = walk_lba;
             if (!readDirSector(nxt))
                 return false;
+            walk_prev_lba = prev;
             walk_pos = 0;
         }
 
@@ -435,6 +447,9 @@ bool HDDMStream::seekEntry(uint16_t index)
         entry.is_hidden = de.pointer.isHidden() || !de.isClosed();
 
         entry_index = index;
+        entry_dir_lba = walk_lba;
+        entry_slot = walk_pos - 1;
+        entry_prev_lba = walk_prev_lba;
 
         // Debug_printv("Entry[%d]: %s Type:%s Size:%lu IsDir:%d IsHidden:%d",
         //              index, entry.filename.c_str(), entry.type.c_str(), entry.size, entry.is_directory, entry.is_hidden);
@@ -651,6 +666,12 @@ HDDMStream::Pointer HDDMStream::assembleNextTree(uint8_t k)
     return p;
 }
 
+// The tree layout is fusecfs's (read_tree_search()), the reference
+// implementation: the 64 KB block number pos/65536 is a path of 3-bit digits,
+// one per level below the root, each digit bit-reversed. The earlier
+// depth-first reading of the spec agreed with it only below 128 KB, so every
+// file larger than that read zeros (or another file's data) from 128 KB on -
+// measured on C64 OS's 1.08.UPDATE.CAR (170709 bytes).
 bool HDDMStream::dataSectorForPos(uint32_t pos, uint32_t *lba, bool *hole)
 {
     *hole = false;
@@ -661,43 +682,27 @@ bool HDDMStream::dataSectorForPos(uint32_t pos, uint32_t *lba, bool *hole)
         return true;
     }
 
+    uint32_t digits = 0;
+    uint8_t level = treePath(pos, &digits);
     uint32_t tree_lba = file_tree.getLBA();
-    uint8_t d = tree_depth;
-    uint64_t p = pos;
-
-    while (d > 1 && p >= 65536)
+    while (level)
     {
         if (!loadTreeSector(tree_lba))
             return false;
-
-        uint64_t sub = treeCoverage(d - 1);
-        uint64_t q = p - 65536;
-        uint8_t k = q / sub;
-        if (k > 7)
-            return false;
-
-        Pointer np = assembleNextTree(k);
-        if (np.b[0] == 0 && np.b[1] == 0 && np.b[2] == 0 && np.b[3] == 0)
+        tree_lba = getTreeLink(tree_buf + (digits & 7) * 64);
+        if (tree_lba == 0)
         {
             *hole = true;
             return true;
         }
-
-        tree_lba = np.getLBA();
-        p = q % sub;
-        d--;
-    }
-
-    if (p >= 65536)
-    {
-        Debug_printv("Tree too shallow for position %lu (depth %d)", pos, tree_depth);
-        return false;
+        digits >>= 3;
+        level--;
     }
 
     if (!loadTreeSector(tree_lba))
         return false;
 
-    const Pointer *dp = (const Pointer *)&tree_buf[(p / 512) * 4];
+    const Pointer *dp = (const Pointer *)&tree_buf[((pos >> 9) & 127) * 4];
     if (dp->isZero())
     {
         *hole = true;
@@ -759,8 +764,28 @@ bool HDDMStream::seekPath(std::string path)
 
     if (mode == std::ios_base::out)
     {
-        Debug_printv("CFS write not supported [%s]", path.c_str());
-        return false;
+        PathResult r = resolvePath(path);
+        if (r == PATH_DIR)
+            return false;
+        auto parts = splitPathComponents(path);
+        if (parts.empty())
+            return false;
+        if (r == PATH_FILE)
+        {
+            // SAVE"@:file": the old file goes first, its slot is reused.
+            Debug_printv("Overwriting [%s]", path.c_str());
+            if (!removeFile(path))
+                return false;
+        }
+        std::string parent;
+        for (size_t i = 0; i + 1 < parts.size(); i++)
+        {
+            if (i) parent += '/';
+            parent += parts[i];
+        }
+        if (!seekDirectory(parent))
+            return false;
+        return beginFileWrite(parts.back());
     }
 
     PathResult r = resolvePath(path);
