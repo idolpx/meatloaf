@@ -368,11 +368,14 @@ bool D64MStream::initializeBlocks()
     fill_block[0] = 0x4B;  // First byte is 0x4B
     memset(&fill_block[1], 0x01, block_size - 1);  // Rest is 0x01
 
-    // Fill all blocks in all tracks
-    for (uint8_t t = 1; t <= getTrackCount(); t++)
+    // Fill all blocks in all tracks. uint16_t on purpose: a CMD native
+    // partition has 256 sectors per track (a uint8_t count is 0 - nothing was
+    // ever filled) and up to 255 tracks (t <= 255 never ends - an
+    // "N0:name,id,255" on a DNP hung the drive).
+    for (uint16_t t = 1; t <= getTrackCount(); t++)
     {
-        uint8_t sectors = getSectorCount(t);
-        for (uint8_t s = 0; s < sectors; s++)
+        uint16_t sectors = getSectorCount(t);
+        for (uint16_t s = 0; s < sectors; s++)
         {
             // Skip the directory track (track 18) - it will be initialized separately
             if (t == curPartition().header_track)
@@ -2942,6 +2945,10 @@ bool D64MFile::format(std::string header_info)
                  (int)spec.track_count, (int)spec.error_info);
 
     image->prior_size = prior_size;
+    // A plain .dnp keeps its size, as a CMD native partition does when it is
+    // formatted: "N0:name,id" on a 16 MB image used to make it one track.
+    if (spec.track_count == 0 && image->hasNativeDirectories() && prior_size >= 65536)
+        spec.track_count = std::min<uint32_t>(255, prior_size / 65536);
     bool ok = image->formatImage(spec.name, spec.id, spec.track_count, spec.error_info);
 
     delete newFile;

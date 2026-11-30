@@ -1930,6 +1930,41 @@ void test_extended_d64_bam_lives_at_dolphin_offset(void)
 // DNP has no c1541 oracle, so these bytes are checked against the CMD layout,
 // not against our own reading of them - an engine that is wrong on both sides
 // agrees with itself.
+// A CMD native partition has 256 sectors per track and up to 255 tracks: the
+// format's fill loop counted both in a uint8_t, so it never filled a block
+// (256 sectors wrapped to 0) and with 255 tracks never ended (t <= 255) - an
+// "N0:name,id,255" hung the drive.
+void test_dnp_format_fills_256_sector_tracks_and_ends_at_255_tracks(void)
+{
+    const FormatFixture* dnp = nullptr;
+    for (const auto& f : all_formats())
+        if (std::string(f.name) == "dnp") { dnp = &f; break; }
+    TEST_ASSERT_NOT_NULL(dnp);
+    const char* path = "build_dnp_fill.dnp";
+    for (int tracks : {2, 255})
+    {
+        remove(path);
+        { FILE* mk = fopen(path, "wb"); if (mk) fclose(mk); }
+        {
+            auto src = std::make_shared<FileContainerStream>(path, 0);
+            auto image = dnp->make(src);
+            TEST_ASSERT_TRUE(image->formatImage("fill", "01", tracks, false));
+        }
+        FILE* fp = fopen(path, "rb");
+        TEST_ASSERT_NOT_NULL(fp);
+        fseek(fp, 0, SEEK_END);
+        long size = ftell(fp);
+        uint8_t b[2] = {0, 0};
+        fseek(fp, ((long)(tracks - 1) * 256 + 255) * 256, SEEK_SET);   // last track, sector 255
+        fread(b, 1, 2, fp);
+        fclose(fp);
+        TEST_ASSERT_EQUAL((long)tracks * 256 * 256, size);
+        TEST_ASSERT_EQUAL_HEX8(0x4B, b[0]);
+        TEST_ASSERT_EQUAL_HEX8(0x01, b[1]);
+    }
+    remove(path);
+}
+
 void test_dnp_bam_is_msb_first(void)
 {
     const FormatFixture* dnp = nullptr;
@@ -3062,6 +3097,7 @@ void process()
     RUN_TEST(test_dnp_rd_refuses_non_empty_and_missing);
     RUN_TEST(test_format_honours_track_count_and_error_info);
     RUN_TEST(test_extended_d64_bam_lives_at_dolphin_offset);
+    RUN_TEST(test_dnp_format_fills_256_sector_tracks_and_ends_at_255_tracks);
     RUN_TEST(test_dnp_bam_is_msb_first);
     RUN_TEST(test_parse_format_spec);
     RUN_TEST(test_d90_blocks_free_matches_c1541);
