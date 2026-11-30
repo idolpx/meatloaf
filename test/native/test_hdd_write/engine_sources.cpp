@@ -6,5 +6,4 @@
 #include "../../../lib/utils/string_utils.cpp"
 #include "../../../lib/meatloaf/meat_media.cpp"
 #include "../../../lib/meatloaf/media/hd/hdd.cpp"
-#include "../../../lib/meatloaf/media/hd/hdd_write.cpp"
 #include "../test_disk_write/native_stubs.cpp"
