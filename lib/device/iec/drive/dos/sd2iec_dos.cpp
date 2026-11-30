@@ -435,7 +435,8 @@ void CbmDos::cmdSetTime(const std::string& command, size_t colon)
 
 
 
-// R-P, D-P on media with no partition table: 31. CmdHdDos overrides them and G-P.
+// R-P, D-P and GEOS on media with no partition table: 31. CmdHdDos overrides
+// them and G-P.
 // G-P[<partition>] with no partition table: sd2iec's single-partition answer
 // (buildSinglePartitionInfo()). No byte, or 255, means the current one - 1.
 void CbmDos::cmdGetPartitionInfo()
