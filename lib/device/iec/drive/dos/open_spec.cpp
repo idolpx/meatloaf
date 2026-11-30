@@ -237,6 +237,10 @@ bool parseDirectoryRequest(const std::string& name, std::string& path, std::stri
             t = pat[eq + 1];
         pat.erase(eq);
     }
+    // "$0" / "$0=P" with no colon: the digits are the DRIVE number, not a name
+    if ( colon == std::string::npos && !pat.empty()
+         && pat.find_first_not_of("0123456789") == std::string::npos )
+        pat.clear();
     if ( pat.empty() )
     {
         if ( p.empty() && t == 0 )

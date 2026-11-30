@@ -247,6 +247,7 @@ private:
   MFile   *m_dir;
   uint8_t  m_headerLine;
   bool     m_x00_names = false;
+  bool     m_ext_types = true;
   std::vector<std::string> m_headers;
 };
 
