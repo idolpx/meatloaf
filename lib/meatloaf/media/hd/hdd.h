@@ -181,9 +181,19 @@ public:
     PathResult resolvePath(std::string path);
 
     // Free data sectors in the SELECTED partition, from its usage bitmaps.
-    // Cached: it costs one sector read per 2 MB of partition and CFS is
-    // read-only here, so the count cannot change under us.
+    // Cached; every allocation change below invalidates it.
     uint32_t countFreeBlocks();
+
+    // --- writing (hdd_write.cpp), procedures ported from fusecfs 2.0.4 ----
+    // Paths are relative to the selected partition, as for reading.
+    bool removeFile(std::string path);                          // S:
+    bool renameFile(std::string path, std::string new_name);    // R: (new_name UTF-8)
+    // MD: 0 OK, 30 bad name, 62 no parent, 63 exists, 72 full, 26 read-only.
+    uint8_t makeDirectory(std::string path);
+    // RD: 1 removed, 0 not empty, -1 no such directory or not allowed.
+    int removeDirectory(std::string path);
+    void setWriteFileType(uint8_t cbm_type) override { create_type = cbm_type & 0x07; }
+    void close() override;
 
 protected:
     struct Header {
@@ -214,6 +224,25 @@ protected:
     // Extent of the selected partition, for the usage-bitmap walk
     uint32_t part_start_lba = 0;
     uint32_t part_end_lba = 0;
+    uint8_t part_bam = 0;           // active bitmap: sector 0 or 1 of each group (root ptr BITMAP bit)
+    bool part_writeable = false;    // partition start pointer WRITEABLE bit
+
+    // Where seekEntry(index) found the current entry: its directory sector,
+    // slot, and the sector before it in the chain (0 = first sector).
+    uint32_t entry_dir_lba = 0;
+    uint8_t entry_slot = 0;
+    uint32_t entry_prev_lba = 0;
+    uint32_t walk_prev_lba = 0;
+
+    // File being written (seekPath in out mode)
+    bool creating = false;
+    uint8_t create_type = 2;        // CBM type: 1 SEQ, 2 PRG, 3 USR
+    uint32_t wr_dir_lba = 0;
+    uint8_t wr_slot = 0;
+    uint32_t wr_tree = 0;           // tree root sector
+    uint32_t wr_size = 0;
+    uint32_t wr_last_block = 0;     // allocation hints, as fusecfs
+    uint32_t wr_last_tree = 0;
     uint32_t blocks_free = 0;
     bool blocks_free_valid = false;
 
@@ -243,7 +272,7 @@ protected:
     bool readHeader() override;
     bool readSector(uint32_t lba, uint8_t *buf);
 
-    void setPartitionExtent(uint32_t start, uint32_t end);
+    void setPartitionExtent(uint32_t start, uint32_t end, uint8_t bam = 0, bool writeable = false);
     bool selectPartitionByName(std::string name);   // "" = default partition
     bool selectPartitionByNumber(uint8_t number);   // 1-based, valid entries only
     bool selectCurrentPartition();
@@ -258,7 +287,7 @@ protected:
     bool seekEntry(uint16_t index) override;
 
     uint32_t readFile(uint8_t* buf, uint32_t size) override;
-    uint32_t writeFile(uint8_t* buf, uint32_t size) override { return 0; };
+    uint32_t writeFile(uint8_t* buf, uint32_t size) override;
     bool seekPath(std::string path) override;
 
     // Data tree traversal
@@ -267,6 +296,27 @@ protected:
     Pointer assembleNextTree(uint8_t k);            // from cached tree sector
     bool dataSectorForPos(uint32_t pos, uint32_t *lba, bool *hole);
     static uint64_t treeCoverage(uint8_t depth);
+    // Tree path of a file position, as fusecfs read_tree_search(): the 64 KB
+    // block number m = pos/65536 is written in bijective base 8, one 3-bit
+    // digit per level, and each digit is BIT-REVERSED. Returns the level
+    // count and the digits (lowest 3 bits = the root's child).
+    static uint8_t treePath(uint32_t pos, uint32_t *digits);
+    static std::vector<std::string> splitPath(const std::string &path);
+    static uint32_t getTreeLink(const uint8_t *group64);
+    static void setTreeLink(uint8_t *group64, uint32_t lba);
+    static void setPointer(uint8_t *p, uint32_t lba);   // keeps HIDDEN and SLICE bits
+    static void setDirNext(uint8_t *sector, uint32_t lba);
+    static uint32_t getDirNext(const uint8_t *sector);
+    static void fillTime(uint8_t *t, time_t when);
+
+    bool writeSector(uint32_t lba, const uint8_t *buf);
+    uint32_t allocSector(uint32_t near, bool data);      // 0 when full
+    void freeSector(uint32_t lba);
+    void freeTree(uint32_t tree, int level);
+    bool findFreeSlot(uint32_t *dir_lba, uint8_t *slot); // in dir_start_lba's chain, extends it
+    bool beginFileWrite(std::string name);
+    bool finalizeFileWrite();
+    bool deleteEntry(uint32_t dir_lba, uint8_t slot, uint32_t prev_lba);
 
 private:
     friend class HDDMFile;
@@ -407,6 +457,13 @@ public:
     bool isDirectory() override;
     bool exists() override;
 
+    // Writes inside the image (hdd_write.cpp); the container itself is an
+    // ordinary file on its backend.
+    bool remove() override;
+    bool rename(std::string dest) override;
+    bool mkDir() override;
+    bool rmDir() override;
+
     bool isDir = true;
     bool dirIsOpen = false;
 
@@ -425,6 +482,10 @@ protected:
     // Writes the resolved partition into the stream, which is how the stream
     // learns which directory is its root. Safe to call with a null stream.
     void applyPartition(const std::shared_ptr<HDDMStream>& image);
+
+    // A private in|out stream on the CONTAINER, partition applied (never the
+    // ImageBroker's read-only one); listings are re-read afterwards.
+    std::shared_ptr<HDDMStream> openForUpdate();
 
     bool normalized = false;
     bool listing_partitions = false;
