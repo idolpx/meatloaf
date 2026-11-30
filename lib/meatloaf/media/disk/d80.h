@@ -37,6 +37,9 @@ class D80MStream : public D64MStream {
     // override everything that requires overriding here
 
 public:
+    // DOS type in the header, as a 8050 writes it (and c1541)
+    const char* dosTypeChars() const override { return "2C"; }
+
     D80MStream(std::shared_ptr<MStream> is) : D64MStream(is)
     {
         // D80 Partition Info

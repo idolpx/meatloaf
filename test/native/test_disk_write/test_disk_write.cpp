@@ -1754,6 +1754,44 @@ void test_dnp_root_header_follows_a_header_rename(void)
     remove(path.c_str());
 }
 
+void test_format_writes_the_dos_type_c1541_writes(void)
+{
+    // The DOS type in a header ("2A" 1541/1571, "3D" 1581, "2C" 8050/8250) is
+    // what a listing shows after the id. writeHeader() used to write "2A" for
+    // every format. c1541 is the oracle: format with it and with the engine,
+    // read both headers back the same way, and compare.
+    if (!c1541_available())
+        TEST_IGNORE_MESSAGE("c1541 not found; set C1541 env var");
+    for (const auto& f : all_formats())
+    {
+        if (!f.has_c1541_oracle) continue;
+        std::string ours = std::string("build_dostype_ours.") + f.ext;
+        std::string ref  = std::string("build_dostype_ref.") + f.ext;
+        remove(ours.c_str()); remove(ref.c_str());
+        {
+            auto src = std::make_shared<FileContainerStream>(ours, f.size);
+            auto image = f.make(src);
+            TEST_ASSERT_TRUE_MESSAGE(image->formatImage("test", "01"), f.name);
+        }
+        c1541_run("-format " + c1541_quote("test,01") + " " + f.ext + " " + c1541_quote(ref));
+
+        std::string got[2];
+        const std::string* paths[2] = { &ours, &ref };
+        for (int i = 0; i < 2; i++)
+        {
+            auto src = std::make_shared<FileContainerStream>(*paths[i]);
+            auto image = f.make(src);
+            image->mode = std::ios_base::in;
+            TEST_ASSERT_TRUE_MESSAGE(image->seekDirectory(""), f.name);
+            got[i] = std::string(&image->header.id_dos[3], 2);
+        }
+        char msg[64];
+        snprintf(msg, sizeof(msg), "%s: ours [%s] c1541 [%s]", f.name, got[0].c_str(), got[1].c_str());
+        TEST_ASSERT_TRUE_MESSAGE(got[0] == got[1], msg);
+        remove(ours.c_str()); remove(ref.c_str());
+    }
+}
+
 void test_md_refused_without_subdirectories(void)
 {
     for (const auto& f : all_formats())
@@ -3018,6 +3056,7 @@ void process()
     RUN_TEST(test_dnp_rename_directory_renames_its_header);
     RUN_TEST(test_dnp_directory_block_count_grows_with_its_chain);
     RUN_TEST(test_dnp_root_header_follows_a_header_rename);
+    RUN_TEST(test_format_writes_the_dos_type_c1541_writes);
     RUN_TEST(test_md_refused_without_subdirectories);
     RUN_TEST(test_dnp_rd_removes_empty_directory);
     RUN_TEST(test_dnp_rd_refuses_non_empty_and_missing);
