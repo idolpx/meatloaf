@@ -18,6 +18,7 @@
 // .HDD - IDE64 Filesystem 0.11 revision 5 © 2001-2003 by Soci/Singular (Commodore File System)
 //
 // https://singularcrew.hu/idedos/cfs.html
+// https://singularcrew.hu/idedos/IDE64_users_guide.pdf
 // https://singularcrew.hu/ide64warez/site/other-OS/Windows/fusecfs-2.0.4-win.zip
 // https://www.ide64.org/vice_ide64_howto_rev2.txt
 //
@@ -195,6 +196,14 @@ public:
     void setWriteFileType(uint8_t cbm_type) override { create_type = cbm_type & 0x07; }
     void close() override;
 
+    // REL (spec): FILETYPE %010, type "REL", size in 3 bytes at $10, record
+    // length at $13, records in the ordinary block tree; a hole reads $FF at a
+    // record start and $00 elsewhere. relStorage() serves the REL entry the
+    // last seekPath() found.
+    std::unique_ptr<RELStorage> createRel(std::string path, uint8_t record_length);
+    std::unique_ptr<RELStorage> relStorage() override;
+    uint8_t relRecordLength() override { return rel_len; }
+
 protected:
     struct Header {
         std::string disk_label;
@@ -233,6 +242,12 @@ protected:
     uint8_t entry_slot = 0;
     uint32_t entry_prev_lba = 0;
     uint32_t walk_prev_lba = 0;
+
+    // REL entry found by seekPath()
+    uint8_t rel_len = 0;
+    uint32_t rel_dir_lba = 0;
+    uint8_t rel_slot = 0;
+    uint32_t rel_tree = 0;
 
     // File being written (seekPath in out mode)
     bool creating = false;
@@ -314,12 +329,43 @@ protected:
     void freeSector(uint32_t lba);
     void freeTree(uint32_t tree, int level);
     bool findFreeSlot(uint32_t *dir_lba, uint8_t *slot); // in dir_start_lba's chain, extends it
+    bool createEntry(std::string name, uint8_t attributes, const char *type3, uint8_t rel_len,
+                     uint32_t *dir_lba, uint8_t *slot, uint32_t *tree);
+    // rel_len != 0: a newly allocated data sector starts as the REL hole
+    // pattern ($FF at each record start), so records sharing it still read empty.
+    uint32_t writeDataAt(uint32_t tree, uint32_t start, const uint8_t *buf, uint32_t size, int *err,
+                         uint8_t rel_len = 0);
+    // Reads through the tree rooted at `tree`; holes read $00, or for a REL
+    // (rel_len != 0) $FF at each record start.
+    uint32_t readDataAt(uint32_t tree, uint32_t start, uint8_t *buf, uint32_t size, uint8_t rel_len);
     bool beginFileWrite(std::string name);
     bool finalizeFileWrite();
     bool deleteEntry(uint32_t dir_lba, uint8_t slot, uint32_t prev_lba);
 
 private:
     friend class HDDMFile;
+    friend class HDDRelStorage;
+};
+
+// REL record bytes of a CFS REL entry (see HDDMStream::createRel()). Holds
+// the stream, which must be read-write for writes.
+class HDDRelStorage : public RELStorage {
+public:
+    HDDRelStorage(std::shared_ptr<HDDMStream> s, uint32_t dir_lba, uint8_t slot, uint32_t tree, uint8_t len)
+        : s_(std::move(s)), dir_lba_(dir_lba), slot_(slot), tree_(tree), len_(len) {}
+    uint32_t size() override;
+    uint32_t readAt(uint32_t off, uint8_t* buf, uint32_t n) override;
+    uint32_t writeAt(uint32_t off, const uint8_t* buf, uint32_t n) override;
+    uint8_t  grow(uint32_t new_size) override;
+    bool     writable() override;
+    // Records past the old end are holes, which read $FF,0... - nothing to write.
+    bool     fillsNewRecords() const override { return true; }
+private:
+    std::shared_ptr<HDDMStream> s_;
+    uint32_t dir_lba_;
+    uint8_t slot_;
+    uint32_t tree_;
+    uint8_t len_;
 };
 
 
@@ -463,6 +509,7 @@ public:
     bool rename(std::string dest) override;
     bool mkDir() override;
     bool rmDir() override;
+    std::shared_ptr<MStream> createRelStream(uint8_t record_length) override;
 
     bool isDir = true;
     bool dirIsOpen = false;
