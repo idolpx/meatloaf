@@ -4,6 +4,8 @@
 #include "cast_command.h"
 #include "string_utils.h"
 
+#include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 
 static std::string lowerAscii(std::string s)
@@ -29,8 +31,9 @@ static bool parseInt(const std::string &s, long &v)
     if (s.empty())
         return false;
     char *end = nullptr;
+    errno = 0;
     v = strtol(s.c_str(), &end, 10);
-    return end && *end == '\0';
+    return end && *end == '\0' && errno == 0 && v >= INT32_MIN && v <= INT32_MAX;
 }
 
 bool castParseCommand(const std::string &line, CastCommand &out, std::string &err)
@@ -160,8 +163,27 @@ bool castLocalUrl(const std::string &path, const std::string &ip,
         err = "absolute path required";
         return false;
     }
+    std::string norm;
+    for (char c : path)
+        if (!(c == '/' && !norm.empty() && norm.back() == '/'))
+            norm += c;
+    {
+        size_t i = 1;
+        while (i <= norm.size())
+        {
+            size_t e = norm.find('/', i);
+            if (e == std::string::npos) e = norm.size();
+            std::string seg = norm.substr(i, e - i);
+            if (seg == "." || seg == "..")
+            {
+                err = "invalid path";
+                return false;
+            }
+            i = e + 1;
+        }
+    }
     for (auto &r : web_roots)
-        if (!r.empty() && path.compare(0, r.size(), r) == 0)
+        if (!r.empty() && norm.compare(0, r.size(), r) == 0)
         {
             err = "web root not allowed";
             return false;
@@ -171,7 +193,7 @@ bool castLocalUrl(const std::string &path, const std::string &ip,
         err = "no network";
         return false;
     }
-    url = "http://" + ip + pctEncodePath(path);
+    url = "http://" + ip + pctEncodePath(norm);
     return true;
 }
 
@@ -230,6 +252,8 @@ std::string castFormatStatus(const CastStatus &st)
     for (auto &c : q)
         if (c == '"')
             c = '\'';
+        else if ((unsigned char)c < 0x20)
+            c = ' ';
     std::string o = state;
     o += ',';
     if (st.position >= 0) o += std::to_string(st.position);
