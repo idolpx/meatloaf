@@ -132,6 +132,9 @@ bool CbmDos::cmdCbm(std::string& command, uint8_t media, size_t colon_position)
             return true;
 
         case 'L':
+            // LINK:name=target is a Meatloaf command (cmdMeatloafExtended)
+            if ( mstr::startsWith(command, "LINK") )
+                break;
             if ( colon_position )
             {
                 cmdLock(command.substr(colon_position + 1));

@@ -159,6 +159,8 @@ bool HDDMStream::readHeader()
     return true;
 }
 
+// @End of partition is EXCLUSIVE (fusecfs: sector < end; real images put
+// the backup partition directory exactly at the last partition's end).
 void HDDMStream::setPartitionExtent(uint32_t start, uint32_t end, uint8_t bam, bool writeable)
 {
     part_bam = bam;
@@ -193,7 +195,7 @@ uint32_t HDDMStream::countFreeBlocks()
 
     uint8_t buf[512];
     uint32_t groups = 0;
-    for (uint32_t base = part_start_lba; base <= part_end_lba; base += 4096)
+    for (uint32_t base = part_start_lba; base < part_end_lba; base += 4096)   // @End is exclusive
     {
         if (!readSector(base + part_bam, buf))
         {
@@ -327,7 +329,7 @@ bool HDDMStream::seekPartitionEntry(uint16_t index)
             entry.filename = trimEntryName(pe.name, 16, '\0');
             entry.size = 0;
             if (pe.end.getLBA() >= pe.start.getLBA())
-                entry.size = (pe.end.getLBA() - pe.start.getLBA() + 1) * block_size;
+                entry.size = (pe.end.getLBA() - pe.start.getLBA()) * block_size;
             entry.type = pe.isCFS() ? "DIR" : (pe.isGEOS() ? "GEO" : "???");
             entry.attributes = 0;
             entry.timestamp = 0;
@@ -573,15 +575,36 @@ bool HDDMStream::seekDirectory(std::string path)
         return false;
     }
 
-    for (; i < parts.size(); i++)
+    link_base = (i == 1) ? parts[0] : std::string();
+    for (size_t first = i; i < parts.size(); i++)
     {
+        if (!seekEntry(parts[i]))
+            return false;
+        if ((entry.attributes & 0x07) == 4)
+        {
+            // A link inside the path: continue from its target (spec: relative
+            // to the directory holding the link; "/" = the partition root).
+            std::string target, prefix;
+            if (link_depth >= 8 || !linkTarget(&target))
+                return false;
+            for (size_t k = first; k < i; k++)
+                prefix += (prefix.empty() ? "" : "/") + parts[k];
+            std::string rest;
+            for (size_t k = i + 1; k < parts.size(); k++)
+                rest += "/" + parts[k];
+            std::string base = link_base;
+            link_depth++;
+            bool ok = seekDirectory(linkPath(base, prefix, target) + rest);
+            link_depth--;
+            return ok;
+        }
         if (!enterDirectory(parts[i]))
             return false;
     }
     return true;
 }
 
-HDDMStream::PathResult HDDMStream::resolvePath(std::string path)
+HDDMStream::PathResult HDDMStream::resolvePath(std::string path, bool follow_last)
 {
     auto parts = splitPathComponents(path);
     if (parts.empty())
@@ -601,6 +624,23 @@ HDDMStream::PathResult HDDMStream::resolvePath(std::string path)
 
     if (!seekEntry(last))
         return PATH_NOT_FOUND;
+
+    if (follow_last && (entry.attributes & 0x07) == 4)
+    {
+        std::string target;
+        if (link_depth >= 8 || !linkTarget(&target))
+            return PATH_NOT_FOUND;
+        // parent is relative to the partition root here, except that a
+        // legacy partition-name component is kept in link_base
+        std::string inner = parent;
+        if (!link_base.empty() && inner.compare(0, link_base.size(), link_base) == 0)
+            inner = inner.size() > link_base.size() ? inner.substr(link_base.size() + 1) : std::string();
+        std::string base = link_base;
+        link_depth++;
+        PathResult r = resolvePath(linkPath(base, inner, target), true);
+        link_depth--;
+        return r;
+    }
 
     if (entry.is_directory)
         return enterDirectory(last) ? PATH_DIR : PATH_NOT_FOUND;
@@ -931,7 +971,7 @@ bool HDDImageRegistry::parseInto(MStream* s, Image& img)
         p.start_lba = pe.start.getLBA();
         p.size = 0;
         if (pe.end.getLBA() >= pe.start.getLBA())
-            p.size = (pe.end.getLBA() - pe.start.getLBA() + 1) * 512;
+            p.size = (pe.end.getLBA() - pe.start.getLBA()) * 512;
         p.hidden = pe.isHidden();
         p.writeable = (pe.start.b[0] & 0x10) != 0;
         img.parts.push_back(p);
@@ -1553,7 +1593,7 @@ uint32_t HDDMStream::allocSector(uint32_t near, bool data)
 {
     if (part_start_lba == 0 || part_end_lba <= part_start_lba)
         return 0;
-    if (near < part_start_lba || near > part_end_lba)
+    if (near < part_start_lba || near >= part_end_lba)
         near = part_start_lba;
 
     uint8_t bam[512];
@@ -1564,7 +1604,7 @@ uint32_t HDDMStream::allocSector(uint32_t near, bool data)
         uint32_t first = near - fraction;
 
         // upward
-        for (uint32_t g = first; g <= part_end_lba; g += 4096)
+        for (uint32_t g = first; g < part_end_lba; g += 4096)
         {
             uint32_t b = d ? 128 : 2;
             if (d && g == first && fraction > b) b = fraction;
@@ -1574,6 +1614,8 @@ uint32_t HDDMStream::allocSector(uint32_t near, bool data)
             {
                 uint8_t f = bam[b >> 3];
                 if (f == 0) { b |= 7; continue; }
+                if (g + b >= part_end_lba)
+                    break;                      // past @End: never ours, whatever the bit says
                 if ((f << (b & 7)) & 0x80)
                 {
                     bam[b >> 3] &= ~(0x80 >> (b & 7));
@@ -1594,6 +1636,8 @@ uint32_t HDDMStream::allocSector(uint32_t near, bool data)
             {
                 uint8_t f = bam[b >> 3];
                 if (f == 0) { b |= 7; continue; }
+                if (g + b >= part_end_lba)
+                    break;                      // past @End: never ours, whatever the bit says
                 if ((f << (b & 7)) & 0x80)
                 {
                     bam[b >> 3] &= ~(0x80 >> (b & 7));
@@ -1612,7 +1656,7 @@ uint32_t HDDMStream::allocSector(uint32_t near, bool data)
 
 void HDDMStream::freeSector(uint32_t lba)
 {
-    if (lba < part_start_lba || lba > part_end_lba)
+    if (lba < part_start_lba || lba >= part_end_lba)
         return;
     uint32_t b = (lba - part_start_lba) & 0xfff;
     if (b < 2)
@@ -1938,7 +1982,7 @@ bool HDDMStream::removeFile(std::string path)
 {
     if (!part_writeable)
         return false;
-    if (resolvePath(path) != PATH_FILE)
+    if (resolvePath(path, false) != PATH_FILE)
         return false;
     if ((entry.attributes & AT_DELETEABLE) == 0)
         return false;
@@ -1961,7 +2005,7 @@ bool HDDMStream::renameFile(std::string path, std::string new_name)
     std::string pet = mstr::toPETSCII2(new_name);
     if (!validCfsName(pet))
         return false;
-    PathResult r = resolvePath(path);
+    PathResult r = resolvePath(path, false);
     if (r == PATH_NOT_FOUND)
         return false;
     // resolvePath() entered a directory: its entry is still the one found
@@ -2341,4 +2385,113 @@ std::shared_ptr<MStream> HDDMFile::createRelStream(uint8_t record_length)
         return nullptr;
     }
     return rel;
+}
+
+/********************************************************
+ * Links
+ ********************************************************/
+
+// The current entry is a LNK: its sector holds the target path, PETSCII,
+// NUL-terminated (fusecfs cfs011_symlink).
+bool HDDMStream::linkTarget(std::string *target)
+{
+    uint32_t lba = entry.pointer.getLBA();
+    uint8_t b[512];
+    if (lba == 0 || !readSector(lba, b))
+        return false;
+    size_t n = 0;
+    while (n < 511 && b[n]) n++;
+    *target = mstr::toUTF8(std::string((const char *)b, n));
+    return !target->empty();
+}
+
+// partition-relative path of a link target, "." and ".." collapsed;
+// base = a leading partition-name component to keep, if the path had one.
+std::string HDDMStream::linkPath(const std::string &base, const std::string &dir, const std::string &target)
+{
+    std::string full = (!target.empty() && target[0] == '/') ? target : dir + "/" + target;
+    std::vector<std::string> out;
+    for (auto &p : splitPathComponents(full))
+    {
+        if (p == ".") continue;
+        if (p == "..") { if (!out.empty()) out.pop_back(); continue; }
+        out.push_back(p);
+    }
+    std::string r = base;
+    for (auto &p : out)
+        r += (r.empty() ? "" : "/") + p;
+    return r;
+}
+
+uint8_t HDDMStream::makeLink(std::string path, std::string target)
+{
+    auto parts = splitPath(path);
+    if (parts.empty() || target.empty())
+        return 30;
+    std::string parent;
+    for (size_t i = 0; i + 1 < parts.size(); i++)
+    {
+        if (i) parent += '/';
+        parent += parts[i];
+    }
+    if (!seekDirectory(parent))
+        return 62;
+    if (!part_writeable)
+        return 26;
+    std::string pet = mstr::toPETSCII2(parts.back());
+    if (!validCfsName(pet))
+        return 30;
+    if (seekEntry(parts.back()))
+        return 63;
+    std::string tpet = mstr::toPETSCII2(target);
+    if (tpet.size() > 511)
+        return 30;
+
+    uint32_t dir_lba = 0;
+    uint8_t slot = 0;
+    if (!findFreeSlot(&dir_lba, &slot))
+        return 72;
+    uint32_t sec = allocSector(dir_lba, false);
+    if (sec == 0)
+        return 72;
+    uint8_t lb[512];
+    memset(lb, 0, sizeof(lb));
+    memcpy(lb, tpet.data(), tpet.size());
+    uint8_t buf[512];
+    if (!writeSector(sec, lb) || !readSector(dir_lba, buf))
+    {
+        freeSector(sec);
+        return 72;
+    }
+    uint8_t *e = buf + slot * 32;
+    memset(e, 0, 16);
+    memcpy(e, pet.data(), pet.size());
+    e[0x10] = tpet.size(); e[0x11] = tpet.size() >> 8; e[0x12] = 0; e[0x13] = 0;
+    e[0x14] &= ~0x80;
+    setPointer(e + 0x14, sec);
+    e[0x18] = AT_CLOSED | AT_DELETEABLE | AT_READABLE | AT_WRITEABLE | AT_EXECUTEABLE | 4;
+    memcpy(e + 0x19, "LNK", 3);
+    fillTime(e + 0x1c, time(nullptr));
+    if (!writeSector(dir_lba, buf))
+    {
+        freeSector(sec);
+        return 72;
+    }
+    restartDirWalk();
+    return 0;
+}
+
+uint8_t HDDMFile::makeLink(std::string name, std::string target)
+{
+    normalizePath();
+    std::string dir = pathInStream;
+    auto stream = openForUpdate();
+    if (stream == nullptr)
+        return 74;
+    std::string path = (dir.empty() || dir == "/") ? name : dir + "/" + name;
+    uint8_t st = stream->makeLink(path, target);
+    stream->close();
+    if (st == 0)
+        hddDisposeListings(url);
+    return st;
 }

@@ -508,6 +508,9 @@ public:
     // and return a record stream over it; nullptr where the media cannot hold
     // one or the name already exists.
     virtual std::shared_ptr<MStream> createRelStream(uint8_t record_length) { return nullptr; }
+    // A link called name in this directory pointing at target (CFS LNK).
+    // Returns a CBM status: 31 where the media has no links.
+    virtual uint8_t makeLink(std::string name, std::string target) { return 31; }
 
     virtual bool format(std::string header_info) { return false; };
 
