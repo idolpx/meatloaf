@@ -3,6 +3,11 @@
 #include "cast_command.h"
 #include "cast_stream.h"
 #include "string_utils.h"
+#include "cast_ssdp.h"
+#include "cast_roku_xml.h"
+#include "cast_v2.h"
+#include "cast_chromecast_json.h"
+#include "fixtures/fixtures.h"
 
 void setUp() {}
 void tearDown() {}
@@ -300,6 +305,121 @@ void test_stream_overlong_line_error()
     TEST_ASSERT_EQUAL(0, (int)d->calls.size());
 }
 
+void test_ssdp_request_format()
+{
+    std::string r = ssdpSearchRequest("roku:ecp", 2);
+    TEST_ASSERT_TRUE(r.find("M-SEARCH * HTTP/1.1\r\n") == 0);
+    TEST_ASSERT_TRUE(r.find("ST: roku:ecp\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(r.find("MX: 2\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(r.size() > 4 && r.compare(r.size() - 4, 4, "\r\n\r\n") == 0);
+}
+void test_ssdp_parse_roku_response()
+{
+    SsdpResponse o;
+    TEST_ASSERT_TRUE(ssdpParseResponse(kSsdpRoku, o));
+    TEST_ASSERT_EQUAL_STRING("192.168.1.50", o.ip.c_str());
+    TEST_ASSERT_EQUAL(8060, o.port);
+    TEST_ASSERT_EQUAL_STRING("roku:ecp", o.st.c_str());
+    TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8060/", o.location.c_str());
+    TEST_ASSERT_FALSE(ssdpParseResponse("HTTP/1.1 200 OK\r\nst: x\r\n\r\n", o));
+}
+void test_ssdp_friendly_name()
+{
+    TEST_ASSERT_EQUAL_STRING("Living Room TV", ssdpFriendlyName(kUpnpDesc).c_str());
+    TEST_ASSERT_EQUAL_STRING("", ssdpFriendlyName("<root/>").c_str());
+}
+void test_roku_media_player_playing()
+{
+    CastStatus s;
+    TEST_ASSERT_TRUE(rokuParseMediaPlayer(kRokuPlaying, s));
+    TEST_ASSERT_TRUE(s.state == CastState::Playing);
+    TEST_ASSERT_EQUAL(12, s.position);
+    TEST_ASSERT_EQUAL(212, s.duration);
+    CastStatus p;
+    TEST_ASSERT_TRUE(rokuParseMediaPlayer(kRokuPaused, p));
+    TEST_ASSERT_TRUE(p.state == CastState::Paused);
+    TEST_ASSERT_EQUAL(5, p.position);
+}
+void test_roku_media_player_none_idle()
+{
+    CastStatus s;
+    TEST_ASSERT_TRUE(rokuParseMediaPlayer(kRokuNone, s));
+    TEST_ASSERT_TRUE(s.state == CastState::Idle);
+    TEST_ASSERT_EQUAL(-1, s.position);
+    TEST_ASSERT_EQUAL(-1, s.duration);
+    TEST_ASSERT_FALSE(rokuParseMediaPlayer("garbage", s));
+}
+void test_roku_device_name_fallback()
+{
+    TEST_ASSERT_EQUAL_STRING("Den", rokuParseDeviceName(kRokuDeviceInfo).c_str());
+    TEST_ASSERT_EQUAL_STRING("Roku Ultra", rokuParseDeviceName(kRokuDeviceInfoFriendlyOnly).c_str());
+    TEST_ASSERT_EQUAL_STRING("", rokuParseDeviceName("<device-info/>").c_str());
+}
+void test_castv2_encode_matches_protoc()
+{
+    CastV2Message m;
+    m.source = "sender-0"; m.dest = "receiver-0";
+    m.ns = "urn:x-cast:com.google.cast.tp.connection";
+    m.payload = "{\"type\":\"CONNECT\"}";
+    std::string e = castV2Encode(m);
+    size_t n = sizeof(kConnectBody);
+    TEST_ASSERT_EQUAL(n + 4, e.size());
+    TEST_ASSERT_EQUAL(0, (uint8_t)e[0]); TEST_ASSERT_EQUAL(0, (uint8_t)e[1]);
+    TEST_ASSERT_EQUAL((n >> 8) & 0xFF, (uint8_t)e[2]); TEST_ASSERT_EQUAL(n & 0xFF, (uint8_t)e[3]);
+    TEST_ASSERT_EQUAL_MEMORY(kConnectBody, e.data() + 4, n);
+}
+void test_castv2_decode_roundtrip_and_truncation()
+{
+    CastV2Message o;
+    TEST_ASSERT_TRUE(castV2Decode(kConnectBody, sizeof(kConnectBody), o));
+    TEST_ASSERT_EQUAL_STRING("sender-0", o.source.c_str());
+    TEST_ASSERT_EQUAL_STRING("receiver-0", o.dest.c_str());
+    TEST_ASSERT_EQUAL_STRING("urn:x-cast:com.google.cast.tp.connection", o.ns.c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"CONNECT\"}", o.payload.c_str());
+    TEST_ASSERT_FALSE(castV2Decode(kConnectBody, sizeof(kConnectBody) - 1, o));
+    std::string e = castV2Encode(o);
+    CastV2Message r;
+    TEST_ASSERT_TRUE(castV2Decode((const uint8_t *)e.data() + 4, e.size() - 4, r));
+    TEST_ASSERT_EQUAL_STRING(o.payload.c_str(), r.payload.c_str());
+}
+void test_cc_receiver_status_transport()
+{
+    CcReceiver r;
+    TEST_ASSERT_TRUE(ccParseReceiverStatus(kCcReceiverStatus, r));
+    TEST_ASSERT_EQUAL_STRING("CC1AD845", r.app_id.c_str());
+    TEST_ASSERT_EQUAL_STRING("trans-1", r.transport_id.c_str());
+    TEST_ASSERT_EQUAL_STRING("sess-1", r.session_id.c_str());
+    TEST_ASSERT_FALSE(r.idle);
+    CcReceiver i;
+    TEST_ASSERT_TRUE(ccParseReceiverStatus(kCcReceiverIdle, i));
+    TEST_ASSERT_TRUE(i.idle);
+    TEST_ASSERT_FALSE(ccParseReceiverStatus("{not json", i));
+    TEST_ASSERT_EQUAL_STRING("RECEIVER_STATUS", ccMessageType(kCcReceiverStatus).c_str());
+    TEST_ASSERT_EQUAL_STRING("", ccMessageType("{nope").c_str());
+}
+void test_cc_media_status_playing()
+{
+    CastStatus s; int32_t id = 0;
+    TEST_ASSERT_TRUE(ccParseMediaStatus(kCcMediaPlaying, s, id));
+    TEST_ASSERT_TRUE(s.state == CastState::Playing);
+    TEST_ASSERT_EQUAL(42, s.position);
+    TEST_ASSERT_EQUAL(212, s.duration);
+    TEST_ASSERT_EQUAL_STRING("http://192.168.1.9/song.mp3", s.source.c_str());
+    TEST_ASSERT_EQUAL(1, id);
+    CastStatus y;
+    TEST_ASSERT_TRUE(ccParseMediaStatus(kCcMediaYoutube, y, id));
+    TEST_ASSERT_TRUE(y.state == CastState::Paused);
+    TEST_ASSERT_EQUAL_STRING("youtube:dQw4w9WgXcQ", y.source.c_str());
+    TEST_ASSERT_EQUAL(3, id);
+}
+void test_cc_media_status_empty_is_idle()
+{
+    CastStatus s; int32_t id = 9;
+    TEST_ASSERT_TRUE(ccParseMediaStatus(kCcMediaEmpty, s, id));
+    TEST_ASSERT_TRUE(s.state == CastState::Idle);
+    TEST_ASSERT_EQUAL(-1, s.position);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -318,5 +438,11 @@ int main(int, char **)
     RUN_TEST(test_stream_error_line_once); RUN_TEST(test_stream_write_discards_partial_line);
     RUN_TEST(test_stream_local_file_rejected); RUN_TEST(test_stream_unsupported_driver);
     RUN_TEST(test_stream_overlong_line_error);
+    RUN_TEST(test_ssdp_request_format); RUN_TEST(test_ssdp_parse_roku_response);
+    RUN_TEST(test_ssdp_friendly_name); RUN_TEST(test_roku_media_player_playing);
+    RUN_TEST(test_roku_media_player_none_idle); RUN_TEST(test_roku_device_name_fallback);
+    RUN_TEST(test_castv2_encode_matches_protoc); RUN_TEST(test_castv2_decode_roundtrip_and_truncation);
+    RUN_TEST(test_cc_receiver_status_transport); RUN_TEST(test_cc_media_status_playing);
+    RUN_TEST(test_cc_media_status_empty_is_idle);
     return UNITY_END();
 }

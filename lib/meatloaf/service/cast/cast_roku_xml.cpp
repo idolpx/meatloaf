@@ -1,0 +1,73 @@
+// MEATLOAF-GATE
+#ifndef DISABLE_CAST
+
+#include "cast_roku_xml.h"
+
+#include <cstdlib>
+
+// Text content of the first <tag>...</tag>; false when absent.
+static bool tagText(const std::string &xml, const std::string &tag, std::string &out)
+{
+    std::string open = "<" + tag + ">", close = "</" + tag + ">";
+    size_t a = xml.find(open);
+    if (a == std::string::npos) return false;
+    a += open.size();
+    size_t b = xml.find(close, a);
+    if (b == std::string::npos) return false;
+    out = xml.substr(a, b - a);
+    return true;
+}
+
+// Value of attribute `attr` on the first <player ...> element.
+static bool playerAttr(const std::string &xml, const std::string &attr, std::string &out)
+{
+    size_t t = xml.find("<player");
+    if (t == std::string::npos) return false;
+    size_t end = xml.find('>', t);
+    if (end == std::string::npos) return false;
+    std::string head = xml.substr(t, end - t);
+    std::string key = " " + attr + "=\"";
+    size_t a = head.find(key);
+    if (a == std::string::npos) return false;
+    a += key.size();
+    size_t b = head.find('"', a);
+    if (b == std::string::npos) return false;
+    out = head.substr(a, b - a);
+    return true;
+}
+
+// "12345 ms" -> whole seconds, floor; -1 when missing/invalid.
+static int32_t msToSeconds(const std::string &xml, const std::string &tag)
+{
+    std::string t;
+    if (!tagText(xml, tag, t)) return -1;
+    char *end = nullptr;
+    long ms = strtol(t.c_str(), &end, 10);
+    if (end == t.c_str() || ms < 0) return -1;
+    return (int32_t)(ms / 1000);
+}
+
+bool rokuParseMediaPlayer(const std::string &xml, CastStatus &out)
+{
+    std::string st;
+    if (!playerAttr(xml, "state", st)) return false;
+    CastStatus s;
+    if (st == "play") s.state = CastState::Playing;
+    else if (st == "pause") s.state = CastState::Paused;
+    else if (st == "buffer" || st == "startup") s.state = CastState::Buffering;
+    else s.state = CastState::Idle; // close, stop, none, unknown
+    s.position = msToSeconds(xml, "position");
+    s.duration = msToSeconds(xml, "duration");
+    out = s;
+    return true;
+}
+
+std::string rokuParseDeviceName(const std::string &xml)
+{
+    std::string n;
+    if (tagText(xml, "user-device-name", n) && !n.empty()) return n;
+    if (tagText(xml, "friendly-device-name", n) && !n.empty()) return n;
+    return "";
+}
+
+#endif // DISABLE_CAST
