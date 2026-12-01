@@ -332,6 +332,26 @@ void test_memory_identity_overlay_at_fea4(void)
     TEST_ASSERT_EQUAL_MEMORY("HD", &e[1], 2);
 }
 
+// sd2iec XE: XE0-XE4 set the x00 extension mode (3 and 4 also hide
+// extensions), XE+/XE- toggle hiding alone; anything else is a syntax error.
+void test_extension_mode_parse(void)
+{
+    int mode = 0; bool hide = false;
+    TEST_ASSERT_TRUE(parseExtensionMode("XE2", &mode, &hide));
+    TEST_ASSERT_EQUAL(2, mode); TEST_ASSERT_FALSE(hide);
+    TEST_ASSERT_TRUE(parseExtensionMode("XE4", &mode, &hide));
+    TEST_ASSERT_EQUAL(4, mode); TEST_ASSERT_TRUE(hide);
+    TEST_ASSERT_TRUE(parseExtensionMode("XE-", &mode, &hide));
+    TEST_ASSERT_EQUAL(4, mode); TEST_ASSERT_FALSE(hide);   // mode kept
+    TEST_ASSERT_TRUE(parseExtensionMode("XE+", &mode, &hide));
+    TEST_ASSERT_TRUE(hide);
+    TEST_ASSERT_FALSE(parseExtensionMode("XE5", &mode, &hide));
+    TEST_ASSERT_FALSE(parseExtensionMode("XE", &mode, &hide));
+    TEST_ASSERT_FALSE(parseExtensionMode("XEX", &mode, &hide));
+    TEST_ASSERT_EQUAL_STRING("E2-", extensionModeStatus(2, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("E4+", extensionModeStatus(4, true).c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -351,5 +371,6 @@ int main(int, char **)
     RUN_TEST(test_memory_identity_overlay);
     RUN_TEST(test_build_partition_info);
     RUN_TEST(test_memory_identity_overlay_at_fea4);
+    RUN_TEST(test_extension_mode_parse);
     return UNITY_END();
 }

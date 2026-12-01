@@ -315,3 +315,24 @@ void buildPartitionInfo(uint8_t number, uint8_t type, const std::string& name,
     out[27] = (uint8_t)(sizeLba >> 16);  out[28] = (uint8_t)(sizeLba >> 8);  out[29] = (uint8_t)sizeLba;
     out[30] = 0x0D;
 }
+
+bool parseExtensionMode(const std::string& command, int* mode, bool* hide)
+{
+    if ( command.size() != 3 || command[0] != 'X' || command[1] != 'E' )
+        return false;
+    char c = command[2];
+    if ( c == '+' || c == '-' ) { *hide = (c == '+'); return true; }
+    if ( c < '0' || c > '4' )
+        return false;
+    *mode = c - '0';
+    *hide = (*mode >= 3);
+    return true;
+}
+
+std::string extensionModeStatus(int mode, bool hide)
+{
+    std::string s = "E";
+    s += (char)('0' + mode);
+    s += hide ? '+' : '-';
+    return s;
+}
