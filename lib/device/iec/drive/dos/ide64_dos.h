@@ -30,6 +30,8 @@ protected:
   bool cmdChangePartition(const std::string& command) override;
   // A CFS image HAS a partition table: G-P answers from it (CMD layout).
   void cmdGetPartitionInfo() override;
+  // partition:create,<name>[,cfs|geos][,<MB>] / delete,<n>... / pack / default,<n>
+  void cmdPartitionAdmin(const std::string& args) override;
   // A real IDE64 holds "IDE64" at $0000; C64 OS 1.08 identifies it by M-R
   // $0002 = "E6" and only then uses paths and partitions with the drive.
   MemoryIdentity memoryIdentity() const override { return { 0x0000, "IDE64" }; }

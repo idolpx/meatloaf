@@ -435,6 +435,15 @@ public:
     static bool parseInto(MStream* s, Image& img);
 
     static Image* obtain(const std::string& containerUrl);
+    // Drop the parsed table (after an admin change) so the next obtain() re-reads it.
+    static void forget(const std::string& containerUrl);
+    static bool isImageName(const std::string& name);              // ".hdd"
+    // N0:/MD: of a .hdd name: an empty CFS image (63 if it exists).
+    static uint8_t createImage(const std::string& url);
+    // Runs a CfsAdmin operation on the image's raw bytes, read-write, then
+    // forgets the table and the cached listing streams. pack also truncates.
+    static uint8_t admin(const std::string& containerUrl, const std::function<uint8_t(MStream*)>& op);
+    static uint8_t pack(const std::string& containerUrl);
     static bool   select(const std::string& containerUrl, uint8_t number);
 
     // True while the registry reads the raw image bytes, so

@@ -37,6 +37,7 @@
 
 #include "../../drive.h"
 #include "../../../../meatloaf/media/hd/dhd.h"
+#include "../../../../meatloaf/media/hd/hdd.h"
 
 #include "mlConfig.h"
 #include "utils.h"
@@ -173,6 +174,14 @@ bool CbmDos::cmdSd2iec(std::string& command, size_t colon_position)
 void CbmDos::cmdMakeDirectory(const std::string& arg)
 {
     std::string path = mstr::toUTF8(arg);
+
+    // MD:name.hdd makes a new, empty IDE64 CFS image
+    if ( HDDImageRegistry::isImageName(path) )
+    {
+        m_host.dosSetStatus(HDDImageRegistry::createImage(mediaPath(path)));
+        invalidateListings();
+        return;
+    }
 
     // MD:name.dhd (or .d1m .d2m .d4m) makes a new, empty CMD container
     if ( DHDImageRegistry::isContainerName(path) )
