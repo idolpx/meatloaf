@@ -1,0 +1,99 @@
+// MEATLOAF-GATE
+#ifndef DISABLE_CAST
+
+#include "cast_v2.h"
+
+static void putVarint(std::string &o, uint64_t v)
+{
+    while (v >= 0x80)
+    {
+        o.push_back(char((v & 0x7F) | 0x80));
+        v >>= 7;
+    }
+    o.push_back(char(v));
+}
+
+static void putString(std::string &o, uint8_t field, const std::string &s)
+{
+    o.push_back(char((field << 3) | 2));
+    putVarint(o, s.size());
+    o += s;
+}
+
+std::string castV2Encode(const CastV2Message &m)
+{
+    std::string b;
+    b.push_back(char(1 << 3)); // field 1 protocol_version, varint
+    b.push_back(0);            // CASTV2_1_0
+    putString(b, 2, m.source);
+    putString(b, 3, m.dest);
+    putString(b, 4, m.ns);
+    b.push_back(char(5 << 3)); // field 5 payload_type, varint
+    b.push_back(0);            // STRING
+    putString(b, 6, m.payload);
+    uint32_t n = (uint32_t)b.size();
+    std::string o;
+    o.push_back(char(n >> 24));
+    o.push_back(char(n >> 16));
+    o.push_back(char(n >> 8));
+    o.push_back(char(n));
+    return o + b;
+}
+
+static bool getVarint(const uint8_t *p, size_t len, size_t &i, uint64_t &v)
+{
+    v = 0;
+    for (int shift = 0; shift < 64; shift += 7)
+    {
+        if (i >= len) return false;
+        uint8_t c = p[i++];
+        v |= uint64_t(c & 0x7F) << shift;
+        if (!(c & 0x80)) return true;
+    }
+    return false;
+}
+
+bool castV2Decode(const uint8_t *body, size_t len, CastV2Message &out)
+{
+    CastV2Message m;
+    size_t i = 0;
+    while (i < len)
+    {
+        uint64_t key;
+        if (!getVarint(body, len, i, key)) return false;
+        uint32_t field = (uint32_t)(key >> 3), wire = (uint32_t)(key & 7);
+        if (wire == 0)
+        {
+            uint64_t v;
+            if (!getVarint(body, len, i, v)) return false;
+        }
+        else if (wire == 2)
+        {
+            uint64_t n;
+            if (!getVarint(body, len, i, n)) return false;
+            if (n > len - i) return false;
+            std::string s((const char *)body + i, (size_t)n);
+            i += (size_t)n;
+            if (field == 2) m.source = s;
+            else if (field == 3) m.dest = s;
+            else if (field == 4) m.ns = s;
+            else if (field == 6) m.payload = s;
+        }
+        else if (wire == 1)
+        {
+            if (len - i < 8) return false;
+            i += 8;
+        }
+        else if (wire == 5)
+        {
+            if (len - i < 4) return false;
+            i += 4;
+        }
+        else
+            return false;
+    }
+    out = m;
+    return true;
+}
+
+#endif // DISABLE_CAST

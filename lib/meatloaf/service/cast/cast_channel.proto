@@ -1,3 +1,4 @@
+syntax = "proto2";
 message CastMessage {
   enum ProtocolVersion {
     CASTV2_1_0 = 0;
