@@ -50,6 +50,18 @@ class MeatSocket {
     esp_tls_t *tls = nullptr;
     int tls_fd = -1;
 
+    // A fatal TLS error (peer RST = MBEDTLS_ERR_NET_CONN_RESET, a Wi-Fi drop)
+    // ends the connection for good. Destroy the handle so isOpen() answers
+    // false, TCPMSession::keep_alive() lets the session go, and the next read
+    // does not hit the same error forever.
+    void dropTLS()
+    {
+        if (tls != nullptr)
+            esp_tls_conn_destroy(tls); // owns and closes tls_fd
+        tls = nullptr;
+        tls_fd = -1;
+    }
+
     bool openTLS(const char *address, u16_t port, uint32_t timeout_ms)
     {
         esp_tls_t *t = esp_tls_init();
@@ -126,12 +138,15 @@ class MeatSocket {
                 if (!waitTLS(n == ESP_TLS_ERR_SSL_WANT_WRITE, deadline)) {
                     Debug_printv("TLS: write timed out after %u of %u bytes",
                                  (unsigned)done, (unsigned)bufsize);
+                    // A record may be half sent: the stream cannot be resumed.
+                    dropTLS();
                     break;
                 }
                 continue;
             }
             Debug_printv("TLS: write failed (%d) after %u of %u bytes",
                          (int)n, (unsigned)done, (unsigned)bufsize);
+            dropTLS();
             break;
         }
         // Same shape as send(): -1 when nothing at all went out.
@@ -139,8 +154,9 @@ class MeatSocket {
     }
 
     // Non-blocking. Returns bytes read, _MEAT_NO_DATA_AVAIL when nothing is
-    // ready (the convention plain read() uses), 0 ONLY for an orderly close by
-    // the peer, and -1 for a fatal TLS error.
+    // ready (the convention plain read() uses), and 0 when the connection has
+    // ended -- an orderly close by the peer, or a fatal TLS error, after which
+    // the handle is destroyed so the socket reports itself closed.
     int readTLS(void *buffer, size_t bufsize)
     {
         // mbedTLS may already hold a decrypted record while the socket reads
@@ -161,8 +177,9 @@ class MeatSocket {
             return 0; // close_notify or FIN: orderly close
         if (n == ESP_TLS_ERR_SSL_WANT_READ || n == ESP_TLS_ERR_SSL_WANT_WRITE)
             return _MEAT_NO_DATA_AVAIL;
-        Debug_printv("TLS: read failed (%d)", (int)n);
-        return -1;
+        Debug_printv("TLS: read failed (%d), connection dropped", (int)n);
+        dropTLS();
+        return 0;
     }
 
 private:
@@ -366,9 +383,7 @@ public:
 
     void close() {
         if (tls != nullptr) {
-            esp_tls_conn_destroy(tls); // owns and closes tls_fd
-            tls = nullptr;
-            tls_fd = -1;
+            dropTLS();
             return;
         }
         closesocket(sock);
