@@ -57,6 +57,7 @@
 // Device
 #include "device/flash.h"
 #include "device/sd.h"
+#include "device/usb.h"
 
 // Device
 #ifndef MIN_CONFIG
@@ -373,6 +374,7 @@ bool MStream::seekBlock(uint64_t index, uint8_t offset)
 FlashMFileSystem defaultFS;
 #ifdef SD_CARD
 SDFileSystem sdFS;
+USBFileSystem usbFS;
 #endif
 
 // Device
@@ -510,6 +512,7 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
     &defaultFS,     // Flash Filesystem
 #ifdef SD_CARD
     &sdFS,
+    &usbFS,
 #endif
 
     // Device

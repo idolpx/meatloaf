@@ -21,3 +21,33 @@
 // https://github.com/chegewara/esp32-usb-v2
 // https://github.com/volca/wireless_usb_disk/tree/main
 //
+
+#ifndef MEATLOAF_DEVICE_USB
+#define MEATLOAF_DEVICE_USB
+
+#include "meatloaf.h"
+#include "volume_factory.h"
+#include "string_utils.h"
+
+/********************************************************
+ * MFileSystem
+ ********************************************************/
+
+class USBFileSystem: public MFileSystem 
+{
+public:
+    USBFileSystem(): MFileSystem("usb") {};
+
+    bool handles(std::string name) override {
+        return mstr::startsWith(name, (char*)"usb:", false);
+    }
+
+    MFile* getFile(std::string path) override {
+        VolumeFactory factory = usb_volume_factory();
+        if (factory == nullptr)
+            return nullptr;
+        return factory(path);
+    }
+};
+
+#endif // MEATLOAF_DEVICE_USB

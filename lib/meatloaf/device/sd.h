@@ -19,22 +19,13 @@
 // https://en.wikipedia.org/wiki/SD_card
 // https://github.com/arduino-libraries/SD
 //
-#ifndef TEST_NATIVE
+
 #ifndef MEATLOAF_DEVICE_SD
 #define MEATLOAF_DEVICE_SD
 
 #include "meatloaf.h"
-
-#include "flash.h"
-#include "fnFsSD.h"
-
-#include "peoples_url_parser.h"
-
-#include <dirent.h>
-#include <string.h>
-
-#define _filesystem fnSDFAT
-
+#include "volume_factory.h"
+#include "string_utils.h"
 
 /********************************************************
  * MFileSystem
@@ -45,22 +36,16 @@ class SDFileSystem: public MFileSystem
 public:
     SDFileSystem(): MFileSystem("sd") {};
 
-    bool handles(std::string name) {
-        std::string pattern = "sd:";
-        return mstr::equals(name, pattern, false);
+    bool handles(std::string name) override {
+        return mstr::startsWith(name, (char*)"sd:", false);
     }
 
     MFile* getFile(std::string path) override {
-        auto url = PeoplesUrlParser::parseURL( path );
-
-        std::string basepath = _filesystem.basepath();
-        basepath += std::string("/");
-        //Debug_printv("basepath[%s] url.path[%s]", basepath.c_str(), url.path.c_str());
-
-        return new FlashMFile(path);
+        VolumeFactory factory = sd_volume_factory();
+        if (factory == nullptr)
+            return nullptr;
+        return factory(path);
     }
 };
 
-
 #endif // MEATLOAF_DEVICE_SD
-#endif // TEST_NATIVE
