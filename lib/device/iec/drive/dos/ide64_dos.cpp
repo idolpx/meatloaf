@@ -60,4 +60,78 @@ void Ide64Dos::cmdGetPartitionInfo()
     m_host.dosSetStatusData((const char *) reply, sizeof(reply));
 }
 
+void Ide64Dos::cmdPartitionAdmin(const std::string& args)
+{
+    std::vector<std::string> a = mstr::split(args, ',');
+    for ( auto &x : a )
+        mstr::trim(x);
+    MFile *cwd = m_host.dosCwd();
+    std::string url = cwd ? HDDImageRegistry::containerOf(cwd->url) : std::string();
+    if ( a.empty() || url.empty() )
+    {
+        m_host.dosSetStatus(a.empty() ? ST_SYNTAX_UNKNOWN : ST_SYNTAX_INVALID);
+        return;
+    }
+    auto number = [](const std::string& s, long lo, long hi, long* out) {
+        char *end = nullptr;
+        long v = strtol(s.c_str(), &end, 10);
+        if ( s.empty() || *end != '\0' || v < lo || v > hi ) return false;
+        *out = v;
+        return true;
+    };
+    const std::string& verb = a[0];
+    uint8_t st = ST_SYNTAX_UNKNOWN;
+
+    if ( verb == "create" && a.size() >= 2 && a.size() <= 4 )
+    {
+        bool geos = false;
+        long mb = 0;
+        bool ok = !a[1].empty();
+        for ( size_t i = 2; ok && i < a.size(); i++ )
+        {
+            if ( a[i] == "geos" ) geos = true;
+            else if ( a[i] == "cfs" || a[i].empty() ) {}
+            else ok = number(a[i], 1, 4095, &mb);
+        }
+        uint8_t slot = 0;
+        if ( ok )
+        {
+            std::string name = a[1];
+            st = HDDImageRegistry::admin(url, [&](MStream *s) {
+                return CfsAdmin::createPartition(s, name, geos, (uint32_t) mb * 2048, &slot);
+            });
+            if ( st == ST_OK )
+            {
+                m_host.dosSetStatus(ST_OK, slot, 0);
+                invalidateListings();
+                return;
+            }
+        }
+    }
+    else if ( verb == "delete" && a.size() >= 2 )
+    {
+        std::vector<uint8_t> numbers;
+        bool ok = true;
+        for ( size_t i = 1; ok && i < a.size(); i++ )
+        {
+            long n = 0;
+            ok = number(a[i], 1, 16, &n);
+            numbers.push_back((uint8_t) n);
+        }
+        if ( ok )
+            st = HDDImageRegistry::admin(url, [&](MStream *s) { return CfsAdmin::deletePartitions(s, numbers); });
+    }
+    else if ( verb == "default" && a.size() == 2 )
+    {
+        long n = 0;
+        if ( number(a[1], 1, 16, &n) )
+            st = HDDImageRegistry::admin(url, [&](MStream *s) { return CfsAdmin::setDefault(s, (uint8_t) n); });
+    }
+    else if ( verb == "pack" && a.size() == 1 )
+        st = HDDImageRegistry::pack(url);
+
+    invalidateListings();
+    m_host.dosSetStatus(st);
+}
+
 #endif

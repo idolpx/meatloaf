@@ -21,7 +21,9 @@
 #include "../../../../include/cbm_defines.h"   // ST_* DOS status codes
 #include "../file/rel.h"
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
+#include <unistd.h>
 #include <cstring>
 #include <ctime>
 #include <map>
@@ -573,7 +575,10 @@ bool HDDMStream::seekDirectory(std::string path)
     }
     else if (!selectCurrentPartition())
     {
-        return false;
+        // No CFS partition at all (a new image, or GEOS reservations only):
+        // its root still opens, listing the partition table, so "CD" into it
+        // and partition:create work.
+        return parts.empty();
     }
 
     link_base = (i == 1) ? parts[0] : std::string();
@@ -2888,4 +2893,70 @@ uint8_t CfsAdmin::pack(MStream* s, uint32_t* new_sectors)
         *new_sectors = nb + 1;
     }
     return saveTable(s, t) ? ST_OK : ST_DRIVE_NOT_READY;
+}
+
+/********************************************************
+ * Registry: admin entry points
+ ********************************************************/
+
+void HDDImageRegistry::forget(const std::string &containerUrl)
+{
+    s_images.erase(containerUrl);
+    ImageBroker::disposeUnderPath(containerUrl);
+}
+
+bool HDDImageRegistry::isImageName(const std::string &name)
+{
+    std::string l = name;
+    for (auto &c : l) c = tolower(c);
+    return mstr::endsWith(l, ".hdd");
+}
+
+uint8_t HDDImageRegistry::createImage(const std::string &url)
+{
+    std::unique_ptr<MFile> f(MFSOwner::File(url, true));
+    if (f == nullptr)
+        return ST_DRIVE_NOT_READY;
+    if (f->exists())
+        return ST_FILE_EXISTS;
+    if (!f->isWritable)
+        return ST_WRITE_PROTECT_ON;
+    auto s = f->getSourceStream(std::ios_base::in | std::ios_base::out | std::ios_base::trunc);
+    if (s == nullptr || !s->isOpen())
+        return ST_WRITE_VERIFY;   // 25, as DHD createImage
+    std::string label = f->name;
+    size_t dot = label.rfind('.');
+    if (dot != std::string::npos) label.erase(dot);
+    uint8_t st = CfsAdmin::createImage(s.get(), label);
+    s->close();
+    forget(url);
+    return st;
+}
+
+uint8_t HDDImageRegistry::admin(const std::string &containerUrl, const std::function<uint8_t(MStream*)> &op)
+{
+    std::unique_ptr<MFile> f(MFSOwner::File(containerUrl, true));
+    if (f == nullptr || !f->exists())
+        return ST_DRIVE_NOT_READY;
+    if (!f->isWritable)
+        return ST_WRITE_PROTECT_ON;
+    auto s = f->getSourceStream(std::ios_base::in | std::ios_base::out);
+    if (s == nullptr || !s->isOpen())
+        return ST_DRIVE_NOT_READY;
+    uint8_t st = op(s.get());
+    s->close();
+    forget(containerUrl);
+    return st;
+}
+
+uint8_t HDDImageRegistry::pack(const std::string &containerUrl)
+{
+    uint32_t new_sectors = 0;
+    uint8_t st = admin(containerUrl, [&](MStream *s) { return CfsAdmin::pack(s, &new_sectors); });
+    // Local files only: truncate() has no network equivalent, and a shared
+    // image keeps its size.
+    if (st == ST_OK && new_sectors && containerUrl.find("://") == std::string::npos)
+        if (truncate(containerUrl.c_str(), (off_t)new_sectors * 512) != 0)
+            Debug_printv("pack: truncate failed errno[%d]", errno);
+    return st;
 }

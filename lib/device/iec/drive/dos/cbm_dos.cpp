@@ -35,6 +35,7 @@
 #include "../../drive.h"
 #include "../../../../meatloaf/meat_media.h"
 #include "../../../../meatloaf/media/hd/dhd.h"
+#include "../../../../meatloaf/media/hd/hdd.h"
 
 #include "led.h"
 #include "utils.h"
@@ -446,6 +447,12 @@ void CbmDos::cmdNew(const std::string& command, size_t colon_position)
         std::string spec = mstr::toUTF8(command.substr(colon_position + 1));
         std::string name = spec.substr(0, spec.find(','));
         mstr::trim(name);
+        if ( HDDImageRegistry::isImageName(name) )
+        {
+            m_host.dosSetStatus(HDDImageRegistry::createImage(mediaPath(name)));
+            invalidateListings();
+            return;
+        }
         if ( DHDImageRegistry::isContainerName(name) )
         {
             m_host.dosSetStatus(DHDImageRegistry::createImage(mediaPath(name)));
