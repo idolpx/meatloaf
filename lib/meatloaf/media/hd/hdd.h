@@ -578,4 +578,25 @@ public:
 };
 
 
+// Partition administration on a raw .hdd byte stream opened read-write
+// (Meatloaf commands; on a real IDE64 CFSfdisk does this). Returns CBM status
+// codes. Layout follows real images and fusecfs: boot sector 0, partition
+// directory 1, its backup in the last sector, @Last disk sector = sector
+// count, a partition's @End EXCLUSIVE. Partitions are numbered 1-n over valid
+// entries, as everywhere else.
+struct CfsAdmin {
+    static uint8_t createImage(MStream* s, const std::string& label);
+    // sectors 0 = the largest free gap. First fit in a gap, else the image
+    // grows (the backup directory moves to the new last sector). A GEOS
+    // partition is reserved space only (type 2, contents untouched).
+    static uint8_t createPartition(MStream* s, const std::string& name, bool geos,
+                                   uint32_t sectors, uint8_t* slot_out);
+    static uint8_t deletePartitions(MStream* s, const std::vector<uint8_t>& numbers);
+    static uint8_t setDefault(MStream* s, uint8_t number);
+    // Closes the gaps: moves partitions down (rewriting every absolute pointer
+    // inside each moved CFS partition), then reports the new image size in
+    // sectors through new_sectors for the caller to truncate to.
+    static uint8_t pack(MStream* s, uint32_t* new_sectors);
+};
+
 #endif /* MEATLOAF_MEDIA_HDD */

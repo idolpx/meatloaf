@@ -20,6 +20,7 @@
 #include "endianness.h"
 #include "../../../../include/cbm_defines.h"   // ST_* DOS status codes
 #include "../file/rel.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -988,21 +989,18 @@ bool HDDImageRegistry::parseInto(MStream* s, Image& img)
     }
 
     // The default partition when it names a CFS one, else the first CFS
-    // partition. An image with NO CFS partition fails to parse: there is
-    // nothing to select and nothing to mount, and the alternative is a
-    // `selected` naming a partition trySelect() would refuse.
+    // partition. An image with NO CFS partition (a new image, or GEOS
+    // reservations only) still parses, with nothing selected (0, so current()
+    // answers nullptr): "$=P" lists it and partition:create can follow.
     if (!img.trySelect(img.default_part))
     {
-        bool any = false;
+        img.selected = 0;
         for (const HDDPartition &p : img.parts)
         {
-            if (p.type == 1) { img.selected = p.number; any = true; break; }
+            if (p.type == 1) { img.selected = p.number; break; }
         }
-        if (!any)
-        {
+        if (img.selected == 0)
             Debug_printv("No usable CFS partitions");
-            return false;
-        }
     }
 
     img.valid = true;
@@ -2494,4 +2492,400 @@ uint8_t HDDMFile::makeLink(std::string name, std::string target)
     if (st == 0)
         hddDisposeListings(url);
     return st;
+}
+
+/********************************************************
+ * Partition administration
+ ********************************************************/
+
+namespace {
+
+bool rawRead(MStream* s, uint32_t lba, uint8_t* b)
+{
+    return s->seek(lba * 512) && s->read(b, 512) == 512;
+}
+
+bool rawWrite(MStream* s, uint32_t lba, const uint8_t* b)
+{
+    return s->seek(lba * 512) && s->write(b, 512) == 512;
+}
+
+uint32_t rawPtr(const uint8_t* p)
+{
+    return ((uint32_t)(p[0] & 0x0F) << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+void rawSetPtr(uint8_t* p, uint32_t lba, uint8_t flags)
+{
+    p[0] = flags | 0x40 | ((lba >> 24) & 0x0F);
+    p[1] = lba >> 16; p[2] = lba >> 8; p[3] = lba;
+}
+
+struct Table {
+    uint8_t boot[512];
+    uint8_t dir[512];
+    uint32_t count() const { return rawPtr(boot + 4); }
+    uint32_t backup() const { return rawPtr(boot + 0x1C); }
+    bool valid(int i) const { return (dir[i * 32 + 0x10] & 0x80) != 0; }
+    uint32_t start(int i) const { return rawPtr(dir + i * 32 + 0x10); }
+    uint32_t end(int i) const { return rawPtr(dir + i * 32 + 0x14); }
+};
+
+bool loadTable(MStream* s, Table& t)
+{
+    if (!rawRead(s, 0, t.boot) || memcmp(t.boot + 8, "C64 CFS V 0.11B ", 16) != 0)
+        return false;
+    return rawRead(s, rawPtr(t.boot + 0x18), t.dir);
+}
+
+// Directory and its backup; the boot sector last (it holds the backup pointer).
+bool saveTable(MStream* s, Table& t)
+{
+    return rawWrite(s, rawPtr(t.boot + 0x18), t.dir) && rawWrite(s, t.backup(), t.dir)
+           && rawWrite(s, 0, t.boot);
+}
+
+// slot of the 1-based valid-entry number, -1 if none
+int slotOf(const Table& t, uint8_t number)
+{
+    uint8_t n = 0;
+    for (int i = 0; i < 16; i++)
+        if (t.valid(i) && ++n == number)
+            return i;
+    return -1;
+}
+
+// Fresh CFS partition [start, end): both bitmaps of every group, deleted-files
+// and root directories (as real images and fusecfs lay them out).
+bool formatCfs(MStream* s, uint32_t start, uint32_t end, const std::string& pet_name)
+{
+    uint8_t b[512];
+    const uint32_t del = start + 2, root = start + 3;
+    for (uint32_t g = start; g < end; g += 4096)
+    {
+        memset(b, 0xFF, 512);
+        for (uint32_t off = 0; off < 4096; off++)
+            if (off < 2 || g + off >= end || (g == start && (off == 2 || off == 3)))
+                b[off >> 3] &= ~(0x80 >> (off & 7));
+        if (!rawWrite(s, g, b) || !rawWrite(s, g + 1, b))
+            return false;
+    }
+    memset(b, 0, 512);
+    memcpy(b, "%DELETED  FILES%", 16);
+    rawSetPtr(b + 0x10, del, 0);
+    b[0x18] = 0x2B; memcpy(b + 0x19, "DIR", 3);
+    if (!rawWrite(s, del, b))
+        return false;
+    memset(b, 0, 512);
+    memset(b, 0x20, 16);
+    memcpy(b, pet_name.data(), std::min<size_t>(16, pet_name.size()));
+    rawSetPtr(b + 0x10, root, 0);
+    b[0x18] = 0x3B; memcpy(b + 0x19, "DIR", 3);
+    uint8_t *e = b + 32;
+    memcpy(e, "%DELETED  FILES%", 16);
+    rawSetPtr(e + 0x14, del, 0x80);
+    e[0x18] = 0xAB; memcpy(e + 0x19, "DIR", 3);
+    return rawWrite(s, root, b);
+}
+
+} // namespace
+
+uint8_t CfsAdmin::createImage(MStream* s, const std::string& label)
+{
+    uint8_t b[512];
+    memset(b, 0, 512);
+    memcpy(b + 8, "C64 CFS V 0.11B ", 16);
+    rawSetPtr(b + 0x04, 3, 0);              // sector count
+    rawSetPtr(b + 0x18, 1, 0);
+    rawSetPtr(b + 0x1C, 2, 0);
+    std::string pet = mstr::toPETSCII2(label);
+    memset(b + 0x20, 0x20, 16);
+    memcpy(b + 0x20, pet.data(), std::min<size_t>(16, pet.size()));
+    uint8_t z[512];
+    memset(z, 0, 512);
+    if (!rawWrite(s, 0, b) || !rawWrite(s, 1, z) || !rawWrite(s, 2, z))
+        return ST_DRIVE_NOT_READY;
+    return ST_OK;
+}
+
+uint8_t CfsAdmin::createPartition(MStream* s, const std::string& name, bool geos,
+                                  uint32_t sectors, uint8_t* slot_out)
+{
+    Table t;
+    if (!loadTable(s, t))
+        return ST_DRIVE_NOT_READY;
+    std::string pet = mstr::toPETSCII2(name);
+    if (pet.empty() || pet.size() > 16)
+        return ST_SYNTAX_NO_NAME;
+    int slot = -1;
+    for (int i = 0; i < 16 && slot < 0; i++)
+        if (!t.valid(i))
+            slot = i;
+    if (slot < 0)
+        return ST_DISK_FULL;
+    if (!geos && sectors != 0 && sectors < 4)
+        return ST_SYNTAX_UNKNOWN;
+
+    // gaps between partitions in [2, backup)
+    std::vector<std::pair<uint32_t, uint32_t>> used;
+    for (int i = 0; i < 16; i++)
+        if (t.valid(i))
+            used.push_back({t.start(i), t.end(i)});
+    std::sort(used.begin(), used.end());
+    std::vector<std::pair<uint32_t, uint32_t>> gaps;
+    uint32_t at = 2;
+    for (auto &u : used)
+    {
+        if (u.first > at) gaps.push_back({at, u.first});
+        at = std::max(at, u.second);
+    }
+    uint32_t backup = t.backup();
+    if (backup > at) gaps.push_back({at, backup});
+
+    uint32_t start = 0, end = 0;
+    bool grow = false;
+    if (sectors == 0)
+    {
+        for (auto &g : gaps)
+            if (g.second - g.first > end - start) { start = g.first; end = g.second; }
+        if (end - start < (geos ? 1u : 4u))
+            return ST_DISK_FULL;
+    }
+    else
+    {
+        for (auto &g : gaps)
+            if (g.second - g.first >= sectors) { start = g.first; end = start + sectors; break; }
+        if (end == 0)
+        {
+            // append: the partition starts after the last one (or at the
+            // backup's old place) and the backup moves past it
+            start = std::max(at, (uint32_t)2);
+            end = start + sectors;
+            grow = true;
+        }
+    }
+
+    if (grow)
+    {
+        uint8_t z[512];
+        memset(z, 0, 512);
+        rawSetPtr(t.boot + 0x1C, end, 0);
+        rawSetPtr(t.boot + 0x04, end + 1, 0);
+        if (!rawWrite(s, end, z))          // extend the file first
+            return ST_DISK_FULL;
+    }
+    if (!geos && !formatCfs(s, start, end, pet))
+        return ST_DRIVE_NOT_READY;
+
+    uint8_t *e = t.dir + slot * 32;
+    memset(e, 0, 32);
+    memcpy(e, pet.data(), pet.size());
+    rawSetPtr(e + 0x10, start, 0x80 | 0x10);            // VALID, WRITEABLE
+    rawSetPtr(e + 0x14, end, geos ? 0x20 : 0x10);       // TYPE 2 GEOS / 1 CFS
+    if (!geos)
+    {
+        rawSetPtr(e + 0x18, start + 2, 0);
+        rawSetPtr(e + 0x1C, start + 3, 0);              // BITMAP 0: bitmap #1
+    }
+    if (!saveTable(s, t))
+        return ST_DRIVE_NOT_READY;
+    if (slot_out) *slot_out = slot;
+    return ST_OK;
+}
+
+uint8_t CfsAdmin::deletePartitions(MStream* s, const std::vector<uint8_t>& numbers)
+{
+    Table t;
+    if (!loadTable(s, t))
+        return ST_DRIVE_NOT_READY;
+    std::vector<int> slots;
+    for (uint8_t n : numbers)
+    {
+        int sl = slotOf(t, n);
+        if (sl < 0)
+            return ST_PARTITION_ILLEGAL;
+        slots.push_back(sl);
+    }
+    for (int sl : slots)
+        memset(t.dir + sl * 32, 0, 32);
+    return saveTable(s, t) ? ST_OK : ST_DRIVE_NOT_READY;
+}
+
+uint8_t CfsAdmin::setDefault(MStream* s, uint8_t number)
+{
+    Table t;
+    if (!loadTable(s, t))
+        return ST_DRIVE_NOT_READY;
+    int sl = slotOf(t, number);
+    if (sl < 0)
+        return ST_PARTITION_ILLEGAL;
+    t.boot[3] = sl;
+    return rawWrite(s, 0, t.boot) ? ST_OK : ST_DRIVE_NOT_READY;
+}
+
+namespace {
+
+// Rewrites every absolute pointer inside a CFS partition moved down by d
+// sectors from [ostart, oend): its structures are read at their NEW place.
+struct Relocator {
+    MStream* s;
+    uint32_t ostart, oend, d;
+    int depth = 0;
+
+    bool inOld(uint32_t v) const { return v >= ostart && v < oend; }
+
+    // a 4-byte pointer, keeping its flag and SLICE/NEXTS bits
+    bool fix(uint8_t* p)
+    {
+        if ((p[0] & 0x40) == 0) return false;            // not an LBA pointer
+        uint32_t v = rawPtr(p);
+        if (!inOld(v)) return false;
+        uint32_t n = v - d;
+        p[0] = (p[0] & 0xF0) | ((n >> 24) & 0x0F);
+        p[1] = n >> 16; p[2] = n >> 8; p[3] = n;
+        return true;
+    }
+
+    // the sliced next pointer over 16 pointers at stride (dir: 32, tree: 4)
+    static uint32_t getSliced(const uint8_t* base, int stride, int off)
+    {
+        uint8_t nb[4] = {0, 0, 0, 0};
+        for (int e = 0; e < 16; e++)
+            nb[3 - (e >> 2)] |= ((base[e * stride + off] >> 4) & 3) << (6 - 2 * (e & 3));
+        return (nb[0] | nb[1] | nb[2] | nb[3]) ? rawPtr(nb) : 0;
+    }
+    static void setSliced(uint8_t* base, int stride, int off, uint32_t v)
+    {
+        uint8_t nb[4] = {0, 0, 0, 0};
+        if (v) { nb[0] = 0x40 | ((v >> 24) & 0x0F); nb[1] = v >> 16; nb[2] = v >> 8; nb[3] = v; }
+        for (int e = 0; e < 16; e++)
+        {
+            uint8_t bits = (nb[3 - (e >> 2)] >> (6 - 2 * (e & 3))) & 3;
+            base[e * stride + off] = (base[e * stride + off] & ~0x30) | (bits << 4);
+        }
+    }
+
+    bool tree(uint32_t lba)
+    {
+        if (++depth > 64) return false;
+        uint8_t b[512];
+        if (!rawRead(s, lba, b)) return false;
+        std::vector<uint32_t> kids;
+        for (int k = 0; k < 8; k++)                      // next-tree links first,
+        {                                                // before the data pointers move
+            uint32_t v = getSliced(b + k * 64, 4, 0);
+            if (v && inOld(v)) { setSliced(b + k * 64, 4, 0, v - d); kids.push_back(v - d); }
+        }
+        for (int i = 0; i < 128; i++)
+            fix(b + i * 4);
+        if (!rawWrite(s, lba, b)) return false;
+        for (uint32_t k : kids)
+            if (!tree(k)) return false;
+        depth--;
+        return true;
+    }
+
+    // a directory chain; deleted = the one-sector deleted-files directory,
+    // whose NEXTS bits are AGE, not a pointer
+    bool dir(uint32_t lba, bool deleted)
+    {
+        if (++depth > 64) return false;
+        while (lba)
+        {
+            uint8_t b[512];
+            if (!rawRead(s, lba, b)) return false;
+            uint32_t next = deleted ? 0 : getSliced(b, 32, 0x14);
+            if (next && inOld(next)) { next -= d; setSliced(b, 32, 0x14, next); }
+            else if (next) next = 0;                     // outside: not ours
+            std::vector<std::pair<uint32_t, int>> follow;   // lba, kind 1 tree / 3 dir
+            for (int e = 0; e < 16; e++)
+            {
+                uint8_t* en = b + e * 32;
+                uint8_t at = en[0x18], ft = at & 7;
+                bool closed = at & 0x80;
+                if (ft == 3 && !closed)                  // label: @this, @parent
+                {
+                    fix(en + 0x10);
+                    fix(en + 0x14);
+                    continue;
+                }
+                if (!closed && ft == 0)
+                    continue;                            // free slot
+                bool moved = fix(en + 0x14);
+                uint32_t p = rawPtr(en + 0x14);
+                if (!moved || deleted) continue;         // deleted entries: pointer only
+                if (ft == 1 || ft == 2) follow.push_back({p, 1});
+                else if (ft == 3) follow.push_back({p, 3});
+                // LNK (4): one sector of path text, nothing inside to fix
+            }
+            if (!rawWrite(s, lba, b)) return false;
+            for (auto &f : follow)
+                if (!(f.second == 1 ? tree(f.first) : dir(f.first, false))) return false;
+            lba = next;
+        }
+        depth--;
+        return true;
+    }
+};
+
+} // namespace
+
+uint8_t CfsAdmin::pack(MStream* s, uint32_t* new_sectors)
+{
+    Table t;
+    if (!loadTable(s, t))
+        return ST_DRIVE_NOT_READY;
+    uint32_t count = t.count(), backup = t.backup();
+    *new_sectors = count;
+
+    std::vector<int> order;
+    for (int i = 0; i < 16; i++)
+        if (t.valid(i)) order.push_back(i);
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return t.start(a) < t.start(b); });
+
+    uint32_t cursor = 2;
+    bool barrier = false;                       // a partition past the image end
+    uint8_t buf[512];
+    for (int i : order)
+    {
+        uint32_t st = t.start(i), en = t.end(i);
+        if (barrier || en > backup || st < cursor)
+        {
+            // never moved, and nothing moves onto or past it
+            barrier = barrier || en > backup;
+            cursor = std::max(cursor, en);
+            continue;
+        }
+        if (st > cursor)
+        {
+            uint32_t d = st - cursor;
+            for (uint32_t lba = st; lba < en; lba++)    // moving down: ascending is safe
+                if (!rawRead(s, lba, buf) || !rawWrite(s, lba - d, buf))
+                    return ST_DRIVE_NOT_READY;
+            uint8_t *e = t.dir + i * 32;
+            bool cfs = ((e[0x14] >> 4) & 0x0B) == 1;
+            if (cfs)
+            {
+                Relocator r{s, st, en, d};
+                uint32_t root = rawPtr(e + 0x1C), del = rawPtr(e + 0x18);
+                if (!r.dir(root - d, false) || (del && !r.dir(del - d, true)))
+                    return ST_DRIVE_NOT_READY;
+                rawSetPtr(e + 0x18, del - d, e[0x18] & 0xB0);
+                rawSetPtr(e + 0x1C, root - d, e[0x1C] & 0xB0);
+            }
+            rawSetPtr(e + 0x10, st - d, e[0x10] & 0xB0);
+            rawSetPtr(e + 0x14, en - d, e[0x14] & 0xB0);
+            en -= d;
+        }
+        cursor = en;
+    }
+
+    if (!barrier)
+    {
+        uint32_t nb = std::max<uint32_t>(cursor, 2);
+        rawSetPtr(t.boot + 0x1C, nb, 0);
+        rawSetPtr(t.boot + 0x04, nb + 1, 0);
+        *new_sectors = nb + 1;
+    }
+    return saveTable(s, t) ? ST_OK : ST_DRIVE_NOT_READY;
 }
