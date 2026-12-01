@@ -29,6 +29,7 @@
 // http://www.baltissen.org/newhtm/diskimag.htm
 // http://www.baltissen.org/newhtm/1541c.htm
 // https://www.c64os.com/post/softwareiecgap
+// https://www.masswerk.at/nowgobang/2026/commodore-disk-images
 //
 
 #ifndef MEATLOAF_MEDIA_D64
