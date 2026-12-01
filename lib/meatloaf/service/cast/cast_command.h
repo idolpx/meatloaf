@@ -1,0 +1,48 @@
+// cast:// command parsing, status formatting, media resolution, naming
+#pragma once
+#include "cast_driver.h"
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+enum class CastVerb { Play, Pause, Resume, Stop, Seek, FastForward, Rewind };
+
+struct CastCommand
+{
+    CastVerb verb = CastVerb::Stop;
+    std::string arg;
+    int32_t seconds = 0;
+    bool relative = false;
+};
+
+bool castParseCommand(const std::string &line, CastCommand &out, std::string &err);
+bool castYouTubeId(const std::string &link, std::string &id);
+std::string castContentType(const std::string &path, bool &audio);
+bool castLocalUrl(const std::string &path, const std::string &ip,
+                  const std::vector<std::string> &web_roots, std::string &url, std::string &err);
+bool castResolveMedia(const std::string &arg, const std::string &ip,
+                      const std::vector<std::string> &web_roots,
+                      const std::function<bool(const std::string &)> &local_file_ok,
+                      CastMedia &out, std::string &err);
+std::string castFormatStatus(const CastStatus &st);
+
+class CastLineBuffer
+{
+public:
+    static const size_t MAX = 1024;
+    void feed(const uint8_t *p, size_t n);
+    bool next(std::string &line, bool &overflow);
+    void clear();
+
+private:
+    std::string cur_;
+    bool over_ = false;
+    std::deque<std::pair<std::string, bool>> ready_;
+};
+
+void castAssignNames(std::vector<CastDevice> &devs);
+bool castNameMatches(const std::string &name, const std::string &pattern);

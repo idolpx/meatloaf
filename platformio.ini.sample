@@ -322,6 +322,8 @@ build_flags =
     ; and libtelnet's header for the negotiation filter (Task 6).
     -I lib/modem
     -I lib/telnet
+    ; test_cast: cast:// pure core headers
+    -I lib/meatloaf/service/cast
     ; test_modem_at also compiles lib/modem/modem.cpp itself, to cover
     ; executeLine()'s AT+IPR staging. It includes mlConfig.h (which includes
     ; <json.hpp>) and console_baud.h. These are the REAL headers on purpose:
