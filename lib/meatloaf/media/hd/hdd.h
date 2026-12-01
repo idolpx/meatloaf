@@ -33,8 +33,8 @@
 //   - ✓ Balanced data tree traversal (all depths, SLICE-assembled next-tree pointers)
 //   - ✓ Holes in files (read as $00)
 //   - ✓ File entry parsing with attributes, 3-char filetypes, timestamps
-//   - ✗ Bitmap allocation reading (blocks free always 0)
-//   - ✗ Write operations
+//   - ✓ Usage bitmaps (blocks free, allocation)
+//   - ✓ Writing: create, overwrite, scratch, rename, MD, RD (procedures from fusecfs 2.0.4)
 //   - ✗ REL file side data / Link file resolution (LNK listed, not followed)
 
 #ifndef MEATLOAF_MEDIA_HDD
@@ -342,7 +342,7 @@ struct HDDPartition {
     uint32_t    root_lba;    // @Root directory (entry +$1C)
     uint32_t    size;        // bytes: (end - start + 1) * 512
     bool        hidden;      // @Start bit 5: excluded from a plain listing
-    bool        writeable;   // @Start bit 4 (recorded; CFS support is read-only)
+    bool        writeable;   // @Start bit 4: 0 = the partition refuses writes
     uint32_t    start_lba = 0; // @Start LBA (G-P)
 };
 
