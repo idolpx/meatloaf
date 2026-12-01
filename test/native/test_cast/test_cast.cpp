@@ -1,6 +1,8 @@
 // cast:// pure core tests.  pio test -e native -f native/test_cast
 #include <unity.h>
 #include "cast_command.h"
+#include "cast_stream.h"
+#include "string_utils.h"
 
 void setUp() {}
 void tearDown() {}
@@ -181,6 +183,123 @@ void test_unsupported_driver()
     TEST_ASSERT_TRUE(s.state == CastState::Error);
 }
 
+// ---- CASTMStream ----
+struct FakeDriver : CastDriver
+{
+    std::vector<std::string> calls;
+    CastMedia last_media;
+    CastStatus st;
+    int status_calls = 0;
+    CastResult pause_result = CastResult::Ok();
+    CastResult play(const CastMedia &m) override { calls.push_back("play"); last_media = m; return CastResult::Ok(); }
+    CastResult pause() override { calls.push_back("pause"); return pause_result; }
+    CastResult resume() override { calls.push_back("resume"); return CastResult::Ok(); }
+    CastResult stop() override { calls.push_back("stop"); return CastResult::Ok(); }
+    CastResult seekTo(int32_t) override { calls.push_back("seekTo"); return CastResult::Ok(); }
+    CastResult seekBy(int32_t) override { calls.push_back("seekBy"); return CastResult::Ok(); }
+    CastResult fastForward(int32_t) override { calls.push_back("ff"); return CastResult::Ok(); }
+    CastResult rewind(int32_t) override { calls.push_back("rew"); return CastResult::Ok(); }
+    CastResult status(CastStatus &s) override { status_calls++; s = st; return CastResult::Ok(); }
+};
+
+static std::shared_ptr<CASTMStream> mk(std::shared_ptr<CastDriver> d, bool local_ok = true)
+{
+    auto s = std::make_shared<CASTMStream>("cast://tv", d, "192.168.1.5", ROOTS,
+                                           [local_ok](const std::string &) { return local_ok; });
+    s->open(std::ios_base::in | std::ios_base::out);
+    return s;
+}
+static void put(CASTMStream &s, const std::string &utf8)
+{
+    std::string p = mstr::toPETSCII2(utf8);
+    s.write((const uint8_t *)p.data(), (uint32_t)p.size());
+}
+static std::string get(CASTMStream &s, uint32_t cap, uint32_t &n)
+{
+    uint8_t buf[600];
+    n = s.read(buf, cap);
+    return std::string((char *)buf, n);
+}
+
+void test_stream_write_dispatches_play_youtube()
+{
+    auto d = std::make_shared<FakeDriver>();
+    auto s = mk(d);
+    put(*s, "play https://youtu.be/dQw4w9WgXcQ\r");
+    TEST_ASSERT_EQUAL(1, (int)d->calls.size());
+    TEST_ASSERT_EQUAL_STRING("play", d->calls[0].c_str());
+    TEST_ASSERT_TRUE(d->last_media.kind == CastMedia::YouTube);
+    TEST_ASSERT_EQUAL_STRING("dQw4w9WgXcQ", d->last_media.value.c_str());
+}
+void test_stream_read_alternates_line_then_zero()
+{
+    auto d = std::make_shared<FakeDriver>();
+    d->st.state = CastState::Playing; d->st.position = 5; d->st.duration = 100;
+    auto s = mk(d);
+    std::string want = mstr::toPETSCII2(castFormatStatus(d->st));
+    uint32_t n;
+    std::string a = get(*s, 512, n);
+    TEST_ASSERT_EQUAL((int)want.size(), (int)n);
+    TEST_ASSERT_TRUE(a == want);
+    get(*s, 512, n); TEST_ASSERT_EQUAL(0, (int)n);
+    get(*s, 512, n); TEST_ASSERT_EQUAL((int)want.size(), (int)n);
+    TEST_ASSERT_EQUAL(2, d->status_calls);
+}
+void test_stream_error_line_once()
+{
+    auto d = std::make_shared<FakeDriver>();
+    d->pause_result = CastResult::Fail("boom");
+    d->st.state = CastState::Idle;
+    auto s = mk(d);
+    put(*s, "pause\r");
+    uint32_t n;
+    std::string a = get(*s, 512, n);
+    TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"boom\"\r"));
+    get(*s, 512, n); TEST_ASSERT_EQUAL(0, (int)n);
+    std::string b = get(*s, 512, n);
+    TEST_ASSERT_TRUE(b == mstr::toPETSCII2(castFormatStatus(d->st)));
+    TEST_ASSERT_EQUAL(1, d->status_calls);
+}
+void test_stream_write_discards_partial_line()
+{
+    auto d = std::make_shared<FakeDriver>();
+    d->st.state = CastState::Playing; d->st.position = 1; d->st.duration = 2;
+    auto s = mk(d);
+    uint32_t n;
+    get(*s, 3, n); TEST_ASSERT_EQUAL(3, (int)n);
+    put(*s, "stop\r");
+    std::string a = get(*s, 512, n);
+    TEST_ASSERT_TRUE(a == mstr::toPETSCII2(castFormatStatus(d->st)));
+}
+void test_stream_local_file_rejected()
+{
+    auto d = std::make_shared<FakeDriver>();
+    auto s = mk(d, false);
+    put(*s, "play /sd/x.d64/song.mp3\r");
+    uint32_t n;
+    std::string a = get(*s, 512, n);
+    TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"file not found\"\r"));
+    TEST_ASSERT_EQUAL(0, (int)d->calls.size());
+}
+void test_stream_unsupported_driver()
+{
+    auto s = mk(std::make_shared<UnsupportedCastDriver>());
+    put(*s, "pause\r");
+    uint32_t n;
+    std::string a = get(*s, 512, n);
+    TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"not supported\"\r"));
+}
+void test_stream_overlong_line_error()
+{
+    auto d = std::make_shared<FakeDriver>();
+    auto s = mk(d);
+    put(*s, std::string(1100, 'a') + "\r");
+    uint32_t n;
+    std::string a = get(*s, 512, n);
+    TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"line too long\"\r"));
+    TEST_ASSERT_EQUAL(0, (int)d->calls.size());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -195,5 +314,9 @@ int main(int, char **)
     RUN_TEST(test_status_quote_in_source); RUN_TEST(test_line_buffer_split_writes);
     RUN_TEST(test_line_buffer_overflow); RUN_TEST(test_assign_names_merge_dedupe);
     RUN_TEST(test_name_matches_wildcard); RUN_TEST(test_unsupported_driver);
+    RUN_TEST(test_stream_write_dispatches_play_youtube); RUN_TEST(test_stream_read_alternates_line_then_zero);
+    RUN_TEST(test_stream_error_line_once); RUN_TEST(test_stream_write_discards_partial_line);
+    RUN_TEST(test_stream_local_file_rejected); RUN_TEST(test_stream_unsupported_driver);
+    RUN_TEST(test_stream_overlong_line_error);
     return UNITY_END();
 }
