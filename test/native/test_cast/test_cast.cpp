@@ -69,6 +69,31 @@ void test_local_url_refuses_web_root()
     TEST_ASSERT_FALSE(castLocalUrl("/sd/.www/x.mp3", "1.2.3.4", ROOTS, u, e));
     TEST_ASSERT_FALSE(e.empty());
 }
+void test_local_url_rejects_dot_segments()
+{
+    std::string u, e;
+    TEST_ASSERT_FALSE(castLocalUrl("/sd/../.www/x.mp3", "1.2.3.4", ROOTS, u, e));
+    TEST_ASSERT_EQUAL_STRING("invalid path", e.c_str());
+    TEST_ASSERT_FALSE(castLocalUrl("/sd/./a.mp3", "1.2.3.4", ROOTS, u, e));
+}
+void test_local_url_collapses_slashes()
+{
+    std::string u, e;
+    TEST_ASSERT_FALSE(castLocalUrl("/sd//.www/x.mp3", "1.2.3.4", ROOTS, u, e));
+    TEST_ASSERT_TRUE(castLocalUrl("/sd//music/a.mp3", "1.2.3.4", ROOTS, u, e));
+    TEST_ASSERT_EQUAL_STRING("http://1.2.3.4/sd/music/a.mp3", u.c_str());
+}
+void test_status_control_chars_become_spaces()
+{
+    CastStatus s; s.source = "a\rb\nc";
+    TEST_ASSERT_EQUAL_STRING("idle,,,\"a b c\"\r", castFormatStatus(s).c_str());
+}
+void test_parse_seek_out_of_range()
+{
+    CastCommand c; std::string e;
+    TEST_ASSERT_FALSE(castParseCommand("seek 99999999999", c, e));
+    TEST_ASSERT_FALSE(e.empty());
+}
 void test_resolve_local_missing()
 {
     CastMedia m; std::string e;
@@ -163,7 +188,9 @@ int main(int, char **)
     RUN_TEST(test_parse_ff_rew_default); RUN_TEST(test_parse_unknown_verb);
     RUN_TEST(test_youtube_id_forms); RUN_TEST(test_local_url_encodes_segments);
     RUN_TEST(test_local_url_refuses_web_root); RUN_TEST(test_resolve_local_missing);
-    RUN_TEST(test_resolve_kinds); RUN_TEST(test_status_full);
+    RUN_TEST(test_resolve_kinds); RUN_TEST(test_local_url_rejects_dot_segments);
+    RUN_TEST(test_local_url_collapses_slashes); RUN_TEST(test_status_control_chars_become_spaces);
+    RUN_TEST(test_parse_seek_out_of_range); RUN_TEST(test_status_full);
     RUN_TEST(test_status_unknown_fields_empty); RUN_TEST(test_status_error_uses_message);
     RUN_TEST(test_status_quote_in_source); RUN_TEST(test_line_buffer_split_writes);
     RUN_TEST(test_line_buffer_overflow); RUN_TEST(test_assign_names_merge_dedupe);
