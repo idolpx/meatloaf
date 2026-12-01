@@ -1,0 +1,323 @@
+// MEATLOAF-GATE
+#ifndef DISABLE_CAST
+
+#include "cast_command.h"
+#include "string_utils.h"
+
+#include <cstdlib>
+
+static std::string lowerAscii(std::string s)
+{
+    for (auto &c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+    return s;
+}
+
+static std::string trim(const std::string &s)
+{
+    size_t b = 0, e = s.size();
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n'))
+        b++;
+    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n'))
+        e--;
+    return s.substr(b, e - b);
+}
+
+static bool parseInt(const std::string &s, long &v)
+{
+    if (s.empty())
+        return false;
+    char *end = nullptr;
+    v = strtol(s.c_str(), &end, 10);
+    return end && *end == '\0';
+}
+
+bool castParseCommand(const std::string &line, CastCommand &out, std::string &err)
+{
+    std::string l = trim(line);
+    size_t sp = l.find_first_of(" \t");
+    std::string verb = lowerAscii(l.substr(0, sp));
+    std::string arg = sp == std::string::npos ? "" : trim(l.substr(sp));
+    out = CastCommand();
+
+    if (verb == "play")
+    {
+        if (arg.empty()) { err = "missing link"; return false; }
+        out.verb = CastVerb::Play;
+        out.arg = arg;
+        return true;
+    }
+    if (verb == "pause") { out.verb = CastVerb::Pause; return true; }
+    if (verb == "resume") { out.verb = CastVerb::Resume; return true; }
+    if (verb == "stop") { out.verb = CastVerb::Stop; return true; }
+    if (verb == "seek")
+    {
+        long v;
+        if (!parseInt(arg, v)) { err = "bad seek"; return false; }
+        out.verb = CastVerb::Seek;
+        out.seconds = (int32_t)v;
+        out.relative = arg[0] == '+' || arg[0] == '-';
+        return true;
+    }
+    if (verb == "ff" || verb == "rew")
+    {
+        long v = 30;
+        if (!arg.empty() && (!parseInt(arg, v) || v < 0)) { err = "bad seconds"; return false; }
+        out.verb = verb == "ff" ? CastVerb::FastForward : CastVerb::Rewind;
+        out.seconds = (int32_t)v;
+        return true;
+    }
+    err = "unknown command";
+    return false;
+}
+
+bool castYouTubeId(const std::string &link, std::string &id)
+{
+    std::string s = link;
+    size_t p = s.find("://");
+    if (p != std::string::npos)
+        s = s.substr(p + 3);
+    std::string low = lowerAscii(s);
+    const char *prefixes[] = {"www.", "m."};
+    for (auto pf : prefixes)
+    {
+        std::string P(pf);
+        if (low.compare(0, P.size(), P) == 0)
+        {
+            s = s.substr(P.size());
+            low = low.substr(P.size());
+        }
+    }
+    std::string rest;
+    if (low.compare(0, 9, "youtu.be/") == 0)
+        rest = s.substr(9);
+    else if (low.compare(0, 18, "youtube.com/watch?") == 0)
+    {
+        std::string q = "&" + s.substr(18);
+        size_t v = q.find("&v=");
+        if (v == std::string::npos)
+            return false;
+        rest = q.substr(v + 3);
+    }
+    else if (low.compare(0, 18, "youtube.com/shorts") == 0 && s.size() > 19 && s[18] == '/')
+        rest = s.substr(19);
+    else
+        return false;
+    size_t e = rest.find_first_of("&?#/");
+    rest = rest.substr(0, e);
+    if (rest.empty())
+        return false;
+    id = rest;
+    return true;
+}
+
+std::string castContentType(const std::string &path, bool &audio)
+{
+    audio = false;
+    size_t d = path.rfind('.');
+    size_t sl = path.rfind('/');
+    std::string ext = (d == std::string::npos || (sl != std::string::npos && d < sl)) ? "" : lowerAscii(path.substr(d + 1));
+    struct E { const char *ext, *type; bool audio; };
+    static const E tbl[] = {
+        {"mp3", "audio/mpeg", true}, {"m4a", "audio/mp4", true}, {"aac", "audio/aac", true},
+        {"ogg", "audio/ogg", true}, {"flac", "audio/flac", true}, {"wav", "audio/wav", true},
+        {"mp4", "video/mp4", false}, {"m4v", "video/mp4", false}, {"webm", "video/webm", false},
+        {"mkv", "video/x-matroska", false}, {"m3u8", "application/x-mpegURL", false}};
+    for (auto &e : tbl)
+        if (ext == e.ext)
+        {
+            audio = e.audio;
+            return e.type;
+        }
+    return "video/mp4";
+}
+
+static std::string pctEncodePath(const std::string &p)
+{
+    static const char *hex = "0123456789ABCDEF";
+    std::string o;
+    for (unsigned char c : p)
+    {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '.' || c == '_' || c == '~' || c == '/')
+            o += (char)c;
+        else
+        {
+            o += '%';
+            o += hex[c >> 4];
+            o += hex[c & 15];
+        }
+    }
+    return o;
+}
+
+bool castLocalUrl(const std::string &path, const std::string &ip,
+                  const std::vector<std::string> &web_roots, std::string &url, std::string &err)
+{
+    if (path.empty() || path[0] != '/')
+    {
+        err = "absolute path required";
+        return false;
+    }
+    for (auto &r : web_roots)
+        if (!r.empty() && path.compare(0, r.size(), r) == 0)
+        {
+            err = "web root not allowed";
+            return false;
+        }
+    if (ip.empty())
+    {
+        err = "no network";
+        return false;
+    }
+    url = "http://" + ip + pctEncodePath(path);
+    return true;
+}
+
+bool castResolveMedia(const std::string &arg, const std::string &ip,
+                      const std::vector<std::string> &web_roots,
+                      const std::function<bool(const std::string &)> &local_file_ok,
+                      CastMedia &out, std::string &err)
+{
+    out = CastMedia();
+    std::string id;
+    if (castYouTubeId(arg, id))
+    {
+        out.kind = CastMedia::YouTube;
+        out.value = id;
+        return true;
+    }
+    std::string low = lowerAscii(arg.substr(0, 8));
+    if (low.compare(0, 7, "http://") == 0 || low.compare(0, 8, "https://") == 0)
+    {
+        out.kind = CastMedia::Url;
+        out.value = arg;
+        out.content_type = castContentType(arg.substr(0, arg.find_first_of("?#")), out.audio);
+        return true;
+    }
+    if (!arg.empty() && arg[0] == '/')
+    {
+        std::string url;
+        if (!castLocalUrl(arg, ip, web_roots, url, err))
+            return false;
+        if (!local_file_ok || !local_file_ok(arg))
+        {
+            err = "file not found";
+            return false;
+        }
+        out.kind = CastMedia::Url;
+        out.value = url;
+        out.content_type = castContentType(arg, out.audio);
+        return true;
+    }
+    err = "unsupported link";
+    return false;
+}
+
+std::string castFormatStatus(const CastStatus &st)
+{
+    const char *state = "idle";
+    switch (st.state)
+    {
+    case CastState::Idle: state = "idle"; break;
+    case CastState::Buffering: state = "buffering"; break;
+    case CastState::Playing: state = "playing"; break;
+    case CastState::Paused: state = "paused"; break;
+    case CastState::Error: state = "error"; break;
+    }
+    std::string q = st.state == CastState::Error ? st.error : st.source;
+    for (auto &c : q)
+        if (c == '"')
+            c = '\'';
+    std::string o = state;
+    o += ',';
+    if (st.position >= 0) o += std::to_string(st.position);
+    o += ',';
+    if (st.duration >= 0) o += std::to_string(st.duration);
+    o += ",\"" + q + "\"\r";
+    return o;
+}
+
+void CastLineBuffer::feed(const uint8_t *p, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+    {
+        char c = (char)p[i];
+        if (c == '\r' || c == '\n')
+        {
+            if (over_)
+                ready_.push_back({std::string(), true});
+            else if (!cur_.empty())
+                ready_.push_back({cur_, false});
+            cur_.clear();
+            over_ = false;
+        }
+        else if (!over_)
+        {
+            if (cur_.size() >= MAX)
+            {
+                over_ = true;
+                cur_.clear();
+            }
+            else
+                cur_ += c;
+        }
+    }
+}
+
+bool CastLineBuffer::next(std::string &line, bool &overflow)
+{
+    if (ready_.empty())
+        return false;
+    line = ready_.front().first;
+    overflow = ready_.front().second;
+    ready_.pop_front();
+    return true;
+}
+
+void CastLineBuffer::clear()
+{
+    cur_.clear();
+    over_ = false;
+    ready_.clear();
+}
+
+void castAssignNames(std::vector<CastDevice> &devs)
+{
+    std::vector<CastDevice> out;
+    for (auto &d : devs)
+    {
+        bool dup = false;
+        for (auto &o : out)
+            if (o.ip == d.ip && o.type == d.type) { dup = true; break; }
+        if (!dup)
+            out.push_back(d);
+    }
+    for (size_t i = 0; i < out.size(); i++)
+    {
+        std::string n = lowerAscii(out[i].name);
+        if (n.empty())
+            n = out[i].ip;
+        std::string cand = n;
+        for (int k = 2;; k++)
+        {
+            bool used = false;
+            for (size_t j = 0; j < i; j++)
+                if (out[j].name == cand) { used = true; break; }
+            if (!used)
+                break;
+            cand = n + " " + std::to_string(k);
+        }
+        out[i].name = cand;
+    }
+    devs = out;
+}
+
+bool castNameMatches(const std::string &name, const std::string &pattern)
+{
+    std::string e = name, p = pattern;
+    return mstr::compareFilename(e, p, true, false);
+}
+
+#endif // DISABLE_CAST
