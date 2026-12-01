@@ -18,6 +18,8 @@
 #include "hdd.h"
 
 #include "endianness.h"
+#include "../../../../include/cbm_defines.h"   // ST_* DOS status codes
+#include "../file/rel.h"
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -795,6 +797,18 @@ bool HDDMStream::seekPath(std::string path)
         _size = entry.size;
         _position = 0;
         file_tree = entry.pointer;
+        rel_len = 0;
+        if ((entry.attributes & 0x07) == 2)
+        {
+            uint8_t db[512];
+            if (readSector(entry_dir_lba, db))
+            {
+                rel_len = db[entry_slot * 32 + 0x13];
+                rel_dir_lba = entry_dir_lba;
+                rel_slot = entry_slot;
+                rel_tree = entry.pointer.getLBA();
+            }
+        }
 
         // Minimal tree depth that covers the file size
         tree_depth = 1;
@@ -1709,7 +1723,10 @@ bool HDDMStream::deleteEntry(uint32_t dir_lba, uint8_t slot, uint32_t prev_lba)
     return writeSector(dir_lba, buf);
 }
 
-bool HDDMStream::beginFileWrite(std::string name)
+// A new entry in the directory at dir_start_lba with an empty tree sector:
+// the shared half of file and REL creation.
+bool HDDMStream::createEntry(std::string name, uint8_t attributes, const char *type3,
+                             uint8_t rel_len, uint32_t *dir_lba, uint8_t *slot, uint32_t *tree)
 {
     if (!part_writeable)
     {
@@ -1720,43 +1737,46 @@ bool HDDMStream::beginFileWrite(std::string name)
     if (!validCfsName(pet))
         return false;
 
-    uint32_t dir_lba = 0;
-    uint8_t slot = 0;
-    if (!findFreeSlot(&dir_lba, &slot))
+    if (!findFreeSlot(dir_lba, slot))
         return false;
-    uint32_t tree = allocSector(dir_lba, false);
-    if (tree == 0)
+    *tree = allocSector(*dir_lba, false);
+    if (*tree == 0)
         return false;
     uint8_t zero[512];
     memset(zero, 0, sizeof(zero));
-    if (!writeSector(tree, zero))
-    {
-        freeSector(tree);
-        return false;
-    }
-
     uint8_t buf[512];
-    if (!readSector(dir_lba, buf))
+    if (!writeSector(*tree, zero) || !readSector(*dir_lba, buf))
     {
-        freeSector(tree);
+        freeSector(*tree);
         return false;
     }
-    uint8_t *e = buf + slot * 32;
+    uint8_t *e = buf + *slot * 32;
     memset(e, 0, 16);
     memcpy(e, pet.data(), pet.size());
     memset(e + 0x10, 0, 4);
+    e[0x13] = rel_len;                  // REL: record length (spec); 0 otherwise
     e[0x14] &= ~0x80;
-    setPointer(e + 0x14, tree);
-    // Not closed yet: closed with its size at close().
-    e[0x18] = AT_DELETEABLE | AT_READABLE | AT_WRITEABLE | FTYPE_PRG;
-    const char *type = create_type == 1 ? "SEQ" : create_type == 3 ? "USR" : "PRG";
-    memcpy(e + 0x19, type, 3);
+    setPointer(e + 0x14, *tree);
+    e[0x18] = attributes;
+    memcpy(e + 0x19, type3, 3);
     fillTime(e + 0x1c, time(nullptr));
-    if (!writeSector(dir_lba, buf))
+    if (!writeSector(*dir_lba, buf))
     {
-        freeSector(tree);
+        freeSector(*tree);
         return false;
     }
+    return true;
+}
+
+bool HDDMStream::beginFileWrite(std::string name)
+{
+    uint32_t dir_lba = 0, tree = 0;
+    uint8_t slot = 0;
+    const char *type = create_type == 1 ? "SEQ" : create_type == 3 ? "USR" : "PRG";
+    // Not closed yet: closed with its size at close().
+    if (!createEntry(name, AT_DELETEABLE | AT_READABLE | AT_WRITEABLE | FTYPE_PRG, type, 0,
+                     &dir_lba, &slot, &tree))
+        return false;
 
     creating = true;
     wr_dir_lba = dir_lba;
@@ -1773,22 +1793,24 @@ bool HDDMStream::beginFileWrite(std::string name)
     return true;
 }
 
-// fusecfs cfs011_write(), one sector-sized piece at a time.
-uint32_t HDDMStream::writeFile(uint8_t *buf, uint32_t size)
+// fusecfs cfs011_write(), one sector-sized piece at a time, into the tree
+// rooted at `tree`. Returns the bytes written; *err is ENOSPC or EIO on a
+// short write.
+uint32_t HDDMStream::writeDataAt(uint32_t tree, uint32_t start, const uint8_t *buf, uint32_t size, int *err,
+                                 uint8_t rel_len)
 {
-    if (!creating)
-        return 0;
+    *err = 0;
     uint32_t done = 0;
     while (done < size)
     {
-        uint32_t pos = _position + done;
+        uint32_t pos = start + done;
         uint32_t in = pos & 511;
         uint32_t n = std::min<uint32_t>(size - done, 512 - in);
 
         // walk / grow the tree to the node holding this 64 KB block
         uint32_t digits = 0;
         uint8_t level = treePath(pos, &digits);
-        uint32_t node = wr_tree;
+        uint32_t node = tree;
         uint8_t tb[512];
         while (level)
         {
@@ -1831,6 +1853,13 @@ uint32_t HDDMStream::writeFile(uint8_t *buf, uint32_t size)
                 if (!writeSector(node, tb))
                     goto fail;
                 memset(sb, 0, sizeof(sb));
+                if (rel_len)
+                {
+                    uint32_t base = pos & ~511u;
+                    for (uint32_t i = 0; i < 512; i++)
+                        if (((base + i) % rel_len) == 0)
+                            sb[(i >> 7) + ((i & 0x7f) << 2)] = 0xFF;
+                }
             }
             else if (n != 512 && !readSector(data, sb))
                 goto fail;
@@ -1844,20 +1873,32 @@ uint32_t HDDMStream::writeFile(uint8_t *buf, uint32_t size)
             wr_last_block = data;
         }
         done += n;
-        if (_position + done > wr_size)
-            wr_size = _position + done;
     }
-    _size = wr_size;
     return done;
 
 full:
-    Debug_printv("CFS disk full after %lu bytes", (unsigned long)(_position + done));
-    _error = ENOSPC;
+    Debug_printv("CFS disk full after %lu bytes", (unsigned long)(start + done));
+    *err = ENOSPC;
     return done;
 fail:
-    _error = EIO;
+    *err = EIO;
     return done;
 }
+
+uint32_t HDDMStream::writeFile(uint8_t *buf, uint32_t size)
+{
+    if (!creating)
+        return 0;
+    int err = 0;
+    uint32_t done = writeDataAt(wr_tree, _position, buf, size, &err);
+    if (_position + done > wr_size)
+        wr_size = _position + done;
+    _size = wr_size;
+    if (err)
+        _error = err;
+    return done;
+}
+
 
 bool HDDMStream::finalizeFileWrite()
 {
@@ -2139,4 +2180,165 @@ bool HDDMFile::rmDir()
     if (n > 0)
         hddDisposeListings(url);
     return n > 0;
+}
+
+/********************************************************
+ * REL files
+ ********************************************************/
+
+uint32_t HDDMStream::readDataAt(uint32_t tree, uint32_t start, uint8_t *buf, uint32_t size, uint8_t rel_len)
+{
+    Pointer keep = file_tree;
+    file_tree.b[0] = 0x40 | ((tree >> 24) & 0x0F);
+    file_tree.b[1] = tree >> 16; file_tree.b[2] = tree >> 8; file_tree.b[3] = tree;
+    uint32_t done = 0;
+    while (done < size)
+    {
+        uint32_t pos = start + done;
+        uint32_t n = std::min<uint32_t>(size - done, 512 - (pos & 511));
+        uint32_t lba = 0;
+        bool hole = false;
+        if (!dataSectorForPos(pos, &lba, &hole))
+            break;
+        if (hole)
+        {
+            for (uint32_t j = 0; j < n; j++)
+                buf[done + j] = (rel_len && ((pos + j) % rel_len) == 0) ? 0xFF : 0x00;
+        }
+        else
+        {
+            if (!loadDataSector(lba))
+                break;
+            for (uint32_t j = 0; j < n; j++)
+            {
+                uint32_t i = (pos & 511) + j;
+                buf[done + j] = data_buf[(i >> 7) + ((i & 0x7f) << 2)];
+            }
+        }
+        done += n;
+    }
+    file_tree = keep;
+    return done;
+}
+
+std::unique_ptr<RELStorage> HDDMStream::createRel(std::string path, uint8_t record_length)
+{
+    if (record_length == 0)
+        return nullptr;
+    auto parts = splitPath(path);
+    if (parts.empty())
+        return nullptr;
+    std::string parent;
+    for (size_t i = 0; i + 1 < parts.size(); i++)
+    {
+        if (i) parent += '/';
+        parent += parts[i];
+    }
+    if (!seekDirectory(parent))
+        return nullptr;
+    uint32_t dir_lba = 0, tree = 0;
+    uint8_t slot = 0;
+    if (!createEntry(parts.back(), AT_CLOSED | AT_DELETEABLE | AT_READABLE | AT_WRITEABLE | 2,
+                     "REL", record_length, &dir_lba, &slot, &tree))
+        return nullptr;
+    rel_len = record_length;
+    rel_dir_lba = dir_lba;
+    rel_slot = slot;
+    rel_tree = tree;
+    restartDirWalk();
+    return relStorage();
+}
+
+std::unique_ptr<RELStorage> HDDMStream::relStorage()
+{
+    if (rel_len == 0 || rel_tree == 0)
+        return nullptr;
+    std::shared_ptr<MStream> self = weak_from_this().lock();
+    if (self == nullptr)
+        return nullptr;     // only a shared_ptr-owned stream can hand out storage
+    return std::unique_ptr<RELStorage>(new HDDRelStorage(
+        std::static_pointer_cast<HDDMStream>(self), rel_dir_lba, rel_slot, rel_tree, rel_len));
+}
+
+uint32_t HDDRelStorage::size()
+{
+    uint8_t b[512];
+    if (!s_->readSector(dir_lba_, b))
+        return 0;
+    const uint8_t *e = b + slot_ * 32;
+    return (uint32_t)e[0x10] | ((uint32_t)e[0x11] << 8) | ((uint32_t)e[0x12] << 16);
+}
+
+uint32_t HDDRelStorage::readAt(uint32_t off, uint8_t *buf, uint32_t n)
+{
+    uint32_t sz = size();
+    if (off >= sz)
+        return 0;
+    if (n > sz - off)
+        n = sz - off;
+    return s_->readDataAt(tree_, off, buf, n, len_);
+}
+
+uint32_t HDDRelStorage::writeAt(uint32_t off, const uint8_t *buf, uint32_t n)
+{
+    if (!writable())
+        return 0;
+    int err = 0;
+    s_->wr_last_block = tree_;
+    s_->wr_last_tree = tree_;
+    return s_->writeDataAt(tree_, off, buf, n, &err, len_);
+}
+
+uint8_t HDDRelStorage::grow(uint32_t new_size)
+{
+    if (!writable())
+        return ST_WRITE_PROTECT_ON;
+    uint32_t old = size();
+    if (new_size <= old)
+        return ST_OK;
+    if (new_size > 0xFFFFFF)
+        return ST_FILE_TOO_LARGE;
+    // Holes cost nothing until written, but refuse a size the partition could
+    // not hold, as a CBM drive answers 72 at the grow.
+    uint32_t need = (new_size + 511) / 512 - (old + 511) / 512;
+    if (need > s_->countFreeBlocks())
+        return ST_DISK_FULL;
+    uint8_t b[512];
+    if (!s_->readSector(dir_lba_, b))
+        return ST_DRIVE_NOT_READY;
+    uint8_t *e = b + slot_ * 32;
+    e[0x10] = new_size; e[0x11] = new_size >> 8; e[0x12] = new_size >> 16;
+    return s_->writeSector(dir_lba_, b) ? ST_OK : ST_DRIVE_NOT_READY;
+}
+
+bool HDDRelStorage::writable()
+{
+    return s_->part_writeable && (s_->mode & std::ios_base::out);
+}
+
+std::shared_ptr<MStream> HDDMFile::createRelStream(uint8_t record_length)
+{
+    if (pathInStream.empty() || pathInStream == "/")
+        return nullptr;
+    normalizePath();
+    std::string path = pathInStream;
+    auto stream = openForUpdate();
+    if (stream == nullptr)
+        return nullptr;
+    auto storage = stream->createRel(path, record_length);
+    if (storage == nullptr)
+        return nullptr;
+    hddDisposeListings(url);
+    auto rel = std::make_shared<RELMStream>(std::move(storage), record_length);
+    // A new REL has one record at OPEN (vdrive_rel_open); a create that cannot
+    // grow it takes its entry back, as on D64.
+    if (rel->growTo(1) != ST_OK)
+    {
+        rel.reset();
+        stream->seekDirectory("");
+        stream->removeFile(path);
+        hddDisposeListings(url);
+        return nullptr;
+    }
+    return rel;
 }

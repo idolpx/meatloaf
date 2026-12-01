@@ -12,6 +12,8 @@
 #include "../test_disk_write/file_container_stream.h"
 #include "media/hd/hdd.h"
 #include "cfs_fixture.h"
+#include "media/file/rel.h"
+#include "../../../include/cbm_defines.h"
 
 class TS : public HDDMStream
 {
@@ -30,6 +32,7 @@ public:
     using HDDMStream::renameFile;
     using HDDMStream::makeDirectory;
     using HDDMStream::removeDirectory;
+    using HDDMStream::createRel;
 };
 
 static std::string g_path;
@@ -252,6 +255,74 @@ void test_read_only_partition_refuses_writes(void)
     TEST_ASSERT_EQUAL_UINT32(EMPTY_FREE, cfsfix::freeCount(g_path.c_str()));
 }
 
+// --- REL -------------------------------------------------------------------
+
+static std::shared_ptr<TS> openRW()
+{
+    auto s = open(std::ios_base::in | std::ios_base::out);
+    TEST_ASSERT_TRUE(s->seekDirectory(""));
+    return s;
+}
+
+void test_rel_create_has_one_ff_record(void)
+{
+    {
+        auto s = openRW();
+        auto st = s->createRel("recs", 20);
+        TEST_ASSERT_NOT_NULL(st.get());
+        RELMStream rel(std::move(st), 20);
+        TEST_ASSERT_EQUAL_UINT8(ST_OK, rel.growTo(1));
+    }
+    auto s = open(std::ios_base::in);
+    TEST_ASSERT_TRUE(s->seekPath("recs"));
+    TEST_ASSERT_EQUAL_STRING("REL", s->entry.type.c_str());
+    TEST_ASSERT_EQUAL_UINT8(20, s->relRecordLength());
+    auto st = s->relStorage();
+    TEST_ASSERT_NOT_NULL(st.get());
+    TEST_ASSERT_EQUAL_UINT32(20, st->size());
+    uint8_t b[20];
+    TEST_ASSERT_EQUAL_UINT32(20, st->readAt(0, b, 20));
+    TEST_ASSERT_EQUAL_HEX8(0xFF, b[0]);
+    for (int i = 1; i < 20; i++) TEST_ASSERT_EQUAL_HEX8(0, b[i]);
+}
+
+void test_rel_write_read_record_3(void)
+{
+    {
+        auto s = openRW();
+        RELMStream rel(s->createRel("recs", 20), 20);
+        TEST_ASSERT_EQUAL_UINT8(ST_OK, rel.growTo(3));
+        TEST_ASSERT_EQUAL_UINT8(ST_OK, rel.position(3, 1));
+        TEST_ASSERT_EQUAL_UINT32(5, rel.write((const uint8_t*)"HELLO", 5));
+        rel.endRecord();
+        rel.close();
+    }
+    auto s = open(std::ios_base::in | std::ios_base::out);
+    TEST_ASSERT_TRUE(s->seekPath("recs"));
+    RELMStream rel(s->relStorage(), 20);
+    TEST_ASSERT_EQUAL_UINT32(3, rel.recordCount());
+    uint8_t b[32];
+    TEST_ASSERT_EQUAL_UINT8(ST_OK, rel.position(3, 1));
+    uint32_t n = rel.readRecord(b, sizeof b);
+    TEST_ASSERT_EQUAL_UINT32(5, n);
+    TEST_ASSERT_EQUAL_MEMORY("HELLO", b, 5);
+    TEST_ASSERT_EQUAL_UINT8(ST_OK, rel.position(2, 1));
+    n = rel.readRecord(b, sizeof b);
+    TEST_ASSERT_EQUAL_UINT32(1, n);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, b[0]);
+}
+
+void test_rel_position_past_end_answers_50_then_grows(void)
+{
+    auto s = openRW();
+    RELMStream rel(s->createRel("recs", 10), 10);
+    TEST_ASSERT_EQUAL_UINT8(ST_OK, rel.growTo(1));
+    TEST_ASSERT_EQUAL_UINT8(ST_RECORD_MISSING, rel.position(5, 1));
+    TEST_ASSERT_EQUAL_UINT32(2, rel.write((const uint8_t*)"AB", 2));
+    rel.endRecord();
+    TEST_ASSERT_EQUAL_UINT32(5, rel.recordCount());
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
@@ -266,5 +337,8 @@ int main(int, char**)
     RUN_TEST(test_rename_keeps_the_data);
     RUN_TEST(test_md_then_file_inside_then_rd);
     RUN_TEST(test_read_only_partition_refuses_writes);
+    RUN_TEST(test_rel_create_has_one_ff_record);
+    RUN_TEST(test_rel_write_read_record_3);
+    RUN_TEST(test_rel_position_past_end_answers_50_then_grows);
     return UNITY_END();
 }
