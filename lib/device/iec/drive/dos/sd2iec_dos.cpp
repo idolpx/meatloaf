@@ -19,6 +19,8 @@
 // (http://www.n2dvm.com/UIEC.pdf) and the CMD HD/FD partition commands. Tried
 // after the CBM DOS commands, before the Meatloaf ones.
 //
+// https://c64os.com/post/sd2iecdocumentation
+//
 //   cbm_dos.cpp       CBM DOS 2.6 / 1581
 //   sd2iec_dos.cpp    this file
 //   meatloaf_dos.cpp  Meatloaf's own commands
@@ -145,11 +147,30 @@ bool CbmDos::cmdSd2iec(std::string& command, size_t colon_position)
             // sd2iec-class drive from the rest - C64 OS's IEC.LIB.R takes a
             // reply starting "09" as SD2IEC, and nothing else a plain DNP
             // could answer marks the drive as one that holds subdirectories.
-            // The other X commands (X{0-4}, XE+/-, XB+/-, X{0-7}={0-15}, XD?,
+            // The other X commands (X{0-4}, XB+/-, X{0-7}={0-15}, XD?,
             // XJ+/-, XF+/-, XS, XW) are not implemented.
             if ( command == "X?" )
             {
                 m_host.dosSetStatus(ST_LONGVERSION);
+                return true;
+            }
+            // XE<0-4> / XE+ / XE-: sd2iec's x00 extension mode. The older
+            // C64 OS (IEC.LIB.R -> SD2IEC.R) sends XE2 to every drive that
+            // answered X? with 09 and loops when it gets 31. The mode is
+            // remembered and reported; Meatloaf's x00 handling is still
+            // governed by settings.directory.x00_header_names.
+            if ( command[1] == 'E' )
+            {
+                if ( !parseExtensionMode(command, &m_extMode, &m_extHide) )
+                {
+                    m_host.dosSetStatus(ST_SYNTAX_UNKNOWN);
+                    return true;
+                }
+                char line[32];
+                int n = snprintf(line, sizeof(line), "%02d,%s,%02d,00\r", ST_STATUS,
+                                 extensionModeStatus(m_extMode, m_extHide).c_str(),
+                                 m_host.dosDeviceNumber());
+                m_host.dosSetStatusData(line, (uint8_t) n);
                 return true;
             }
             if ( command[1] == 'R' && colon_position )
