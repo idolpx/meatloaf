@@ -373,6 +373,7 @@ namespace ESP32Console
         registerCommand(getPartitionCommand());
         registerCommand(getMvCommand());
         registerCommand(getCPCommand());
+        registerCommand(getLnCommand());
         registerCommand(getRMCommand());
         registerCommand(getRMDirCommand());
         registerCommand(getMKDirCommand());

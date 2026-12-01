@@ -12,7 +12,7 @@ namespace cfsfix {
 
 const uint32_t PART_START = 64;
 const uint32_t PART_SECTORS = 8192;
-const uint32_t PART_END = PART_START + PART_SECTORS - 1;
+const uint32_t PART_END = PART_START + PART_SECTORS - 1;     // last sector (the @End pointer is PART_END+1, exclusive)
 const uint32_t DELDIR = PART_START + 2;
 const uint32_t ROOT = PART_START + 3;
 const uint32_t LAST = PART_END + 1;           // backup partition directory
@@ -31,7 +31,7 @@ inline bool make(const char* path, bool writeable = true)
     std::vector<uint8_t> img((size_t)TOTAL * 512, 0);
     uint8_t* boot = &img[0];
     memcpy(boot + 0x08, "C64 CFS V 0.11B ", 16);
-    lba(boot + 0x04, LAST, 0);
+    lba(boot + 0x04, TOTAL, 0);                  // @Last disk sector = sector count
     lba(boot + 0x18, 1, 0);
     lba(boot + 0x1C, LAST, 0);
     memset(boot + 0x20, 0x20, 16);
@@ -41,7 +41,7 @@ inline bool make(const char* path, bool writeable = true)
     memset(pd, 0, sizeof pd);
     memcpy(pd, "WORK", 4);
     lba(pd + 0x10, PART_START, 0x80 | (writeable ? 0x10 : 0));
-    lba(pd + 0x14, PART_END, 0x10);              // TYPE 1 = CFS
+    lba(pd + 0x14, PART_END + 1, 0x10);          // TYPE 1 = CFS, @End exclusive
     lba(pd + 0x18, DELDIR, 0);
     lba(pd + 0x1C, ROOT, 0);                     // BITMAP bit 0: bitmap #1
     memcpy(&img[512], pd, 512);

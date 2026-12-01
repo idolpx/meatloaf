@@ -17,6 +17,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getMvCommand();
 
     const ConsoleCommand getCPCommand();
+    const ConsoleCommand getLnCommand();
 
     const ConsoleCommand getRMCommand();
 

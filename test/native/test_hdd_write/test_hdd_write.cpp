@@ -33,6 +33,8 @@ public:
     using HDDMStream::makeDirectory;
     using HDDMStream::removeDirectory;
     using HDDMStream::createRel;
+    using HDDMStream::makeLink;
+    using HDDMStream::seekEntry;
 };
 
 static std::string g_path;
@@ -323,11 +325,110 @@ void test_rel_position_past_end_answers_50_then_grows(void)
     TEST_ASSERT_EQUAL_UINT32(5, rel.recordCount());
 }
 
+// --- links -----------------------------------------------------------------
+
+void test_link_to_file_reads_target(void)
+{
+    auto data = pattern(700, 11);
+    TEST_ASSERT_TRUE(writeFile("target", data));
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("lnk", "target"));
+    std::vector<uint8_t> got;
+    TEST_ASSERT_TRUE(readBack("lnk", got));
+    TEST_ASSERT_EQUAL_UINT32(700, got.size());
+    TEST_ASSERT_EQUAL_MEMORY(data.data(), got.data(), 700);
+}
+
+void test_link_to_dir_cd_and_mid_path(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeDirectory("dir"));
+    auto data = pattern(90, 12);
+    TEST_ASSERT_TRUE(writeFile("dir/f", data));
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("dl", "dir"));
+    auto s = open(std::ios_base::in);
+    TEST_ASSERT_EQUAL(HDDMStream::PATH_DIR, s->resolvePath("dl"));
+    TEST_ASSERT_TRUE(s->seekDirectory("dl"));
+    std::vector<uint8_t> got;
+    TEST_ASSERT_TRUE(readBack("dl/f", got));
+    TEST_ASSERT_EQUAL_MEMORY(data.data(), got.data(), 90);
+}
+
+void test_link_chain_and_absolute_target(void)
+{
+    auto data = pattern(40, 13);
+    TEST_ASSERT_TRUE(writeFile("target", data));
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("l1", "target"));
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("l2", "l1"));
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeDirectory("sub"));
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("sub/up", "/target"));
+    std::vector<uint8_t> got;
+    TEST_ASSERT_TRUE(readBack("l2", got));
+    TEST_ASSERT_EQUAL_MEMORY(data.data(), got.data(), 40);
+    TEST_ASSERT_TRUE(readBack("sub/up", got));
+    TEST_ASSERT_EQUAL_MEMORY(data.data(), got.data(), 40);
+}
+
+void test_link_loop_is_not_found(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("a", "b"));
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("b", "a"));
+    TEST_ASSERT_EQUAL(HDDMStream::PATH_NOT_FOUND, open(std::ios_base::in)->resolvePath("a"));
+    TEST_ASSERT_EQUAL_UINT8(63, openRW()->makeLink("a", "x"));     // name taken
+}
+
+void test_scratch_link_keeps_target(void)
+{
+    auto data = pattern(300, 14);
+    TEST_ASSERT_TRUE(writeFile("target", data));
+    uint32_t before = cfsfix::freeCount(g_path.c_str());
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("lnk", "target"));
+    TEST_ASSERT_EQUAL_UINT32(before - 1, cfsfix::freeCount(g_path.c_str()));
+    TEST_ASSERT_TRUE(openRW()->removeFile("lnk"));
+    TEST_ASSERT_EQUAL_UINT32(before, cfsfix::freeCount(g_path.c_str()));
+    std::vector<uint8_t> got;
+    TEST_ASSERT_TRUE(readBack("target", got));
+    TEST_ASSERT_EQUAL_MEMORY(data.data(), got.data(), 300);
+}
+
+void test_link_lists_as_lnk(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, openRW()->makeLink("lnk", "nowhere"));
+    auto s = open(std::ios_base::in);
+    TEST_ASSERT_TRUE(s->seekDirectory(""));
+    TEST_ASSERT_TRUE(s->seekEntry(std::string("lnk")));
+    TEST_ASSERT_EQUAL_STRING("LNK", s->entry.type.c_str());
+}
+
+// @End is exclusive: an allocation never returns a sector at or past it, even
+// where the bitmap (an image made with the old off-by-one) marks it free.
+void test_alloc_never_passes_partition_end(void)
+{
+    // Shrink the fixture's partition to 6000 sectors and leave the bits for
+    // 6000..8191 FREE in the second group's bitmap.
+    const uint32_t end = cfsfix::PART_START + 6000;
+    FILE* f = fopen(g_path.c_str(), "r+b");
+    uint8_t pd[512];
+    fseek(f, 512, SEEK_SET); fread(pd, 1, 512, f);
+    cfsfix::lba(pd + 0x14, end, 0x10);
+    fseek(f, 512, SEEK_SET); fwrite(pd, 1, 512, f);
+    fclose(f);
+
+    auto s = open(std::ios_base::in | std::ios_base::out);
+    TEST_ASSERT_TRUE(s->seekDirectory(""));
+    uint32_t n = 0, lba;
+    while ((lba = s->allocSector(cfsfix::ROOT, true)) != 0)
+    {
+        TEST_ASSERT_LESS_THAN_UINT32(end, lba);
+        n++;
+    }
+    TEST_ASSERT_EQUAL_UINT32(6000 - 2 * 2 - 2, n);   // two groups' bitmaps, deldir, root
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
     RUN_TEST(test_fixture_reads_as_an_empty_partition);
     RUN_TEST(test_alloc_marks_used_and_free_restores);
+    RUN_TEST(test_alloc_never_passes_partition_end);
     RUN_TEST(test_write_small_file_reads_back);
     RUN_TEST(test_write_crosses_128k_reads_back_and_uses_fusecfs_slots);
     RUN_TEST(test_overwrite_replaces_the_file);
@@ -340,5 +441,11 @@ int main(int, char**)
     RUN_TEST(test_rel_create_has_one_ff_record);
     RUN_TEST(test_rel_write_read_record_3);
     RUN_TEST(test_rel_position_past_end_answers_50_then_grows);
+    RUN_TEST(test_link_to_file_reads_target);
+    RUN_TEST(test_link_to_dir_cd_and_mid_path);
+    RUN_TEST(test_link_chain_and_absolute_target);
+    RUN_TEST(test_link_loop_is_not_found);
+    RUN_TEST(test_scratch_link_keeps_target);
+    RUN_TEST(test_link_lists_as_lnk);
     return UNITY_END();
 }

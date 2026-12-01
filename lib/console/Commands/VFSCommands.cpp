@@ -906,6 +906,40 @@ static bool rm_path(const std::string &path, bool recursive, bool force)
     return true;
 }
 
+// ln TARGET NAME - a CFS link NAME (path) pointing at TARGET, which is kept
+// exactly as typed: it is resolved later, relative to NAME's folder.
+int ln(int argc, char **argv)
+{
+    if (argc != 3)
+    {
+        Serial.printf("Syntax is ln [TARGET] [NAME]\r\n");
+        return EXIT_FAILURE;
+    }
+    std::string name = resolve_path(argv[2]);
+    size_t slash = name.find_last_of('/');
+    if (slash == std::string::npos || slash + 1 >= name.size())
+    {
+        Serial.printf("ln: bad name '%s'\r\n", argv[2]);
+        return EXIT_FAILURE;
+    }
+    std::unique_ptr<MFile> dir(MFSOwner::File(name.substr(0, slash)));
+    if (!dir)
+    {
+        Serial.printf("ln: cannot open '%s'\r\n", name.substr(0, slash).c_str());
+        return EXIT_FAILURE;
+    }
+    uint8_t st = dir->makeLink(name.substr(slash + 1), argv[1]);
+    if (st != 0)
+    {
+        Serial.printf("ln: %s (status %d)\r\n",
+                      st == 31 ? "links exist only inside an IDE64 .hdd image" :
+                      st == 63 ? "name exists" : "failed", st);
+        return EXIT_FAILURE;
+    }
+    Serial.printf("%s -> %s\r\n", name.c_str(), argv[1]);
+    return EXIT_SUCCESS;
+}
+
 int rm(int argc, char **argv)
 {
     bool recursive = false;
@@ -2707,6 +2741,11 @@ namespace ESP32Console::Commands
     const ConsoleCommand getMvCommand()
     {
         return ConsoleCommand("mv", &mv, "Move the given file to another place or name");
+    }
+
+    const ConsoleCommand getLnCommand()
+    {
+        return ConsoleCommand("ln", &ln, "Make a link inside an IDE64 .hdd image. Usage: ln TARGET NAME");
     }
 
     const ConsoleCommand getCPCommand()

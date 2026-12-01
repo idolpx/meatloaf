@@ -179,7 +179,11 @@ public:
 
     // Path navigation: [PARTITION/]DIR/.../FILE
     bool seekDirectory(std::string path);
-    PathResult resolvePath(std::string path);
+    // follow_last: a LNK in the last component resolves to its target
+    // (delete/rename pass false to act on the link itself).
+    PathResult resolvePath(std::string path, bool follow_last = true);
+    // LINK: / ln - a LNK entry at path pointing at target (0/26/30/62/63/72).
+    uint8_t makeLink(std::string path, std::string target);
 
     // Free data sectors in the SELECTED partition, from its usage bitmaps.
     // Cached; every allocation change below invalidates it.
@@ -242,6 +246,12 @@ protected:
     uint8_t entry_slot = 0;
     uint32_t entry_prev_lba = 0;
     uint32_t walk_prev_lba = 0;
+
+    // link following (seekDirectory/resolvePath)
+    uint8_t link_depth = 0;
+    std::string link_base;          // a leading partition-name component, if the path had one
+    bool linkTarget(std::string *target);
+    static std::string linkPath(const std::string &base, const std::string &dir, const std::string &target);
 
     // REL entry found by seekPath()
     uint8_t rel_len = 0;
@@ -510,6 +520,7 @@ public:
     bool mkDir() override;
     bool rmDir() override;
     std::shared_ptr<MStream> createRelStream(uint8_t record_length) override;
+    uint8_t makeLink(std::string name, std::string target) override;
 
     bool isDir = true;
     bool dirIsOpen = false;

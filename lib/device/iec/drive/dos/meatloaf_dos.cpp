@@ -226,6 +226,24 @@ void CbmDos::cmdMeatloafExtended(std::string& command)
         return;
     }
 
+    // link:name=target - a LNK entry in the current directory of a .hdd
+    // (31 on media without links)
+    if ( pt[0] == "link" )
+    {
+        size_t colon = command.find(':');
+        std::string arg = colon == std::string::npos ? std::string() : command.substr(colon + 1);
+        size_t eq = arg.find('=');
+        if ( eq == std::string::npos || eq == 0 || eq + 1 >= arg.size() )
+        {
+            m_host.dosSetStatus(ST_SYNTAX_NO_NAME);
+            return;
+        }
+        MFile *cwd = m_host.dosCwd();
+        uint8_t st = cwd ? cwd->makeLink(arg.substr(0, eq), arg.substr(eq + 1)) : ST_SYNTAX_INVALID;
+        m_host.dosSetStatus(st);
+        return;
+    }
+
     if ( pt[0] == "auth" )
     {
         if( pt.size() == 2 )
