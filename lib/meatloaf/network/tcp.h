@@ -27,6 +27,7 @@
 
 #include <fcntl.h>
 #include <esp_timer.h>
+#include <esp_tls.h>
 
 #include "meatloaf.h"
 #include "meat_session.h"
@@ -40,6 +41,129 @@ class MeatSocket {
     int sock = -1;
     uint8_t iecPort = 0;
     bool blocking = false;
+
+    // Optional TLS transport (setTLS() before open()). In TLS mode `sock`
+    // stays -1: esp-tls owns the descriptor and esp_tls_conn_destroy() closes
+    // it, so it must never also be closesocket()'d here. tls_fd is a copy for
+    // select() only.
+    bool use_tls = false;
+    esp_tls_t *tls = nullptr;
+    int tls_fd = -1;
+
+    bool openTLS(const char *address, u16_t port, uint32_t timeout_ms)
+    {
+        esp_tls_t *t = esp_tls_init();
+        if (t == nullptr) {
+            Debug_printv("TLS: esp_tls_init() failed (out of memory)");
+            return false;
+        }
+
+        // No CA bundle and no name check: the peers this exists for (a
+        // Chromecast's control port) present self-signed certificates. With no
+        // verification option set, esp-tls relies on
+        // CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY, which every board sets.
+        esp_tls_cfg_t cfg = {};
+        cfg.timeout_ms = timeout_ms ? timeout_ms : 10000;
+        cfg.skip_common_name = true;
+
+        int res = esp_tls_conn_new_sync(address, strlen(address), port, &cfg, t);
+        if (res != 1) {
+            Debug_printv("TLS: connect/handshake to %s:%d failed (%d)", address, port, res);
+            esp_tls_conn_destroy(t); // closes whatever descriptor it opened
+            return false;
+        }
+
+        int fd = -1;
+        if (esp_tls_get_conn_sockfd(t, &fd) != ESP_OK || fd < 0) {
+            Debug_printv("TLS: no descriptor after handshake");
+            esp_tls_conn_destroy(t);
+            return false;
+        }
+
+        // Reads are polled from here on, so a partly-arrived record must not
+        // block. The handshake itself had to block, hence only now.
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0)
+            fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+        tls = t;
+        tls_fd = fd;
+        Debug_printv("TLS: connected to %s:%d (peer not verified)", address, port);
+        return true;
+    }
+
+    // Wait until `deadline` (esp_timer us) for the TLS descriptor to become writable (or readable,
+    // since a renegotiation can make a write want a read). Returns false on
+    // timeout or error.
+    bool waitTLS(bool for_write, int64_t deadline)
+    {
+        int64_t left = deadline - esp_timer_get_time();
+        if (left <= 0)
+            return false;
+        struct timeval tv;
+        tv.tv_sec = (time_t)(left / 1000000);
+        tv.tv_usec = (suseconds_t)(left % 1000000);
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(tls_fd, &fds);
+        int r = for_write ? select(tls_fd + 1, NULL, &fds, NULL, &tv)
+                          : select(tls_fd + 1, &fds, NULL, NULL, &tv);
+        return r > 0 || (r < 0 && errno == EINTR);
+    }
+
+    size_t writeTLS(const void *buffer, size_t bufsize)
+    {
+        const uint8_t *p = (const uint8_t *)buffer;
+        size_t done = 0;
+        int64_t deadline = esp_timer_get_time() + (int64_t)10000 * 1000;
+        while (done < bufsize) {
+            ssize_t n = esp_tls_conn_write(tls, p + done, bufsize - done);
+            if (n > 0) {
+                done += (size_t)n;
+                continue;
+            }
+            if (n == ESP_TLS_ERR_SSL_WANT_WRITE || n == ESP_TLS_ERR_SSL_WANT_READ) {
+                if (!waitTLS(n == ESP_TLS_ERR_SSL_WANT_WRITE, deadline)) {
+                    Debug_printv("TLS: write timed out after %u of %u bytes",
+                                 (unsigned)done, (unsigned)bufsize);
+                    break;
+                }
+                continue;
+            }
+            Debug_printv("TLS: write failed (%d) after %u of %u bytes",
+                         (int)n, (unsigned)done, (unsigned)bufsize);
+            break;
+        }
+        // Same shape as send(): -1 when nothing at all went out.
+        return (done == 0 && bufsize > 0) ? (size_t)-1 : done;
+    }
+
+    // Non-blocking. Returns bytes read, _MEAT_NO_DATA_AVAIL when nothing is
+    // ready (the convention plain read() uses), 0 ONLY for an orderly close by
+    // the peer, and -1 for a fatal TLS error.
+    int readTLS(void *buffer, size_t bufsize)
+    {
+        // mbedTLS may already hold a decrypted record while the socket reads
+        // empty, so ask it before polling the descriptor.
+        if (esp_tls_get_bytes_avail(tls) <= 0) {
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET(tls_fd, &rfds);
+            struct timeval tv = {0, 0};
+            if (select(tls_fd + 1, &rfds, NULL, NULL, &tv) <= 0)
+                return _MEAT_NO_DATA_AVAIL;
+        }
+
+        ssize_t n = esp_tls_conn_read(tls, buffer, bufsize);
+        if (n > 0)
+            return (int)n;
+        if (n == 0)
+            return 0; // close_notify or FIN: orderly close
+        if (n == ESP_TLS_ERR_SSL_WANT_READ || n == ESP_TLS_ERR_SSL_WANT_WRITE)
+            return _MEAT_NO_DATA_AVAIL;
+        Debug_printv("TLS: read failed (%d)", (int)n);
+        return -1;
+    }
 
 private:
     // A connect bounded by timeout_ms. Returns 0 on success and -1 on failure
@@ -140,6 +264,9 @@ public:
     // on what S7=0 should mean, and preserving the old behaviour is the reading
     // that cannot regress anything. Only the modem passes a non-zero value.
     bool open(const char *address, u16_t port, uint32_t timeout_ms = 0) {
+        if (use_tls)
+            return openTLS(address, port, timeout_ms);
+
         struct sockaddr_in dest_addr;
         memset(&dest_addr, 0, sizeof(dest_addr));
         dest_addr.sin_family = AF_INET;
@@ -234,7 +361,16 @@ public:
         return true;
     }
 
+    // Select the TLS transport for the next open(). Plain is the default.
+    void setTLS(bool on) { use_tls = on; }
+
     void close() {
+        if (tls != nullptr) {
+            esp_tls_conn_destroy(tls); // owns and closes tls_fd
+            tls = nullptr;
+            tls_fd = -1;
+            return;
+        }
         closesocket(sock);
         shutdown(sock, 0);
 
@@ -244,6 +380,8 @@ public:
     size_t write(const void* buffer, size_t bufsize) {
         if(!isOpen())
             return -1;
+        if (tls != nullptr)
+            return writeTLS(buffer, bufsize);
         return send(sock, buffer, bufsize, 0);
     }
 
@@ -256,6 +394,8 @@ public:
             Debug_println("tcp read - NOT OPEN!\r\n");
             return -100;
         }
+        if (tls != nullptr)
+            return readTLS(buffer, bufsize);
         //Debug_printv("tcp::read - calling recv, buff!=null:%d, buffsize=%d, blocking=%d", buffer!=nullptr, bufsize, blocking);
         int byteCount = recv(sock, buffer, bufsize, (blocking) ? 0 : MSG_DONTWAIT); 
         //Debug_printv("tcp::read - post recv");
@@ -267,6 +407,8 @@ public:
     }
 
     bool isOpen() {
+        if (tls != nullptr)
+            return true;
         return sock != -1;
     }
 };
@@ -290,6 +432,9 @@ public:
     // Get the scheme for this session type
     static std::string getScheme() { return "tcp"; }
 
+    // TCPSMSession answers true; the socket then runs over esp-tls.
+    virtual bool useTLS() const { return false; }
+
     bool connect() override {
         if (connected) return true;
         if (port == 0) {
@@ -298,6 +443,7 @@ public:
             return false;
         }
 
+        _socket.setTLS(useTLS());
         if (!_socket.open(host.c_str(), port, connect_timeout_ms)) {
             Debug_printv("TCPMSession connect failed for %s:%d", host.c_str(), port);
             connected = false;
@@ -331,6 +477,29 @@ public:
 
 private:
     MeatSocket _socket;
+};
+
+/********************************************************
+ * tcps:// - the same session over TLS
+ *
+ * A separate class so SessionBroker keys it separately: obtain<T>() builds
+ * the key from T::getScheme(), and a plain and a TLS connection to the same
+ * host:port must never be handed out for each other. The constructor is
+ * explicit rather than inherited because TCPMSession's builds the session's
+ * own `key` from a literal "tcp://", and that member must be spelled exactly
+ * as obtain() spells it (same rule as FTPSMSession).
+ ********************************************************/
+
+class TCPSMSession : public TCPMSession {
+public:
+    TCPSMSession(std::string host, uint16_t port = 0)
+        : TCPMSession(host, port)
+    {
+        key = getScheme() + "://" + host + ":" + std::to_string(port);
+    }
+
+    static std::string getScheme() { return "tcps"; }
+    bool useTLS() const override { return true; }
 };
 
 //
