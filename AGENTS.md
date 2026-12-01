@@ -719,7 +719,7 @@ gitignored.
 Branch `feature/c64os-hdd-boot` (spec `docs/superpowers/specs/2026-11-30-c64os-108-media-and-cfs-write-design.md`,
 findings `docs/superpowers/findings/2026-11-30-c64os-108-media-findings.md`). Durable rules are in
 Important Notes. **Hardware-verified:** `c64os108.hdd` (written entirely by the new CFS writer),
-`c64os108.dnp` and `c64os108.dhd` in `/sd/c64os/` each boot C64 OS 1.08 to the desktop twice on
+`c64os108.dnp`, `c64os108.dhd` and `c64os108.d4m` in `/sd/c64os/` each boot C64 OS 1.08 to the desktop twice on
 device 12; BASIC `SAVE`/`LOAD`/`S:`/`MD:`/`RD:` on a `.hdd`; `$=P` and `G-P` on `.hdd` and DHD.
 **Not verified:** C64 OS saving a setting into a `.hdd` (its UI cannot be driven over the U64 API),
 partition switching on a multi-partition `.hdd` (none on the card), CFS REL/links/partition creation.
