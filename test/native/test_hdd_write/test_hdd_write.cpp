@@ -5,6 +5,7 @@
 #include <unity.h>
 
 #include <cstdio>
+#include <unistd.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -423,6 +424,226 @@ void test_alloc_never_passes_partition_end(void)
     TEST_ASSERT_EQUAL_UINT32(6000 - 2 * 2 - 2, n);   // two groups' bitmaps, deldir, root
 }
 
+// --- partition admin ---------------------------------------------------------
+
+static std::shared_ptr<FileContainerStream> rawRW(const std::string& path)
+{
+    auto f = std::make_shared<FileContainerStream>(path.c_str());
+    f->mode = std::ios_base::in | std::ios_base::out;
+    return f;
+}
+
+static long fileSectors(const std::string& path)
+{
+    FILE* f = fopen(path.c_str(), "rb");
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f) / 512;
+    fclose(f);
+    return n;
+}
+
+static void newEmptyImage()
+{
+    FILE* f = fopen(g_path.c_str(), "wb");
+    fclose(f);
+    auto r = rawRW(g_path);
+    TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::createImage(r.get(), "new disk"));
+}
+
+static bool parseReg(HDDImageRegistry::Image& img)
+{
+    auto r = rawRW(g_path);
+    return HDDImageRegistry::parseInto(r.get(), img);
+}
+
+void test_new_image_is_empty_cfs(void)
+{
+    newEmptyImage();
+    TEST_ASSERT_EQUAL(3, fileSectors(g_path));
+    FILE* f = fopen(g_path.c_str(), "rb");
+    uint8_t b[512];
+    fread(b, 1, 512, f);
+    fclose(f);
+    TEST_ASSERT_EQUAL_MEMORY("C64 CFS V 0.11B ", b + 8, 16);
+    TEST_ASSERT_EQUAL_HEX8(3, b[7]);            // @Last disk sector = count
+    TEST_ASSERT_EQUAL_HEX8(1, b[0x1B]);         // partition directory
+    TEST_ASSERT_EQUAL_HEX8(2, b[0x1F]);         // backup in the last sector
+    HDDImageRegistry::Image img;
+    TEST_ASSERT_TRUE(parseReg(img));
+    TEST_ASSERT_EQUAL(0, (int)img.parts.size());
+    TEST_ASSERT_EQUAL_UINT8(0, img.selected);
+}
+
+void test_create_partition_grows_image_and_reads_back(void)
+{
+    newEmptyImage();
+    uint8_t slot = 99;
+    {
+        auto r = rawRW(g_path);
+        TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::createPartition(r.get(), "work", false, 5000, &slot));
+    }
+    TEST_ASSERT_EQUAL_UINT8(0, slot);
+    TEST_ASSERT_EQUAL(2 + 5000 + 1, fileSectors(g_path));
+    HDDImageRegistry::Image img;
+    TEST_ASSERT_TRUE(parseReg(img));
+    TEST_ASSERT_EQUAL(1, (int)img.parts.size());
+    TEST_ASSERT_EQUAL_UINT8(1, img.parts[0].type);
+    TEST_ASSERT_EQUAL_UINT32(5000 * 512, img.parts[0].size);
+    auto data = pattern(5000, 21);
+    TEST_ASSERT_TRUE(writeFile("hello", data));
+    std::vector<uint8_t> got;
+    TEST_ASSERT_TRUE(readBack("hello", got));
+    TEST_ASSERT_EQUAL_MEMORY(data.data(), got.data(), 5000);
+    auto s = open(std::ios_base::in);
+    TEST_ASSERT_TRUE(s->seekDirectory(""));
+    TEST_ASSERT_EQUAL_UINT32(5000 - 2 * 2 - 2 - 11, s->countFreeBlocks());  // 2 groups, deldir, root, file (tree + 10 data)
+}
+
+void test_create_in_gap_first_fit(void)
+{
+    newEmptyImage();
+    uint8_t slot;
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::createPartition(r.get(), "a", false, 100, &slot)); }
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::createPartition(r.get(), "b", false, 100, &slot)); }
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::deletePartitions(r.get(), {1})); }
+    long before = fileSectors(g_path);
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::createPartition(r.get(), "c", false, 50, &slot)); }
+    TEST_ASSERT_EQUAL(before, fileSectors(g_path));          // fits where "a" was
+    HDDImageRegistry::Image img;
+    TEST_ASSERT_TRUE(parseReg(img));
+    TEST_ASSERT_EQUAL(2, (int)img.parts.size());
+}
+
+void test_create_geos_reserves_type_2(void)
+{
+    newEmptyImage();
+    uint8_t slot;
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::createPartition(r.get(), "geos", true, 1000, &slot)); }
+    HDDImageRegistry::Image img;
+    TEST_ASSERT_TRUE(parseReg(img));
+    TEST_ASSERT_EQUAL(1, (int)img.parts.size());
+    TEST_ASSERT_EQUAL_UINT8(2, img.parts[0].type);
+    TEST_ASSERT_FALSE(img.trySelect(1));
+}
+
+void test_create_no_size_on_full_image_is_72(void)
+{
+    newEmptyImage();
+    uint8_t slot;
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::createPartition(r.get(), "a", false, 100, &slot)); }
+    long before = fileSectors(g_path);
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(72, CfsAdmin::createPartition(r.get(), "b", false, 0, &slot)); }
+    TEST_ASSERT_EQUAL(before, fileSectors(g_path));
+    HDDImageRegistry::Image img;
+    TEST_ASSERT_TRUE(parseReg(img));
+    TEST_ASSERT_EQUAL(1, (int)img.parts.size());
+}
+
+void test_default_sets_dp(void)
+{
+    newEmptyImage();
+    uint8_t slot;
+    { auto r = rawRW(g_path); CfsAdmin::createPartition(r.get(), "a", false, 100, &slot); }
+    { auto r = rawRW(g_path); CfsAdmin::createPartition(r.get(), "b", false, 100, &slot); }
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::setDefault(r.get(), 2)); }
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(77, CfsAdmin::setDefault(r.get(), 5)); }
+    HDDImageRegistry::Image img;
+    TEST_ASSERT_TRUE(parseReg(img));
+    TEST_ASSERT_EQUAL_UINT8(2, img.default_part);
+}
+
+void test_delete_removes_entry_and_backup(void)
+{
+    newEmptyImage();
+    uint8_t slot;
+    { auto r = rawRW(g_path); CfsAdmin::createPartition(r.get(), "a", false, 100, &slot); }
+    { auto r = rawRW(g_path); CfsAdmin::createPartition(r.get(), "b", false, 100, &slot); }
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::deletePartitions(r.get(), {1})); }
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(77, CfsAdmin::deletePartitions(r.get(), {2})); }
+    FILE* f = fopen(g_path.c_str(), "rb");
+    uint8_t d[512], b[512];
+    fseek(f, 512, SEEK_SET); fread(d, 1, 512, f);
+    fseek(f, (fileSectors(g_path) - 1) * 512, SEEK_SET); fread(b, 1, 512, f);
+    fclose(f);
+    TEST_ASSERT_EQUAL_MEMORY(d, b, 512);
+    HDDImageRegistry::Image img;
+    TEST_ASSERT_TRUE(parseReg(img));
+    TEST_ASSERT_EQUAL(1, (int)img.parts.size());
+    TEST_ASSERT_EQUAL_STRING("b", mstr::toUTF8(img.parts[0].name).c_str());
+}
+
+// Pack moves a CFS partition down; every pointer inside it is absolute, so
+// directories, block trees, links and REL data must all still resolve.
+void test_pack_moves_partition_files_identical(void)
+{
+    newEmptyImage();
+    uint8_t slot;
+    { auto r = rawRW(g_path); CfsAdmin::createPartition(r.get(), "a", false, 300, &slot); }
+    { auto r = rawRW(g_path); CfsAdmin::createPartition(r.get(), "b", false, 6000, &slot); }
+    auto big = pattern(200000, 31), small = pattern(700, 32);
+    TEST_ASSERT_TRUE(writeFile("b/big", big));
+    { auto s = openRW(); TEST_ASSERT_EQUAL_UINT8(0, s->makeDirectory("b/dir")); }
+    { auto s = openRW(); TEST_ASSERT_EQUAL_UINT8(0, s->makeDirectory("b/dir/deeper")); }
+    TEST_ASSERT_TRUE(writeFile("b/dir/deeper/small", small));
+    { auto s = openRW(); TEST_ASSERT_EQUAL_UINT8(0, s->makeLink("b/lnk", "dir/deeper/small")); }
+    for (int i = 0; i < 20; i++)                 // more than one root directory sector
+        TEST_ASSERT_TRUE(writeFile("b/f" + std::to_string(i), pattern(10, 40 + i)));
+    uint32_t free_before;
+    { auto s = open(std::ios_base::in); TEST_ASSERT_TRUE(s->seekDirectory("b")); free_before = s->countFreeBlocks(); }
+    long sectors_before = fileSectors(g_path);
+
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::deletePartitions(r.get(), {1})); }
+    uint32_t new_sectors = 0;
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::pack(r.get(), &new_sectors)); }
+    TEST_ASSERT_EQUAL_UINT32(sectors_before - 300, new_sectors);
+    TEST_ASSERT_EQUAL(0, truncate(g_path.c_str(), (off_t)new_sectors * 512));
+
+    HDDImageRegistry::Image img;
+    TEST_ASSERT_TRUE(parseReg(img));
+    TEST_ASSERT_EQUAL_UINT32(2 + 3, img.parts[0].root_lba);   // moved to the first free sector
+    std::vector<uint8_t> got;
+    TEST_ASSERT_TRUE(readBack("b/big", got));
+    TEST_ASSERT_EQUAL_MEMORY(big.data(), got.data(), big.size());
+    TEST_ASSERT_TRUE(readBack("b/lnk", got));
+    TEST_ASSERT_EQUAL_MEMORY(small.data(), got.data(), small.size());
+    for (int i = 0; i < 20; i++)
+    {
+        TEST_ASSERT_TRUE(readBack("b/f" + std::to_string(i), got));
+        TEST_ASSERT_EQUAL_MEMORY(pattern(10, 40 + i).data(), got.data(), 10);
+    }
+    auto s = open(std::ios_base::in);
+    TEST_ASSERT_TRUE(s->seekDirectory("b"));
+    TEST_ASSERT_EQUAL_UINT32(free_before, s->countFreeBlocks());
+    // and it can still be written: a scratch frees what it took
+    TEST_ASSERT_TRUE(openRW()->removeFile("b/big"));
+}
+
+void test_pack_leaves_partition_past_image_end(void)
+{
+    newEmptyImage();
+    uint8_t slot;
+    { auto r = rawRW(g_path); CfsAdmin::createPartition(r.get(), "a", false, 100, &slot); }
+    { auto r = rawRW(g_path); CfsAdmin::createPartition(r.get(), "b", false, 100, &slot); }
+    { auto r = rawRW(g_path); CfsAdmin::deletePartitions(r.get(), {1}); }
+    // b claims more than the image holds
+    FILE* f = fopen(g_path.c_str(), "r+b");
+    uint8_t d[512];
+    fseek(f, 512, SEEK_SET); fread(d, 1, 512, f);
+    uint32_t bstart = ((d[32 + 0x11]) << 16) | (d[32 + 0x12] << 8) | d[32 + 0x13];
+    cfsfix::lba(d + 32 + 0x14, bstart + 900, 0x10);
+    fseek(f, 512, SEEK_SET); fwrite(d, 1, 512, f);
+    fclose(f);
+    long before = fileSectors(g_path);
+    uint32_t new_sectors = 0;
+    { auto r = rawRW(g_path); TEST_ASSERT_EQUAL_UINT8(0, CfsAdmin::pack(r.get(), &new_sectors)); }
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)before, new_sectors);
+    f = fopen(g_path.c_str(), "rb");
+    fseek(f, 512, SEEK_SET); fread(d, 1, 512, f);
+    fclose(f);
+    uint32_t after = ((d[32 + 0x11]) << 16) | (d[32 + 0x12] << 8) | d[32 + 0x13];
+    TEST_ASSERT_EQUAL_UINT32(bstart, after);
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
@@ -447,5 +668,14 @@ int main(int, char**)
     RUN_TEST(test_link_loop_is_not_found);
     RUN_TEST(test_scratch_link_keeps_target);
     RUN_TEST(test_link_lists_as_lnk);
+    RUN_TEST(test_new_image_is_empty_cfs);
+    RUN_TEST(test_create_partition_grows_image_and_reads_back);
+    RUN_TEST(test_create_in_gap_first_fit);
+    RUN_TEST(test_create_geos_reserves_type_2);
+    RUN_TEST(test_create_no_size_on_full_image_is_72);
+    RUN_TEST(test_default_sets_dp);
+    RUN_TEST(test_delete_removes_entry_and_backup);
+    RUN_TEST(test_pack_moves_partition_files_identical);
+    RUN_TEST(test_pack_leaves_partition_past_image_end);
     return UNITY_END();
 }
