@@ -16,7 +16,9 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include "meatloaf.h"
+#ifndef MEATLOAF_FS
 #include "meat_session.h"
+#endif
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -27,10 +29,12 @@
 #include <cerrno>
 #include <map>
 #include <cstdio>
+#ifndef MEATLOAF_FS
 #include <mutex>
+#endif
 
+#ifndef MEATLOAF_FS
 #include "esp_timer.h"
-
 
 #ifdef FLASH_SPIFFS
 #include "esp_spiffs.h"
@@ -39,6 +43,7 @@
 #endif
 
 #include "../device/iec/meatloaf.h"
+#endif
 
 #include "meat_broker.h"
 #include "meat_buffer.h"
@@ -46,7 +51,9 @@
 #include "string_utils.h"
 #include "peoples_url_parser.h"
 #include "utils.h"
+#ifndef MEATLOAF_FS
 #include "../encoding/hash.h"
+#endif
 
 #include "MIOException.h"
 #include "../../include/debug.h"
@@ -55,18 +62,22 @@
 
 
 // Device
+#ifndef MEATLOAF_FS
 #include "device/flash.h"
+#endif
 #include "device/sd.h"
 #include "device/usb.h"
 
 // Device
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
 #include "device/i2c.h"
 #endif
 
 // Archive
 #ifndef MIN_CONFIG
+#ifndef MEATLOAF_FS
 #include "media/archive/archive.h"
+#endif
 #include "media/archive/arc.h"
 #include "media/archive/ark.h"
 #include "media/archive/lbr.h"
@@ -104,7 +115,9 @@
 #include "media/disk/g71.h"
 #include "media/disk/g81.h"
 #endif
+#ifndef MEATLOAF_FS
 #include "media/disk/nib.h"
+#endif
 #include "media/disk/p64.h"
 #ifdef EXTRA_DISK_FORMATS
 #include "media/disk/p81.h"
@@ -122,7 +135,7 @@
 // Tape
 #include "media/tape/t64.h"
 #include "media/tape/tcrt.h"
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
 #include "media/tape/csm.h"
 #ifndef DISABLE_TAPE   // MEATLOAF-GATE
 #include "media/tape/tap.h"
@@ -131,6 +144,7 @@
 #endif
 
 // Network
+#ifndef MEATLOAF_FS
 #include "network/http.h"
 #include "network/ftp.h"
 #include "network/fsp.h"
@@ -165,20 +179,23 @@
 // #include "network/ipfs.h"
 // #include "network/ws.h"
 #endif
+#endif // !MEATLOAF_FS
 
 
 
 // Service
+#ifndef MEATLOAF_FS
 #include "service/ml.h"
 #include "service/mdns.h"
 #include "service/mqtt.h"
 #ifndef MIN_CONFIG
 #include "service/csip.h"
 #endif
+#endif // !MEATLOAF_FS
 
 
 
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
 // Codec
 #include "codec/qr.h"
 #ifndef DISABLE_RETROPIXELS   // MEATLOAF-GATE
@@ -371,20 +388,43 @@ bool MStream::seekBlock(uint64_t index, uint8_t offset)
 // initialize other filesystems here
 
 // Device
+#ifdef MEATLOAF_FS
+// Flash is an ESP littlefs/spiffs device. This firmware has no such volume,
+// but availableFS[0] is still the fallback when no scheme matches.
+class BareMFile : public MFile {
+public:
+    BareMFile(std::string path) : MFile(path) {}
+    std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src) override { return src; }
+};
+
+class BareMFileSystem : public MFileSystem {
+public:
+    BareMFileSystem() : MFileSystem("flash") { isRootFS = true; }
+    bool handles(std::string) override { return true; }
+    MFile* getFile(std::string path) override { return new BareMFile(path); }
+};
+
+BareMFileSystem defaultFS;
+SDFileSystem sdFS;
+USBFileSystem usbFS;
+#else
 FlashMFileSystem defaultFS;
 #ifdef SD_CARD
 SDFileSystem sdFS;
 USBFileSystem usbFS;
 #endif
+#endif
 
 // Device
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
 I2CMFileSystem i2cFS;
 #endif
 
 // Archive
 #ifndef MIN_CONFIG
+#ifndef MEATLOAF_FS
 ArchiveMFileSystem archiveFS;
+#endif
 ARCMFileSystem arcFS;
 ARKMFileSystem arkFS;
 LBRMFileSystem lbrFS;
@@ -423,7 +463,9 @@ G64MFileSystem g64FS;
 G71MFileSystem g71FS;
 G81MFileSystem g81FS;
 #endif
+#ifndef MEATLOAF_FS
 NIBMFileSystem nibFS;
+#endif
 P64MFileSystem p64FS;
 #ifdef EXTRA_DISK_FORMATS
 P81MFileSystem p81FS;
@@ -441,7 +483,7 @@ HDDMFileSystem hddFS;
 // Tape
 T64MFileSystem t64FS;
 TCRTMFileSystem tcrtFS;
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
 CSMMFileSystem csmFS;
 #ifndef DISABLE_TAPE   // MEATLOAF-GATE
 TAPMFileSystem tapFS;
@@ -451,6 +493,7 @@ TAPMFileSystem tapFS;
 
 
 // Network
+#ifndef MEATLOAF_FS
 HTTPMFileSystem httpFS;
 FTPMFileSystem ftpFS;
 FSPMFileSystem fspFS;
@@ -480,18 +523,21 @@ ISCSIMFileSystem iscsiFS;
 // IPFSMFileSystem ipfsFS;
 // WSMFileSystem wsFS;
 #endif
+#endif // !MEATLOAF_FS
 
 
 // Service
+#ifndef MEATLOAF_FS
 MLMFileSystem mlFS;
 MDNSMFileSystem mdnsFS;
 MQTTMFileSystem mqttFS;
 #ifndef MIN_CONFIG
 CSIPMFileSystem csipFS;
 #endif
+#endif // !MEATLOAF_FS
 
 
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
 // Codec
 QRMFileSystem qrcEncoder;
 HashMFileSystem hashEncoder;
@@ -510,19 +556,21 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
 
     // Device
     &defaultFS,     // Flash Filesystem
-#ifdef SD_CARD
+#if defined(MEATLOAF_FS) || defined(SD_CARD)
     &sdFS,
     &usbFS,
 #endif
 
     // Device
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
     &i2cFS,
 #endif
 
     // Archive
 #ifndef MIN_CONFIG
+#ifndef MEATLOAF_FS
     &archiveFS,     // extension-based FS have to be on top to be picked first, otherwise the scheme will pick them!
+#endif
     &arcFS,
     &arkFS, &lbrFS, &lnxFS,
     &spyFS, &wraFS,
@@ -543,7 +591,11 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
     &d64FS, &d71FS, &d80FS, &d81FS, &d82FS, &m2iFS,
 #ifndef MIN_CONFIG
     &dxmFS,
-    &g64FS, &nibFS, &p64FS,
+    &g64FS,
+#ifndef MEATLOAF_FS
+    &nibFS,
+#endif
+    &p64FS,
 #ifdef EXTRA_DISK_FORMATS
     &g71FS, &g81FS, &p81FS,
 #endif
@@ -557,7 +609,7 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
 
     // Tape
     &t64FS, &tcrtFS,
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
     &csmFS,
 #ifndef DISABLE_TAPE   // MEATLOAF-GATE
     &tapFS,
@@ -568,6 +620,7 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
 //    &prgFS,         // needs to be on top to be picked first
     &p00FS,
 
+#ifndef MEATLOAF_FS
     // Network
     &httpFS, &ftpFS, &fspFS, &tnfsFS,
 #ifdef ENABLE_MODEM
@@ -595,11 +648,12 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
 #ifndef MIN_CONFIG
 
 #endif
+#endif // !MEATLOAF_FS
 
 };
 
 std::vector<MFileSystem*> MFSOwner::availableOther {
-#ifndef MIN_CONFIG
+#if !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)
     // Service
     &csipFS,
 
@@ -664,11 +718,16 @@ MFile* MFSOwner::File(std::shared_ptr<MFile> file) {
 // Write paths that touch .config files call MFSOwner::invalidateConfigCache()
 // so edits take effect immediately instead of after the TTL.
 static std::map<std::string, std::pair<uint64_t, std::map<std::string, std::string>>> s_configCache;
+#ifndef MEATLOAF_FS
 static std::mutex s_configCacheMutex;
+#define ML_CONFIG_LOCK() std::lock_guard<std::mutex> lock(s_configCacheMutex)
+#else
+#define ML_CONFIG_LOCK() ((void)0)
+#endif
 
 void MFSOwner::invalidateConfigCache()
 {
-    std::lock_guard<std::mutex> lock(s_configCacheMutex);
+    ML_CONFIG_LOCK();
     s_configCache.clear();
 }
 
@@ -684,10 +743,15 @@ static std::map<std::string, std::string> readLocalConfig(const std::string& dir
     configPath += "/.config";
 
     const uint64_t CACHE_TTL_MS = 10000;
+#ifdef MEATLOAF_FS
+    static uint64_t ml_config_tick = 0;
+    uint64_t now = ++ml_config_tick;
+#else
     uint64_t now = esp_timer_get_time() / 1000ULL;
+#endif
 
     {
-        std::lock_guard<std::mutex> lock(s_configCacheMutex);
+        ML_CONFIG_LOCK();
         auto it = s_configCache.find(configPath);
         if (it != s_configCache.end() && (now - it->second.first) < CACHE_TTL_MS)
             return it->second.second;
@@ -696,7 +760,7 @@ static std::map<std::string, std::string> readLocalConfig(const std::string& dir
     FILE* f = fopen(configPath.c_str(), "r");
     if (!f)
     {
-        std::lock_guard<std::mutex> lock(s_configCacheMutex);
+        ML_CONFIG_LOCK();
         if (s_configCache.size() > 64)
             s_configCache.clear();
         s_configCache[configPath] = {now, cfg};
@@ -716,7 +780,7 @@ static std::map<std::string, std::string> readLocalConfig(const std::string& dir
     fclose(f);
 
     {
-        std::lock_guard<std::mutex> lock(s_configCacheMutex);
+        ML_CONFIG_LOCK();
         if (s_configCache.size() > 64)
             s_configCache.clear();
         s_configCache[configPath] = {now, cfg};
@@ -758,12 +822,14 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
 
     if ( !default_fs )
     {
+#ifndef MEATLOAF_FS
         // If this is a ML Short Code, resolve it!
         if ( mlFS.handles(path) )
         {
             path = mlFS.resolve(path);
         }
         else
+#endif
         {
             // Check for Encoder/Link/Loader/Scanner/Wrapper
             for(auto i = availableOther.begin(); i < availableOther.end() ; i ++) {
@@ -1046,13 +1112,15 @@ MFileSystem* MFSOwner::findParentFS(std::vector<std::string>::iterator &begin, s
                 if ( !found )
                     return false;
 
-                //Debug_printv("found[%d] part[%s] use_vdrive[%d] vdrive_compatible[%d]", found, part.c_str(), Meatloaf.use_vdrive, fs->vdrive_compatible);
-
+#ifndef MEATLOAF_FS
                 // If we're using vdrive, and this filesystem is vdrive compatible, skip it
                 if (Meatloaf.use_vdrive && fs->vdrive_compatible)
                     return false;
                 else
                     return true;
+#else
+                return true;
+#endif
             });
 
             if(foundFS != availableFS.end()) {
@@ -1142,6 +1210,7 @@ std::shared_ptr<MStream> MFile::openStreamWithCache(
     const CacheOptions* overrideFlags) {
     CacheOptions cacheFlags = overrideFlags ? *overrideFlags : parse_cache_fragment(url);
 
+#ifndef MEATLOAF_FS
     // ---- RAM cache (no SD_CARD dependency) -----------------------------------
     if (mode == std::ios_base::in && cacheFlags.store == CACHE_RAM) {
         if (cacheFlags.force_refresh) {
@@ -1175,6 +1244,7 @@ std::shared_ptr<MStream> MFile::openStreamWithCache(
         }
         // Fall through to direct open if RAM cache population failed
     }
+#endif
 
 #ifdef SD_CARD
     // ---- SD cache ------------------------------------------------------------
@@ -1682,7 +1752,11 @@ bool MFile::remove() {
     // A container class (P00, D64, ZIP...) on a network path. The raw
     // resolver gives the scheme's own MFile; one that does not override
     // remove() lands back here, hence the guard.
+#ifdef MEATLOAF_FS
+    static bool in_raw_remove = false;
+#else
     static thread_local bool in_raw_remove = false;
+#endif
     if (in_raw_remove)
         return false;
     std::unique_ptr<MFile> raw(MFSOwner::File(url, true));

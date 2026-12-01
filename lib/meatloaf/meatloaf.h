@@ -43,7 +43,7 @@
 #ifdef ESP_PLATFORM
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#else
+#elif !defined(MEATLOAF_FS)
 #include <chrono>
 #include <thread>
 #endif
@@ -228,6 +228,8 @@ public:
 
 #ifdef ESP_PLATFORM
             vTaskDelay(pdMS_TO_TICKS(slice));
+#elif defined(MEATLOAF_FS)
+            return false;
 #else
             std::this_thread::sleep_for(std::chrono::milliseconds(slice));
 #endif
