@@ -51,6 +51,8 @@ protected:
   DosHost& m_host;
   const uint8_t* m_raw = nullptr;   // the command as received (binary arguments); valid only inside execute()
   uint8_t m_rawLen = 0;
+  int  m_extMode = 0;     // sd2iec XE mode (0-4), reported only
+  bool m_extHide = false; // sd2iec XE+/XE-
 
   // The dispatchers. Each returns true if it consumed the command, false to
   // let the next group try it.

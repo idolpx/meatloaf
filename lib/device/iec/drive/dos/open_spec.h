@@ -96,4 +96,12 @@ bool parseDirectoryRequest(const std::string& name, std::string& path, std::stri
 // partition byte, so partition 13 ($0D) is not taken for a CR.
 int parseGetPartition(const uint8_t* data, int len);
 
+// sd2iec XE: "XE0".."XE4" set the x00 file-extension mode (modes 3 and 4 also
+// turn extension hiding on, as sd2iec does), "XE+"/"XE-" switch hiding alone
+// and keep the mode. Returns false for anything else (sd2iec answers 30).
+bool parseExtensionMode(const std::string& command, int* mode, bool* hide);
+
+// The text of the 03 status sd2iec gives after XE: "E<mode><+|->".
+std::string extensionModeStatus(int mode, bool hide);
+
 #endif
