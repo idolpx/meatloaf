@@ -190,6 +190,9 @@
 #include "service/mqtt.h"
 #ifndef MIN_CONFIG
 #include "service/csip.h"
+#ifndef DISABLE_CAST   // MEATLOAF-GATE
+#include "service/cast.h"
+#endif // !DISABLE_CAST
 #endif
 #endif // !MEATLOAF_FS
 
@@ -533,6 +536,9 @@ MDNSMFileSystem mdnsFS;
 MQTTMFileSystem mqttFS;
 #ifndef MIN_CONFIG
 CSIPMFileSystem csipFS;
+#ifndef DISABLE_CAST   // MEATLOAF-GATE
+CASTMFileSystem castFS;
+#endif // !DISABLE_CAST
 #endif
 #endif // !MEATLOAF_FS
 
@@ -646,7 +652,9 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
     // Service
     &mdnsFS, &mqttFS,
 #ifndef MIN_CONFIG
-
+#ifndef DISABLE_CAST   // MEATLOAF-GATE
+    &castFS,
+#endif
 #endif
 #endif // !MEATLOAF_FS
 

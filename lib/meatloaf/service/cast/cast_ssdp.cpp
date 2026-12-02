@@ -5,6 +5,12 @@
 
 #include <cstdlib>
 
+#ifndef TEST_NATIVE
+#include <esp_timer.h>
+#include <lwip/inet.h>
+#include <lwip/sockets.h>
+#endif
+
 static std::string trimWs(const std::string &s)
 {
     size_t a = 0, b = s.size();
@@ -81,5 +87,62 @@ std::string ssdpFriendlyName(const std::string &xml)
     if (b == std::string::npos) return "";
     return xml.substr(a, b - a);
 }
+
+#ifndef TEST_NATIVE
+void ssdpSearch(const std::vector<std::string> &sts, uint32_t timeout_ms, std::vector<SsdpResponse> &out)
+{
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock < 0) return;
+
+    struct sockaddr_in local = {};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_ANY);
+    local.sin_port = 0;
+    if (bind(sock, (struct sockaddr *)&local, sizeof(local)) < 0)
+    {
+        closesocket(sock);
+        return;
+    }
+    uint8_t ttl = 2;
+    setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
+
+    struct sockaddr_in dest = {};
+    dest.sin_family = AF_INET;
+    dest.sin_port = htons(1900);
+    dest.sin_addr.s_addr = inet_addr("239.255.255.250");
+
+    // MX must not exceed the time we are willing to wait.
+    int mx = (int)(timeout_ms / 1000);
+    if (mx < 1) mx = 1;
+    for (const auto &st : sts)
+    {
+        std::string req = ssdpSearchRequest(st, mx);
+        sendto(sock, req.data(), req.size(), 0, (struct sockaddr *)&dest, sizeof(dest));
+    }
+
+    const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    char buf[1024];
+    for (;;)
+    {
+        int64_t left = deadline - esp_timer_get_time();
+        if (left <= 0) break;
+        struct timeval tv;
+        tv.tv_sec = (time_t)(left / 1000000);
+        tv.tv_usec = (suseconds_t)(left % 1000000);
+        if (tv.tv_sec == 0 && tv.tv_usec < 1000) tv.tv_usec = 1000;
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+        int n = recvfrom(sock, buf, sizeof(buf) - 1, 0, nullptr, nullptr);
+        if (n <= 0) continue; // timeout (loop re-checks the deadline) or a transient error
+        SsdpResponse r;
+        if (!ssdpParseResponse(std::string(buf, (size_t)n), r)) continue;
+        bool dup = false;
+        for (const auto &o : out)
+            if (o.ip == r.ip && o.st == r.st) { dup = true; break; }
+        if (!dup) out.push_back(r);
+    }
+    closesocket(sock);
+}
+#endif // TEST_NATIVE
 
 #endif // DISABLE_CAST
