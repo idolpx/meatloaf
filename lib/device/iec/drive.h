@@ -465,6 +465,8 @@ protected:
   bool     dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx) override;
   void     dosReset() override;
   uint8_t  dosDeviceNumber() override;
+  void     dosSleepDevice(uint8_t devnr) override;
+  void     dosWakeDevice(uint8_t devnr) override;
   bool     dosUseVDrive() override;
   bool     dosCreateDiskImage(const std::string &url, const std::string &diskname) override;
 #ifndef DISABLE_TAPE   // MEATLOAF-GATE

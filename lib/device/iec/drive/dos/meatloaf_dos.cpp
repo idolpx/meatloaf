@@ -261,6 +261,33 @@ void CbmDos::cmdMeatloafExtended(std::string& command)
         }
     }
 
+    // sleep[:<devnr>] - sleep the current device or a specific device ID
+    // wake[:<devnr>]  - wake the current device or a specific device ID
+    if ( pt[0] == "sleep" || pt[0] == "wake" )
+    {
+        bool isSleep = (pt[0] == "sleep");
+        uint8_t devnr = 0;  // 0 means current device
+
+        if ( pt.size() == 2 )
+        {
+            uint32_t parsed = 0;
+            if ( !dosParseUint(pt[1], &parsed) || parsed > 30 )
+            {
+                m_host.dosSetStatus(ST_SYNTAX_INVALID);
+                return;
+            }
+            devnr = static_cast<uint8_t>(parsed);
+        }
+
+        if ( isSleep )
+            m_host.dosSleepDevice(devnr);
+        else
+            m_host.dosWakeDevice(devnr);
+
+        m_host.dosSetStatus(ST_OK);
+        return;
+    }
+
     m_host.dosSetStatus(ST_SYNTAX_INVALID);
 }
 

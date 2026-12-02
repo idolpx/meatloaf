@@ -61,6 +61,7 @@
 //#include "../../../include/version.h"
 #include "../../../include/cbm_defines.h"
 #include "Esp.h"
+#include "../../bus/iec/iec.h"
 
 // Buffering data when reading/writing streams because during regular (non-fastloader)
 // transmissions, the read/write functions are called for each single byte at a time and
@@ -2861,6 +2862,31 @@ bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
 // where it is. Only a bus RESET returns it to the image root.
 void iecDrive::dosReset() { reset(); m_resetCwdPending = false; }
 uint8_t iecDrive::dosDeviceNumber() { return m_devnr; }
+
+void iecDrive::dosSleepDevice(uint8_t devnr)
+{
+    if (devnr == 0 || devnr == m_devnr)
+    {
+        setActive(false);
+        return;
+    }
+    IECDevice *dev = IEC.findDevice(devnr, true);
+    if (dev != nullptr)
+        dev->setActive(false);
+}
+
+void iecDrive::dosWakeDevice(uint8_t devnr)
+{
+    if (devnr == 0 || devnr == m_devnr)
+    {
+        setActive(true);
+        return;
+    }
+    IECDevice *dev = IEC.findDevice(devnr, true);
+    if (dev != nullptr)
+        dev->setActive(true);
+}
+
 bool iecDrive::dosUseVDrive() { return Meatloaf.use_vdrive; }
 bool iecDrive::dosCreateDiskImage(const std::string &url, const std::string &diskname) { return VDrive::createDiskImage(url.c_str(), NULL, diskname.c_str(), false); }
 

@@ -55,6 +55,10 @@ public:
   virtual void     dosReset() = 0;
   virtual uint8_t  dosDeviceNumber() = 0;
 
+  // Sleep/wake a device by ID, or the current device if no ID given.
+  virtual void     dosSleepDevice(uint8_t devnr) = 0;
+  virtual void     dosWakeDevice(uint8_t devnr) = 0;
+
   // VDrive mode (Meatloaf.use_vdrive) and VDrive's image creation, which the
   // N: command uses when that mode is on.
   virtual bool     dosUseVDrive() = 0;
