@@ -1,7 +1,9 @@
+// CAST:// - media players on the LAN (Roku, Chromecast, Apple TV, Fire TV, Samsung Tizen)
 //
-// Goolge Cast
+// cast://           lists the discovered players, type tag in the extension column
+// cast://<name>     opens the player's command/status channel (CASTMStream)
 //
-
+// Google Cast references:
 // https://developers.google.com/cast/docs/reference/web_sender/chrome.cast.SenderApplication
 // https://oakbits.com/google-cast-protocol-discovery-and-connection.html
 // https://github.com/Nadahar/CR-Cast/wiki/Chromecast-Implementation-Documentation-WIP
@@ -11,4 +13,88 @@
 // https://github.com/cast-web/protocol
 // https://github.com/thibauts/node-castv2-client
 // https://github.com/Aymkdn/assistant-freebox-cloud/wiki/Google-TV-(aka-Android-TV)-Remote-Control-(v2)
-// 
+
+#ifndef MEATLOAF_SERVICE_CAST
+#define MEATLOAF_SERVICE_CAST
+
+#include "meatloaf.h"
+#include "meat_session.h"
+#include "string_utils.h"
+
+#include "cast/cast_driver.h"
+
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+/********************************************************
+ * MSession - discovered players, cached for 60 s
+ ********************************************************/
+
+class CASTMSession : public MSession
+{
+public:
+    CASTMSession(std::string host = "cast", uint16_t port = 0);
+
+    static std::string getScheme() { return "cast"; }
+
+    bool connect() override;
+    void disconnect() override;
+    bool keep_alive() override { return true; }
+
+    // Runs mDNS + SSDP discovery (~3 s) unless the cache is younger than 60 s.
+    bool discover(bool force = false);
+    std::vector<CastDevice> devices();
+    // Matches a listed name (castNameMatches); a miss forces one fresh discovery.
+    bool find(const std::string &pattern, CastDevice &out);
+
+private:
+    std::mutex mutex_;
+    std::vector<CastDevice> devices_;
+    int64_t discovered_ms_ = -1;
+};
+
+/********************************************************
+ * MFile - cast:// root listing, or one player
+ ********************************************************/
+
+class CASTMFile : public MFile
+{
+public:
+    CASTMFile(std::string path);
+
+    std::shared_ptr<MStream> getSourceStream(std::ios_base::openmode mode = std::ios_base::in) override;
+    std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src) override { return src; }
+
+    bool isDirectory() override { return device_.empty(); }
+    bool exists() override;
+    bool remove() override { return false; }
+    bool rename(std::string) override { return false; }
+
+    bool rewindDirectory() override;
+    MFile *getNextFileInDir() override;
+
+private:
+    std::shared_ptr<CASTMSession> session_;
+    std::string device_;  // empty = root
+    std::vector<CastDevice> list_;
+    size_t dir_index_ = 0;
+    bool dir_open_ = false;
+};
+
+/********************************************************
+ * MFileSystem
+ ********************************************************/
+
+class CASTMFileSystem : public MFileSystem
+{
+public:
+    CASTMFileSystem() : MFileSystem("cast") { isRootFS = true; }
+
+    bool handles(std::string name) { return mstr::startsWith(name, "cast:", false); }
+
+    MFile *getFile(std::string path) override { return new CASTMFile(path); }
+};
+
+#endif // MEATLOAF_SERVICE_CAST

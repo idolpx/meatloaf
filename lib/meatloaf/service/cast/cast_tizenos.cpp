@@ -1,5 +1,13 @@
+// cast:// driver factory: Samsung Tizen. Not implemented.
+// Protocol notes are in cast_drivers.h.
+// MEATLOAF-GATE
+#ifndef DISABLE_CAST
 
-// Samsung Smart TV WS API
-//
-// https://github.com/NickWaterton/samsung-tv-ws-api
+#include "cast_drivers.h"
 
+std::shared_ptr<CastDriver> makeTizenDriver(const CastDevice &)
+{
+    return std::make_shared<UnsupportedCastDriver>();
+}
+
+#endif // DISABLE_CAST
