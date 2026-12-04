@@ -50,6 +50,7 @@ public:
     bool find(const std::string &pattern, CastDevice &out);
 
 private:
+    int64_t discovered_ms() { std::lock_guard<std::mutex> l(mutex_); return discovered_ms_; }
     std::mutex mutex_;
     std::vector<CastDevice> devices_;
     int64_t discovered_ms_ = -1;

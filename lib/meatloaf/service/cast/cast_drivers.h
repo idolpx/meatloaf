@@ -13,15 +13,20 @@
 //   Namespaces: urn:x-cast:com.google.cast.tp.connection (CONNECT),
 //   urn:x-cast:com.google.cast.tp.heartbeat (PING/PONG), urn:x-cast:com.google.cast.receiver
 //   (LAUNCH, GET_STATUS -> transportId), urn:x-cast:com.google.cast.media,
-//   urn:x-cast:com.google.youtube.mdx.
+//   urn:x-cast:com.google.youtube.mdx. YouTube receiver app id: 233637DE.
 //
 // Apple TV (mDNS _airplay._tcp, port 7000):
-//   POST /play (Content-Location: <url>), POST /rate?value=1.0|0.0, POST /scrub?position=<s>.
+//   POST /play, text/parameters body "Content-Location: <url>\nStart-Position: 0.0";
+//   YouTube deep link url = youtube://watch/<video id>. If a password is set, HTTP digest auth
+//   with user "AirPlay". POST /rate?value=1.0|0.0, POST /scrub?position=<s>.
 //   Devices that demand an on-screen code need AirPlay pairing (SRP), not implemented.
 //
 // Fire TV (mDNS _amzn-wplay._tcp; also DIAL, SSDP ST urn:dial-multiscreen-org:service:dial:1):
+//   DIAL: GET the DIAL location, read the Application-URL response header, POST <Application-URL>/YouTube.
 //   YouTube is driven through the undocumented YouTube lounge API
-//   (get_lounge_token_batch, then bc/bind with the lounge token).
+//   (POST https://www.youtube.com/api/lounge/pairing/get_lounge_token_batch -> loungeToken, then
+//   /api/lounge/bc/bind?loungeIdToken=<token>&VER=8&CVER=1&RID=1337 with header
+//   Origin: https://www.youtube.com).
 //
 // Samsung Tizen (SSDP ST urn:samsung.com:device:RemoteControlReceiver:1, LOCATION -> description
 //   XML friendlyName): Samsung Smart TV WS API, https://github.com/NickWaterton/samsung-tv-ws-api

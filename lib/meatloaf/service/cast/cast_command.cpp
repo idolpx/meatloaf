@@ -321,6 +321,8 @@ void castAssignNames(std::vector<CastDevice> &devs)
     for (size_t i = 0; i < out.size(); i++)
     {
         std::string n = lowerAscii(out[i].name);
+        for (auto &c : n)
+            if (c == '/' || c == ':' || c == '\\') c = '-';
         if (n.empty())
             n = out[i].ip;
         std::string cand = n;

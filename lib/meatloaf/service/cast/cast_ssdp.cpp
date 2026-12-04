@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #ifndef TEST_NATIVE
+#include <cerrno>
 #include <esp_timer.h>
 #include <lwip/inet.h>
 #include <lwip/sockets.h>
@@ -133,7 +134,11 @@ void ssdpSearch(const std::vector<std::string> &sts, uint32_t timeout_ms, std::v
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
         int n = recvfrom(sock, buf, sizeof(buf) - 1, 0, nullptr, nullptr);
-        if (n <= 0) continue; // timeout (loop re-checks the deadline) or a transient error
+        if (n <= 0)
+        {
+            if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) break;
+            continue; // timeout: the loop re-checks the deadline
+        }
         SsdpResponse r;
         if (!ssdpParseResponse(std::string(buf, (size_t)n), r)) continue;
         bool dup = false;
