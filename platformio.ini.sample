@@ -364,6 +364,8 @@ build_flags =
 extends = esp32_base
 board = esp32-wrover-16m
 build_flags =
+    ; cast:// overflows iram0_2_seg by ~17.6 KB on this board
+    -D DISABLE_CAST
     ${env.build_flags}
     -D PINMAP_LOLIN_D32_PRO
     -D NO_BUTTONS
