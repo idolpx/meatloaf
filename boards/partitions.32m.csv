@@ -2,8 +2,8 @@
 # Non-Volitile Storage
 nvs,     data, nvs,      0x9000,   28K,
 # Main Application
-main,    app,  factory,  0x10000,  10M,
+main,    app,  factory,  0x10000,  16M,
 # Update Application
 update,  app,  ota_0,    0xA10000, 384K,
 # Flash Storage
-storage, data, littlefs, 0xA70000, 5696K,
+storage, data, littlefs, 0xA70000, 16064K,

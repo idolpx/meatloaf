@@ -52,8 +52,8 @@ description = The internet is a massive floppy drive for your C64 with Meatloaf!
 ;environment = esp32-s3-rgb                 ;                                             (ESP32-S3, 16M Flash, 8M PSRAM)
 ;environment = esp32-s3-dev-kit-n8r8        ; Waveshare ESP32-S3                          (ESP32-S3, 8M Flash, 8M PSRAM)
 ;environment = esp32-s3-makemagazin         ; Make Magazin Germany ESP32-S3-DevKitC-1     (ESP32-S3, 8M Flash, 8M PSRAM)
-;environment = esp32-s3-carrier-clauss-v1_1-n8r8  ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 8M Flash, 8M PSRAM)
-;environment = esp32-s3-carrier-clauss-v1_1-n16r8 ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 16M Flash, 8M PSRAM)
+;environment = clauss-v1_1-n8r8             ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 8M Flash, 8M PSRAM)
+;environment = clauss-v1_1-n16r8            ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 16M Flash, 8M PSRAM)
 
 ; EXPERIMENTAL
 ; ESP32-C3
@@ -234,7 +234,7 @@ build_flags =
     -D DISABLE_RETROPIXELS     ;  75,494 - removes the retropixels: encoder
     ;                             (image conversion to C64 formats).
     -D DISABLE_ISCSI           ;  52,633 - libiscsi. Removes iscsi://.
-    ;-D DISABLE_AFP             ;  48,810 - afpfs-ng. Removes afp://.
+    -D DISABLE_AFP             ;  48,810 - afpfs-ng. Removes afp://.
     ;-D DISABLE_ARCHIVE_7Z      ;  15,779 - libarchive's .7z reader.
     -D DISABLE_ARCHIVE_XAR      ;  12,071 - libarchive's .xar reader. A xar is
     ;                             an Apple installer container; nothing a
@@ -526,7 +526,7 @@ build_flags =
     -D IEC_SPLIT_SRQ
     -D DEBUG_SPEED=921600
 
-[env:esp32-s3-carrier-clauss-v1_1-n8r8]
+[env:clauss-v1_1-n8r8]
 extends = esp32_base
 board = esp32-s3-wroom-1-n8r8
 board_build.esp-idf.sdkconfig_path = sdkconfig.esp32-s3-carrier-clauss-v1_1-n8r8
@@ -540,7 +540,7 @@ build_flags =
     ${esp32_s3_carrier_clauss_v1_1.build_flags}
     -D FLASH_SIZE=8
 
-[env:esp32-s3-carrier-clauss-v1_1-n16r8]
+[env:clauss-v1_1-n16r8]
 extends = esp32_base
 board = esp32-s3-wroom-1-n16r8
 board_build.esp-idf.sdkconfig_path = sdkconfig.esp32-s3-carrier-clauss-v1_1-n16r8
