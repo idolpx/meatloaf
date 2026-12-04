@@ -13,16 +13,19 @@ public:
     CastResult stop() override;
     CastResult seekTo(int32_t) override { return CastResult::Fail("seek not supported"); }
     CastResult seekBy(int32_t) override { return CastResult::Fail("seek not supported"); }
-    CastResult fastForward(int32_t) override { return key("Fwd"); }
-    CastResult rewind(int32_t) override { return key("Rev"); }
+    CastResult fastForward(int32_t) override { return key("Fwd", budget()); }
+    CastResult rewind(int32_t) override { return key("Rev", budget()); }
     CastResult status(CastStatus &st) override;
 
 private:
+    static int64_t budget();
     CastResult setPlaying(bool want);
-    CastResult key(const char *k);
-    // One bounded request (3 s); body of a GET goes to `out`.
-    CastResult request(bool post, const std::string &path, std::string *out);
+    CastResult key(const char *k, int64_t deadline_ms);
+    // One request bounded by the absolute deadline (esp_timer ms); GET body goes to `out`.
+    CastResult request(bool post, const std::string &path, std::string *out, int64_t deadline_ms);
+    CastResult statusBy(CastStatus &st, int64_t deadline_ms);
 
     CastDevice dev_;
     std::string last_source_; // Roku does not report what it plays
+    std::string last_plugin_; // channel id we launched (837 YouTube, 15985 URL)
 };

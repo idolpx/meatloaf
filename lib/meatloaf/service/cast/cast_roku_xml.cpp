@@ -104,9 +104,25 @@ bool rokuPlayPath(const CastMedia &m, std::string &path, std::string &err)
     return true;
 }
 
-bool rokuPlayKeyNeeded(bool want_playing, CastState cur)
+int rokuPlayKeyAction(bool want_playing, CastState cur)
 {
-    return want_playing ? cur != CastState::Playing : cur != CastState::Paused;
+    if (cur == CastState::Idle || cur == CastState::Error) return -1;
+    if (want_playing) return cur == CastState::Paused ? 1 : 0;
+    return cur == CastState::Playing ? 1 : 0;
+}
+
+std::string rokuPluginId(const std::string &xml)
+{
+    size_t t = xml.find("<plugin");
+    if (t == std::string::npos) return "";
+    size_t end = xml.find('>', t);
+    if (end == std::string::npos) return "";
+    std::string head = xml.substr(t, end - t);
+    size_t a = head.find(" id=\"");
+    if (a == std::string::npos) return "";
+    a += 5;
+    size_t b = head.find('"', a);
+    return b == std::string::npos ? "" : head.substr(a, b - a);
 }
 
 #endif // DISABLE_CAST
