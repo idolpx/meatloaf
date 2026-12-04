@@ -96,4 +96,18 @@ bool castV2Decode(const uint8_t *body, size_t len, CastV2Message &out)
     return true;
 }
 
+int castV2TakeFrame(std::string &buf, CastV2Message &out, size_t max_len)
+{
+    if (buf.size() < 4) return 0;
+    const uint8_t *p = (const uint8_t *)buf.data();
+    uint32_t n = (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+    if (n > max_len) return -1;
+    if (buf.size() - 4 < n) return 0;
+    CastV2Message m;
+    if (!castV2Decode(p + 4, n, m)) return -1;
+    buf.erase(0, 4 + (size_t)n);
+    out = m;
+    return 1;
+}
+
 #endif // DISABLE_CAST

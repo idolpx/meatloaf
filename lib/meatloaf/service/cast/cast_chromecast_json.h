@@ -1,14 +1,45 @@
-// Chromecast JSON message parsing (pure).
+// Chromecast JSON message parsing and building (pure).
 #pragma once
 #include "cast_driver.h"
 #include <string>
+
+#define CC_NS_CONNECTION "urn:x-cast:com.google.cast.tp.connection"
+#define CC_NS_HEARTBEAT "urn:x-cast:com.google.cast.tp.heartbeat"
+#define CC_NS_RECEIVER "urn:x-cast:com.google.cast.receiver"
+#define CC_NS_MEDIA "urn:x-cast:com.google.cast.media"
+#define CC_APP_DEFAULT_MEDIA "CC1AD845"
 
 struct CcReceiver
 {
     std::string app_id, transport_id, session_id;
     bool idle = true;
+    // The chosen application speaks the media namespace (and is not the idle
+    // screen). Only then can media status be asked for; asking anything else
+    // would just wait out the reply timeout.
+    bool media = false;
 };
 
 bool ccParseReceiverStatus(const std::string &json, CcReceiver &out);
 bool ccParseMediaStatus(const std::string &json, CastStatus &out, int32_t &media_session_id);
 std::string ccMessageType(const std::string &json);
+
+// requestId of a message, -1 when absent or not an integer.
+int32_t ccRequestId(const std::string &json);
+// "" for a status reply (RECEIVER_STATUS / MEDIA_STATUS); otherwise a short
+// lowercase reason for an error reply (LOAD_FAILED, INVALID_REQUEST ...).
+std::string ccReplyError(const std::string &json);
+// ccParseMediaStatus, plus the session-id rule the driver needs: a status that
+// reports no live media (empty, or IDLE - finished, stopped, errored) clears
+// media_session_id to -1, so a dead session is never reused for a command.
+bool ccUpdateMedia(const std::string &json, CastStatus &out, int32_t &media_session_id);
+// Absolute target of a relative seek: never below 0, never past a known duration.
+int32_t ccSeekTarget(int32_t position, int32_t delta, int32_t duration);
+
+std::string ccTypePayload(const char *type); // {"type":...} (CONNECT, CLOSE, PING, PONG)
+std::string ccGetStatusPayload(int32_t request_id);
+std::string ccLaunchPayload(int32_t request_id, const std::string &app_id);
+std::string ccLoadPayload(int32_t request_id, const std::string &session_id, const std::string &content_id,
+                          const std::string &content_type);
+// PAUSE / PLAY / STOP / GET_STATUS on the media namespace.
+std::string ccMediaPayload(const char *type, int32_t request_id, int32_t media_session_id);
+std::string ccSeekPayload(int32_t request_id, int32_t media_session_id, int32_t seconds);
