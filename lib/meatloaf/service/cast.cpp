@@ -22,22 +22,24 @@
 #define CAST_MDNS_QUERY_MS 650
 #define CAST_SSDP_MIN_MS 1000
 #define CAST_HTTP_TIMEOUT_MS 3000
+#define CAST_NAME_LOOKUP_MS 800
 #define CAST_HTTP_MAX_BYTES 8192
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
 // One bounded GET: a fresh handle per call, 3 s socket timeout and a 3 s overall deadline.
-static bool castHttpGet(const std::string &url, std::string &out)
+static bool castHttpGet(const std::string &url, std::string &out, int budget_ms)
 {
+    if (budget_ms < 100) return false;
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
     cfg.method = HTTP_METHOD_GET;
-    cfg.timeout_ms = CAST_HTTP_TIMEOUT_MS;
+    cfg.timeout_ms = budget_ms < CAST_HTTP_TIMEOUT_MS ? budget_ms : CAST_HTTP_TIMEOUT_MS;
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return false;
 
     bool ok = false;
-    const int64_t deadline = nowMs() + CAST_HTTP_TIMEOUT_MS;
+    const int64_t deadline = nowMs() + cfg.timeout_ms;
     if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
         esp_http_client_get_status_code(c) == 200)
     {
@@ -138,6 +140,8 @@ bool CASTMSession::discover(bool force)
     // SSDP: Roku, Samsung, with what is left of the window
     int64_t left = CAST_DISCOVERY_MS - (nowMs() - start);
     if (left < CAST_SSDP_MIN_MS) left = CAST_SSDP_MIN_MS;
+    // One absolute deadline for SSDP collection plus all name lookups.
+    const int64_t name_deadline = nowMs() + left + CAST_NAME_LOOKUP_MS;
     std::vector<SsdpResponse> replies;
     ssdpSearch({ "roku:ecp", "urn:samsung.com:device:RemoteControlReceiver:1" }, (uint32_t)left, replies);
     for (const auto &r : replies)
@@ -150,7 +154,7 @@ bool CASTMSession::discover(bool force)
             d.type = CastType::Roku;
             d.port = 8060;
             std::string xml;
-            if (castHttpGet("http://" + r.ip + ":8060/query/device-info", xml))
+            if (castHttpGet("http://" + r.ip + ":8060/query/device-info", xml, (int)(name_deadline - nowMs())))
                 d.name = rokuParseDeviceName(xml);
         }
         else
@@ -158,7 +162,7 @@ bool CASTMSession::discover(bool force)
             d.type = CastType::Tizen;
             d.port = r.port;
             std::string xml;
-            if (castHttpGet(r.location, xml))
+            if (castHttpGet(r.location, xml, (int)(name_deadline - nowMs())))
                 d.name = ssdpFriendlyName(xml);
         }
         found.push_back(d);
@@ -181,13 +185,17 @@ bool CASTMSession::find(const std::string &pattern, CastDevice &out)
 {
     for (int attempt = 0; attempt < 2; attempt++)
     {
+        const int64_t before = discovered_ms();
         discover(attempt == 1);
+        // A miss right after this call rediscovered gains nothing from a forced retry.
+        const bool fresh = discovered_ms() != before;
         for (const auto &d : devices())
             if (castNameMatches(d.name, pattern))
             {
                 out = d;
                 return true;
             }
+        if (fresh) break;
     }
     return false;
 }

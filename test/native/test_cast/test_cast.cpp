@@ -160,6 +160,13 @@ void test_line_buffer_overflow()
     TEST_ASSERT_TRUE(b.next(l, o)); TEST_ASSERT_FALSE(o);
     TEST_ASSERT_EQUAL_STRING("stop", l.c_str());
 }
+void test_assign_names_path_hostile()
+{
+    std::vector<CastDevice> d(1);
+    d[0].ip = "1.2.3.4"; d[0].type = CastType::Roku; d[0].name = "Kids TV / Den: 2";
+    castAssignNames(d);
+    TEST_ASSERT_EQUAL_STRING("kids tv - den- 2", d[0].name.c_str());
+}
 void test_assign_names_merge_dedupe()
 {
     std::vector<CastDevice> d(5);
@@ -432,7 +439,7 @@ int main(int, char **)
     RUN_TEST(test_parse_seek_out_of_range); RUN_TEST(test_status_full);
     RUN_TEST(test_status_unknown_fields_empty); RUN_TEST(test_status_error_uses_message);
     RUN_TEST(test_status_quote_in_source); RUN_TEST(test_line_buffer_split_writes);
-    RUN_TEST(test_line_buffer_overflow); RUN_TEST(test_assign_names_merge_dedupe);
+    RUN_TEST(test_line_buffer_overflow); RUN_TEST(test_assign_names_merge_dedupe); RUN_TEST(test_assign_names_path_hostile);
     RUN_TEST(test_name_matches_wildcard); RUN_TEST(test_unsupported_driver);
     RUN_TEST(test_stream_write_dispatches_play_youtube); RUN_TEST(test_stream_read_alternates_line_then_zero);
     RUN_TEST(test_stream_error_line_once); RUN_TEST(test_stream_write_discards_partial_line);
