@@ -356,6 +356,28 @@ void test_roku_media_player_none_idle()
     TEST_ASSERT_EQUAL(-1, s.duration);
     TEST_ASSERT_FALSE(rokuParseMediaPlayer("garbage", s));
 }
+void test_roku_play_paths()
+{
+    CastMedia y; y.kind = CastMedia::YouTube; y.value = "dQw4w9WgXcQ";
+    std::string p, e;
+    TEST_ASSERT_TRUE(rokuPlayPath(y, p, e));
+    TEST_ASSERT_EQUAL_STRING("/launch/837?contentId=dQw4w9WgXcQ&mediaType=movie", p.c_str());
+    CastMedia u; u.kind = CastMedia::Url; u.value = "http://a/b c.mp3?x=1&y=2"; u.audio = true;
+    TEST_ASSERT_TRUE(rokuPlayPath(u, p, e));
+    TEST_ASSERT_EQUAL_STRING("/input/15985?t=a&u=http%3A%2F%2Fa%2Fb%20c.mp3%3Fx%3D1%26y%3D2&k=(null)", p.c_str());
+    u.audio = false;
+    TEST_ASSERT_TRUE(rokuPlayPath(u, p, e));
+    TEST_ASSERT_TRUE(p.find("?t=v&") != std::string::npos);
+    u.value = "";
+    TEST_ASSERT_FALSE(rokuPlayPath(u, p, e));
+}
+void test_roku_play_key_decision()
+{
+    TEST_ASSERT_TRUE(rokuPlayKeyNeeded(false, CastState::Playing));
+    TEST_ASSERT_FALSE(rokuPlayKeyNeeded(false, CastState::Paused));
+    TEST_ASSERT_TRUE(rokuPlayKeyNeeded(true, CastState::Paused));
+    TEST_ASSERT_FALSE(rokuPlayKeyNeeded(true, CastState::Playing));
+}
 void test_roku_device_name_fallback()
 {
     TEST_ASSERT_EQUAL_STRING("Den", rokuParseDeviceName(kRokuDeviceInfo).c_str());
@@ -448,6 +470,7 @@ int main(int, char **)
     RUN_TEST(test_ssdp_request_format); RUN_TEST(test_ssdp_parse_roku_response);
     RUN_TEST(test_ssdp_friendly_name); RUN_TEST(test_roku_media_player_playing);
     RUN_TEST(test_roku_media_player_none_idle); RUN_TEST(test_roku_device_name_fallback);
+    RUN_TEST(test_roku_play_paths); RUN_TEST(test_roku_play_key_decision);
     RUN_TEST(test_castv2_encode_matches_protoc); RUN_TEST(test_castv2_decode_roundtrip_and_truncation);
     RUN_TEST(test_cc_receiver_status_transport); RUN_TEST(test_cc_media_status_playing);
     RUN_TEST(test_cc_media_status_empty_is_idle);

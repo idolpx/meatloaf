@@ -70,4 +70,43 @@ std::string rokuParseDeviceName(const std::string &xml)
     return "";
 }
 
+std::string rokuPercentEncode(const std::string &s)
+{
+    static const char *hex = "0123456789ABCDEF";
+    std::string o;
+    for (unsigned char c : s)
+    {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~')
+            o += (char)c;
+        else
+        {
+            o += '%';
+            o += hex[c >> 4];
+            o += hex[c & 15];
+        }
+    }
+    return o;
+}
+
+bool rokuPlayPath(const CastMedia &m, std::string &path, std::string &err)
+{
+    if (m.value.empty())
+    {
+        err = "no media";
+        return false;
+    }
+    if (m.kind == CastMedia::YouTube)
+        path = "/launch/837?contentId=" + rokuPercentEncode(m.value) + "&mediaType=movie";
+    else
+        path = std::string("/input/15985?t=") + (m.audio ? "a" : "v") + "&u=" + rokuPercentEncode(m.value) +
+               "&k=(null)";
+    return true;
+}
+
+bool rokuPlayKeyNeeded(bool want_playing, CastState cur)
+{
+    return want_playing ? cur != CastState::Playing : cur != CastState::Paused;
+}
+
 #endif // DISABLE_CAST
