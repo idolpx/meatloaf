@@ -5,6 +5,7 @@
 
 #include <json.hpp>
 #include <cmath>
+#include <cstdint>
 
 using json = nlohmann::json;
 
@@ -39,6 +40,17 @@ std::string ccMessageType(const std::string &s)
     return strField(j, "type");
 }
 
+static bool hasMediaNamespace(const json &app)
+{
+    auto it = app.find("isIdleScreen");
+    if (it != app.end() && it->is_boolean() && it->get<bool>()) return false;
+    auto ns = app.find("namespaces");
+    if (ns == app.end() || !ns->is_array()) return false;
+    for (const auto &n : *ns)
+        if (strField(n, "name") == CC_NS_MEDIA) return true;
+    return false;
+}
+
 bool ccParseReceiverStatus(const std::string &s, CcReceiver &out)
 {
     json j;
@@ -47,13 +59,29 @@ bool ccParseReceiverStatus(const std::string &s, CcReceiver &out)
     if (st == j.end() || !st->is_object()) return false;
     CcReceiver r;
     auto apps = st->find("applications");
-    if (apps != st->end() && apps->is_array() && !apps->empty() && (*apps)[0].is_object())
+    if (apps != st->end() && apps->is_array())
     {
-        const json &a = (*apps)[0];
-        r.app_id = strField(a, "appId");
-        r.transport_id = strField(a, "transportId");
-        r.session_id = strField(a, "sessionId");
-        r.idle = false;
+        // Prefer an application that plays media; else the first one (its
+        // appId still tells play() whether a launch is needed).
+        const json *pick = nullptr;
+        for (const auto &a : *apps)
+        {
+            if (!a.is_object()) continue;
+            if (!pick) pick = &a;
+            if (hasMediaNamespace(a))
+            {
+                pick = &a;
+                break;
+            }
+        }
+        if (pick)
+        {
+            r.app_id = strField(*pick, "appId");
+            r.transport_id = strField(*pick, "transportId");
+            r.session_id = strField(*pick, "sessionId");
+            r.media = hasMediaNamespace(*pick);
+            r.idle = false;
+        }
     }
     out = r;
     return true;
@@ -98,6 +126,112 @@ bool ccParseMediaStatus(const std::string &s, CastStatus &out, int32_t &media_se
     }
     out = c;
     return true;
+}
+
+int32_t ccRequestId(const std::string &s)
+{
+    json j;
+    if (!parseObj(s, j)) return -1;
+    auto it = j.find("requestId");
+    if (it == j.end() || !it->is_number_integer()) return -1;
+    int64_t v = it->get<int64_t>();
+    if (v < 0 || v > INT32_MAX) return -1;
+    return (int32_t)v;
+}
+
+std::string ccReplyError(const std::string &s)
+{
+    json j;
+    if (!parseObj(s, j)) return "bad response";
+    std::string t = strField(j, "type");
+    if (t == "RECEIVER_STATUS" || t == "MEDIA_STATUS") return "";
+    std::string r = strField(j, "reason");
+    if (r.empty()) r = t.empty() ? "bad response" : t;
+    for (auto &c : r)
+    {
+        if (c == '_') c = ' ';
+        else if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    }
+    return r;
+}
+
+bool ccUpdateMedia(const std::string &s, CastStatus &out, int32_t &media_session_id)
+{
+    int32_t id = -1;
+    CastStatus c;
+    if (!ccParseMediaStatus(s, c, id)) return false;
+    media_session_id = (c.state == CastState::Idle) ? -1 : id;
+    out = c;
+    return true;
+}
+
+int32_t ccSeekTarget(int32_t position, int32_t delta, int32_t duration)
+{
+    int64_t t = (int64_t)position + delta;
+    if (t < 0) t = 0;
+    if (duration > 0 && t > duration) t = duration;
+    if (t > INT32_MAX) t = INT32_MAX;
+    return (int32_t)t;
+}
+
+std::string ccTypePayload(const char *type)
+{
+    json j;
+    j["type"] = type;
+    return j.dump();
+}
+
+std::string ccGetStatusPayload(int32_t request_id)
+{
+    json j;
+    j["type"] = "GET_STATUS";
+    j["requestId"] = request_id;
+    return j.dump();
+}
+
+std::string ccLaunchPayload(int32_t request_id, const std::string &app_id)
+{
+    json j;
+    j["type"] = "LAUNCH";
+    j["requestId"] = request_id;
+    j["appId"] = app_id;
+    return j.dump();
+}
+
+std::string ccLoadPayload(int32_t request_id, const std::string &session_id, const std::string &content_id,
+                          const std::string &content_type)
+{
+    json j;
+    j["type"] = "LOAD";
+    j["requestId"] = request_id;
+    if (!session_id.empty()) j["sessionId"] = session_id;
+    j["media"]["contentId"] = content_id;
+    j["media"]["contentType"] = content_type;
+    j["media"]["streamType"] = "BUFFERED";
+    j["autoplay"] = true;
+    j["currentTime"] = 0;
+    // A URL from the C64 may hold bytes that are not UTF-8; replace them
+    // rather than let dump() abort (-fno-exceptions).
+    return j.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+std::string ccMediaPayload(const char *type, int32_t request_id, int32_t media_session_id)
+{
+    json j;
+    j["type"] = type;
+    j["requestId"] = request_id;
+    if (media_session_id >= 0) j["mediaSessionId"] = media_session_id;
+    return j.dump();
+}
+
+std::string ccSeekPayload(int32_t request_id, int32_t media_session_id, int32_t seconds)
+{
+    json j;
+    j["type"] = "SEEK";
+    j["requestId"] = request_id;
+    j["mediaSessionId"] = media_session_id;
+    j["currentTime"] = seconds < 0 ? 0 : seconds;
+    return j.dump();
 }
 
 #endif // DISABLE_CAST

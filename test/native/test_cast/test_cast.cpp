@@ -459,6 +459,116 @@ void test_cc_media_status_empty_is_idle()
     TEST_ASSERT_EQUAL(-1, s.position);
 }
 
+void test_castv2_take_frame()
+{
+    CastV2Message m;
+    m.source = "sender-0"; m.dest = "receiver-0"; m.ns = CC_NS_HEARTBEAT; m.payload = "{\"type\":\"PING\"}";
+    std::string a = castV2Encode(m);
+    m.payload = "{\"type\":\"PONG\"}";
+    std::string b = castV2Encode(m);
+    std::string buf = a.substr(0, 3);
+    CastV2Message o;
+    TEST_ASSERT_EQUAL(0, castV2TakeFrame(buf, o));      // not even a length yet
+    buf = a.substr(0, a.size() - 1);
+    TEST_ASSERT_EQUAL(0, castV2TakeFrame(buf, o));      // body incomplete
+    buf = a + b.substr(0, 5);
+    TEST_ASSERT_EQUAL(1, castV2TakeFrame(buf, o));
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"PING\"}", o.payload.c_str());
+    TEST_ASSERT_EQUAL(5, buf.size());                   // the next frame's start is kept
+    buf += b.substr(5);
+    TEST_ASSERT_EQUAL(1, castV2TakeFrame(buf, o));
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"PONG\"}", o.payload.c_str());
+    TEST_ASSERT_EQUAL(0, buf.size());
+    std::string huge("\x00\x01\x00\x01", 4);            // 65537 > max
+    TEST_ASSERT_EQUAL(-1, castV2TakeFrame(huge, o));
+    std::string bad("\x00\x00\x00\x01\x07", 5);         // wire type 7: undecodable
+    TEST_ASSERT_EQUAL(-1, castV2TakeFrame(bad, o));
+}
+void test_cc_request_id_and_errors()
+{
+    TEST_ASSERT_EQUAL(1, ccRequestId(kCcReceiverStatus));
+    TEST_ASSERT_EQUAL(0, ccRequestId(kCcMediaEmpty));
+    TEST_ASSERT_EQUAL(-1, ccRequestId("{\"type\":\"PING\"}"));
+    TEST_ASSERT_EQUAL(-1, ccRequestId("{\"requestId\":\"7\"}"));
+    TEST_ASSERT_EQUAL(-1, ccRequestId("{\"requestId\":-3}"));
+    TEST_ASSERT_EQUAL(-1, ccRequestId("not json"));
+    TEST_ASSERT_EQUAL_STRING("", ccReplyError(kCcReceiverStatus).c_str());
+    TEST_ASSERT_EQUAL_STRING("", ccReplyError(kCcMediaPlaying).c_str());
+    TEST_ASSERT_EQUAL_STRING("invalid media session id",
+        ccReplyError("{\"type\":\"INVALID_REQUEST\",\"reason\":\"INVALID_MEDIA_SESSION_ID\",\"requestId\":4}").c_str());
+    TEST_ASSERT_EQUAL_STRING("load failed", ccReplyError("{\"type\":\"LOAD_FAILED\",\"requestId\":5}").c_str());
+    TEST_ASSERT_EQUAL_STRING("bad response", ccReplyError("{oops").c_str());
+}
+void test_cc_receiver_picks_media_app()
+{
+    const char *two =
+        "{\"type\":\"RECEIVER_STATUS\",\"requestId\":0,\"status\":{\"applications\":["
+        "{\"appId\":\"E8C28D3C\",\"transportId\":\"bd\",\"isIdleScreen\":true,"
+        "\"namespaces\":[{\"name\":\"urn:x-cast:com.google.cast.media\"}]},"
+        "{\"appId\":\"233637DE\",\"transportId\":\"yt\",\"sessionId\":\"s\","
+        "\"namespaces\":[{\"name\":\"urn:x-cast:com.google.youtube.mdx\"},"
+        "{\"name\":\"urn:x-cast:com.google.cast.media\"}]}]}}";
+    CcReceiver r;
+    TEST_ASSERT_TRUE(ccParseReceiverStatus(two, r));
+    TEST_ASSERT_EQUAL_STRING("233637DE", r.app_id.c_str());
+    TEST_ASSERT_EQUAL_STRING("yt", r.transport_id.c_str());
+    TEST_ASSERT_TRUE(r.media);
+    const char *backdrop =
+        "{\"type\":\"RECEIVER_STATUS\",\"status\":{\"applications\":["
+        "{\"appId\":\"E8C28D3C\",\"transportId\":\"bd\",\"isIdleScreen\":true,\"namespaces\":[]}]}}";
+    TEST_ASSERT_TRUE(ccParseReceiverStatus(backdrop, r));
+    TEST_ASSERT_EQUAL_STRING("E8C28D3C", r.app_id.c_str());
+    TEST_ASSERT_FALSE(r.media);
+    TEST_ASSERT_FALSE(r.idle);
+    TEST_ASSERT_TRUE(ccParseReceiverStatus(kCcReceiverStatus, r));
+    TEST_ASSERT_FALSE(r.media); // no namespaces listed: not asked for media status
+}
+void test_cc_update_media_clears_dead_session()
+{
+    CastStatus s; int32_t id = 9;
+    TEST_ASSERT_TRUE(ccUpdateMedia(kCcMediaPlaying, s, id));
+    TEST_ASSERT_EQUAL(1, id);
+    TEST_ASSERT_TRUE(ccUpdateMedia(kCcMediaEmpty, s, id));
+    TEST_ASSERT_EQUAL(-1, id);
+    id = 5;
+    const char *finished = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":5,"
+                           "\"playerState\":\"IDLE\",\"idleReason\":\"FINISHED\"}],\"requestId\":2}";
+    TEST_ASSERT_TRUE(ccUpdateMedia(finished, s, id));
+    TEST_ASSERT_TRUE(s.state == CastState::Idle);
+    TEST_ASSERT_EQUAL(-1, id);
+    id = 7;
+    TEST_ASSERT_FALSE(ccUpdateMedia("{bad", s, id));
+    TEST_ASSERT_EQUAL(7, id); // unparsable reply leaves the session alone
+}
+void test_cc_seek_target()
+{
+    TEST_ASSERT_EQUAL(130, ccSeekTarget(100, 30, 212));
+    TEST_ASSERT_EQUAL(212, ccSeekTarget(200, 30, 212));
+    TEST_ASSERT_EQUAL(0, ccSeekTarget(10, -30, 212));
+    TEST_ASSERT_EQUAL(5000, ccSeekTarget(4970, 30, -1)); // unknown duration: no upper clamp
+    TEST_ASSERT_EQUAL(INT32_MAX, ccSeekTarget(INT32_MAX, 30, -1));
+}
+void test_cc_payloads()
+{
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"CONNECT\"}", ccTypePayload("CONNECT").c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"requestId\":3,\"type\":\"GET_STATUS\"}", ccGetStatusPayload(3).c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"appId\":\"CC1AD845\",\"requestId\":4,\"type\":\"LAUNCH\"}",
+                             ccLaunchPayload(4, CC_APP_DEFAULT_MEDIA).c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"mediaSessionId\":2,\"requestId\":5,\"type\":\"PAUSE\"}",
+                             ccMediaPayload("PAUSE", 5, 2).c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"requestId\":6,\"type\":\"GET_STATUS\"}", ccMediaPayload("GET_STATUS", 6, -1).c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"currentTime\":60,\"mediaSessionId\":2,\"requestId\":7,\"type\":\"SEEK\"}",
+                             ccSeekPayload(7, 2, 60).c_str());
+    std::string load = ccLoadPayload(8, "sess-1", "http://x/a \"b\".mp3", "audio/mpeg");
+    TEST_ASSERT_EQUAL_STRING("{\"autoplay\":true,\"currentTime\":0,\"media\":{\"contentId\":\"http://x/a \\\"b\\\".mp3\","
+                             "\"contentType\":\"audio/mpeg\",\"streamType\":\"BUFFERED\"},\"requestId\":8,"
+                             "\"sessionId\":\"sess-1\",\"type\":\"LOAD\"}", load.c_str());
+    TEST_ASSERT_EQUAL(8, ccRequestId(load));
+    std::string raw = ccLoadPayload(9, "", std::string("http://x/\xC1\xFF.mp3"), "audio/mpeg");
+    TEST_ASSERT_EQUAL(9, ccRequestId(raw)); // invalid UTF-8 replaced, not aborted
+    TEST_ASSERT_TRUE(raw.find("sessionId") == std::string::npos);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -484,5 +594,8 @@ int main(int, char **)
     RUN_TEST(test_castv2_encode_matches_protoc); RUN_TEST(test_castv2_decode_roundtrip_and_truncation);
     RUN_TEST(test_cc_receiver_status_transport); RUN_TEST(test_cc_media_status_playing);
     RUN_TEST(test_cc_media_status_empty_is_idle);
+    RUN_TEST(test_castv2_take_frame); RUN_TEST(test_cc_request_id_and_errors);
+    RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
+    RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads);
     return UNITY_END();
 }

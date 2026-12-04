@@ -256,6 +256,25 @@ public:
         return io_active.load(std::memory_order_relaxed) > 0;
     }
 
+    // A session held by an open stream that does not show up in any drive or
+    // console cwd (cast:// names a device, not this session's host) counts as
+    // in use: the broker keeps it and runs its keep-alive while it is held.
+    void hold() {
+        holders.fetch_add(1, std::memory_order_relaxed);
+        updateActivity();
+    }
+
+    void unhold() {
+        uint32_t current = holders.load(std::memory_order_relaxed);
+        if (current > 0) {
+            holders.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
+
+    bool isHeld() const {
+        return holders.load(std::memory_order_relaxed) > 0;
+    }
+
     // File cache — avoids re-downloading files for random-access container I/O
     // LRU eviction when exceeding max_file_cache_entries
     static constexpr size_t max_file_cache_entries = 10;
@@ -306,6 +325,7 @@ protected:
     std::unordered_map<std::string, std::shared_ptr<CachedFile>> file_cache;
     std::list<std::string> cache_order;  // LRU order (front = most recent)
     std::atomic<uint32_t> io_active{0};
+    std::atomic<uint32_t> holders{0};
 };
 
 
@@ -569,7 +589,7 @@ public:
             const std::string& key = pair.first;
 
             // If session is NOT in use by any drive or console, consider removal
-            if (!is_session_in_use(key)) {
+            if (!is_session_in_use(key) && !session->isHeld()) {
                 // Grace period: keep sessions alive if busy or recently active,
                 // since CWD isn't updated until after file loading completes.
                 // Per-session so e.g. the console exec session can linger 3 min.

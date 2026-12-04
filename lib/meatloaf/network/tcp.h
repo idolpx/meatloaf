@@ -49,6 +49,8 @@ class MeatSocket {
     bool use_tls = false;
     esp_tls_t *tls = nullptr;
     int tls_fd = -1;
+    // Bound on one TLS write (ms). Plain TCP writes are untouched by it.
+    uint32_t tls_write_timeout_ms = 10000;
 
     // A fatal TLS error (peer RST = MBEDTLS_ERR_NET_CONN_RESET, a Wi-Fi drop)
     // ends the connection for good. Destroy the handle so isOpen() answers
@@ -127,7 +129,7 @@ class MeatSocket {
     {
         const uint8_t *p = (const uint8_t *)buffer;
         size_t done = 0;
-        int64_t deadline = esp_timer_get_time() + (int64_t)10000 * 1000;
+        int64_t deadline = esp_timer_get_time() + (int64_t)tls_write_timeout_ms * 1000;
         while (done < bufsize) {
             ssize_t n = esp_tls_conn_write(tls, p + done, bufsize - done);
             if (n > 0) {
@@ -380,6 +382,10 @@ public:
 
     // Select the TLS transport for the next open(). Plain is the default.
     void setTLS(bool on) { use_tls = on; }
+    // Bound the next TLS writes (default 10 s). A caller on the IEC task sets
+    // what is left of its own command deadline so a stalled peer cannot hold
+    // the bus for the full default.
+    void setTLSWriteTimeout(uint32_t ms) { tls_write_timeout_ms = ms ? ms : 1; }
 
     void close() {
         if (tls != nullptr) {
