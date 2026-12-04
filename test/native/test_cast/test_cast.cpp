@@ -373,10 +373,20 @@ void test_roku_play_paths()
 }
 void test_roku_play_key_decision()
 {
-    TEST_ASSERT_TRUE(rokuPlayKeyNeeded(false, CastState::Playing));
-    TEST_ASSERT_FALSE(rokuPlayKeyNeeded(false, CastState::Paused));
-    TEST_ASSERT_TRUE(rokuPlayKeyNeeded(true, CastState::Paused));
-    TEST_ASSERT_FALSE(rokuPlayKeyNeeded(true, CastState::Playing));
+    TEST_ASSERT_EQUAL(1, rokuPlayKeyAction(false, CastState::Playing));
+    TEST_ASSERT_EQUAL(0, rokuPlayKeyAction(false, CastState::Paused));
+    TEST_ASSERT_EQUAL(1, rokuPlayKeyAction(true, CastState::Paused));
+    TEST_ASSERT_EQUAL(0, rokuPlayKeyAction(true, CastState::Playing));
+    TEST_ASSERT_EQUAL(0, rokuPlayKeyAction(true, CastState::Buffering));
+    TEST_ASSERT_EQUAL(0, rokuPlayKeyAction(false, CastState::Buffering));
+    TEST_ASSERT_EQUAL(-1, rokuPlayKeyAction(true, CastState::Idle));
+    TEST_ASSERT_EQUAL(-1, rokuPlayKeyAction(false, CastState::Idle));
+    TEST_ASSERT_EQUAL(-1, rokuPlayKeyAction(true, CastState::Error));
+}
+void test_roku_plugin_id()
+{
+    TEST_ASSERT_EQUAL_STRING("837", rokuPluginId(kRokuPlaying).c_str());
+    TEST_ASSERT_EQUAL_STRING("", rokuPluginId(kRokuNone).c_str());
 }
 void test_roku_device_name_fallback()
 {
@@ -470,7 +480,7 @@ int main(int, char **)
     RUN_TEST(test_ssdp_request_format); RUN_TEST(test_ssdp_parse_roku_response);
     RUN_TEST(test_ssdp_friendly_name); RUN_TEST(test_roku_media_player_playing);
     RUN_TEST(test_roku_media_player_none_idle); RUN_TEST(test_roku_device_name_fallback);
-    RUN_TEST(test_roku_play_paths); RUN_TEST(test_roku_play_key_decision);
+    RUN_TEST(test_roku_play_paths); RUN_TEST(test_roku_play_key_decision); RUN_TEST(test_roku_plugin_id);
     RUN_TEST(test_castv2_encode_matches_protoc); RUN_TEST(test_castv2_decode_roundtrip_and_truncation);
     RUN_TEST(test_cc_receiver_status_transport); RUN_TEST(test_cc_media_status_playing);
     RUN_TEST(test_cc_media_status_empty_is_idle);

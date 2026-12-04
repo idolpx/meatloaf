@@ -12,18 +12,23 @@
 #define ROKU_HTTP_TIMEOUT_MS 3000
 #define ROKU_HTTP_MAX_BYTES 4096
 
-CastResult RokuDriver::request(bool post, const std::string &path, std::string *out)
+static int64_t nowMs() { return esp_timer_get_time() / 1000; }
+
+int64_t RokuDriver::budget() { return nowMs() + ROKU_HTTP_TIMEOUT_MS; }
+
+CastResult RokuDriver::request(bool post, const std::string &path, std::string *out, int64_t deadline_ms)
 {
+    const int64_t left = deadline_ms - nowMs();
+    if (left < 100) return CastResult::Fail("no response");
     const std::string url = "http://" + dev_.ip + ":" + std::to_string(dev_.port ? dev_.port : 8060) + path;
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
     cfg.method = post ? HTTP_METHOD_POST : HTTP_METHOD_GET;
-    cfg.timeout_ms = ROKU_HTTP_TIMEOUT_MS;
+    cfg.timeout_ms = (int)left;
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return CastResult::Fail("no response");
 
     CastResult r = CastResult::Fail("no response");
-    const int64_t deadline = esp_timer_get_time() / 1000 + ROKU_HTTP_TIMEOUT_MS;
     if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0)
     {
         int code = esp_http_client_get_status_code(c);
@@ -33,7 +38,7 @@ CastResult RokuDriver::request(bool post, const std::string &path, std::string *
             if (out)
             {
                 char buf[512];
-                while (out->size() < ROKU_HTTP_MAX_BYTES && esp_timer_get_time() / 1000 < deadline)
+                while (out->size() < ROKU_HTTP_MAX_BYTES && nowMs() < deadline_ms)
                 {
                     int n = esp_http_client_read(c, buf, sizeof(buf));
                     if (n <= 0) break;
@@ -49,46 +54,65 @@ CastResult RokuDriver::request(bool post, const std::string &path, std::string *
     return r;
 }
 
-CastResult RokuDriver::key(const char *k) { return request(true, std::string("/keypress/") + k, nullptr); }
+CastResult RokuDriver::key(const char *k, int64_t deadline_ms)
+{
+    return request(true, std::string("/keypress/") + k, nullptr, deadline_ms);
+}
 
 CastResult RokuDriver::play(const CastMedia &m)
 {
     std::string path, err;
     if (!rokuPlayPath(m, path, err)) return CastResult::Fail(err);
-    CastResult r = request(true, path, nullptr);
-    if (r.ok) last_source_ = m.value;
+    CastResult r = request(true, path, nullptr, budget());
+    if (r.ok)
+    {
+        last_source_ = (m.kind == CastMedia::YouTube ? "youtube:" : "") + m.value;
+        last_plugin_ = m.kind == CastMedia::YouTube ? "837" : "15985";
+    }
     return r;
 }
 
 CastResult RokuDriver::setPlaying(bool want)
 {
+    const int64_t deadline = budget(); // status query and key press share one budget
     CastStatus st;
-    CastResult r = status(st);
+    CastResult r = statusBy(st, deadline);
     if (!r.ok) return r;
-    if (!rokuPlayKeyNeeded(want, st.state)) return CastResult::Ok();
-    return key("Play");
+    int a = rokuPlayKeyAction(want, st.state);
+    if (a < 0) return CastResult::Fail("nothing playing");
+    if (a == 0) return CastResult::Ok();
+    return key("Play", deadline);
 }
 
 CastResult RokuDriver::stop()
 {
-    CastResult r = key("Back");
+    const int64_t deadline = budget();
+    CastResult r = key("Back", deadline);
     if (!r.ok) return r;
-    r = key("Home");
-    if (r.ok) last_source_.clear();
+    r = key("Home", deadline);
+    if (r.ok)
+    {
+        last_source_.clear();
+        last_plugin_.clear();
+    }
     return r;
 }
 
-CastResult RokuDriver::status(CastStatus &st)
+CastResult RokuDriver::statusBy(CastStatus &st, int64_t deadline_ms)
 {
     std::string xml;
-    CastResult r = request(false, "/query/media-player", &xml);
+    CastResult r = request(false, "/query/media-player", &xml, deadline_ms);
     if (!r.ok) return r;
     CastStatus s;
     if (!rokuParseMediaPlayer(xml, s)) return CastResult::Fail("bad response");
-    if (s.state != CastState::Idle) s.source = last_source_;
+    // Roku does not report the source; only claim ours while our channel is the one playing.
+    if (s.state != CastState::Idle && !last_plugin_.empty() && rokuPluginId(xml) == last_plugin_)
+        s.source = last_source_;
     st = s;
     return CastResult::Ok();
 }
+
+CastResult RokuDriver::status(CastStatus &st) { return statusBy(st, budget()); }
 
 std::shared_ptr<CastDriver> makeRokuDriver(const CastDevice &dev) { return std::make_shared<RokuDriver>(dev); }
 
