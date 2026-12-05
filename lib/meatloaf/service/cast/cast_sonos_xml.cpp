@@ -51,12 +51,12 @@ std::string sonosXmlUnescape(const std::string &s)
     return o;
 }
 
-std::string sonosSoapEnvelope(const std::string &action, const std::string &args)
+std::string sonosSoapEnvelope(const std::string &action, const std::string &args, const char *urn)
 {
     return "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
            "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>"
-           "<u:" + action + " xmlns:u=\"" SONOS_AVT_URN "\"><InstanceID>0</InstanceID>" + args +
+           "<u:" + action + " xmlns:u=\"" + urn + "\"><InstanceID>0</InstanceID>" + args +
            "</u:" + action + "></s:Body></s:Envelope>";
 }
 

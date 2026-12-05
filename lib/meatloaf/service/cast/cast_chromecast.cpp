@@ -473,6 +473,49 @@ CastResult ChromecastDriver::control(const char *type, bool relative, int32_t se
     return CastResult::Ok();
 }
 
+// The receiver's volume is the device's own (not the media's), so it needs no media session.
+CastResult ChromecastDriver::receiverCommand(const std::string &payload, int32_t id, int64_t deadline_ms)
+{
+    CastV2Message m{ChromecastMSession::SENDER, ChromecastMSession::RECEIVER, CC_NS_RECEIVER, payload};
+    std::string reply;
+    if (!sess_->request(m, id, reply, replyBy(deadline_ms))) return CastResult::Fail(sess_->lastError());
+    std::string err = ccReplyError(reply);
+    return err.empty() ? CastResult::Ok() : CastResult::Fail(err);
+}
+
+CastResult ChromecastDriver::volume(bool relative, int32_t v)
+{
+    const int64_t deadline = nowMs() + CC_COMMAND_MS;
+    CastResult r = acquire(deadline);
+    if (!r.ok) return r;
+    Guard g(sess_.get(), deadline);
+    if (!g.ok()) return CastResult::Fail("busy");
+    if (!sess_->ensureReceiver(deadline)) return CastResult::Fail("no response");
+    int32_t level = v;
+    if (relative)
+    {
+        CcReceiver rs;
+        r = receiverStatus(rs, deadline);
+        if (!r.ok) return r;
+        if (rs.volume < 0) return CastResult::Fail("volume unknown");
+        level = rs.volume + v;
+    }
+    int32_t id = sess_->nextRequestId();
+    return receiverCommand(ccVolumePayload(id, level), id, deadline);
+}
+
+CastResult ChromecastDriver::setMuted(bool muted)
+{
+    const int64_t deadline = nowMs() + CC_COMMAND_MS;
+    CastResult r = acquire(deadline);
+    if (!r.ok) return r;
+    Guard g(sess_.get(), deadline);
+    if (!g.ok()) return CastResult::Fail("busy");
+    if (!sess_->ensureReceiver(deadline)) return CastResult::Fail("no response");
+    int32_t id = sess_->nextRequestId();
+    return receiverCommand(ccMutePayload(id, muted), id, deadline);
+}
+
 CastResult ChromecastDriver::play(const CastMedia &media)
 {
     if (media.kind == CastMedia::YouTube) return CastResult::Fail("youtube not supported on chromecast yet");

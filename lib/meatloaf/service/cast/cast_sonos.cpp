@@ -15,7 +15,8 @@
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
-CastResult SonosDriver::action(const char *name, const std::string &args, std::string *out, int64_t deadline_ms)
+CastResult SonosDriver::action(const char *name, const std::string &args, std::string *out, int64_t deadline_ms,
+                              bool rendering)
 {
     int64_t left = deadline_ms - nowMs();
     if (left < 100) return CastResult::Fail("no response");
@@ -23,9 +24,10 @@ CastResult SonosDriver::action(const char *name, const std::string &args, std::s
     const int64_t until = nowMs() + left;
 
     const std::string url = "http://" + dev_.ip + ":" + std::to_string(dev_.port ? dev_.port : 1400) +
-                            "/MediaRenderer/AVTransport/Control";
-    const std::string body = sonosSoapEnvelope(name, args);
-    const std::string soap_action = std::string("\"" SONOS_AVT_URN "#") + name + "\"";
+                            (rendering ? "/MediaRenderer/RenderingControl/Control" : "/MediaRenderer/AVTransport/Control");
+    const char *urn = rendering ? SONOS_RC_URN : SONOS_AVT_URN;
+    const std::string body = sonosSoapEnvelope(name, args, urn);
+    const std::string soap_action = std::string("\"") + urn + "#" + name + "\"";
 
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
@@ -131,6 +133,27 @@ CastResult SonosDriver::status(CastStatus &st)
     }
     st = s;
     return CastResult::Ok();
+}
+
+// RenderingControl acts on this speaker alone, group member or not.
+CastResult SonosDriver::setVolume(int32_t level)
+{
+    if (level < 0) level = 0;
+    if (level > 100) level = 100;
+    return action("SetVolume", "<Channel>Master</Channel><DesiredVolume>" + std::to_string(level) + "</DesiredVolume>",
+                  nullptr, nowMs() + SONOS_REQUEST_MS, true);
+}
+
+CastResult SonosDriver::stepVolume(int32_t delta)
+{
+    return action("SetRelativeVolume", "<Channel>Master</Channel><Adjustment>" + std::to_string(delta) + "</Adjustment>",
+                  nullptr, nowMs() + SONOS_REQUEST_MS, true);
+}
+
+CastResult SonosDriver::setMuted(bool muted)
+{
+    return action("SetMute", std::string("<Channel>Master</Channel><DesiredMute>") + (muted ? "1" : "0") + "</DesiredMute>",
+                  nullptr, nowMs() + SONOS_REQUEST_MS, true);
 }
 
 std::shared_ptr<CastDriver> makeSonosDriver(const CastDevice &dev) { return std::make_shared<SonosDriver>(dev); }

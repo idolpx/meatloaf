@@ -18,6 +18,11 @@ public:
     CastResult next() override { return CastResult::Fail("next not supported on roku"); }
     CastResult previous() override { return CastResult::Fail("prev not supported on roku"); }
     CastResult status(CastStatus &st) override;
+    // ECP has only volume keys (acted on by Roku TVs, and by others over HDMI-CEC): no level,
+    // no readback, and mute is a toggle.
+    CastResult setVolume(int32_t) override { return CastResult::Fail("roku can only step volume"); }
+    CastResult stepVolume(int32_t delta) override;
+    CastResult setMuted(bool) override { return key("VolumeMute", budget()); }
 
 private:
     static int64_t budget();

@@ -157,6 +157,9 @@ void CASTMStream::execute(const std::string &line)
     case CastVerb::Rewind: r = driver_->rewind(c.seconds); break;
     case CastVerb::Next: r = driver_->next(); break;
     case CastVerb::Prev: r = driver_->previous(); break;
+    case CastVerb::Volume: r = c.relative ? driver_->stepVolume(c.level) : driver_->setVolume(c.level); break;
+    case CastVerb::Mute: r = driver_->setMuted(true); break;
+    case CastVerb::Unmute: r = driver_->setMuted(false); break;
     }
     if (!r.ok)
     {

@@ -18,6 +18,8 @@ struct CcReceiver
     // screen). Only then can media status be asked for; asking anything else
     // would just wait out the reply timeout.
     bool media = false;
+    int32_t volume = -1; // receiver volume 0-100; -1 when the status carries none
+    bool muted = false;
 };
 
 bool ccParseReceiverStatus(const std::string &json, CcReceiver &out);
@@ -48,6 +50,9 @@ std::string ccLoadPayload(int32_t request_id, const std::string &session_id, con
                           const std::string &content_type);
 // PAUSE / PLAY / STOP / GET_STATUS on the media namespace.
 std::string ccMediaPayload(const char *type, int32_t request_id, int32_t media_session_id);
+// Receiver-namespace SET_VOLUME: a level 0-100 (clamped), or the muted flag.
+std::string ccVolumePayload(int32_t request_id, int32_t level);
+std::string ccMutePayload(int32_t request_id, bool muted);
 std::string ccSeekPayload(int32_t request_id, int32_t media_session_id, int32_t seconds);
 
 // QUEUE_UPDATE moving `jump` items (+1 next, -1 previous) in the media session's queue.

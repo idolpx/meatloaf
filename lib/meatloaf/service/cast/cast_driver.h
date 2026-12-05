@@ -77,6 +77,10 @@ public:
     // Move within the player's queue/playlist. Drivers without one keep the default.
     virtual CastResult next() { return CastResult::Fail("not supported"); }
     virtual CastResult previous() { return CastResult::Fail("not supported"); }
+    // Volume as a level 0-100, a step of +/-n, or mute. Drivers without control keep the defaults.
+    virtual CastResult setVolume(int32_t) { return CastResult::Fail("volume not supported"); }
+    virtual CastResult stepVolume(int32_t) { return CastResult::Fail("volume not supported"); }
+    virtual CastResult setMuted(bool) { return CastResult::Fail("volume not supported"); }
 };
 
 class UnsupportedCastDriver : public CastDriver
