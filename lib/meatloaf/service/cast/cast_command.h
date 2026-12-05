@@ -28,6 +28,8 @@ bool castResolveMedia(const std::string &arg, const std::string &ip,
                       const std::vector<std::string> &web_roots,
                       const std::function<bool(const std::string &)> &local_file_ok,
                       CastMedia &out, std::string &err);
+// Longest status line, CR included, a C64 INPUT# can take (its buffer is 88 bytes).
+static const size_t CAST_STATUS_MAX = 88;
 std::string castFormatStatus(const CastStatus &st);
 
 class CastLineBuffer

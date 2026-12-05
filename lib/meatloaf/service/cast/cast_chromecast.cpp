@@ -1,6 +1,6 @@
 // cast:// driver: Chromecast (CastV2 over TLS). Protocol notes are in cast_drivers.h.
 // MEATLOAF-GATE
-#ifndef DISABLE_CAST
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
 #include "cast_chromecast.h"
 #include "cast_drivers.h"
@@ -111,6 +111,15 @@ bool ChromecastMSession::keep_alive()
 {
     // A command is using the connection, which proves it alive.
     if (!lock(0)) return true;
+    // A session that has dropped is NOT reconnected from here: this runs on the
+    // 8 KB broker task, which cannot hold a TLS handshake. Reporting it healthy
+    // lets the broker's next pass dispose it (!isConnected), and the next command
+    // obtains a fresh one on the IEC task.
+    if (!connected)
+    {
+        unlock();
+        return true;
+    }
     bool ok = false;
     if (connected && socket()->isOpen())
     {
@@ -136,9 +145,15 @@ bool ChromecastMSession::keep_alive()
                          (long long)(nowMs() - last_rx_ms_));
             drop();
         }
-        ok = connected;
+        // Dropped above: still "healthy" to the broker (see top), which disposes it.
+        ok = true;
     }
-    if (ok) updateActivity();
+    else
+    {
+        drop(); // socket gone behind our back; let the broker dispose it
+        ok = true;
+    }
+    if (ok && connected) updateActivity();
     unlock();
     return ok;
 }
@@ -352,6 +367,12 @@ CastResult ChromecastDriver::acquire(int64_t deadline_ms)
     auto s = SessionBroker::obtain<ChromecastMSession>(dev_.ip, dev_.port ? dev_.port : CC_PORT,
                                                        std::min<uint32_t>(leftMs(deadline_ms), CC_REPLY_MS));
     if (!s) return CastResult::Fail("no response");
+    // The broker may not have disposed a dropped session yet; bring it back here.
+    if (!s->isConnected())
+    {
+        s->connect_timeout_ms = std::min<uint32_t>(leftMs(deadline_ms), CC_REPLY_MS);
+        if (!s->connect()) return CastResult::Fail("no response");
+    }
     if (s != sess_)
     {
         s->hold();

@@ -1,5 +1,5 @@
 // MEATLOAF-GATE
-#ifndef DISABLE_CAST
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
 #include "cast_command.h"
 #include "string_utils.h"
@@ -265,7 +265,19 @@ std::string castFormatStatus(const CastStatus &st)
     if (st.position >= 0) o += std::to_string(st.position);
     o += ',';
     if (st.duration >= 0) o += std::to_string(st.duration);
-    o += ",\"" + q + "\"\r";
+    o += ",\"";
+    // C64 INPUT# holds 88 bytes: keep the whole line, CR included, within that
+    // by shortening the quoted field to its tail ("..." marks the cut).
+    const size_t fixed = o.size() + 2; // closing quote + CR
+    const size_t room = fixed < CAST_STATUS_MAX ? CAST_STATUS_MAX - fixed : 0;
+    if (q.size() > room)
+    {
+        if (room > 3)
+            q = "..." + q.substr(q.size() - (room - 3));
+        else
+            q.clear();
+    }
+    o += q + "\"\r";
     return o;
 }
 
@@ -328,7 +340,9 @@ void castAssignNames(std::vector<CastDevice> &devs)
     {
         std::string n = lowerAscii(out[i].name);
         for (auto &c : n)
-            if (c == '/' || c == ':' || c == '\\') c = '-';
+            if (c == '/' || c == ':' || c == '\\' || c == ',' || c == '*' || c == '?' ||
+                c == '=' || c == '"')
+                c = '-';
         if (n.empty())
             n = out[i].ip;
         std::string cand = n;
