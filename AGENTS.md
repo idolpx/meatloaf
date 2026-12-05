@@ -729,7 +729,16 @@ gitignored.
 
 ### `cast://`: list and control Roku and Chromecast players from a C64
 
-Branch `feature/cast-fs` (spec `docs/superpowers/specs/2026-12-01-cast-filesystem-design.md`, plan `docs/superpowers/plans/2026-12-01-cast-filesystem.md`; file map and driver interface in `lib/meatloaf/AGENTS.md`). Durable rules are in Important Notes above. **NOTHING IN THIS ENTRY HAS BEEN HARDWARE-VERIFIED**: no Roku, no Chromecast and no C64 has touched this code and no board was flashed. The evidence is the native suite and clean links on three boards.
+Branch `feature/cast-fs` (spec `docs/superpowers/specs/2026-12-01-cast-filesystem-design.md`, plan `docs/superpowers/plans/2026-12-01-cast-filesystem.md`; file map and driver interface in `lib/meatloaf/AGENTS.md`). Durable rules are in Important Notes above. **Partly hardware-verified (2026-12-04, fujiloaf-rev0, console only - no C64 has driven it yet):**
+- **Discovery:** `ls cast://` lists the Google Home, an LG webOS TV and two Rokus in ~3.3-3.7 s, with a second listing served from the cache.
+- **Chromecast (Google Home):** TLS connect; `play` of a remote mp3 and of a flash file served by Meatloaf's own web server; `pause`, `resume`, `seek 60`, `seek -10`, `ff 30`, `rew 20` and `stop`, each confirmed in the following status; `next` on a single item answers OK and does nothing; a 404 URL answers `error,,,"load failed"` in ~1.5 s.
+- **Memory:** internal heap with a session up is 37 KB free, largest block 24 KB.
+- **Roku:** not verified. Both Rokus answered ECP with 403, which means Settings > System > Advanced system settings > Control by mobile apps is not "Permissive"; it now reports that.
+
+**Three defects found on hardware and fixed:**
+- **A Chromecast LOAD reply is `playerState:"IDLE"` with `extendedStatus.playerState:"LOADING"`.** It was read as a dead session, so every successful `play` answered `load failed`. A failed fetch only shows after that reply, so `play()` now waits for the load to start or fail (`ccLoadProgress()`).
+- **Each Roku was listed twice**, once from AirPlay mDNS and once from ECP SSDP. The list now keeps one entry per IP (`castDedupeByIp()`).
+- **The Fire TV is skipped**, since it advertises an mDNS hostname with no IPv4 address. This one is still open.
 
 - **What it does.** `LOAD"$"` of `cast://` (or `ls cast://`) lists the discovered players (header `cast devices`; type column `roku`, `ccast`, `atv`, `ftv`, `tizen`). Opening `cast://<device name>` gives a command channel: write a line, read one status line back (`<state>,<position>,<duration>,"<source>"`). Commands: `play <url|absolute local path|youtube link>`, `pause`, `resume`, `stop`, `seek <n>` / `seek +<n>` / `seek -<n>`, `ff [n]`, `rew [n]`, `next`, `prev`.
 - **Supported devices.** Roku (ECP) and Chromecast (CastV2 over TLS) are implemented. **Apple TV, Fire TV and Samsung Tizen are listed but are stubs** answering `not supported`. YouTube on a Chromecast is phase 2 (`youtube not supported on chromecast yet`); on a Roku it launches channel 837. `next`/`prev` are Chromecast-only (queue jump); Roku answers `not supported`, as it does for `seek`.
