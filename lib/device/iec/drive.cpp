@@ -1989,6 +1989,17 @@ uint8_t iecDrive::write(uint8_t channel, uint8_t *data, uint8_t dataLen, bool eo
             // The last byte of a PRINT# carries EOI: that ends a REL record.
             if( eoi )
                 handler->endOfWrite();
+            // A read/write stream (full-mode network, cast://) answers a write
+            // with fresh data, but IECFileDevice has already read up to two bytes
+            // AHEAD of the old reply; left alone they head the next INPUT#.
+            // REL and direct-access channels manage their own position.
+            if( n > 0 && handler->relStream()==nullptr && handler->blockChannel()==nullptr )
+            {
+                std::shared_ptr<MStream> s = handler->getStream();
+                const std::ios_base::openmode rw = std::ios_base::in | std::ios_base::out;
+                if( s != nullptr && (s->mode & rw) == rw )
+                    clearReadBuffer(channel);
+            }
             return n;
         }
     }
