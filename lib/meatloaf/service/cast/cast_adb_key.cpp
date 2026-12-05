@@ -74,37 +74,50 @@ static bool adbKeyIsRsa2048(mbedtls_pk_context *pk)
     return mbedtls_pk_get_type(pk) == MBEDTLS_PK_RSA && mbedtls_pk_get_bitlen(pk) == ADB_KEY_BITS;
 }
 
-// Reads /.sys/adbkey from internal flash. nullptr when missing or unusable.
-static mbedtls_pk_context *adbKeyLoad()
+enum class AdbLoad { Loaded, Missing, Retry };
+
+// Reads /.sys/adbkey from internal flash. Missing = absent or unusable (make a new key);
+// Retry = flash not up or out of memory, which must NOT replace a key that is fine.
+static AdbLoad adbKeyLoad(mbedtls_pk_context **out)
 {
-    if (!fsFlash.running()) return nullptr;
+    *out = nullptr;
+    if (!fsFlash.running()) return AdbLoad::Retry;
     FILE *f = fsFlash.file_open(ADB_KEY_PATH, "r");
-    if (!f) return nullptr;
+    if (!f) return AdbLoad::Missing;
     char *pem = (char *)malloc(ADB_KEY_PEM_MAX + 1);
     size_t n = pem ? fread(pem, 1, ADB_KEY_PEM_MAX, f) : 0;
     fclose(f);
-    if (!pem) return nullptr;
+    if (!pem) return AdbLoad::Retry;
     pem[n] = '\0';
     mbedtls_pk_context *pk = (mbedtls_pk_context *)malloc(sizeof(mbedtls_pk_context));
     AdbDrbg *d = pk ? adbDrbgNew() : nullptr;
-    bool ok = false;
-    if (pk && d)
+    if (!pk || !d)
     {
-        mbedtls_pk_init(pk);
-        int rc = mbedtls_pk_parse_key(pk, (const unsigned char *)pem, n + 1, nullptr, 0, mbedtls_ctr_drbg_random,
-                                      &d->drbg);
-        ok = rc == 0 && adbKeyIsRsa2048(pk);
-        if (!ok) Debug_printv("adb: %s unreadable (rc %d), making a new key", ADB_KEY_PATH, rc);
+        adbDrbgFree(d);
+        free(pk);
+        free(pem);
+        return AdbLoad::Retry;
     }
+    mbedtls_pk_init(pk);
+    int rc = mbedtls_pk_parse_key(pk, (const unsigned char *)pem, n + 1, nullptr, 0, mbedtls_ctr_drbg_random,
+                                  &d->drbg);
     adbDrbgFree(d);
     free(pem);
-    if (!ok && pk)
+    if (rc == MBEDTLS_ERR_PK_ALLOC_FAILED)
     {
         mbedtls_pk_free(pk);
         free(pk);
-        pk = nullptr;
+        return AdbLoad::Retry;
     }
-    return pk;
+    if (rc != 0 || !adbKeyIsRsa2048(pk))
+    {
+        Debug_printv("adb: %s unreadable (rc %d), making a new key", ADB_KEY_PATH, rc);
+        mbedtls_pk_free(pk);
+        free(pk);
+        return AdbLoad::Missing;
+    }
+    *out = pk;
+    return AdbLoad::Loaded;
 }
 
 static bool adbKeySave(mbedtls_pk_context *pk)
@@ -163,9 +176,15 @@ AdbKeyState adbKeyEnsure()
     if (s_generating) return AdbKeyState::Generating;
     if (!s_loaded_once)
     {
+        AdbLoad l = adbKeyLoad(&s_pk);
+        if (l == AdbLoad::Retry)
+        {
+            Debug_printv("adb: could not read %s now (flash or memory), will retry", ADB_KEY_PATH);
+            s_state = AdbKeyState::Failed;
+            return s_state;
+        }
         s_loaded_once = true;
-        s_pk = adbKeyLoad();
-        if (s_pk)
+        if (l == AdbLoad::Loaded)
         {
             s_state = AdbKeyState::Ready;
             return s_state;
