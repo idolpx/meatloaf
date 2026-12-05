@@ -733,6 +733,7 @@ Branch `feature/cast-fs` (spec `docs/superpowers/specs/2026-12-01-cast-filesyste
 - **Discovery:** `ls cast://` lists the Google Home, an LG webOS TV and two Rokus in ~3.3-3.7 s, with a second listing served from the cache.
 - **Chromecast (Google Home):** TLS connect; `play` of a remote mp3 and of a flash file served by Meatloaf's own web server; `pause`, `resume`, `seek 60`, `seek -10`, `ff 30`, `rew 20` and `stop`, each confirmed in the following status; `next` on a single item answers OK and does nothing; a 404 URL answers `error,,,"load failed"` in ~1.5 s.
 - **Memory:** internal heap with a session up is 37 KB free, largest block 24 KB.
+- **Keep-alive (2026-12-05):** a Chromecast channel held open for 4.5 minutes with a status read each minute kept its one TLS session - no reconnect, no `TCPMSession created` after the first, no errors - while the 60 s discovery session was disposed as designed. Internal heap low 35.7 KB.
 - **Roku:** not verified. Both Rokus answered ECP with 403, which means Settings > System > Advanced system settings > Control by mobile apps is not "Permissive"; it now reports that.
 
 **Three defects found on hardware and fixed:**
