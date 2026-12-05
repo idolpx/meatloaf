@@ -30,3 +30,10 @@ enum class AdbTake { Need, Message, Bad };
 AdbTake adbTakeMessage(std::string &buf, AdbMessage &out, uint32_t max_data);
 // CNXN with our version, max payload and "host::meatloaf\0".
 AdbMessage adbConnectMessage();
+
+// -(n0^-1) mod 2^32 for the least significant (odd) modulus word.
+uint32_t adbN0Inv(uint32_t n0);
+std::string adbBase64(const std::string &bytes);
+// Android's public-key text: base64 of {64, n0inv, n[64], rr[64], e} (little-endian words, word 0
+// least significant) then " <name>\0". rr = 2^4096 mod n.
+std::string adbPublicKeyBlob(const uint32_t n[64], const uint32_t rr[64], uint32_t e, const std::string &name);

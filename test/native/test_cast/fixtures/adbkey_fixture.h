@@ -1,0 +1,30 @@
+// Generated: a throwaway RSA-2048 test key (openssl genrsa), n/rr as LE words.
+#pragma once
+#include <cstdint>
+static const uint32_t ADB_FIX_N0INV = 0x05ff76bd;
+static const uint32_t ADB_FIX_N[64] = {
+0x9f304b6b, 0xe9f8e47f, 0x210b0845, 0x658bd532, 0xf5b26fa6, 0xabd840b1,
+0x6b1165ec, 0xf8d28a9c, 0x82c9d1e7, 0x3bbd778f, 0xeb83cb0b, 0x8bfb10d0,
+0x8854c3c8, 0xcf93c7fd, 0x64786917, 0x127b2555, 0x0ad2bc7c, 0xd62e8a34,
+0x11918dbb, 0x12c5c4a5, 0x44413ef7, 0x5388002e, 0x1965b7f1, 0x836a7fc4,
+0x90561416, 0x70c998a1, 0x14d58030, 0x93e0a795, 0x53844186, 0x098cd6d5,
+0x5c525121, 0x17caf6f7, 0x7b812e26, 0xd2fc1b29, 0x131aa5b7, 0x0514f28e,
+0xaf5ec004, 0x7d07104a, 0x1e97f8ff, 0x2e94ed30, 0x508eb8e1, 0xe7bfe5b8,
+0x1969754b, 0x4b63a1a0, 0x4182d9ec, 0x4f88ef70, 0xf74fa012, 0x2404c513,
+0xe16bf639, 0x128a8ce5, 0x270546c0, 0xbeea64c8, 0x24e98dfa, 0x92024212,
+0x8afb0b81, 0x11a467e1, 0xc281cf5a, 0x75892827, 0xa5f01301, 0x20bc10a8,
+0x65ca0e82, 0xd6c66fb0, 0xf4a3d995, 0xadb17a98, };
+static const uint32_t ADB_FIX_RR[64] = {
+0xe310c628, 0x4e81fbe7, 0x1e93c64f, 0x469a099f, 0xbdbd573d, 0x93c965f5,
+0xd0adf729, 0x141d1023, 0x5b6b4806, 0x97c83beb, 0xd57e3564, 0x3a50a2eb,
+0x6c5d72b4, 0x66bfbb85, 0x540aead2, 0x9a2614b6, 0x4bed89a0, 0xdccc3545,
+0x8528d7a1, 0xebea5089, 0xbbaf3c61, 0xe02b142d, 0x8726cd25, 0x21cac5c4,
+0xa4ddd9f5, 0x7ed15334, 0x77050d7a, 0xff2f9e9b, 0x67b622c0, 0xf034712c,
+0x0dbc1820, 0x09dd5746, 0xf1f750d0, 0x5281787e, 0x45ab3265, 0xe75b042b,
+0x25d9c730, 0x59ef167b, 0xac298281, 0x329165b9, 0xb13c4efc, 0x9254e25e,
+0x0f0e7e81, 0x7f1ab6a2, 0x12cd79af, 0x291315e0, 0x65cfc4a6, 0x9f989569,
+0x82037723, 0x067a1f42, 0x0cf50072, 0xc6da117e, 0xf9760872, 0xbeb11913,
+0x91b961a8, 0xa0ab6bce, 0xbd6fd193, 0x21b9d5be, 0x3bb323d8, 0x19cfc3d1,
+0x1271760d, 0x4ce29a1c, 0x9448cbde, 0x081af16a, };
+static const char ADB_FIX_BLOB[] = "QAAAAL12/wVrSzCff+T46UUICyEy1Ytlpm+y9bFA2KvsZRFrnIrS+OfRyYKPd707C8uD69AQ+4vIw1SI/ceTzxdpeGRVJXsSfLzSCjSKLta7jZERpcTFEvc+QUQuAIhT8bdlGcR/aoMWFFaQoZjJcDCA1RSVp+CThkGEU9XWjAkhUVJc9/bKFyYugXspG/zSt6UaE47yFAUEwF6vShAHff/4lx4w7ZQu4biOULjlv+dLdWkZoKFjS+zZgkFw74hPEqBP9xPFBCQ59mvh5YyKEsBGBSfIZOq++o3pJBJCApKBC/uK4WekEVrPgcInKIl1ARPwpagQvCCCDsplsG/G1pXZo/SYerGtKMYQ4+f7gU5PxpMenwmaRj1Xvb31ZcmTKfet0CMQHRQGSGtb6zvIl2Q1ftXrolA6tHJdbIW7v2bS6gpUthQmmqCJ7UtFNczcodcohYlQ6uthPK+7LRQr4CXNJofExcoh9dndpDRT0X56DQV3m54v/8AitmcscTTwIBi8DUZX3QnQUPfxfniBUmUyq0UrBFvnMMfZJXsW71mBgimsuWWRMvxOPLFe4lSSgX4OD6K2Gn+vec0S4BUTKabEz2VplZifI3cDgkIfegZyAPUMfhHaxnIIdvkTGbG+qGG5kc5rq6CT0W+9vtW5IdgjszvRw88ZDXZxEhya4kzey0iUavEaCAEAAQA= meatloaf@cast";
+
