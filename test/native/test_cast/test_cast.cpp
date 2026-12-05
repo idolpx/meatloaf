@@ -10,6 +10,7 @@
 #include "cast_chromecast_json.h"
 #include "fixtures/fixtures.h"
 #include "cast_adb.h"
+#include "fixtures/adbkey_fixture.h"
 
 void setUp() {}
 void tearDown() {}
@@ -895,11 +896,32 @@ void test_adb_connect_message()
     TEST_ASSERT_TRUE(m.data == std::string("host::meatloaf\0", 15));
 }
 
+void test_adb_n0inv()
+{
+    uint32_t inv = adbN0Inv(ADB_FIX_N[0]);
+    TEST_ASSERT_EQUAL_HEX32(ADB_FIX_N0INV, inv);
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFFu, (uint32_t)(ADB_FIX_N[0] * inv));
+}
+void test_adb_base64()
+{
+    TEST_ASSERT_EQUAL_STRING("TWFu", adbBase64("Man").c_str());
+    TEST_ASSERT_EQUAL_STRING("TWE=", adbBase64("Ma").c_str());
+    TEST_ASSERT_EQUAL_STRING("TQ==", adbBase64("M").c_str());
+    TEST_ASSERT_EQUAL_STRING("", adbBase64("").c_str());
+}
+void test_adb_public_key_blob()
+{
+    std::string b = adbPublicKeyBlob(ADB_FIX_N, ADB_FIX_RR, 65537, "meatloaf@cast");
+    TEST_ASSERT_EQUAL(sizeof(ADB_FIX_BLOB), b.size()); // includes the final NUL
+    TEST_ASSERT_TRUE(b == std::string(ADB_FIX_BLOB, sizeof(ADB_FIX_BLOB)));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
     RUN_TEST(test_adb_encode_header); RUN_TEST(test_adb_take_message_whole_and_split);
     RUN_TEST(test_adb_take_message_bad); RUN_TEST(test_adb_connect_message);
+    RUN_TEST(test_adb_n0inv); RUN_TEST(test_adb_base64); RUN_TEST(test_adb_public_key_blob);
     RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
     RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_dedupe_sonos_beats_airplay);

@@ -51,4 +51,47 @@ AdbMessage adbConnectMessage()
     return AdbMessage{ADB_CNXN, ADB_VERSION, ADB_MAXDATA, std::string("host::meatloaf\0", 15)};
 }
 
+uint32_t adbN0Inv(uint32_t n0)
+{
+    uint32_t x = n0; // Newton: each step doubles the correct low bits (n0 * n0 == 1 mod 8)
+    for (int i = 0; i < 5; i++) x *= 2u - n0 * x;
+    return 0u - x;
+}
+
+std::string adbBase64(const std::string &bytes)
+{
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    size_t i = 0;
+    for (; i + 2 < bytes.size(); i += 3)
+    {
+        uint32_t v = ((uint8_t)bytes[i] << 16) | ((uint8_t)bytes[i + 1] << 8) | (uint8_t)bytes[i + 2];
+        out += T[v >> 18]; out += T[(v >> 12) & 63]; out += T[(v >> 6) & 63]; out += T[v & 63];
+    }
+    size_t rest = bytes.size() - i;
+    if (rest)
+    {
+        uint32_t v = (uint8_t)bytes[i] << 16;
+        if (rest == 2) v |= (uint8_t)bytes[i + 1] << 8;
+        out += T[v >> 18]; out += T[(v >> 12) & 63];
+        out += rest == 2 ? T[(v >> 6) & 63] : '=';
+        out += '=';
+    }
+    return out;
+}
+
+std::string adbPublicKeyBlob(const uint32_t n[64], const uint32_t rr[64], uint32_t e, const std::string &name)
+{
+    std::string raw;
+    raw.reserve(524);
+    adbPut32(raw, 64);
+    adbPut32(raw, adbN0Inv(n[0]));
+    for (int i = 0; i < 64; i++) adbPut32(raw, n[i]);
+    for (int i = 0; i < 64; i++) adbPut32(raw, rr[i]);
+    adbPut32(raw, e);
+    std::string out = adbBase64(raw) + " " + name;
+    out.push_back('\0');
+    return out;
+}
+
 #endif // DISABLE_CAST
