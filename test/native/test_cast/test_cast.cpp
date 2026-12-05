@@ -176,8 +176,26 @@ void test_line_buffer_overflow()
     TEST_ASSERT_TRUE(b.next(l, o)); TEST_ASSERT_FALSE(o);
     TEST_ASSERT_EQUAL_STRING("stop", l.c_str());
 }
+void test_status_long_source_fits_input_buffer()
+{
+    CastStatus s; s.state = CastState::Playing; s.position = 42; s.duration = 212;
+    s.source = "http://192.168.1.50/very/long/path/to/some/media/file-name-that-goes-on-and-on-forever-and-ever.mp4";
+    std::string o = castFormatStatus(s);
+    TEST_ASSERT_EQUAL(88, (int)o.size());
+    TEST_ASSERT_EQUAL('\r', o.back());
+    TEST_ASSERT_EQUAL_STRING_LEN("playing,42,212,\"...", o.c_str(), 19);
+    TEST_ASSERT_TRUE(o.find("forever-and-ever.mp4\"\r") != std::string::npos);
+    s.state = CastState::Error; s.error = std::string(500, 'x');
+    TEST_ASSERT_TRUE(castFormatStatus(s).size() <= 88);
+}
 void test_assign_names_path_hostile()
 {
+    {
+        std::vector<CastDevice> h(1);
+        h[0].ip = "1.2.3.5"; h[0].type = CastType::Roku; h[0].name = "a,b*c?d=e\"f";
+        castAssignNames(h);
+        TEST_ASSERT_EQUAL_STRING("a-b-c-d-e-f", h[0].name.c_str());
+    }
     std::vector<CastDevice> d(1);
     d[0].ip = "1.2.3.4"; d[0].type = CastType::Roku; d[0].name = "Kids TV / Den: 2";
     castAssignNames(d);
@@ -638,7 +656,7 @@ int main(int, char **)
     RUN_TEST(test_parse_seek_out_of_range); RUN_TEST(test_status_full);
     RUN_TEST(test_status_unknown_fields_empty); RUN_TEST(test_status_error_uses_message);
     RUN_TEST(test_status_quote_in_source); RUN_TEST(test_line_buffer_split_writes);
-    RUN_TEST(test_line_buffer_overflow); RUN_TEST(test_assign_names_merge_dedupe); RUN_TEST(test_assign_names_path_hostile);
+    RUN_TEST(test_line_buffer_overflow); RUN_TEST(test_assign_names_merge_dedupe); RUN_TEST(test_assign_names_path_hostile); RUN_TEST(test_status_long_source_fits_input_buffer);
     RUN_TEST(test_name_matches_wildcard); RUN_TEST(test_unsupported_driver);
     RUN_TEST(test_stream_write_dispatches_play_youtube); RUN_TEST(test_stream_read_alternates_line_then_zero);
     RUN_TEST(test_stream_error_line_once); RUN_TEST(test_stream_write_discards_partial_line);

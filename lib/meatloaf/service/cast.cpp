@@ -1,5 +1,5 @@
 // MEATLOAF-GATE
-#ifndef DISABLE_CAST
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
 #include "cast.h"
 
@@ -27,7 +27,8 @@
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
-// One bounded GET: a fresh handle per call, 3 s socket timeout and a 3 s overall deadline.
+// One bounded GET: a fresh handle per call; the socket timeout and the overall read deadline
+// are both min(budget_ms, CAST_HTTP_TIMEOUT_MS), and a budget under 100 ms is refused.
 static bool castHttpGet(const std::string &url, std::string &out, int budget_ms)
 {
     if (budget_ms < 100) return false;
@@ -232,7 +233,13 @@ CASTMFile::CASTMFile(std::string path) : MFile(path)
     while (!rest.empty() && rest.back() == '/') rest.pop_back();
     device_ = rest;
     url = "cast://" + device_;
-    if (!device_.empty()) name = device_;
+    if (!device_.empty())
+    {
+        name = device_;
+        // A player is a resource acted on in place, never a location: the drive
+        // must not move (or persist) its cwd onto it when it is opened.
+        type = MFILE_OTHER;
+    }
 }
 
 bool CASTMFile::exists()
