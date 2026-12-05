@@ -21,12 +21,13 @@
 //   with user "AirPlay". POST /rate?value=1.0|0.0, POST /scrub?position=<s>.
 //   Devices that demand an on-screen code need AirPlay pairing (SRP), not implemented.
 //
-// Fire TV (mDNS _amzn-wplay._tcp; also DIAL, SSDP ST urn:dial-multiscreen-org:service:dial:1):
-//   DIAL: GET the DIAL location, read the Application-URL response header, POST <Application-URL>/YouTube.
-//   YouTube is driven through the undocumented YouTube lounge API
-//   (POST https://www.youtube.com/api/lounge/pairing/get_lounge_token_batch -> loungeToken, then
-//   /api/lounge/bc/bind?loungeIdToken=<token>&VER=8&CVER=1&RID=1337 with header
-//   Origin: https://www.youtube.com).
+// Fire TV (mDNS _amzn-wplay._tcp for discovery; control is ADB over TCP 5555, which the user turns
+//   on in Settings > My Fire TV > Developer options > ADB debugging):
+//   24-byte LE message header + payload; CNXN -> AUTH TOKEN -> AUTH SIGNATURE (RSA-2048 PKCS#1 v1.5,
+//   token as a SHA-1 digest); an unknown key gets AUTH RSAPUBLICKEY, the TV shows "Allow debugging?"
+//   and answers CNXN once Allow is pressed. Commands are shell streams (OPEN "shell:<cmd>"): am start
+//   -a android.intent.action.VIEW for play (YouTube watch URL; a URL with -t <type>, or without it
+//   for the Silk browser), input keyevent for controls, dumpsys media_session for status.
 //
 // Samsung Tizen (SSDP ST urn:samsung.com:device:RemoteControlReceiver:1, LOCATION -> description
 //   XML friendlyName): Samsung Smart TV WS API, https://github.com/NickWaterton/samsung-tv-ws-api
