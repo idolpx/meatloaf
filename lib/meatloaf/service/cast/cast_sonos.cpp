@@ -1,0 +1,138 @@
+// cast:// driver: Sonos (UPnP AVTransport). Protocol notes are in cast_drivers.h.
+// MEATLOAF-GATE
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
+
+#include "cast_sonos.h"
+#include "cast_drivers.h"
+#include "cast_sonos_xml.h"
+
+#include <esp_http_client.h>
+#include <esp_timer.h>
+
+#define SONOS_REQUEST_MS 3000 // one SOAP request
+#define SONOS_COMMAND_MS 5000 // a command made of two requests (play, seek by, status)
+#define SONOS_HTTP_MAX_BYTES 8192
+
+static int64_t nowMs() { return esp_timer_get_time() / 1000; }
+
+CastResult SonosDriver::action(const char *name, const std::string &args, std::string *out, int64_t deadline_ms)
+{
+    int64_t left = deadline_ms - nowMs();
+    if (left < 100) return CastResult::Fail("no response");
+    if (left > SONOS_REQUEST_MS) left = SONOS_REQUEST_MS;
+    const int64_t until = nowMs() + left;
+
+    const std::string url = "http://" + dev_.ip + ":" + std::to_string(dev_.port ? dev_.port : 1400) +
+                            "/MediaRenderer/AVTransport/Control";
+    const std::string body = sonosSoapEnvelope(name, args);
+    const std::string soap_action = std::string("\"" SONOS_AVT_URN "#") + name + "\"";
+
+    esp_http_client_config_t cfg = {};
+    cfg.url = url.c_str();
+    cfg.method = HTTP_METHOD_POST;
+    cfg.timeout_ms = (int)left;
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return CastResult::Fail("no response");
+    esp_http_client_set_header(c, "Content-Type", "text/xml; charset=\"utf-8\"");
+    esp_http_client_set_header(c, "SOAPACTION", soap_action.c_str());
+
+    CastResult r = CastResult::Fail("no response");
+    if (esp_http_client_open(c, (int)body.size()) == ESP_OK &&
+        esp_http_client_write(c, body.data(), (int)body.size()) == (int)body.size() &&
+        esp_http_client_fetch_headers(c) >= 0)
+    {
+        // A fault comes back as 500 with a body; read it either way.
+        const int code = esp_http_client_get_status_code(c);
+        std::string resp;
+        char buf[512];
+        while (resp.size() < SONOS_HTTP_MAX_BYTES && nowMs() < until)
+        {
+            int n = esp_http_client_read(c, buf, sizeof(buf));
+            if (n <= 0) break;
+            resp.append(buf, (size_t)n);
+        }
+        if (code >= 200 && code < 300)
+        {
+            r = CastResult::Ok();
+            if (out) *out = resp;
+        }
+        else
+        {
+            int fault = sonosFaultCode(resp);
+            r = CastResult::Fail(fault >= 0 ? sonosFaultText(fault) : "sonos http " + std::to_string(code));
+        }
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    return r;
+}
+
+CastResult SonosDriver::play(const CastMedia &m)
+{
+    std::string uri, err;
+    if (!sonosPlayUri(m, uri, err)) return CastResult::Fail(err);
+    const int64_t deadline = nowMs() + SONOS_COMMAND_MS;
+    CastResult r = action("SetAVTransportURI",
+                          "<CurrentURI>" + sonosXmlEscape(uri) + "</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>",
+                          nullptr, deadline);
+    if (!r.ok) return r;
+    return action("Play", "<Speed>1</Speed>", nullptr, deadline);
+}
+
+CastResult SonosDriver::pause() { return action("Pause", "", nullptr, nowMs() + SONOS_REQUEST_MS); }
+
+CastResult SonosDriver::resume() { return action("Play", "<Speed>1</Speed>", nullptr, nowMs() + SONOS_REQUEST_MS); }
+
+CastResult SonosDriver::stop() { return action("Stop", "", nullptr, nowMs() + SONOS_REQUEST_MS); }
+
+CastResult SonosDriver::next() { return action("Next", "", nullptr, nowMs() + SONOS_REQUEST_MS); }
+
+CastResult SonosDriver::previous() { return action("Previous", "", nullptr, nowMs() + SONOS_REQUEST_MS); }
+
+CastResult SonosDriver::seekAbs(int32_t sec, int64_t deadline_ms)
+{
+    return action("Seek", "<Unit>REL_TIME</Unit><Target>" + sonosSecondsToHms(sec) + "</Target>", nullptr,
+                  deadline_ms);
+}
+
+CastResult SonosDriver::seekTo(int32_t sec) { return seekAbs(sec, nowMs() + SONOS_REQUEST_MS); }
+
+CastResult SonosDriver::seekBy(int32_t sec)
+{
+    const int64_t deadline = nowMs() + SONOS_COMMAND_MS;
+    std::string xml;
+    CastResult r = action("GetPositionInfo", "", &xml, deadline);
+    if (!r.ok) return r;
+    CastStatus pos;
+    sonosParsePositionInfo(xml, pos);
+    if (pos.position < 0) return CastResult::Fail("position unknown");
+    int64_t t = (int64_t)pos.position + sec;
+    if (t < 0) t = 0;
+    if (pos.duration > 0 && t > pos.duration) t = pos.duration;
+    return seekAbs((int32_t)t, deadline);
+}
+
+CastResult SonosDriver::status(CastStatus &st)
+{
+    const int64_t deadline = nowMs() + SONOS_COMMAND_MS;
+    std::string xml;
+    CastResult r = action("GetTransportInfo", "", &xml, deadline);
+    if (!r.ok) return r;
+    CastStatus s;
+    if (!sonosParseTransportState(xml, s.state)) return CastResult::Fail("bad response");
+    if (s.state != CastState::Idle)
+    {
+        xml.clear();
+        r = action("GetPositionInfo", "", &xml, deadline);
+        if (!r.ok) return r;
+        CastState keep = s.state;
+        sonosParsePositionInfo(xml, s);
+        s.state = keep;
+    }
+    st = s;
+    return CastResult::Ok();
+}
+
+std::shared_ptr<CastDriver> makeSonosDriver(const CastDevice &dev) { return std::make_shared<SonosDriver>(dev); }
+
+#endif // DISABLE_CAST

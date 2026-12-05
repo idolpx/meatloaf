@@ -1,4 +1,4 @@
-// CAST:// - media players on the LAN (Roku, Chromecast, Apple TV, Fire TV, Samsung Tizen)
+// CAST:// - media players on the LAN (Roku, Chromecast, Apple TV, Fire TV, Samsung Tizen, Sonos)
 //
 // cast://           lists the discovered players, type tag in the extension column
 // cast://<name>     opens the player's command/status channel (CASTMStream)

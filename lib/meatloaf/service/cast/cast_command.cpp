@@ -325,7 +325,10 @@ void CastLineBuffer::clear()
     ready_.clear();
 }
 
-static bool castHasDriver(CastType t) { return t == CastType::Roku || t == CastType::Chromecast; }
+static bool castHasDriver(CastType t)
+{
+    return t == CastType::Roku || t == CastType::Chromecast || t == CastType::Sonos;
+}
 
 void castDedupeByIp(std::vector<CastDevice> &devs)
 {

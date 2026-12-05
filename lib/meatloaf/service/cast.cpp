@@ -6,6 +6,7 @@
 #include "cast/cast_command.h"
 #include "cast/cast_drivers.h"
 #include "cast/cast_roku_xml.h"
+#include "cast/cast_sonos_xml.h"
 #include "cast/cast_ssdp.h"
 #include "cast/cast_stream.h"
 #include "service/mdns.h"
@@ -138,13 +139,13 @@ bool CASTMSession::discover(bool force)
         }
     }
 
-    // SSDP: Roku, Samsung, with what is left of the window
+    // SSDP: Roku, Samsung, Sonos, with what is left of the window
     int64_t left = CAST_DISCOVERY_MS - (nowMs() - start);
     if (left < CAST_SSDP_MIN_MS) left = CAST_SSDP_MIN_MS;
     // One absolute deadline for SSDP collection plus all name lookups.
     const int64_t name_deadline = nowMs() + left + CAST_NAME_LOOKUP_MS;
     std::vector<SsdpResponse> replies;
-    ssdpSearch({ "roku:ecp", "urn:samsung.com:device:RemoteControlReceiver:1" }, (uint32_t)left, replies);
+    ssdpSearch({ "roku:ecp", "urn:samsung.com:device:RemoteControlReceiver:1", SONOS_ST }, (uint32_t)left, replies);
     for (const auto &r : replies)
     {
         CastDevice d;
@@ -157,6 +158,14 @@ bool CASTMSession::discover(bool force)
             std::string xml;
             if (castHttpGet("http://" + r.ip + ":8060/query/device-info", xml, (int)(name_deadline - nowMs())))
                 d.name = rokuParseDeviceName(xml);
+        }
+        else if (r.st == SONOS_ST)
+        {
+            d.type = CastType::Sonos;
+            d.port = r.port ? r.port : 1400;
+            std::string xml;
+            if (castHttpGet(r.location, xml, (int)(name_deadline - nowMs())))
+                d.name = sonosRoomName(xml);
         }
         else
         {
@@ -215,6 +224,7 @@ std::shared_ptr<CastDriver> castMakeDriver(const CastDevice &dev)
     case CastType::AppleTV: return makeAppleTvDriver(dev);
     case CastType::FireTV: return makeFireTvDriver(dev);
     case CastType::Tizen: return makeTizenDriver(dev);
+    case CastType::Sonos: return makeSonosDriver(dev);
     }
     return std::make_shared<UnsupportedCastDriver>();
 }

@@ -8,6 +8,7 @@
 #include "../../../lib/meatloaf/service/cast/cast_stream.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_ssdp.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_roku_xml.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_sonos_xml.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_v2.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_chromecast_json.cpp"
 #include "../test_disk_write/native_stubs.cpp"

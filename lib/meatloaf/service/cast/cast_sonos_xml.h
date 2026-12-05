@@ -1,0 +1,32 @@
+// Sonos UPnP AVTransport request construction and response parsing (pure).
+#pragma once
+#include "cast_driver.h"
+#include <string>
+
+#define SONOS_ST "urn:schemas-upnp-org:device:ZonePlayer:1"
+#define SONOS_AVT_URN "urn:schemas-upnp-org:service:AVTransport:1"
+
+// Escape &, <, >, " and ' for an XML text node.
+std::string sonosXmlEscape(const std::string &s);
+// Undo the five predefined XML entities.
+std::string sonosXmlUnescape(const std::string &s);
+// A complete SOAP envelope for AVTransport `action` on InstanceID 0; `args` is extra inner XML.
+std::string sonosSoapEnvelope(const std::string &action, const std::string &args);
+
+// "H:MM:SS" (hours may be any width) -> seconds; -1 for NOT_IMPLEMENTED or malformed.
+int32_t sonosHmsToSeconds(const std::string &hms);
+// Seconds -> "H:MM:SS"; negative clamps to 0.
+std::string sonosSecondsToHms(int32_t sec);
+
+// GetTransportInfo response -> state; false when CurrentTransportState is absent.
+bool sonosParseTransportState(const std::string &xml, CastState &out);
+// GetPositionInfo response -> position, duration and source (TrackURI, unescaped).
+void sonosParsePositionInfo(const std::string &xml, CastStatus &out);
+// UPnP <errorCode> of a SOAP fault; -1 when there is none.
+int sonosFaultCode(const std::string &xml);
+// Readable text for a fault code.
+std::string sonosFaultText(int code);
+// Room name from a device description (roomName, else friendlyName); "" when absent.
+std::string sonosRoomName(const std::string &description_xml);
+// The URI to hand SetAVTransportURI; false (err set) for media a Sonos cannot play.
+bool sonosPlayUri(const CastMedia &m, std::string &uri, std::string &err);
