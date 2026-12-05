@@ -513,6 +513,33 @@ When implementing a new stream:
 6. Verify ImageBroker caching works correctly
 7. Check memory leaks with stream chains
 
+## Cast (`cast://`) Media Player Control
+
+`cast://` lists the media players on the LAN and gives a C64 a command/status channel to each. Design: `docs/superpowers/specs/2026-12-01-cast-filesystem-design.md`. Everything is gated by `DISABLE_CAST` (whole-file `#ifndef DISABLE_CAST // MEATLOAF-GATE` in every `.cpp`) and registered as `castFS` in the `#ifndef MIN_CONFIG` service section of `meatloaf.cpp`. **Nothing here has been hardware-verified; see the December 2026 entry in the root `AGENTS.md`.**
+
+**Files** (`lib/meatloaf/service/`):
+- `cast.h/.cpp` - `CASTMFileSystem`/`CASTMFile`: the device listing (header `cast devices`, type tags `roku`, `ccast`, `atv`, `ftv`, `tizen`), the 60 s discovery cache, `find()`, the driver factory dispatch.
+- `cast/cast_driver.h` - `CastDriver` interface, `CastDevice`, `CastStatus`, `CastMedia`, `CastResult`, `UnsupportedCastDriver`.
+- `cast/cast_command.h/.cpp` - pure, natively tested: `castParseCommand`, `castYouTubeId`, `castContentType`, `castLocalUrl`, `castResolveMedia`, `castFormatStatus`, `CastLineBuffer`, `castAssignNames`, `castNameMatches`.
+- `cast/cast_stream.h/.cpp` - `CASTMStream`, the channel.
+- `cast/cast_ssdp.h/.cpp` - SSDP response parsing (pure) and `ssdpSearch()` (`#ifndef TEST_NATIVE`).
+- `cast/cast_drivers.h` - the factories `makeRokuDriver`, `makeChromecastDriver`, `makeAppleTvDriver`, `makeFireTvDriver`, `makeTizenDriver`, plus protocol notes.
+- `cast/cast_roku.h/.cpp`, `cast_roku_xml.h/.cpp` - Roku ECP driver and its pure helpers (`rokuParseMediaPlayer`, `rokuPercentEncode`, `rokuPlayPath`, `rokuPlayKeyAction`, `rokuPluginId`).
+- `cast/cast_chromecast.h/.cpp`, `cast_chromecast_json.h/.cpp`, `cast_v2.h/.cpp`, `cast_channel.proto` - Chromecast: `ChromecastMSession : TCPSMSession` (scheme `ccast`), `ChromecastDriver`, the JSON payload builders/parsers (`cc*`) and the hand-rolled CastV2 protobuf framing (`castV2Encode/Decode/TakeFrame`).
+- `cast/cast_appletv.cpp`, `cast_firetv.cpp`, `cast_tizenos.cpp` - **stubs**: listed, but every command answers `not supported` and status reports state `error` with that text.
+
+**`CastDriver`**: `play(CastMedia)`, `pause`, `resume`, `stop`, `seekTo`, `seekBy`, `fastForward`, `rewind`, `status(CastStatus&)`, and `next`/`previous`, which are NOT pure - the default is `Fail("not supported")`. A driver returns a `CastResult` (`Ok()`/`Fail(text)`) with a lowercase reason; it never throws and never blocks past its own bound (3 s per reply, 5 s per control, 9 s for Chromecast `play`).
+
+**Commands** (written to the channel, one per line, PETSCII): `play <url|local path|youtube link>`, `pause`, `resume`, `stop`, `seek <n>`, `seek +<n>` / `seek -<n>`, `ff [n]`, `rew [n]` (default 30 s; Roku maps them to `Fwd`/`Rev` key presses and ignores `n`), `next`, `prev`/`previous`. `next`/`prev` take no argument and are Chromecast-only (`QUEUE_UPDATE` jump +1/-1); Roku answers `not supported`. YouTube on a Chromecast answers `youtube not supported on chromecast yet` (phase 2). Roku `seek` answers `seek not supported`.
+
+**The read/0 alternation rule** (also in root `AGENTS.md`): `CASTMStream::read()` returns exactly one freshly built status line per refill and the NEXT refill returns 0. Two zeros in a row latch EOS in `IECFileDevice::readBufferData()` and kill the channel; never returning 0 makes an endless `INPUT#`. Any change to `read()`/`available()`/`eos()` must keep `test_stream_read_alternates_line_then_zero` green.
+
+**Encoding**: names, URLs and status are UTF-8 inside Meatloaf. The channel converts at the boundary only: incoming command bytes through `mstr::toUTF8()` before parsing, the outgoing status line through `mstr::toPETSCII2()`. Listing names are lowercase (so they draw as letters on a C64) and are made unique by `castAssignNames()`.
+
+**Adding a device type**: (1) add the value to `CastType` and its tag to `castTypeTag()`; (2) write `cast_<type>.cpp` (whole file in `#ifndef DISABLE_CAST`) implementing `CastDriver` and defining `make<Type>Driver(const CastDevice&)`; declare the factory in `cast_drivers.h` and add the case to the factory dispatch in `cast.cpp`; (3) teach discovery to recognise it (an mDNS service in `cast.cpp`, or an SSDP search target and a classification in `cast_ssdp.cpp`); (4) put every parser and builder you can in a pure header/`.cpp` with no `esp_*`/`fnSystem.h`/`device/iec` includes so `test/native/test_cast` can cover it, and add the new files to that suite's include/source list; (5) if the driver keeps a connection, subclass `MSession`, spell the key exactly as `SessionBroker::obtain()` does, take a mutex around every socket use including `keep_alive()`/`disconnect()`, and `hold()` the session while a stream is open; (6) delete the CMake cache (`.pio/build/<env>/CMakeCache.txt`) after adding sources and check `.flash.text` against the 3,342,304-byte window on `fujiloaf-rev0`.
+
+**Native tests**: `pio test -e native -f native/test_cast` (parser, line buffer, status format, local-URL rules, stream alternation with a fake driver, SSDP parse, Roku XML, CastV2 framing against a protoc-generated fixture, Chromecast JSON). Not covered natively: discovery sockets, both drivers' network paths, TLS, the broker interaction.
+
 ## Recent Changes (November 24, 2026)
 
 ### RELMStream / RELStorage (`media/file/rel.h/.cpp`)

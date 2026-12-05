@@ -212,7 +212,7 @@ older than the moment it is read. Status queries are bounded by the 3 s reply ti
   `next not supported on roku` / `prev not supported on roku`.
 - status: `GET /query/media-player` XML: `state`, `position` and `duration` (`"12345 ms"`).
   For apps that do not report them (YouTube on some firmware) the fields stay empty.
-- HTTP through `MeatHttpClient` (decided; it already handles the request/response cycle).
+- HTTP through a raw `esp_http_client` handle created per request (amended 2026-12-04; was `MeatHttpClient`). A fresh handle avoids `MeatHttpClient`'s sticky `_error` and range-paging state; each request has a 3 s socket timeout plus a 3 s absolute read deadline.
 
 ### Chromecast driver (CastV2)
 
@@ -258,7 +258,9 @@ older than the moment it is read. Status queries are bounded by the 3 s reply ti
   A dropped connection is re-established on the next command; the receiver keeps playing without
   a connected sender, so status is recovered by reconnecting and asking.
 - All waits for a reply are bounded (my call: 3 s), returning an error rather than blocking the bus
-  task indefinitely.
+  task indefinitely. As built: each reply wait 3 s, a whole control or status command 5 s, `play`
+  9 s (connect + LAUNCH + LOAD does not reliably fit 3 s); every loop checks its absolute deadline
+  itself so a frame flood cannot extend it.
 
 ### Build gate and registration
 
