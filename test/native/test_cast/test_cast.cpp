@@ -916,12 +916,87 @@ void test_adb_public_key_blob()
     TEST_ASSERT_TRUE(b == std::string(ADB_FIX_BLOB, sizeof(ADB_FIX_BLOB)));
 }
 
+static const char *ADB_DUMPSYS_MS =
+    "Sessions Stack - have 2 sessions:\n"
+    "  YouTube (userId=0)\n"
+    "    package=com.amazon.firetv.youtube\n"
+    "    active=false\n"
+    "    state=PlaybackState {state=2, position=5000, buffered position=0, speed=0.0, updated=1, actions=0, custom actions=[], active item id=-1, error=null}\n"
+    "  VLC (userId=0)\n"
+    "    package=org.videolan.vlc\n"
+    "    active=true\n"
+    "    state=PlaybackState {state=3, position=62000, buffered position=0, speed=1.0, updated=1, actions=0, custom actions=[], active item id=-1, error=null}\n";
+
+void test_adb_shell_quote()
+{
+    TEST_ASSERT_EQUAL_STRING("'a b'", adbShellQuote("a b").c_str());
+    TEST_ASSERT_EQUAL_STRING("'it'\\''s'", adbShellQuote("it's").c_str());
+    TEST_ASSERT_EQUAL_STRING("'x&y;z'", adbShellQuote("x&y;z").c_str());
+}
+void test_adb_play_command()
+{
+    CastMedia yt; yt.kind = CastMedia::YouTube; yt.value = "dQw4w9WgXcQ";
+    TEST_ASSERT_EQUAL_STRING("am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'",
+                             adbPlayCommand(yt, true).c_str());
+    CastMedia u; u.kind = CastMedia::Url; u.value = "http://h/a.mp3"; u.content_type = "audio/mpeg";
+    std::string c = adbPlayCommand(u, true);
+    TEST_ASSERT_TRUE(mstr::endsWith(c, "-d 'http://h/a.mp3' -t 'audio/mpeg'"));
+    TEST_ASSERT_TRUE(mstr::startsWith(c, "am start -a android.intent.action.VIEW "));
+    u.content_type = "";
+    TEST_ASSERT_TRUE(mstr::endsWith(adbPlayCommand(u, true), "-t 'video/*'"));
+    TEST_ASSERT_EQUAL_STRING("am start -a android.intent.action.VIEW -d 'http://h/a.mp3'", adbPlayCommand(u, false).c_str());
+}
+void test_adb_classify_am_start()
+{
+    std::string err;
+    TEST_ASSERT_TRUE(adbClassifyAmStart("Starting: Intent { act=android.intent.action.VIEW dat=http://h/a.mp4 }\n", err) == AdbAmResult::Ok);
+    TEST_ASSERT_TRUE(adbClassifyAmStart("Starting: Intent { act=android.intent.action.VIEW }\n"
+                                        "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW }\n",
+                                        err) == AdbAmResult::NoActivity);
+    TEST_ASSERT_TRUE(adbClassifyAmStart("Error: Bad component name: x\r\n", err) == AdbAmResult::Error);
+    TEST_ASSERT_EQUAL_STRING("bad component name: x", err.c_str());
+}
+void test_adb_key_command()
+{
+    TEST_ASSERT_EQUAL_STRING("input keyevent 127", adbKeyCommand(ADB_KEY_PAUSE, 1).c_str());
+    TEST_ASSERT_EQUAL_STRING("input keyevent 24 24 24", adbKeyCommand(ADB_KEY_VOL_UP, 3).c_str());
+    std::string many = adbKeyCommand(ADB_KEY_VOL_UP, 40);
+    int n = 0; for (size_t i = 0; (i = many.find(" 24", i)) != std::string::npos; i++) n++;
+    TEST_ASSERT_EQUAL(25, n);
+    TEST_ASSERT_EQUAL_STRING("input keyevent 24", adbKeyCommand(ADB_KEY_VOL_UP, 0).c_str());
+}
+void test_adb_media_session_picks_active()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(adbParseMediaSession(ADB_DUMPSYS_MS, st));
+    TEST_ASSERT_TRUE(st.state == CastState::Playing);
+    TEST_ASSERT_EQUAL(62, st.position);
+    TEST_ASSERT_EQUAL(-1, st.duration);
+    TEST_ASSERT_EQUAL_STRING("org.videolan.vlc", st.source.c_str());
+}
+void test_adb_media_session_none()
+{
+    std::string only = std::string(ADB_DUMPSYS_MS).substr(0, std::string(ADB_DUMPSYS_MS).find("  VLC"));
+    CastStatus st;
+    TEST_ASSERT_FALSE(adbParseMediaSession(only, st));
+    TEST_ASSERT_FALSE(adbParseMediaSession("", st));
+}
+void test_adb_silk_focused()
+{
+    TEST_ASSERT_TRUE(adbSilkFocused("  mCurrentFocus=Window{1a2b u0 com.amazon.cloud9/com.amazon.slate.SlateActivity}\n"));
+    TEST_ASSERT_FALSE(adbSilkFocused("  mCurrentFocus=Window{1 u0 com.amazon.tv.launcher/com.amazon.tv.launcher.ui.HomeActivity}\n"));
+    TEST_ASSERT_FALSE(adbSilkFocused(""));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
     RUN_TEST(test_adb_encode_header); RUN_TEST(test_adb_take_message_whole_and_split);
     RUN_TEST(test_adb_take_message_bad); RUN_TEST(test_adb_connect_message);
     RUN_TEST(test_adb_n0inv); RUN_TEST(test_adb_base64); RUN_TEST(test_adb_public_key_blob);
+    RUN_TEST(test_adb_shell_quote); RUN_TEST(test_adb_play_command); RUN_TEST(test_adb_classify_am_start);
+    RUN_TEST(test_adb_key_command); RUN_TEST(test_adb_media_session_picks_active); RUN_TEST(test_adb_media_session_none);
+    RUN_TEST(test_adb_silk_focused);
     RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
     RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_dedupe_sonos_beats_airplay);

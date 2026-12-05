@@ -4,6 +4,11 @@
 
 #include "cast_adb.h"
 
+#include <cctype>
+#include <cstring>
+#include <cstdlib>
+#include <vector>
+
 static void adbPut32(std::string &s, uint32_t v)
 {
     for (int i = 0; i < 4; i++) s.push_back((char)((v >> (8 * i)) & 0xFF));
@@ -92,6 +97,130 @@ std::string adbPublicKeyBlob(const uint32_t n[64], const uint32_t rr[64], uint32
     std::string out = adbBase64(raw) + " " + name;
     out.push_back('\0');
     return out;
+}
+
+std::string adbShellQuote(const std::string &s)
+{
+    std::string out = "'";
+    for (char c : s)
+    {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    return out + "'";
+}
+
+std::string adbPlayCommand(const CastMedia &m, bool typed)
+{
+    std::string cmd = "am start -a android.intent.action.VIEW -d ";
+    if (m.kind == CastMedia::YouTube) return cmd + adbShellQuote("https://www.youtube.com/watch?v=" + m.value);
+    cmd += adbShellQuote(m.value);
+    if (typed) cmd += " -t " + adbShellQuote(m.content_type.empty() ? "video/*" : m.content_type);
+    return cmd;
+}
+
+static std::vector<std::string> adbLines(const std::string &s)
+{
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos < s.size())
+    {
+        size_t nl = s.find('\n', pos);
+        if (nl == std::string::npos) nl = s.size();
+        std::string line = s.substr(pos, nl - pos);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        out.push_back(line);
+        pos = nl + 1;
+    }
+    return out;
+}
+
+static std::string adbTrimLeft(const std::string &s)
+{
+    size_t i = s.find_first_not_of(" \t");
+    return i == std::string::npos ? "" : s.substr(i);
+}
+
+AdbAmResult adbClassifyAmStart(const std::string &out, std::string &err)
+{
+    if (out.find("unable to resolve Intent") != std::string::npos) return AdbAmResult::NoActivity;
+    for (const std::string &raw : adbLines(out))
+    {
+        std::string line = adbTrimLeft(raw);
+        if (line.compare(0, 6, "Error:") != 0) continue;
+        err = adbTrimLeft(line.substr(6));
+        for (char &c : err) c = (char)tolower((unsigned char)c);
+        return AdbAmResult::Error;
+    }
+    return AdbAmResult::Ok;
+}
+
+std::string adbKeyCommand(int keycode, int repeat)
+{
+    if (repeat < 1) repeat = 1;
+    if (repeat > 25) repeat = 25;
+    std::string cmd = "input keyevent";
+    for (int i = 0; i < repeat; i++) cmd += " " + std::to_string(keycode);
+    return cmd;
+}
+
+// The integer after `key` in `s` (e.g. "position=" -> 62000); false when absent or malformed.
+static bool adbNumberAfter(const std::string &s, const char *key, long &out)
+{
+    size_t p = s.find(key);
+    if (p == std::string::npos) return false;
+    const char *start = s.c_str() + p + strlen(key);
+    char *end = nullptr;
+    long v = strtol(start, &end, 10);
+    if (end == start) return false;
+    out = v;
+    return true;
+}
+
+bool adbParseMediaSession(const std::string &dumpsys, CastStatus &out)
+{
+    // A session's record runs from its package= line to the next one.
+    std::vector<std::string> lines = adbLines(dumpsys);
+    std::vector<std::string> blocks;
+    for (const std::string &raw : lines)
+    {
+        std::string line = adbTrimLeft(raw);
+        if (line.compare(0, 8, "package=") == 0) blocks.push_back("");
+        if (!blocks.empty()) blocks.back() += line + "\n";
+    }
+    for (const std::string &b : blocks)
+    {
+        if (b.find("\nactive=true\n") == std::string::npos) continue;
+        size_t ps = b.find("PlaybackState {");
+        if (ps == std::string::npos) continue;
+        std::string pstate = b.substr(ps);
+        long st = 0;
+        if (!adbNumberAfter(pstate, "state=", st)) continue;
+        CastState state;
+        if (st == 3) state = CastState::Playing;
+        else if (st == 2) state = CastState::Paused;
+        else if (st == 6) state = CastState::Buffering;
+        else if (st == 7) state = CastState::Error;
+        else continue;
+        CastStatus s;
+        s.state = state;
+        long v = 0;
+        if (adbNumberAfter(pstate, "position=", v) && v >= 0) s.position = (int32_t)(v / 1000);
+        if (adbNumberAfter(b, "duration=", v) && v >= 0) s.duration = (int32_t)(v / 1000);
+        size_t pk = b.find('\n');
+        s.source = b.substr(8, pk - 8);
+        out = s;
+        return true;
+    }
+    return false;
+}
+
+bool adbSilkFocused(const std::string &dumpsys_window)
+{
+    for (const std::string &raw : adbLines(dumpsys_window))
+        if (raw.find("mCurrentFocus=") != std::string::npos && raw.find("com.amazon.cloud9") != std::string::npos)
+            return true;
+    return false;
 }
 
 #endif // DISABLE_CAST
