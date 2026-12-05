@@ -45,10 +45,10 @@ std::string ccLoadPayload(int32_t request_id, const std::string &session_id, con
 std::string ccMediaPayload(const char *type, int32_t request_id, int32_t media_session_id);
 std::string ccSeekPayload(int32_t request_id, int32_t media_session_id, int32_t seconds);
 
-// Classify a frame read while waiting for the reply to `sent`: 1 = the reply (same namespace,
-// same requestId), -1 = the peer `sent` was addressed to closed its virtual connection (the wait
-// can end now), 0 = anything else.
 // QUEUE_UPDATE moving `jump` items (+1 next, -1 previous) in the media session's queue.
 std::string ccQueueJumpPayload(int32_t request_id, int32_t media_session_id, int32_t jump);
 
+// Classify a frame read while waiting for the reply to `sent`: 1 = the reply (same namespace,
+// same requestId), -1 = the peer `sent` was addressed to closed its virtual connection (the wait
+// can end now), 0 = anything else.
 int ccMatchReply(const CastV2Message &sent, int32_t request_id, const CastV2Message &got);
