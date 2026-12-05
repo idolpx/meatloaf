@@ -46,5 +46,9 @@ private:
     std::deque<std::pair<std::string, bool>> ready_;
 };
 
+// One entry per IP: a player found by two protocols (a Roku also answering AirPlay) keeps the
+// type that has a driver (Roku, Chromecast) over a stub type, else the first found; a kept
+// entry with no name takes the other's. Order of first appearance is preserved.
+void castDedupeByIp(std::vector<CastDevice> &devs);
 void castAssignNames(std::vector<CastDevice> &devs);
 bool castNameMatches(const std::string &name, const std::string &pattern);

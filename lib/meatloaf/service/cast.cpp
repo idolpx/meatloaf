@@ -169,6 +169,7 @@ bool CASTMSession::discover(bool force)
         found.push_back(d);
     }
 
+    castDedupeByIp(found);
     castAssignNames(found);
     devices_ = found;
     discovered_ms_ = nowMs();
