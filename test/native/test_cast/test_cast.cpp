@@ -569,6 +569,21 @@ void test_cc_payloads()
     TEST_ASSERT_TRUE(raw.find("sessionId") == std::string::npos);
 }
 
+void test_cc_match_reply()
+{
+    CastV2Message sent{"sender-0", "trans-1", CC_NS_MEDIA, ccMediaPayload("PAUSE", 7, 2)};
+    CastV2Message got{"trans-1", "sender-0", CC_NS_MEDIA, "{\"type\":\"MEDIA_STATUS\",\"requestId\":7,\"status\":[]}"};
+    TEST_ASSERT_EQUAL(1, ccMatchReply(sent, 7, got));
+    got.payload = "{\"type\":\"MEDIA_STATUS\",\"requestId\":0,\"status\":[]}"; // a broadcast
+    TEST_ASSERT_EQUAL(0, ccMatchReply(sent, 7, got));
+    got.ns = CC_NS_RECEIVER; got.payload = "{\"type\":\"RECEIVER_STATUS\",\"requestId\":7}";
+    TEST_ASSERT_EQUAL(0, ccMatchReply(sent, 7, got)); // same id, other namespace
+    CastV2Message close{"trans-1", "sender-0", CC_NS_CONNECTION, "{\"type\":\"CLOSE\"}"};
+    TEST_ASSERT_EQUAL(-1, ccMatchReply(sent, 7, close));
+    close.source = "old-app"; // another app closing (a LAUNCH replacing it) is not ours
+    TEST_ASSERT_EQUAL(0, ccMatchReply(sent, 7, close));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -596,6 +611,6 @@ int main(int, char **)
     RUN_TEST(test_cc_media_status_empty_is_idle);
     RUN_TEST(test_castv2_take_frame); RUN_TEST(test_cc_request_id_and_errors);
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
-    RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads);
+    RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
     return UNITY_END();
 }

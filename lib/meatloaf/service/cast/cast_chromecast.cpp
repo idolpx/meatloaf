@@ -90,6 +90,9 @@ bool ChromecastMSession::connect()
         resetProtocol();
         ok = TCPSMSession::connect();
         last_rx_ms_ = nowMs();
+        // A command may have shortened the bound to what it had left; the broker's own
+        // reconnects (keep-alive failure) must not inherit that.
+        connect_timeout_ms = CC_REPLY_MS;
     }
     unlock();
     return ok;
@@ -111,10 +114,22 @@ bool ChromecastMSession::keep_alive()
     bool ok = false;
     if (connected && socket()->isOpen())
     {
+        const int64_t until = nowMs() + 1000;
+        ok = true;
+        // After a (re)connect nothing has opened the virtual connection yet; a PING outside one
+        // is ignored and the receiver would go silent until the silence check drops us again.
+        if (!receiver_open_)
+        {
+            CastV2Message c{SENDER, RECEIVER, CC_NS_CONNECTION, ccTypePayload("CONNECT")};
+            ok = send(c, until);
+            receiver_open_ = ok;
+        }
         CastV2Message ping{SENDER, RECEIVER, CC_NS_HEARTBEAT, ccTypePayload("PING")};
-        ok = send(ping, nowMs() + 1000);
+        if (ok) ok = send(ping, until);
+        // Drain what is waiting, bounded even if frames keep arriving.
+        const int64_t drain_until = nowMs() + 200;
         CastV2Message m;
-        while (ok && receive(m, 0) == Rx::Frame) {}
+        while (ok && nowMs() < drain_until && receive(m, 0) == Rx::Frame) {}
         if (connected && nowMs() - last_rx_ms_ > CC_SILENCE_MS)
         {
             Debug_printv("chromecast %s: no traffic for %lld ms, dropping", host.c_str(),
@@ -130,10 +145,11 @@ bool ChromecastMSession::keep_alive()
 
 int32_t ChromecastMSession::nextRequestId()
 {
-    lock(UINT32_MAX);
-    int32_t id = next_id_;
-    next_id_ = next_id_ >= INT32_MAX - 1 ? 1 : next_id_ + 1;
-    unlock();
+    int32_t id = next_id_.load(std::memory_order_relaxed);
+    int32_t next;
+    do
+        next = id >= INT32_MAX - 1 ? 1 : id + 1;
+    while (!next_id_.compare_exchange_weak(id, next, std::memory_order_relaxed));
     return id;
 }
 
@@ -153,14 +169,14 @@ bool ChromecastMSession::send(const CastV2Message &msg, int64_t deadline_ms)
     return ok;
 }
 
-void ChromecastMSession::handle(const CastV2Message &m)
+void ChromecastMSession::handle(const CastV2Message &m, int64_t deadline_ms)
 {
     if (m.ns == CC_NS_HEARTBEAT)
     {
         if (ccMessageType(m.payload) == "PING")
         {
             CastV2Message pong{m.dest, m.source, CC_NS_HEARTBEAT, ccTypePayload("PONG")};
-            send(pong, nowMs() + 1000);
+            send(pong, std::min(nowMs() + 1000, deadline_ms));
         }
     }
     else if (m.ns == CC_NS_CONNECTION)
@@ -190,7 +206,7 @@ ChromecastMSession::Rx ChromecastMSession::receive(CastV2Message &out, int64_t d
         if (f == 1)
         {
             last_rx_ms_ = nowMs();
-            handle(out);
+            handle(out, deadline_ms);
             r = Rx::Frame;
             break;
         }
@@ -224,19 +240,34 @@ ChromecastMSession::Rx ChromecastMSession::receive(CastV2Message &out, int64_t d
 bool ChromecastMSession::request(const CastV2Message &msg, int32_t request_id, std::string &reply,
                                  int64_t deadline_ms)
 {
+    last_error_ = "no response";
     if (!lock(leftMs(deadline_ms))) return false;
     bool ok = send(msg, deadline_ms);
     while (ok)
     {
+        // Frames that are not the reply must not keep the wait going past its deadline.
+        if (nowMs() >= deadline_ms)
+        {
+            ok = false;
+            break;
+        }
         CastV2Message m;
         if (receive(m, deadline_ms) != Rx::Frame)
         {
             ok = false;
             break;
         }
-        if (m.ns == msg.ns && ccRequestId(m.payload) == request_id)
+        int k = ccMatchReply(msg, request_id, m);
+        if (k < 0)
+        {
+            last_error_ = msg.dest == RECEIVER ? "receiver closed" : "app closed";
+            ok = false;
+            break;
+        }
+        if (k > 0)
         {
             reply = m.payload;
+            last_error_.clear();
             break;
         }
     }
@@ -335,7 +366,7 @@ CastResult ChromecastDriver::receiverStatus(CcReceiver &r, int64_t deadline_ms)
     int32_t id = sess_->nextRequestId();
     CastV2Message m{ChromecastMSession::SENDER, ChromecastMSession::RECEIVER, CC_NS_RECEIVER, ccGetStatusPayload(id)};
     std::string reply;
-    if (!sess_->request(m, id, reply, replyBy(deadline_ms))) return CastResult::Fail("no response");
+    if (!sess_->request(m, id, reply, replyBy(deadline_ms))) return CastResult::Fail(sess_->lastError());
     std::string err = ccReplyError(reply);
     if (!err.empty()) return CastResult::Fail(err);
     if (!ccParseReceiverStatus(reply, r)) return CastResult::Fail("bad response");
@@ -361,7 +392,7 @@ CastResult ChromecastDriver::mediaStatus(CastStatus &st, int64_t deadline_ms)
     int32_t id = sess_->nextRequestId();
     CastV2Message m{ChromecastMSession::SENDER, transport_, CC_NS_MEDIA, ccMediaPayload("GET_STATUS", id, -1)};
     std::string reply;
-    if (!sess_->request(m, id, reply, replyBy(deadline_ms))) return CastResult::Fail("no response");
+    if (!sess_->request(m, id, reply, replyBy(deadline_ms))) return CastResult::Fail(sess_->lastError());
     std::string err = ccReplyError(reply);
     if (!err.empty()) return CastResult::Fail(err);
     CastStatus s;
@@ -411,7 +442,7 @@ CastResult ChromecastDriver::control(const char *type, bool relative, int32_t se
 
     CastV2Message m{ChromecastMSession::SENDER, transport_, CC_NS_MEDIA, payload};
     std::string reply;
-    if (!sess_->request(m, id, reply, replyBy(deadline))) return CastResult::Fail("no response");
+    if (!sess_->request(m, id, reply, replyBy(deadline))) return CastResult::Fail(sess_->lastError());
     std::string err = ccReplyError(reply);
     if (!err.empty()) return CastResult::Fail(err);
     CastStatus after;
@@ -440,13 +471,13 @@ CastResult ChromecastDriver::play(const CastMedia &media)
         CastV2Message m{ChromecastMSession::SENDER, ChromecastMSession::RECEIVER, CC_NS_RECEIVER,
                         ccLaunchPayload(id, CC_APP_DEFAULT_MEDIA)};
         std::string reply;
-        const int64_t until = replyBy(deadline);
-        if (!sess_->request(m, id, reply, until)) return CastResult::Fail("no response");
+        if (!sess_->request(m, id, reply, replyBy(deadline))) return CastResult::Fail(sess_->lastError());
         std::string err = ccReplyError(reply);
         if (!err.empty()) return CastResult::Fail(err);
         if (!ccParseReceiverStatus(reply, r)) return CastResult::Fail("bad response");
         // The reply can arrive before the app has a transport; later RECEIVER_STATUS
-        // broadcasts carry it.
+        // broadcasts carry it. That wait gets its own reply bound, still inside the play budget.
+        const int64_t until = replyBy(deadline);
         while (r.app_id != CC_APP_DEFAULT_MEDIA || r.transport_id.empty())
         {
             CastV2Message f;
@@ -468,7 +499,7 @@ CastResult ChromecastDriver::play(const CastMedia &media)
     CastV2Message m{ChromecastMSession::SENDER, transport_, CC_NS_MEDIA,
                     ccLoadPayload(id, r.session_id, media.value, ct)};
     std::string reply;
-    if (!sess_->request(m, id, reply, replyBy(deadline))) return CastResult::Fail("no response");
+    if (!sess_->request(m, id, reply, replyBy(deadline))) return CastResult::Fail(sess_->lastError());
     std::string err = ccReplyError(reply);
     if (!err.empty()) return CastResult::Fail(err);
     CastStatus st;
