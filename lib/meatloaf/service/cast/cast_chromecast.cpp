@@ -482,6 +482,7 @@ CastResult ChromecastDriver::play(const CastMedia &media)
         const int64_t until = replyBy(deadline);
         while (r.app_id != CC_APP_DEFAULT_MEDIA || r.transport_id.empty())
         {
+            if (nowMs() >= until) return CastResult::Fail("launch failed");
             CastV2Message f;
             if (sess_->receive(f, until) != ChromecastMSession::Rx::Frame) return CastResult::Fail("launch failed");
             if (f.ns == CC_NS_RECEIVER && ccMessageType(f.payload) == "RECEIVER_STATUS")
