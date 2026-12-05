@@ -9,6 +9,7 @@
 #include "cast_v2.h"
 #include "cast_chromecast_json.h"
 #include "fixtures/fixtures.h"
+#include "cast_adb.h"
 
 void setUp() {}
 void tearDown() {}
@@ -838,9 +839,67 @@ static void test_sonos_rendering_envelope()
         env.find("<u:SetVolume xmlns:u=\"urn:schemas-upnp-org:service:RenderingControl:1\"><InstanceID>0</InstanceID>"));
 }
 
+// ---- ADB (Fire TV) ----
+static uint32_t le32At(const std::string &s, size_t o)
+{
+    return (uint32_t)(uint8_t)s[o] | ((uint32_t)(uint8_t)s[o + 1] << 8) | ((uint32_t)(uint8_t)s[o + 2] << 16) |
+           ((uint32_t)(uint8_t)s[o + 3] << 24);
+}
+void test_adb_encode_header()
+{
+    std::string d("shell:x\0", 8);
+    std::string e = adbEncode(AdbMessage{ADB_OPEN, 1, 0, d});
+    TEST_ASSERT_EQUAL(32, (int)e.size());
+    TEST_ASSERT_EQUAL_HEX8('O', e[0]); TEST_ASSERT_EQUAL_HEX8('P', e[1]);
+    TEST_ASSERT_EQUAL_HEX8('E', e[2]); TEST_ASSERT_EQUAL_HEX8('N', e[3]);
+    TEST_ASSERT_EQUAL_UINT32(1, le32At(e, 4));
+    TEST_ASSERT_EQUAL_UINT32(8, le32At(e, 12));
+    uint32_t sum = 0; for (char c : d) sum += (uint8_t)c;
+    TEST_ASSERT_EQUAL_UINT32(sum, le32At(e, 16));
+    TEST_ASSERT_EQUAL_UINT32(~ADB_OPEN, le32At(e, 20));
+    TEST_ASSERT_TRUE(e.substr(24) == d);
+}
+void test_adb_take_message_whole_and_split()
+{
+    std::string a = adbEncode(AdbMessage{ADB_WRTE, 5, 7, "hello"});
+    std::string b = adbEncode(AdbMessage{ADB_CLSE, 5, 7, ""});
+    std::string buf = (a + b).substr(0, 10);
+    AdbMessage m;
+    TEST_ASSERT_TRUE(adbTakeMessage(buf, m, 4096) == AdbTake::Need);
+    TEST_ASSERT_EQUAL(10, (int)buf.size());
+    buf = a + b;
+    TEST_ASSERT_TRUE(adbTakeMessage(buf, m, 4096) == AdbTake::Message);
+    TEST_ASSERT_EQUAL_UINT32(ADB_WRTE, m.command); TEST_ASSERT_EQUAL_UINT32(5, m.arg0);
+    TEST_ASSERT_EQUAL_UINT32(7, m.arg1); TEST_ASSERT_EQUAL_STRING("hello", m.data.c_str());
+    TEST_ASSERT_TRUE(adbTakeMessage(buf, m, 4096) == AdbTake::Message);
+    TEST_ASSERT_EQUAL_UINT32(ADB_CLSE, m.command); TEST_ASSERT_TRUE(m.data.empty());
+    TEST_ASSERT_TRUE(buf.empty());
+    TEST_ASSERT_TRUE(adbTakeMessage(buf, m, 4096) == AdbTake::Need);
+}
+void test_adb_take_message_bad()
+{
+    AdbMessage m;
+    std::string bad = adbEncode(AdbMessage{ADB_OKAY, 1, 2, ""});
+    bad[20] ^= 0x01;
+    TEST_ASSERT_TRUE(adbTakeMessage(bad, m, 4096) == AdbTake::Bad);
+    std::string big = adbEncode(AdbMessage{ADB_WRTE, 1, 2, ""});
+    big[12] = (char)0x88; big[13] = 0x13; // length 5000
+    TEST_ASSERT_TRUE(adbTakeMessage(big, m, 4096) == AdbTake::Bad);
+}
+void test_adb_connect_message()
+{
+    AdbMessage m = adbConnectMessage();
+    TEST_ASSERT_EQUAL_UINT32(ADB_CNXN, m.command);
+    TEST_ASSERT_EQUAL_UINT32(0x01000001, m.arg0);
+    TEST_ASSERT_EQUAL_UINT32(4096, m.arg1);
+    TEST_ASSERT_TRUE(m.data == std::string("host::meatloaf\0", 15));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_adb_encode_header); RUN_TEST(test_adb_take_message_whole_and_split);
+    RUN_TEST(test_adb_take_message_bad); RUN_TEST(test_adb_connect_message);
     RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
     RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_dedupe_sonos_beats_airplay);
