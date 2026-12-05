@@ -586,6 +586,51 @@ void test_cc_update_media_clears_dead_session()
     TEST_ASSERT_FALSE(ccUpdateMedia("{bad", s, id));
     TEST_ASSERT_EQUAL(7, id); // unparsable reply leaves the session alone
 }
+void test_cc_load_reply_idle_loading_keeps_session()
+{
+    // Captured from a Google Home: the reply to LOAD is IDLE with an extended LOADING state.
+    const char *r = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":2,\"playbackRate\":1,"
+                    "\"playerState\":\"IDLE\",\"currentTime\":0,\"media\":{\"contentId\":\"http://h/s.mp3\","
+                    "\"contentType\":\"audio/mpeg\"},\"currentItemId\":1,\"extendedStatus\":{\"playerState\":"
+                    "\"LOADING\",\"mediaSessionId\":2}}],\"requestId\":7}";
+    CastStatus s; int32_t id = -1;
+    TEST_ASSERT_TRUE(ccUpdateMedia(r, s, id));
+    TEST_ASSERT_TRUE(s.state == CastState::Buffering);
+    TEST_ASSERT_EQUAL(2, id);
+    TEST_ASSERT_EQUAL_STRING("http://h/s.mp3", s.source.c_str());
+}
+void test_cc_idle_error_is_reported()
+{
+    const char *r = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":3,"
+                    "\"playerState\":\"IDLE\",\"idleReason\":\"ERROR\",\"media\":{\"contentId\":\"http://h/x\"}}]}";
+    CastStatus s; int32_t id = 3;
+    TEST_ASSERT_TRUE(ccUpdateMedia(r, s, id));
+    TEST_ASSERT_TRUE(s.state == CastState::Error);
+    TEST_ASSERT_EQUAL_STRING("load failed", s.error.c_str());
+    TEST_ASSERT_EQUAL(-1, id);
+}
+void test_cc_load_progress()
+{
+    std::string e;
+    const char *loading = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":2,\"playerState\":\"IDLE\","
+                          "\"extendedStatus\":{\"playerState\":\"LOADING\"}}],\"requestId\":7}";
+    TEST_ASSERT_EQUAL(0, ccLoadProgress(loading, 7, e));
+    const char *playing = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":2,\"playerState\":\"PLAYING\"}],\"requestId\":0}";
+    TEST_ASSERT_EQUAL(1, ccLoadProgress(playing, 7, e));
+    const char *buffering = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":2,\"playerState\":\"BUFFERING\"}],\"requestId\":7}";
+    TEST_ASSERT_EQUAL(1, ccLoadProgress(buffering, 7, e));
+    TEST_ASSERT_EQUAL(-1, ccLoadProgress("{\"type\":\"LOAD_FAILED\",\"requestId\":7}", 7, e));
+    TEST_ASSERT_EQUAL_STRING("load failed", e.c_str());
+    TEST_ASSERT_EQUAL(0, ccLoadProgress("{\"type\":\"LOAD_FAILED\",\"requestId\":3}", 7, e)); // another request's
+    const char *errored = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":2,\"playerState\":\"IDLE\","
+                          "\"idleReason\":\"ERROR\"}],\"requestId\":0}";
+    TEST_ASSERT_EQUAL(-1, ccLoadProgress(errored, 7, e));
+    TEST_ASSERT_EQUAL_STRING("load failed", e.c_str());
+    TEST_ASSERT_EQUAL(1, ccLoadProgress(playing, 8, e)); // requestId 0 is an unsolicited update: it counts
+    const char *other = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"playerState\":\"PLAYING\"}],\"requestId\":5}";
+    TEST_ASSERT_EQUAL(0, ccLoadProgress(other, 7, e)); // a reply to a different request
+    TEST_ASSERT_EQUAL(0, ccLoadProgress("{bad", 7, e));
+}
 void test_cc_seek_target()
 {
     TEST_ASSERT_EQUAL(130, ccSeekTarget(100, 30, 212));
@@ -668,7 +713,7 @@ int main(int, char **)
     RUN_TEST(test_roku_play_paths); RUN_TEST(test_roku_play_key_decision); RUN_TEST(test_roku_plugin_id);
     RUN_TEST(test_castv2_encode_matches_protoc); RUN_TEST(test_castv2_decode_roundtrip_and_truncation);
     RUN_TEST(test_cc_receiver_status_transport); RUN_TEST(test_cc_media_status_playing);
-    RUN_TEST(test_cc_media_status_empty_is_idle);
+    RUN_TEST(test_cc_media_status_empty_is_idle); RUN_TEST(test_cc_load_reply_idle_loading_keeps_session); RUN_TEST(test_cc_idle_error_is_reported); RUN_TEST(test_cc_load_progress);
     RUN_TEST(test_castv2_take_frame); RUN_TEST(test_cc_request_id_and_errors);
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);

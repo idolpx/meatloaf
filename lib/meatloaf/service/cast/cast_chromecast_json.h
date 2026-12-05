@@ -33,6 +33,11 @@ std::string ccReplyError(const std::string &json);
 // reports no live media (empty, or IDLE - finished, stopped, errored) clears
 // media_session_id to -1, so a dead session is never reused for a command.
 bool ccUpdateMedia(const std::string &json, CastStatus &out, int32_t &media_session_id);
+// Progress of a LOAD, read from its reply or a later frame: 1 = media started (PLAYING, PAUSED or
+// BUFFERING), -1 = it failed (LOAD_FAILED for this request, or IDLE with idleReason ERROR; err set),
+// 0 = still loading, or a frame that says nothing about this LOAD. A status counts when its
+// requestId is this request's or 0 (an unsolicited update); anything else is another request's.
+int ccLoadProgress(const std::string &json, int32_t request_id, std::string &err);
 // Absolute target of a relative seek: never below 0, never past a known duration.
 int32_t ccSeekTarget(int32_t position, int32_t delta, int32_t duration);
 
