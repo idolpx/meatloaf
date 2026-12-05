@@ -1,6 +1,6 @@
 // cast:// driver: Roku (ECP). Protocol notes are in cast_drivers.h.
 // MEATLOAF-GATE
-#ifndef DISABLE_CAST
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
 #include "cast_roku.h"
 #include "cast_drivers.h"
