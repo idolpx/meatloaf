@@ -30,6 +30,13 @@
 //
 // Samsung Tizen (SSDP ST urn:samsung.com:device:RemoteControlReceiver:1, LOCATION -> description
 //   XML friendlyName): Samsung Smart TV WS API, https://github.com/NickWaterton/samsung-tv-ws-api
+//
+// Sonos (SSDP ST urn:schemas-upnp-org:device:ZonePlayer:1, LOCATION
+//   http://<ip>:1400/xml/device_description.xml -> roomName): UPnP AVTransport, SOAP POST to
+//   /MediaRenderer/AVTransport/Control with SOAPACTION "urn:schemas-upnp-org:service:AVTransport:1#<Action>",
+//   InstanceID 0. SetAVTransportURI + Play, Pause, Stop, Seek (REL_TIME H:MM:SS), Next, Previous,
+//   GetTransportInfo, GetPositionInfo. A fault is HTTP 500 with a UPnP <errorCode>. Audio only.
+//   A speaker that is a group member (not the coordinator) refuses transport commands.
 #pragma once
 #include "cast_driver.h"
 #include <memory>
@@ -39,5 +46,6 @@ std::shared_ptr<CastDriver> makeChromecastDriver(const CastDevice &dev);
 std::shared_ptr<CastDriver> makeAppleTvDriver(const CastDevice &dev);
 std::shared_ptr<CastDriver> makeFireTvDriver(const CastDevice &dev);
 std::shared_ptr<CastDriver> makeTizenDriver(const CastDevice &dev);
+std::shared_ptr<CastDriver> makeSonosDriver(const CastDevice &dev);
 
 std::shared_ptr<CastDriver> castMakeDriver(const CastDevice &dev);

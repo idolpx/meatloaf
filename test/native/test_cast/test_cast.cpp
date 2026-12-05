@@ -5,6 +5,7 @@
 #include "string_utils.h"
 #include "cast_ssdp.h"
 #include "cast_roku_xml.h"
+#include "cast_sonos_xml.h"
 #include "cast_v2.h"
 #include "cast_chromecast_json.h"
 #include "fixtures/fixtures.h"
@@ -703,9 +704,103 @@ void test_cc_match_reply()
     TEST_ASSERT_EQUAL(0, ccMatchReply(sent, 7, close));
 }
 
+// ---- Sonos (UPnP AVTransport) ----
+static const char *kSonosTransport =
+    "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+    "<u:GetTransportInfoResponse xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">"
+    "<CurrentTransportState>PAUSED_PLAYBACK</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>"
+    "<CurrentSpeed>1</CurrentSpeed></u:GetTransportInfoResponse></s:Body></s:Envelope>";
+static const char *kSonosPosition =
+    "<s:Envelope><s:Body><u:GetPositionInfoResponse><Track>1</Track><TrackDuration>0:04:05</TrackDuration>"
+    "<TrackMetaData>NOT_IMPLEMENTED</TrackMetaData><TrackURI>http://192.168.1.50/a.mp3?x=1&amp;y=2</TrackURI>"
+    "<RelTime>0:01:02</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime></u:GetPositionInfoResponse></s:Body></s:Envelope>";
+static const char *kSonosFault =
+    "<s:Envelope><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail>"
+    "<UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>701</errorCode></UPnPError></detail>"
+    "</s:Fault></s:Body></s:Envelope>";
+
+static void test_sonos_hms()
+{
+    TEST_ASSERT_EQUAL_INT32(0, sonosHmsToSeconds("0:00:00"));
+    TEST_ASSERT_EQUAL_INT32(3723, sonosHmsToSeconds("1:02:03"));
+    TEST_ASSERT_EQUAL_INT32(62, sonosHmsToSeconds("0:01:02.500"));
+    TEST_ASSERT_EQUAL_INT32(-1, sonosHmsToSeconds("NOT_IMPLEMENTED"));
+    TEST_ASSERT_EQUAL_INT32(-1, sonosHmsToSeconds("0:61:00"));
+    TEST_ASSERT_EQUAL_INT32(-1, sonosHmsToSeconds("1:02"));
+    TEST_ASSERT_EQUAL_STRING("0:00:00", sonosSecondsToHms(-5).c_str());
+    TEST_ASSERT_EQUAL_STRING("1:02:03", sonosSecondsToHms(3723).c_str());
+    TEST_ASSERT_EQUAL_STRING("100:00:00", sonosSecondsToHms(360000).c_str());
+}
+
+static void test_sonos_envelope_escapes_uri()
+{
+    std::string env = sonosSoapEnvelope("SetAVTransportURI",
+                                        "<CurrentURI>" + sonosXmlEscape("http://h/a.mp3?x=1&y=<2>") + "</CurrentURI>");
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, env.find("<u:SetAVTransportURI xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">"
+                                                       "<InstanceID>0</InstanceID>"));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, env.find("x=1&amp;y=&lt;2&gt;</CurrentURI></u:SetAVTransportURI>"));
+    TEST_ASSERT_EQUAL_STRING("a&b<c>\"'", sonosXmlUnescape(sonosXmlEscape("a&b<c>\"'")).c_str());
+}
+
+static void test_sonos_parse_status()
+{
+    CastState st = CastState::Error;
+    TEST_ASSERT_TRUE(sonosParseTransportState(kSonosTransport, st));
+    TEST_ASSERT_TRUE(st == CastState::Paused);
+    TEST_ASSERT_FALSE(sonosParseTransportState("<x/>", st));
+    TEST_ASSERT_TRUE(sonosParseTransportState("<CurrentTransportState>NO_MEDIA_PRESENT</CurrentTransportState>", st));
+    TEST_ASSERT_TRUE(st == CastState::Idle);
+    TEST_ASSERT_TRUE(sonosParseTransportState("<CurrentTransportState>TRANSITIONING</CurrentTransportState>", st));
+    TEST_ASSERT_TRUE(st == CastState::Buffering);
+
+    CastStatus s;
+    sonosParsePositionInfo(kSonosPosition, s);
+    TEST_ASSERT_EQUAL_INT32(62, s.position);
+    TEST_ASSERT_EQUAL_INT32(245, s.duration);
+    TEST_ASSERT_EQUAL_STRING("http://192.168.1.50/a.mp3?x=1&y=2", s.source.c_str());
+
+    CastStatus live; // a radio stream reports duration 0:00:00
+    sonosParsePositionInfo("<TrackDuration>0:00:00</TrackDuration><RelTime>0:00:10</RelTime>", live);
+    TEST_ASSERT_EQUAL_INT32(-1, live.duration);
+    TEST_ASSERT_EQUAL_INT32(10, live.position);
+}
+
+static void test_sonos_fault_and_names()
+{
+    TEST_ASSERT_EQUAL_INT(701, sonosFaultCode(kSonosFault));
+    TEST_ASSERT_EQUAL_INT(-1, sonosFaultCode(kSonosTransport));
+    TEST_ASSERT_EQUAL_STRING("not available now", sonosFaultText(701).c_str());
+    TEST_ASSERT_EQUAL_STRING("sonos error 800", sonosFaultText(800).c_str());
+    TEST_ASSERT_EQUAL_STRING("Living Room",
+        sonosRoomName("<friendlyName>192.168.1.9 - Sonos One - RINCON_X</friendlyName><roomName>Living Room</roomName>").c_str());
+    TEST_ASSERT_EQUAL_STRING("Den & TV", sonosRoomName("<roomName>Den &amp; TV</roomName>").c_str());
+    TEST_ASSERT_EQUAL_STRING("Kitchen", sonosRoomName("<friendlyName>Kitchen</friendlyName>").c_str());
+
+    CastMedia m; std::string uri, err;
+    m.kind = CastMedia::YouTube; m.value = "dQw4w9WgXcQ";
+    TEST_ASSERT_FALSE(sonosPlayUri(m, uri, err));
+    TEST_ASSERT_EQUAL_STRING("youtube not supported on sonos", err.c_str());
+    m.kind = CastMedia::Url; m.value = "http://h/a.mp3";
+    TEST_ASSERT_TRUE(sonosPlayUri(m, uri, err));
+    TEST_ASSERT_EQUAL_STRING("http://h/a.mp3", uri.c_str());
+    TEST_ASSERT_EQUAL_STRING("sonos", castTypeTag(CastType::Sonos));
+}
+
+static void test_dedupe_sonos_beats_airplay()
+{
+    std::vector<CastDevice> d(2);
+    d[0].type = CastType::AppleTV; d[0].ip = "192.168.1.40"; d[0].name = "Living Room";
+    d[1].type = CastType::Sonos; d[1].ip = "192.168.1.40"; d[1].name = "Living Room";
+    castDedupeByIp(d);
+    TEST_ASSERT_EQUAL(1, (int)d.size());
+    TEST_ASSERT_TRUE(d[0].type == CastType::Sonos);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
+    RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_dedupe_sonos_beats_airplay);
     RUN_TEST(test_parse_play_keeps_case); RUN_TEST(test_parse_seek_forms);
     RUN_TEST(test_parse_ff_rew_default); RUN_TEST(test_parse_unknown_verb);
     RUN_TEST(test_youtube_id_forms); RUN_TEST(test_local_url_encodes_segments);

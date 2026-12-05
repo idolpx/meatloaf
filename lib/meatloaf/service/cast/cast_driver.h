@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-enum class CastType { Roku, Chromecast, AppleTV, FireTV, Tizen };
+enum class CastType { Roku, Chromecast, AppleTV, FireTV, Tizen, Sonos };
 
 inline const char *castTypeTag(CastType t)
 {
@@ -14,6 +14,7 @@ inline const char *castTypeTag(CastType t)
     case CastType::AppleTV: return "atv";
     case CastType::FireTV: return "ftv";
     case CastType::Tizen: return "tizen";
+    case CastType::Sonos: return "sonos";
     }
     return "roku";
 }
