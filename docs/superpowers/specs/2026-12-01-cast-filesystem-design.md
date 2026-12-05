@@ -196,9 +196,11 @@ already discards the read-ahead and clears EOS (that is what full-mode HTTP reli
 3. `eos()` is false while open. `write()` discards any partially delivered line.
 
 Result: exactly one driver query per refill, never a latched EOS on an open channel, and a status
-read after a `PRINT#` reflects that command. Accepted staleness: `IECFileDevice` reads up to two
-bytes ahead, so a refill can be triggered just after the previous CR — a line may be one `INPUT#`
-older than the moment it is read. Status queries are bounded by the 3 s reply timeout.
+read after a `PRINT#` reflects that command. `IECFileDevice` reads up to two bytes ahead, so a
+refill can be triggered just after the previous CR; `iecDrive::write` therefore calls
+`clearReadBuffer(channel)` after a write on a read/write channel, discarding those bytes. Accepted
+staleness remains for repeated `INPUT#` with no write between: a line may be one `INPUT#` older
+than the moment it is read. Status lines are capped at 88 bytes (CR included). Status queries are bounded by the 3 s reply timeout.
 
 ### Roku driver (ECP, HTTP on :8060, no auth)
 

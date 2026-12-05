@@ -1,5 +1,5 @@
 // MEATLOAF-GATE
-#ifndef DISABLE_CAST
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
 #include "cast_stream.h"
 #include "string_utils.h"

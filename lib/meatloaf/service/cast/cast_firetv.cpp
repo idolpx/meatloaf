@@ -1,7 +1,7 @@
 // cast:// driver factory: Fire TV. Not implemented.
 // Protocol notes are in cast_drivers.h.
 // MEATLOAF-GATE
-#ifndef DISABLE_CAST
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
 #include "cast_drivers.h"
 
