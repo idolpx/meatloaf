@@ -188,6 +188,20 @@ void test_status_long_source_fits_input_buffer()
     s.state = CastState::Error; s.error = std::string(500, 'x');
     TEST_ASSERT_TRUE(castFormatStatus(s).size() <= 88);
 }
+void test_dedupe_by_ip_prefers_a_driver()
+{
+    std::vector<CastDevice> d(4);
+    d[0].type = CastType::AppleTV; d[0].ip = "192.168.1.10"; d[0].name = "Living Room";
+    d[1].type = CastType::Chromecast; d[1].ip = "192.168.1.20"; d[1].name = "Kitchen";
+    d[2].type = CastType::Roku; d[2].ip = "192.168.1.10"; d[2].name = "";
+    d[3].type = CastType::AppleTV; d[3].ip = "192.168.1.30"; d[3].name = "Den";
+    castDedupeByIp(d);
+    TEST_ASSERT_EQUAL(3, (int)d.size());
+    TEST_ASSERT_TRUE(d[0].type == CastType::Roku);              // the stub lost to the driver
+    TEST_ASSERT_EQUAL_STRING("Living Room", d[0].name.c_str()); // but its name was kept
+    TEST_ASSERT_EQUAL_STRING("192.168.1.20", d[1].ip.c_str());
+    TEST_ASSERT_EQUAL_STRING("192.168.1.30", d[2].ip.c_str());
+}
 void test_assign_names_path_hostile()
 {
     {
@@ -701,7 +715,7 @@ int main(int, char **)
     RUN_TEST(test_parse_seek_out_of_range); RUN_TEST(test_status_full);
     RUN_TEST(test_status_unknown_fields_empty); RUN_TEST(test_status_error_uses_message);
     RUN_TEST(test_status_quote_in_source); RUN_TEST(test_line_buffer_split_writes);
-    RUN_TEST(test_line_buffer_overflow); RUN_TEST(test_assign_names_merge_dedupe); RUN_TEST(test_assign_names_path_hostile); RUN_TEST(test_status_long_source_fits_input_buffer);
+    RUN_TEST(test_line_buffer_overflow); RUN_TEST(test_assign_names_merge_dedupe); RUN_TEST(test_assign_names_path_hostile); RUN_TEST(test_dedupe_by_ip_prefers_a_driver); RUN_TEST(test_status_long_source_fits_input_buffer);
     RUN_TEST(test_name_matches_wildcard); RUN_TEST(test_unsupported_driver);
     RUN_TEST(test_stream_write_dispatches_play_youtube); RUN_TEST(test_stream_read_alternates_line_then_zero);
     RUN_TEST(test_stream_error_line_once); RUN_TEST(test_stream_write_discards_partial_line);

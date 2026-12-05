@@ -46,6 +46,10 @@ CastResult RokuDriver::request(bool post, const std::string &path, std::string *
                 }
             }
         }
+        else if (code == 403)
+            // ECP answers 403 when Settings > System > Advanced system settings >
+            // Control by mobile apps is not set to "Permissive" (seen on hardware).
+            r = CastResult::Fail("roku control by mobile apps is off");
         else
             r = CastResult::Fail("roku http " + std::to_string(code));
     }

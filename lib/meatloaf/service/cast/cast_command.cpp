@@ -325,6 +325,29 @@ void CastLineBuffer::clear()
     ready_.clear();
 }
 
+static bool castHasDriver(CastType t) { return t == CastType::Roku || t == CastType::Chromecast; }
+
+void castDedupeByIp(std::vector<CastDevice> &devs)
+{
+    std::vector<CastDevice> out;
+    for (auto &d : devs)
+    {
+        CastDevice *k = nullptr;
+        for (auto &o : out)
+            if (o.ip == d.ip) { k = &o; break; }
+        if (!k) { out.push_back(d); continue; }
+        if (castHasDriver(d.type) && !castHasDriver(k->type))
+        {
+            std::string name = k->name;
+            *k = d;
+            if (k->name.empty()) k->name = name;
+        }
+        else if (k->name.empty())
+            k->name = d.name;
+    }
+    devs.swap(out);
+}
+
 void castAssignNames(std::vector<CastDevice> &devs)
 {
     std::vector<CastDevice> out;
