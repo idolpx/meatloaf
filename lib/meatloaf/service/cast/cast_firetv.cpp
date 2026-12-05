@@ -12,6 +12,7 @@
 #include <esp_timer.h>
 
 #include <algorithm>
+#include <cerrno>
 
 #define ADB_REPLY_MS 3000      // one reply
 #define ADB_COMMAND_MS 5000    // a control or status command
@@ -151,12 +152,18 @@ FireTvMSession::Rx FireTvMSession::receive(AdbMessage &out, int64_t deadline_ms)
             return Rx::Dead;
         }
         char buf[512];
+        errno = 0;
         int n = socket()->read(buf, sizeof(buf));
+        int e = errno;
         if (n > 0)
         {
             rx_.append(buf, (size_t)n);
             continue;
         }
+        // MeatSocket reports every recv() failure as "no data"; a reset or dead peer is not one.
+        if (n == (int)_MEAT_NO_DATA_AVAIL &&
+            (e == ECONNRESET || e == ENOTCONN || e == ETIMEDOUT || e == EPIPE || e == ECONNABORTED))
+            n = 0;
         if (n == (int)_MEAT_NO_DATA_AVAIL)
         {
             if (nowMs() >= deadline_ms) return Rx::Timeout;
@@ -299,6 +306,9 @@ bool FireTvMSession::shell(const std::string &cmd, std::string &out, std::string
             if (r == Rx::Timeout)
             {
                 drop(); // the stream's state is unknown now
+                // No OKAY at all: the connection went quiet while idle (a TV that slept), which
+                // is worth the one reconnect run() allows.
+                if (!opened) lost_ = true;
                 break;
             }
             if (m.arg1 != local) continue; // another stream's leftovers
