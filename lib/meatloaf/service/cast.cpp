@@ -18,11 +18,11 @@
 #include <esp_http_client.h>
 #include <esp_timer.h>
 
+#include <cstring>
+
 #define CAST_CACHE_MS 60000
-#define CAST_DISCOVERY_MS 3000
-#define CAST_MDNS_QUERY_MS 650
+#define CAST_MDNS_WINDOW_MS 2500
 #define CAST_MDNS_RESOLVE_MS 300
-#define CAST_SSDP_MIN_MS 1000
 #define CAST_HTTP_TIMEOUT_MS 3000
 #define CAST_NAME_LOOKUP_MS 800
 #define CAST_HTTP_MAX_BYTES 8192
@@ -60,17 +60,24 @@ static bool castHttpGet(const std::string &url, std::string &out, int budget_ms)
     return ok;
 }
 
-static std::string firstIPv4(const DiscoveredService &s)
+static std::string mdnsIPv4(const mdns_result_t *r)
 {
-    for (const auto &a : s.addresses)
-        if (a.find(':') == std::string::npos) return a;
+    for (const mdns_ip_addr_t *a = r->addr; a; a = a->next)
+        if (a->addr.type == ESP_IPADDR_TYPE_V4 && a->addr.u_addr.ip4.addr != 0)
+        {
+            char buf[16];
+            snprintf(buf, sizeof(buf), IPSTR, IP2STR(&a->addr.u_addr.ip4));
+            return buf;
+        }
     return "";
 }
 
-static std::string txtValue(const DiscoveredService &s, const char *key)
+static std::string mdnsTxt(const mdns_result_t *r, const char *key)
 {
-    auto it = s.txt_records.find(key);
-    return it == s.txt_records.end() ? "" : it->second;
+    for (size_t i = 0; i < r->txt_count; i++)
+        if (r->txt[i].key && strcmp(r->txt[i].key, key) == 0 && r->txt[i].value)
+            return std::string(r->txt[i].value, r->txt_value_len ? r->txt_value_len[i] : strlen(r->txt[i].value));
+    return "";
 }
 
 // IPv4 of an mDNS hostname ("name" or "name.local"); "" when it does not answer in time.
@@ -118,59 +125,80 @@ bool CASTMSession::discover(bool force)
     const int64_t start = nowMs();
     std::vector<CastDevice> found;
 
-    // mDNS: Chromecast, Apple TV, Fire TV
-    auto mdns = SessionBroker::obtain<MDNSMSession>("mdns", 0);
+    // mDNS (Chromecast, Apple TV, Fire TV) and SSDP (Roku, Samsung, Sonos) run at the same time:
+    // the three PTR searches are started asynchronously and keep (re)sending their query - the
+    // mDNS task repeats it every second - while SSDP collects. One sequential 650 ms query per
+    // type missed a device whose single reply was lost (seen with a Google Home).
+    struct MdnsQuery { const char *type; CastType ct; mdns_search_once_t *search; };
+    MdnsQuery queries[] = {
+        { "_googlecast", CastType::Chromecast, nullptr },
+        { "_airplay", CastType::AppleTV, nullptr },
+        { "_amzn-wplay", CastType::FireTV, nullptr },
+    };
+    auto mdns = SessionBroker::obtain<MDNSMSession>("mdns", 0); // initializes the mDNS stack
     if (mdns)
-    {
-        struct { const char *type; CastType ct; } queries[] = {
-            { "_googlecast", CastType::Chromecast },
-            { "_airplay", CastType::AppleTV },
-            { "_amzn-wplay", CastType::FireTV },
-        };
-        for (const auto &q : queries)
+        for (auto &q : queries)
         {
-            if (!mdns->discoverServices(q.type, "_tcp", CAST_MDNS_QUERY_MS)) continue;
-            for (const auto &s : mdns->getDiscoveredServices())
-            {
-                CastDevice d;
-                d.type = q.ct;
-                d.ip = firstIPv4(s);
-                // A PTR answer may carry the hostname without its A record (a Fire TV does):
-                // ask for it, while the discovery window lasts.
-                if (d.ip.empty() && !s.hostname.empty() && nowMs() - start < CAST_DISCOVERY_MS)
-                    d.ip = castResolveHost(s.hostname);
-                if (d.ip.empty())
-                {
-                    Debug_printv("cast: %s '%s' has no IPv4 address, skipped", q.type, s.instance_name.c_str());
-                    continue;
-                }
-                d.port = s.port;
-                d.name = s.instance_name;
-                if (q.ct == CastType::Chromecast)
-                {
-                    std::string fn = txtValue(s, "fn");
-                    if (!fn.empty()) d.name = fn;
-                    d.id = txtValue(s, "id");
-                }
-                else if (q.ct == CastType::FireTV)
-                {
-                    // The instance name is "amzn.dmgr:<id>:..."; TXT n is the user's name.
-                    std::string n = txtValue(s, "n");
-                    if (!n.empty()) d.name = n;
-                    d.id = txtValue(s, "u");
-                }
-                found.push_back(d);
-            }
+            q.search = mdns_query_async_new(nullptr, q.type, "_tcp", MDNS_TYPE_PTR, CAST_MDNS_WINDOW_MS, 20, nullptr);
+            if (!q.search) Debug_printv("cast: mdns search %s not started", q.type);
         }
+
+    // One absolute deadline for SSDP collection plus all name lookups.
+    const int64_t name_deadline = nowMs() + CAST_MDNS_WINDOW_MS + CAST_NAME_LOOKUP_MS;
+    std::vector<SsdpResponse> replies;
+    ssdpSearch({ "roku:ecp", "urn:samsung.com:device:RemoteControlReceiver:1", SONOS_ST }, CAST_MDNS_WINDOW_MS, replies);
+
+    for (auto &q : queries)
+    {
+        if (!q.search) continue;
+        // Results are handed over only once the search has run its own timeout.
+        mdns_result_t *results = nullptr;
+        uint8_t nres = 0;
+        int64_t wait = start + CAST_MDNS_WINDOW_MS + 200 - nowMs();
+        bool done = mdns_query_async_get_results(q.search, wait > 0 ? (uint32_t)wait : 0, &results, &nres);
+        if (!done) done = mdns_query_async_get_results(q.search, 1000, &results, &nres);
+        Debug_printv("cast: mdns %s done[%d] results[%u] at %lld ms", q.type, done, nres, (long long)(nowMs() - start));
+        if (!done)
+        {
+            Debug_printv("cast: mdns search %s did not finish, leaked", q.type); // cannot delete it running
+            continue;
+        }
+        for (mdns_result_t *r = results; r; r = r->next)
+        {
+            if (!r->instance_name || r->port == 0) continue; // the bare service-type answer
+            CastDevice d;
+            d.type = q.ct;
+            d.ip = mdnsIPv4(r);
+            // A PTR answer may carry the hostname without its A record (a Fire TV does):
+            // ask for it, while the name-lookup budget lasts.
+            if (d.ip.empty() && r->hostname && nowMs() < name_deadline)
+                d.ip = castResolveHost(r->hostname);
+            if (d.ip.empty())
+            {
+                Debug_printv("cast: %s '%s' has no IPv4 address, skipped", q.type, r->instance_name);
+                continue;
+            }
+            d.port = r->port;
+            d.name = r->instance_name;
+            if (q.ct == CastType::Chromecast)
+            {
+                std::string fn = mdnsTxt(r, "fn");
+                if (!fn.empty()) d.name = fn;
+                d.id = mdnsTxt(r, "id");
+            }
+            else if (q.ct == CastType::FireTV)
+            {
+                // The instance name is "amzn.dmgr:<id>:..."; TXT n is the user's name.
+                std::string n = mdnsTxt(r, "n");
+                if (!n.empty()) d.name = n;
+                d.id = mdnsTxt(r, "u");
+            }
+            found.push_back(d);
+        }
+        if (results) mdns_query_results_free(results);
+        mdns_query_async_delete(q.search);
     }
 
-    // SSDP: Roku, Samsung, Sonos, with what is left of the window
-    int64_t left = CAST_DISCOVERY_MS - (nowMs() - start);
-    if (left < CAST_SSDP_MIN_MS) left = CAST_SSDP_MIN_MS;
-    // One absolute deadline for SSDP collection plus all name lookups.
-    const int64_t name_deadline = nowMs() + left + CAST_NAME_LOOKUP_MS;
-    std::vector<SsdpResponse> replies;
-    ssdpSearch({ "roku:ecp", "urn:samsung.com:device:RemoteControlReceiver:1", SONOS_ST }, (uint32_t)left, replies);
     for (const auto &r : replies)
     {
         CastDevice d;
