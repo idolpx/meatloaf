@@ -1,0 +1,232 @@
+// ADB RSA key: load, generate in the background, sign, public blob.
+// MEATLOAF-GATE
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
+
+#include "cast_adb_key.h"
+#include "cast_adb.h"
+
+#include "../../../../include/debug.h"
+#include "fsFlash.h"
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/rsa.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+#define ADB_KEY_DIR "/.sys"
+#define ADB_KEY_PATH "/.sys/adbkey"
+#define ADB_KEY_BITS 2048
+#define ADB_KEY_EXPONENT 65537
+#define ADB_KEY_GEN_STACK 6144
+#define ADB_KEY_PEM_MAX 2048
+
+static std::mutex s_key_mutex;
+static mbedtls_pk_context *s_pk = nullptr; // set once Ready, never freed
+static AdbKeyState s_state = AdbKeyState::Failed;
+static bool s_loaded_once = false;
+static bool s_generating = false;
+static std::string s_blob;
+
+static const char *ADB_PERS = "meatloaf-adb";
+
+// A seeded DRBG on the heap. Caller frees with adbDrbgFree.
+struct AdbDrbg
+{
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context drbg;
+};
+
+static AdbDrbg *adbDrbgNew()
+{
+    AdbDrbg *d = (AdbDrbg *)malloc(sizeof(AdbDrbg));
+    if (!d) return nullptr;
+    mbedtls_entropy_init(&d->entropy);
+    mbedtls_ctr_drbg_init(&d->drbg);
+    if (mbedtls_ctr_drbg_seed(&d->drbg, mbedtls_entropy_func, &d->entropy, (const unsigned char *)ADB_PERS,
+                              strlen(ADB_PERS)) != 0)
+    {
+        mbedtls_ctr_drbg_free(&d->drbg);
+        mbedtls_entropy_free(&d->entropy);
+        free(d);
+        return nullptr;
+    }
+    return d;
+}
+
+static void adbDrbgFree(AdbDrbg *d)
+{
+    if (!d) return;
+    mbedtls_ctr_drbg_free(&d->drbg);
+    mbedtls_entropy_free(&d->entropy);
+    free(d);
+}
+
+static bool adbKeyIsRsa2048(mbedtls_pk_context *pk)
+{
+    return mbedtls_pk_get_type(pk) == MBEDTLS_PK_RSA && mbedtls_pk_get_bitlen(pk) == ADB_KEY_BITS;
+}
+
+// Reads /.sys/adbkey from internal flash. nullptr when missing or unusable.
+static mbedtls_pk_context *adbKeyLoad()
+{
+    if (!fsFlash.running()) return nullptr;
+    FILE *f = fsFlash.file_open(ADB_KEY_PATH, "r");
+    if (!f) return nullptr;
+    char *pem = (char *)malloc(ADB_KEY_PEM_MAX + 1);
+    size_t n = pem ? fread(pem, 1, ADB_KEY_PEM_MAX, f) : 0;
+    fclose(f);
+    if (!pem) return nullptr;
+    pem[n] = '\0';
+    mbedtls_pk_context *pk = (mbedtls_pk_context *)malloc(sizeof(mbedtls_pk_context));
+    AdbDrbg *d = pk ? adbDrbgNew() : nullptr;
+    bool ok = false;
+    if (pk && d)
+    {
+        mbedtls_pk_init(pk);
+        int rc = mbedtls_pk_parse_key(pk, (const unsigned char *)pem, n + 1, nullptr, 0, mbedtls_ctr_drbg_random,
+                                      &d->drbg);
+        ok = rc == 0 && adbKeyIsRsa2048(pk);
+        if (!ok) Debug_printv("adb: %s unreadable (rc %d), making a new key", ADB_KEY_PATH, rc);
+    }
+    adbDrbgFree(d);
+    free(pem);
+    if (!ok && pk)
+    {
+        mbedtls_pk_free(pk);
+        free(pk);
+        pk = nullptr;
+    }
+    return pk;
+}
+
+static bool adbKeySave(mbedtls_pk_context *pk)
+{
+    unsigned char *pem = (unsigned char *)malloc(ADB_KEY_PEM_MAX);
+    if (!pem) return false;
+    bool ok = mbedtls_pk_write_key_pem(pk, pem, ADB_KEY_PEM_MAX) == 0;
+    if (ok)
+    {
+        fsFlash.create_path(ADB_KEY_DIR);
+        FILE *f = fsFlash.file_open(ADB_KEY_PATH, "w");
+        size_t len = strlen((const char *)pem);
+        ok = f && fwrite(pem, 1, len, f) == len;
+        if (f) fclose(f);
+    }
+    free(pem);
+    return ok;
+}
+
+static void adbKeyGenTask(void *)
+{
+    int64_t t0 = esp_timer_get_time();
+    mbedtls_pk_context *pk = (mbedtls_pk_context *)malloc(sizeof(mbedtls_pk_context));
+    AdbDrbg *d = pk ? adbDrbgNew() : nullptr;
+    bool ok = false;
+    if (pk && d)
+    {
+        mbedtls_pk_init(pk);
+        ok = mbedtls_pk_setup(pk, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA)) == 0 &&
+             mbedtls_rsa_gen_key(mbedtls_pk_rsa(*pk), mbedtls_ctr_drbg_random, &d->drbg, ADB_KEY_BITS,
+                                 ADB_KEY_EXPONENT) == 0;
+        if (ok && !adbKeySave(pk)) Debug_printv("adb: key made but %s could not be written", ADB_KEY_PATH);
+    }
+    adbDrbgFree(d);
+    if (!ok && pk)
+    {
+        mbedtls_pk_free(pk);
+        free(pk);
+        pk = nullptr;
+    }
+    Debug_printv("adb: key generation %s in %lld ms, stack free %u", ok ? "done" : "FAILED",
+                 (esp_timer_get_time() - t0) / 1000, (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    {
+        std::lock_guard<std::mutex> g(s_key_mutex);
+        s_pk = pk;
+        s_state = ok ? AdbKeyState::Ready : AdbKeyState::Failed;
+        s_generating = false;
+    }
+    vTaskDelete(nullptr);
+}
+
+AdbKeyState adbKeyEnsure()
+{
+    std::lock_guard<std::mutex> g(s_key_mutex);
+    if (s_pk) return AdbKeyState::Ready;
+    if (s_generating) return AdbKeyState::Generating;
+    if (!s_loaded_once)
+    {
+        s_loaded_once = true;
+        s_pk = adbKeyLoad();
+        if (s_pk)
+        {
+            s_state = AdbKeyState::Ready;
+            return s_state;
+        }
+    }
+    s_generating = true;
+    if (xTaskCreatePinnedToCore(adbKeyGenTask, "adb_keygen", ADB_KEY_GEN_STACK, nullptr, 3, nullptr, 0) != pdPASS)
+    {
+        Debug_printv("adb: could not start key generation task");
+        s_generating = false;
+        s_state = AdbKeyState::Failed;
+        return s_state;
+    }
+    s_state = AdbKeyState::Generating;
+    return s_state;
+}
+
+bool adbKeySign(const std::string &token, std::string &sig)
+{
+    std::lock_guard<std::mutex> g(s_key_mutex);
+    if (!s_pk || token.size() != 20) return false;
+    AdbDrbg *d = adbDrbgNew();
+    if (!d) return false;
+    unsigned char out[ADB_KEY_BITS / 8];
+    int rc = mbedtls_rsa_pkcs1_sign(mbedtls_pk_rsa(*s_pk), mbedtls_ctr_drbg_random, &d->drbg, MBEDTLS_MD_SHA1, 20,
+                                    (const unsigned char *)token.data(), out);
+    adbDrbgFree(d);
+    if (rc != 0) return false;
+    sig.assign((const char *)out, sizeof(out));
+    return true;
+}
+
+// n or rr as 64 little-endian 32-bit words, word 0 least significant.
+static bool adbMpiWords(const mbedtls_mpi *x, uint32_t w[64])
+{
+    unsigned char be[256];
+    if (mbedtls_mpi_write_binary(x, be, sizeof(be)) != 0) return false;
+    for (int i = 0; i < 64; i++)
+    {
+        const unsigned char *p = be + 256 - 4 * (i + 1);
+        w[i] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+    }
+    return true;
+}
+
+std::string adbKeyPublicBlob()
+{
+    std::lock_guard<std::mutex> g(s_key_mutex);
+    if (!s_pk) return "";
+    if (!s_blob.empty()) return s_blob;
+    mbedtls_mpi n, rr;
+    mbedtls_mpi_init(&n);
+    mbedtls_mpi_init(&rr);
+    uint32_t nw[64], rw[64];
+    bool ok = mbedtls_rsa_export(mbedtls_pk_rsa(*s_pk), &n, nullptr, nullptr, nullptr, nullptr) == 0 &&
+              mbedtls_mpi_lset(&rr, 1) == 0 && mbedtls_mpi_shift_l(&rr, 4096) == 0 &&
+              mbedtls_mpi_mod_mpi(&rr, &rr, &n) == 0 && adbMpiWords(&n, nw) && adbMpiWords(&rr, rw);
+    mbedtls_mpi_free(&n);
+    mbedtls_mpi_free(&rr);
+    if (ok) s_blob = adbPublicKeyBlob(nw, rw, ADB_KEY_EXPONENT, "meatloaf@cast");
+    return s_blob;
+}
+
+#endif // DISABLE_CAST
