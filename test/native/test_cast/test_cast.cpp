@@ -42,6 +42,22 @@ void test_parse_ff_rew_default()
     TEST_ASSERT_TRUE(castParseCommand("rew 10", c, e));
     TEST_ASSERT_TRUE(c.verb == CastVerb::Rewind); TEST_ASSERT_EQUAL(10, c.seconds);
 }
+void test_parse_next_prev()
+{
+    CastCommand c; std::string e;
+    TEST_ASSERT_TRUE(castParseCommand("next", c, e));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Next);
+    TEST_ASSERT_TRUE(castParseCommand("prev", c, e));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Prev);
+    TEST_ASSERT_TRUE(castParseCommand("PREVIOUS", c, e));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Prev);
+    e.clear();
+    TEST_ASSERT_FALSE(castParseCommand("next 2", c, e));
+    TEST_ASSERT_FALSE(e.empty());
+    e.clear();
+    TEST_ASSERT_FALSE(castParseCommand("prev x", c, e));
+    TEST_ASSERT_FALSE(e.empty());
+}
 void test_parse_unknown_verb()
 {
     CastCommand c; std::string e;
@@ -211,6 +227,8 @@ struct FakeDriver : CastDriver
     CastResult seekBy(int32_t) override { calls.push_back("seekBy"); return CastResult::Ok(); }
     CastResult fastForward(int32_t) override { calls.push_back("ff"); return CastResult::Ok(); }
     CastResult rewind(int32_t) override { calls.push_back("rew"); return CastResult::Ok(); }
+    CastResult next() override { calls.push_back("next"); return CastResult::Ok(); }
+    CastResult previous() override { calls.push_back("prev"); return CastResult::Ok(); }
     CastResult status(CastStatus &s) override { status_calls++; s = st; return CastResult::Ok(); }
 };
 
@@ -242,6 +260,16 @@ void test_stream_write_dispatches_play_youtube()
     TEST_ASSERT_EQUAL_STRING("play", d->calls[0].c_str());
     TEST_ASSERT_TRUE(d->last_media.kind == CastMedia::YouTube);
     TEST_ASSERT_EQUAL_STRING("dQw4w9WgXcQ", d->last_media.value.c_str());
+}
+void test_stream_next_prev_dispatch()
+{
+    auto d = std::make_shared<FakeDriver>();
+    auto s = mk(d);
+    put(*s, "next\r");
+    put(*s, "prev\r");
+    TEST_ASSERT_EQUAL(2, (int)d->calls.size());
+    TEST_ASSERT_EQUAL_STRING("next", d->calls[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("prev", d->calls[1].c_str());
 }
 void test_stream_read_alternates_line_then_zero()
 {
@@ -569,6 +597,20 @@ void test_cc_payloads()
     TEST_ASSERT_TRUE(raw.find("sessionId") == std::string::npos);
 }
 
+void test_cc_queue_jump_payload()
+{
+    std::string p = ccQueueJumpPayload(9, 3, 1);
+    TEST_ASSERT_TRUE(p.find("\"type\":\"QUEUE_UPDATE\"") != std::string::npos);
+    TEST_ASSERT_TRUE(p.find("\"requestId\":9") != std::string::npos);
+    TEST_ASSERT_TRUE(p.find("\"mediaSessionId\":3") != std::string::npos);
+    TEST_ASSERT_TRUE(p.find("\"jump\":1") != std::string::npos);
+    p = ccQueueJumpPayload(10, 3, -1);
+    TEST_ASSERT_TRUE(p.find("\"jump\":-1") != std::string::npos);
+    // A single LOADed item has no queue; the receiver's reason reaches the caller.
+    TEST_ASSERT_EQUAL_STRING("invalid request",
+        ccReplyError("{\"type\":\"INVALID_REQUEST\",\"requestId\":9,\"reason\":\"INVALID_REQUEST\"}").c_str());
+}
+
 void test_cc_match_reply()
 {
     CastV2Message sent{"sender-0", "trans-1", CC_NS_MEDIA, ccMediaPayload("PAUSE", 7, 2)};
@@ -612,5 +654,6 @@ int main(int, char **)
     RUN_TEST(test_castv2_take_frame); RUN_TEST(test_cc_request_id_and_errors);
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
+    RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch);
     return UNITY_END();
 }

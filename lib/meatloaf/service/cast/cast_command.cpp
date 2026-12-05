@@ -53,6 +53,12 @@ bool castParseCommand(const std::string &line, CastCommand &out, std::string &er
     }
     if (verb == "pause") { out.verb = CastVerb::Pause; return true; }
     if (verb == "resume") { out.verb = CastVerb::Resume; return true; }
+    if (verb == "next" || verb == "prev" || verb == "previous")
+    {
+        if (!arg.empty()) { err = "unexpected argument"; return false; }
+        out.verb = verb == "next" ? CastVerb::Next : CastVerb::Prev;
+        return true;
+    }
     if (verb == "stop") { out.verb = CastVerb::Stop; return true; }
     if (verb == "seek")
     {

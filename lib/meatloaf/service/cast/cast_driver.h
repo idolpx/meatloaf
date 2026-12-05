@@ -73,6 +73,9 @@ public:
     virtual CastResult fastForward(int32_t sec) = 0;
     virtual CastResult rewind(int32_t sec) = 0;
     virtual CastResult status(CastStatus &) = 0;
+    // Move within the player's queue/playlist. Drivers without one keep the default.
+    virtual CastResult next() { return CastResult::Fail("not supported"); }
+    virtual CastResult previous() { return CastResult::Fail("not supported"); }
 };
 
 class UnsupportedCastDriver : public CastDriver

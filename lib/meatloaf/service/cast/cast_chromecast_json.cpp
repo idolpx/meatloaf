@@ -234,6 +234,16 @@ std::string ccSeekPayload(int32_t request_id, int32_t media_session_id, int32_t 
     return j.dump();
 }
 
+std::string ccQueueJumpPayload(int32_t request_id, int32_t media_session_id, int32_t jump)
+{
+    json j;
+    j["type"] = "QUEUE_UPDATE";
+    j["requestId"] = request_id;
+    j["mediaSessionId"] = media_session_id;
+    j["jump"] = jump;
+    return j.dump();
+}
+
 int ccMatchReply(const CastV2Message &sent, int32_t request_id, const CastV2Message &got)
 {
     if (got.ns == CC_NS_CONNECTION && got.source == sent.dest && ccMessageType(got.payload) == "CLOSE")

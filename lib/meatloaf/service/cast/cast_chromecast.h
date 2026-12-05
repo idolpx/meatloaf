@@ -79,6 +79,8 @@ public:
     CastResult play(const CastMedia &m) override;
     CastResult pause() override { return control("PAUSE", false, 0); }
     CastResult resume() override { return control("PLAY", false, 0); }
+    CastResult next() override { return control("NEXT", false, 0); }
+    CastResult previous() override { return control("PREV", false, 0); }
     CastResult stop() override { return control("STOP", false, 0); }
     CastResult seekTo(int32_t sec) override { return control("SEEK", false, sec); }
     CastResult seekBy(int32_t sec) override { return control("SEEK", true, sec); }
