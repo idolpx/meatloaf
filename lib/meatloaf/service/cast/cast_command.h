@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-enum class CastVerb { Play, Pause, Resume, Stop, Seek, FastForward, Rewind };
+enum class CastVerb { Play, Pause, Resume, Stop, Seek, FastForward, Rewind, Next, Prev };
 
 struct CastCommand
 {

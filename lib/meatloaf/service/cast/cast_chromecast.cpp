@@ -435,6 +435,8 @@ CastResult ChromecastDriver::control(const char *type, bool relative, int32_t se
         if (st.position < 0) return CastResult::Fail("position unknown");
         payload = ccSeekPayload(id, media_session_id_, ccSeekTarget(st.position, sec, st.duration));
     }
+    else if (std::string(type) == "NEXT" || std::string(type) == "PREV")
+        payload = ccQueueJumpPayload(id, media_session_id_, std::string(type) == "NEXT" ? 1 : -1);
     else if (std::string(type) == "SEEK")
         payload = ccSeekPayload(id, media_session_id_, sec);
     else

@@ -15,6 +15,8 @@ public:
     CastResult seekBy(int32_t) override { return CastResult::Fail("seek not supported"); }
     CastResult fastForward(int32_t) override { return key("Fwd", budget()); }
     CastResult rewind(int32_t) override { return key("Rev", budget()); }
+    CastResult next() override { return CastResult::Fail("next not supported on roku"); }
+    CastResult previous() override { return CastResult::Fail("prev not supported on roku"); }
     CastResult status(CastStatus &st) override;
 
 private:

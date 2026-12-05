@@ -155,6 +155,8 @@ void CASTMStream::execute(const std::string &line)
         break;
     case CastVerb::FastForward: r = driver_->fastForward(c.seconds); break;
     case CastVerb::Rewind: r = driver_->rewind(c.seconds); break;
+    case CastVerb::Next: r = driver_->next(); break;
+    case CastVerb::Prev: r = driver_->previous(); break;
     }
     if (!r.ok)
     {
