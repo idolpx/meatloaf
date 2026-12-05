@@ -18,10 +18,14 @@ public:
     CastResult next() override;
     CastResult previous() override;
     CastResult status(CastStatus &st) override;
+    CastResult setVolume(int32_t level) override;
+    CastResult stepVolume(int32_t delta) override;
+    CastResult setMuted(bool muted) override;
 
 private:
     // One AVTransport action bounded by the absolute deadline (esp_timer ms); response body to `out`.
-    CastResult action(const char *name, const std::string &args, std::string *out, int64_t deadline_ms);
+    CastResult action(const char *name, const std::string &args, std::string *out, int64_t deadline_ms,
+                      bool rendering = false);
     CastResult seekAbs(int32_t sec, int64_t deadline_ms);
 
     CastDevice dev_;

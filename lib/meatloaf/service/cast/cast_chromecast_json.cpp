@@ -58,6 +58,18 @@ bool ccParseReceiverStatus(const std::string &s, CcReceiver &out)
     auto st = j.find("status");
     if (st == j.end() || !st->is_object()) return false;
     CcReceiver r;
+    auto vol = st->find("volume");
+    if (vol != st->end() && vol->is_object())
+    {
+        auto lv = vol->find("level");
+        if (lv != vol->end() && lv->is_number())
+        {
+            double d = lv->get<double>();
+            if (d >= 0 && d <= 1) r.volume = (int32_t)std::lround(d * 100);
+        }
+        auto mu = vol->find("muted");
+        if (mu != vol->end() && mu->is_boolean()) r.muted = mu->get<bool>();
+    }
     auto apps = st->find("applications");
     if (apps != st->end() && apps->is_array())
     {
@@ -262,6 +274,26 @@ std::string ccMediaPayload(const char *type, int32_t request_id, int32_t media_s
     j["type"] = type;
     j["requestId"] = request_id;
     if (media_session_id >= 0) j["mediaSessionId"] = media_session_id;
+    return j.dump();
+}
+
+std::string ccVolumePayload(int32_t request_id, int32_t level)
+{
+    if (level < 0) level = 0;
+    if (level > 100) level = 100;
+    json j;
+    j["type"] = "SET_VOLUME";
+    j["requestId"] = request_id;
+    j["volume"]["level"] = level / 100.0;
+    return j.dump();
+}
+
+std::string ccMutePayload(int32_t request_id, bool muted)
+{
+    json j;
+    j["type"] = "SET_VOLUME";
+    j["requestId"] = request_id;
+    j["volume"]["muted"] = muted;
     return j.dump();
 }
 

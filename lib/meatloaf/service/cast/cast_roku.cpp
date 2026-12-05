@@ -11,6 +11,8 @@
 
 #define ROKU_HTTP_TIMEOUT_MS 3000
 #define ROKU_HTTP_MAX_BYTES 4096
+#define ROKU_VOLUME_MS 5000
+#define ROKU_VOLUME_MAX_STEPS 25
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
@@ -86,6 +88,21 @@ CastResult RokuDriver::setPlaying(bool want)
     if (a < 0) return CastResult::Fail("nothing playing");
     if (a == 0) return CastResult::Ok();
     return key("Play", deadline);
+}
+
+CastResult RokuDriver::stepVolume(int32_t delta)
+{
+    // One key press is one step of the TV's volume. All presses share one budget.
+    const int64_t deadline = nowMs() + ROKU_VOLUME_MS;
+    const char *k = delta < 0 ? "VolumeDown" : "VolumeUp";
+    int32_t n = delta < 0 ? -delta : delta;
+    if (n > ROKU_VOLUME_MAX_STEPS) n = ROKU_VOLUME_MAX_STEPS;
+    for (int32_t i = 0; i < n; i++)
+    {
+        CastResult r = key(k, deadline);
+        if (!r.ok) return r;
+    }
+    return CastResult::Ok();
 }
 
 CastResult RokuDriver::stop()

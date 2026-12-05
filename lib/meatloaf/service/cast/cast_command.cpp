@@ -77,6 +77,24 @@ bool castParseCommand(const std::string &line, CastCommand &out, std::string &er
         out.seconds = (int32_t)v;
         return true;
     }
+    if (verb == "vol" || verb == "volume")
+    {
+        long v;
+        if (!parseInt(arg, v)) { err = "bad volume"; return false; }
+        out.verb = CastVerb::Volume;
+        out.relative = arg[0] == '+' || arg[0] == '-';
+        if (!out.relative && v > 100) { err = "bad volume"; return false; }
+        if (v < -100) v = -100;
+        if (v > 100) v = 100;
+        out.level = (int32_t)v;
+        return true;
+    }
+    if (verb == "mute" || verb == "unmute")
+    {
+        if (!arg.empty()) { err = "unexpected argument"; return false; }
+        out.verb = verb == "mute" ? CastVerb::Mute : CastVerb::Unmute;
+        return true;
+    }
     err = "unknown command";
     return false;
 }

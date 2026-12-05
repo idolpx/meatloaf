@@ -5,13 +5,14 @@
 
 #define SONOS_ST "urn:schemas-upnp-org:device:ZonePlayer:1"
 #define SONOS_AVT_URN "urn:schemas-upnp-org:service:AVTransport:1"
+#define SONOS_RC_URN "urn:schemas-upnp-org:service:RenderingControl:1"
 
 // Escape &, <, >, " and ' for an XML text node.
 std::string sonosXmlEscape(const std::string &s);
 // Undo the five predefined XML entities.
 std::string sonosXmlUnescape(const std::string &s);
-// A complete SOAP envelope for AVTransport `action` on InstanceID 0; `args` is extra inner XML.
-std::string sonosSoapEnvelope(const std::string &action, const std::string &args);
+// A complete SOAP envelope for `action` of service `urn` on InstanceID 0; `args` is extra inner XML.
+std::string sonosSoapEnvelope(const std::string &action, const std::string &args, const char *urn = SONOS_AVT_URN);
 
 // "H:MM:SS" (hours may be any width) -> seconds; -1 for NOT_IMPLEMENTED or malformed.
 int32_t sonosHmsToSeconds(const std::string &hms);

@@ -87,9 +87,14 @@ public:
     CastResult fastForward(int32_t sec) override { return seekBy(sec); }
     CastResult rewind(int32_t sec) override { return seekBy(-sec); }
     CastResult status(CastStatus &st) override;
+    CastResult setVolume(int32_t level) override { return volume(false, level); }
+    CastResult stepVolume(int32_t delta) override { return volume(true, delta); }
+    CastResult setMuted(bool muted) override;
 
 private:
     class Guard;
+    CastResult volume(bool relative, int32_t v);
+    CastResult receiverCommand(const std::string &payload, int32_t id, int64_t deadline_ms);
     CastResult acquire(int64_t deadline_ms);
     CastResult receiverStatus(CcReceiver &r, int64_t deadline_ms);
     CastResult mediaStatus(CastStatus &st, int64_t deadline_ms);

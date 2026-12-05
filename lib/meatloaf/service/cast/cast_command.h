@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-enum class CastVerb { Play, Pause, Resume, Stop, Seek, FastForward, Rewind, Next, Prev };
+enum class CastVerb { Play, Pause, Resume, Stop, Seek, FastForward, Rewind, Next, Prev, Volume, Mute, Unmute };
 
 struct CastCommand
 {
@@ -17,6 +17,7 @@ struct CastCommand
     std::string arg;
     int32_t seconds = 0;
     bool relative = false;
+    int32_t level = 0; // Volume: 0-100, or a signed step when relative
 };
 
 bool castParseCommand(const std::string &line, CastCommand &out, std::string &err);

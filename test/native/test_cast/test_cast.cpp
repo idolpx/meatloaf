@@ -62,7 +62,7 @@ void test_parse_next_prev()
 void test_parse_unknown_verb()
 {
     CastCommand c; std::string e;
-    TEST_ASSERT_FALSE(castParseCommand("volume 5", c, e));
+    TEST_ASSERT_FALSE(castParseCommand("eject 5", c, e));
     TEST_ASSERT_FALSE(e.empty());
 }
 void test_youtube_id_forms()
@@ -796,9 +796,52 @@ static void test_dedupe_sonos_beats_airplay()
     TEST_ASSERT_TRUE(d[0].type == CastType::Sonos);
 }
 
+static void test_parse_volume()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_TRUE(castParseCommand("vol 40", c, err));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Volume); TEST_ASSERT_FALSE(c.relative); TEST_ASSERT_EQUAL_INT32(40, c.level);
+    TEST_ASSERT_TRUE(castParseCommand("VOLUME +5", c, err));
+    TEST_ASSERT_TRUE(c.relative); TEST_ASSERT_EQUAL_INT32(5, c.level);
+    TEST_ASSERT_TRUE(castParseCommand("vol -250", c, err));
+    TEST_ASSERT_TRUE(c.relative); TEST_ASSERT_EQUAL_INT32(-100, c.level);
+    TEST_ASSERT_TRUE(castParseCommand("vol 0", c, err)); TEST_ASSERT_EQUAL_INT32(0, c.level);
+    TEST_ASSERT_FALSE(castParseCommand("vol 101", c, err)); TEST_ASSERT_EQUAL_STRING("bad volume", err.c_str());
+    TEST_ASSERT_FALSE(castParseCommand("vol", c, err));
+    TEST_ASSERT_FALSE(castParseCommand("vol loud", c, err));
+    TEST_ASSERT_TRUE(castParseCommand("mute", c, err)); TEST_ASSERT_TRUE(c.verb == CastVerb::Mute);
+    TEST_ASSERT_TRUE(castParseCommand("unmute", c, err)); TEST_ASSERT_TRUE(c.verb == CastVerb::Unmute);
+    TEST_ASSERT_FALSE(castParseCommand("mute 1", c, err));
+}
+
+static void test_cc_volume()
+{
+    CcReceiver r;
+    TEST_ASSERT_TRUE(ccParseReceiverStatus(
+        "{\"type\":\"RECEIVER_STATUS\",\"status\":{\"volume\":{\"level\":0.355,\"muted\":true}}}", r));
+    TEST_ASSERT_EQUAL_INT32(36, r.volume);
+    TEST_ASSERT_TRUE(r.muted);
+    TEST_ASSERT_TRUE(ccParseReceiverStatus("{\"type\":\"RECEIVER_STATUS\",\"status\":{}}", r));
+    TEST_ASSERT_EQUAL_INT32(-1, r.volume);
+    TEST_ASSERT_EQUAL_STRING("{\"requestId\":7,\"type\":\"SET_VOLUME\",\"volume\":{\"level\":0.4}}",
+                             ccVolumePayload(7, 40).c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"requestId\":7,\"type\":\"SET_VOLUME\",\"volume\":{\"level\":1.0}}",
+                             ccVolumePayload(7, 130).c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"requestId\":8,\"type\":\"SET_VOLUME\",\"volume\":{\"muted\":false}}",
+                             ccMutePayload(8, false).c_str());
+}
+
+static void test_sonos_rendering_envelope()
+{
+    std::string env = sonosSoapEnvelope("SetVolume", "<Channel>Master</Channel>", SONOS_RC_URN);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos,
+        env.find("<u:SetVolume xmlns:u=\"urn:schemas-upnp-org:service:RenderingControl:1\"><InstanceID>0</InstanceID>"));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
     RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_dedupe_sonos_beats_airplay);
     RUN_TEST(test_parse_play_keeps_case); RUN_TEST(test_parse_seek_forms);
