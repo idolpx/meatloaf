@@ -21,6 +21,7 @@
 #define CAST_CACHE_MS 60000
 #define CAST_DISCOVERY_MS 3000
 #define CAST_MDNS_QUERY_MS 650
+#define CAST_MDNS_RESOLVE_MS 300
 #define CAST_SSDP_MIN_MS 1000
 #define CAST_HTTP_TIMEOUT_MS 3000
 #define CAST_NAME_LOOKUP_MS 800
@@ -72,6 +73,19 @@ static std::string txtValue(const DiscoveredService &s, const char *key)
     return it == s.txt_records.end() ? "" : it->second;
 }
 
+// IPv4 of an mDNS hostname ("name" or "name.local"); "" when it does not answer in time.
+static std::string castResolveHost(std::string host)
+{
+    const std::string local = ".local";
+    if (host.size() > local.size() && host.compare(host.size() - local.size(), local.size(), local) == 0)
+        host.erase(host.size() - local.size());
+    esp_ip4_addr_t addr = {};
+    if (mdns_query_a(host.c_str(), CAST_MDNS_RESOLVE_MS, &addr) != ESP_OK || addr.addr == 0) return "";
+    char buf[16];
+    snprintf(buf, sizeof(buf), IPSTR, IP2STR(&addr));
+    return buf;
+}
+
 /********************************************************
  * CASTMSession
  ********************************************************/
@@ -121,6 +135,10 @@ bool CASTMSession::discover(bool force)
                 CastDevice d;
                 d.type = q.ct;
                 d.ip = firstIPv4(s);
+                // A PTR answer may carry the hostname without its A record (a Fire TV does):
+                // ask for it, while the discovery window lasts.
+                if (d.ip.empty() && !s.hostname.empty() && nowMs() - start < CAST_DISCOVERY_MS)
+                    d.ip = castResolveHost(s.hostname);
                 if (d.ip.empty())
                 {
                     Debug_printv("cast: %s '%s' has no IPv4 address, skipped", q.type, s.instance_name.c_str());
@@ -133,6 +151,13 @@ bool CASTMSession::discover(bool force)
                     std::string fn = txtValue(s, "fn");
                     if (!fn.empty()) d.name = fn;
                     d.id = txtValue(s, "id");
+                }
+                else if (q.ct == CastType::FireTV)
+                {
+                    // The instance name is "amzn.dmgr:<id>:..."; TXT n is the user's name.
+                    std::string n = txtValue(s, "n");
+                    if (!n.empty()) d.name = n;
+                    d.id = txtValue(s, "u");
                 }
                 found.push_back(d);
             }
