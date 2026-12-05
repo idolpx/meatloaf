@@ -37,3 +37,33 @@ std::string adbBase64(const std::string &bytes);
 // Android's public-key text: base64 of {64, n0inv, n[64], rr[64], e} (little-endian words, word 0
 // least significant) then " <name>\0". rr = 2^4096 mod n.
 std::string adbPublicKeyBlob(const uint32_t n[64], const uint32_t rr[64], uint32_t e, const std::string &name);
+
+// Android key codes sent with `input keyevent`.
+#define ADB_KEY_PLAY 126
+#define ADB_KEY_PAUSE 127
+#define ADB_KEY_STOP 86
+#define ADB_KEY_FF 90
+#define ADB_KEY_REW 89
+#define ADB_KEY_NEXT 87
+#define ADB_KEY_PREV 88
+#define ADB_KEY_VOL_UP 24
+#define ADB_KEY_VOL_DOWN 25
+#define ADB_KEY_MUTE 164
+
+// One shell argument: '...' with each ' written as '\''.
+std::string adbShellQuote(const std::string &s);
+// `am start` VIEW of a YouTube watch URL, or of a URL with `-t <type>` (video/* when the type is
+// unknown); typed == false leaves -t out, which lets the browser take it.
+std::string adbPlayCommand(const CastMedia &m, bool typed);
+
+enum class AdbAmResult { Ok, NoActivity, Error };
+// `am start` output: NoActivity when nothing resolves the intent, Error (err = the Error: line,
+// lowercased) on any other failure.
+AdbAmResult adbClassifyAmStart(const std::string &out, std::string &err);
+// "input keyevent K K ..." with `repeat` clamped to 1..25.
+std::string adbKeyCommand(int keycode, int repeat);
+// `dumpsys media_session`: the first active session with a playing/paused/buffering/error state.
+// False when there is none.
+bool adbParseMediaSession(const std::string &dumpsys, CastStatus &out);
+// `dumpsys window`: the focused window belongs to the Silk browser.
+bool adbSilkFocused(const std::string &dumpsys_window);
