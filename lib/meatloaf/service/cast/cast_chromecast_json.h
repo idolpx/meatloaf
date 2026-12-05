@@ -1,6 +1,7 @@
 // Chromecast JSON message parsing and building (pure).
 #pragma once
 #include "cast_driver.h"
+#include "cast_v2.h"
 #include <string>
 
 #define CC_NS_CONNECTION "urn:x-cast:com.google.cast.tp.connection"
@@ -43,3 +44,8 @@ std::string ccLoadPayload(int32_t request_id, const std::string &session_id, con
 // PAUSE / PLAY / STOP / GET_STATUS on the media namespace.
 std::string ccMediaPayload(const char *type, int32_t request_id, int32_t media_session_id);
 std::string ccSeekPayload(int32_t request_id, int32_t media_session_id, int32_t seconds);
+
+// Classify a frame read while waiting for the reply to `sent`: 1 = the reply (same namespace,
+// same requestId), -1 = the peer `sent` was addressed to closed its virtual connection (the wait
+// can end now), 0 = anything else.
+int ccMatchReply(const CastV2Message &sent, int32_t request_id, const CastV2Message &got);

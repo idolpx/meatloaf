@@ -234,4 +234,12 @@ std::string ccSeekPayload(int32_t request_id, int32_t media_session_id, int32_t 
     return j.dump();
 }
 
+int ccMatchReply(const CastV2Message &sent, int32_t request_id, const CastV2Message &got)
+{
+    if (got.ns == CC_NS_CONNECTION && got.source == sent.dest && ccMessageType(got.payload) == "CLOSE")
+        return -1;
+    if (got.ns == sent.ns && ccRequestId(got.payload) == request_id) return 1;
+    return 0;
+}
+
 #endif // DISABLE_CAST

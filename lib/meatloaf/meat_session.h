@@ -266,8 +266,8 @@ public:
 
     void unhold() {
         uint32_t current = holders.load(std::memory_order_relaxed);
-        if (current > 0) {
-            holders.fetch_sub(1, std::memory_order_relaxed);
+        while (current > 0 &&
+               !holders.compare_exchange_weak(current, current - 1, std::memory_order_relaxed)) {
         }
     }
 

@@ -8,6 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -48,8 +49,9 @@ public:
     Rx receive(CastV2Message &out, int64_t deadline_ms);
     // Send, then read frames until one on the same namespace carries `request_id`. Its payload
     // (a status or an error reply - the caller checks the type) goes to `reply`. False on a
-    // timeout or a dead connection.
+    // timeout, a dead connection, or the addressed app/receiver closing; lastError() says which.
     bool request(const CastV2Message &msg, int32_t request_id, std::string &reply, int64_t deadline_ms);
+    const std::string &lastError() const { return last_error_; }
 
     static constexpr const char *SENDER = "sender-0";
     static constexpr const char *RECEIVER = "receiver-0";
@@ -57,13 +59,14 @@ public:
 private:
     void resetProtocol();
     void drop();
-    void handle(const CastV2Message &m);
+    void handle(const CastV2Message &m, int64_t deadline_ms);
 
     SemaphoreHandle_t mutex_ = nullptr;
     std::string rx_;          // bytes read but not yet a whole frame
     bool receiver_open_ = false;
     std::string joined_;      // transport we sent CONNECT to on this connection
-    int32_t next_id_ = 1;
+    std::atomic<int32_t> next_id_{1};
+    std::string last_error_;
     int64_t last_rx_ms_ = 0;  // the receiver PINGs every 5 s; silence past that means it is gone
 };
 
