@@ -116,6 +116,19 @@ bool ccParseMediaStatus(const std::string &s, CastStatus &out, int32_t &media_se
     else if (ps == "PAUSED") c.state = CastState::Paused;
     else if (ps == "BUFFERING") c.state = CastState::Buffering;
     else c.state = CastState::Idle;
+    if (c.state == CastState::Idle)
+    {
+        // The reply to LOAD is IDLE with extendedStatus LOADING while the receiver fetches
+        // the media: a live session, not a dead one (seen on a Google Home).
+        auto ext = e.find("extendedStatus");
+        if (ext != e.end() && ext->is_object() && strField(*ext, "playerState") == "LOADING")
+            c.state = CastState::Buffering;
+        else if (strField(e, "idleReason") == "ERROR")
+        {
+            c.state = CastState::Error;
+            c.error = "load failed";
+        }
+    }
     c.position = secField(e, "currentTime");
     auto m = e.find("media");
     if (m != e.end() && m->is_object())
@@ -155,12 +168,40 @@ std::string ccReplyError(const std::string &s)
     return r;
 }
 
+int ccLoadProgress(const std::string &s, int32_t request_id, std::string &err)
+{
+    json j;
+    if (!parseObj(s, j)) return 0;
+    int32_t rid = ccRequestId(s);
+    std::string t = strField(j, "type");
+    if (t != "MEDIA_STATUS")
+    {
+        if (rid != request_id) return 0;
+        err = ccReplyError(s);
+        return err.empty() ? 0 : -1;
+    }
+    if (rid != request_id && rid != 0 && rid != -1) return 0;
+    CastStatus c;
+    int32_t id = -1;
+    if (!ccParseMediaStatus(s, c, id)) return 0;
+    if (c.state == CastState::Error)
+    {
+        err = c.error;
+        return -1;
+    }
+    if (c.state == CastState::Idle) return 0;
+    // ccParseMediaStatus reports a LOADING load as Buffering; only a real state means it started.
+    auto st = j.find("status");
+    const std::string ps = strField((*st)[0], "playerState");
+    return (ps == "PLAYING" || ps == "PAUSED" || ps == "BUFFERING") ? 1 : 0;
+}
+
 bool ccUpdateMedia(const std::string &s, CastStatus &out, int32_t &media_session_id)
 {
     int32_t id = -1;
     CastStatus c;
     if (!ccParseMediaStatus(s, c, id)) return false;
-    media_session_id = (c.state == CastState::Idle) ? -1 : id;
+    media_session_id = (c.state == CastState::Idle || c.state == CastState::Error) ? -1 : id;
     out = c;
     return true;
 }

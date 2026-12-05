@@ -529,6 +529,21 @@ CastResult ChromecastDriver::play(const CastMedia &media)
     CastStatus st;
     if (!ccUpdateMedia(reply, st, media_session_id_) || media_session_id_ < 0)
         return CastResult::Fail("load failed");
+    // The reply usually says LOADING; a fetch that fails (404, bad format) only shows up after it,
+    // and the receiver then drops the session, so a later status would just read idle. Wait for the
+    // outcome within the play budget; a load still running at the deadline counts as started.
+    int k = ccLoadProgress(reply, id, err);
+    while (k == 0 && nowMs() < deadline)
+    {
+        CastV2Message f;
+        if (sess_->receive(f, deadline) != ChromecastMSession::Rx::Frame) break;
+        if (f.ns == CC_NS_MEDIA) k = ccLoadProgress(f.payload, id, err);
+    }
+    if (k < 0)
+    {
+        media_session_id_ = -1;
+        return CastResult::Fail(err);
+    }
     return CastResult::Ok();
 }
 
