@@ -67,3 +67,6 @@ std::string adbKeyCommand(int keycode, int repeat);
 bool adbParseMediaSession(const std::string &dumpsys, CastStatus &out);
 // `dumpsys window`: the focused window belongs to the Silk browser.
 bool adbSilkFocused(const std::string &dumpsys_window);
+// The command that ends what `st` reports is playing ("am force-stop <package>"; the browser is
+// com.amazon.cloud9), or "" when nothing is playing or the package name is not one.
+std::string adbStopCommand(const CastStatus &st);

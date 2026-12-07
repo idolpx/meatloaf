@@ -988,6 +988,54 @@ void test_adb_silk_focused()
     TEST_ASSERT_FALSE(adbSilkFocused(""));
 }
 
+// Captured from a Fire TV (2026-12-07): YouTube playing, then `cat /proc/uptime`.
+static const char *ADB_YT_PLAYING =
+    "  package=com.amazon.alexamediaplayer.runtime.ftv\n"
+    "  active=false\n"
+    "  state=PlaybackState {state=0, position=0, buffered position=0, speed=0.0, updated=0, actions=6, custom actions=[], active item id=-1, error=null}\n"
+    "  package=com.amazon.firetv.youtube\n"
+    "  active=true\n"
+    "  state=PlaybackState {state=3, position=16423, buffered position=0, speed=1.0, updated=700034142, actions=383, custom actions=[], active item id=-1, error=null}\n"
+    "700042.27 2635174.00\n";
+void test_adb_media_session_position_advances_while_playing()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(adbParseMediaSession(ADB_YT_PLAYING, st));
+    TEST_ASSERT_TRUE(st.state == CastState::Playing);
+    TEST_ASSERT_EQUAL(24, st.position); // 16.423 s + (700042.270 - 700034.142) s at speed 1.0
+    TEST_ASSERT_EQUAL_STRING("com.amazon.firetv.youtube", st.source.c_str());
+}
+void test_adb_media_session_position_without_uptime_or_when_paused()
+{
+    std::string s(ADB_YT_PLAYING);
+    std::string no_uptime = s.substr(0, s.find("700042.27"));
+    CastStatus st;
+    TEST_ASSERT_TRUE(adbParseMediaSession(no_uptime, st));
+    TEST_ASSERT_EQUAL(16, st.position);
+    std::string paused = s;
+    paused.replace(paused.find("state=3, position=16423, buffered position=0, speed=1.0"), 55,
+                   "state=2, position=16423, buffered position=0, speed=0.0");
+    TEST_ASSERT_TRUE(adbParseMediaSession(paused, st));
+    TEST_ASSERT_TRUE(st.state == CastState::Paused);
+    TEST_ASSERT_EQUAL(16, st.position);
+}
+void test_adb_stop_command()
+{
+    CastStatus st;
+    st.state = CastState::Playing;
+    st.source = "com.amazon.firetv.youtube";
+    TEST_ASSERT_EQUAL_STRING("am force-stop com.amazon.firetv.youtube", adbStopCommand(st).c_str());
+    st.state = CastState::Paused;
+    TEST_ASSERT_EQUAL_STRING("am force-stop com.amazon.firetv.youtube", adbStopCommand(st).c_str());
+    st.source = "browser";
+    TEST_ASSERT_EQUAL_STRING("am force-stop com.amazon.cloud9", adbStopCommand(st).c_str());
+    st.source = "com.x; reboot";
+    TEST_ASSERT_EQUAL_STRING("", adbStopCommand(st).c_str());
+    st.source = "com.amazon.firetv.youtube";
+    st.state = CastState::Idle;
+    TEST_ASSERT_EQUAL_STRING("", adbStopCommand(st).c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -997,6 +1045,9 @@ int main(int, char **)
     RUN_TEST(test_adb_shell_quote); RUN_TEST(test_adb_play_command); RUN_TEST(test_adb_classify_am_start);
     RUN_TEST(test_adb_key_command); RUN_TEST(test_adb_media_session_picks_active); RUN_TEST(test_adb_media_session_none);
     RUN_TEST(test_adb_silk_focused);
+    RUN_TEST(test_adb_media_session_position_advances_while_playing);
+    RUN_TEST(test_adb_media_session_position_without_uptime_or_when_paused);
+    RUN_TEST(test_adb_stop_command);
     RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
     RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_dedupe_sonos_beats_airplay);

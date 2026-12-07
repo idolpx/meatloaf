@@ -70,7 +70,7 @@ public:
     CastResult play(const CastMedia &m) override;
     CastResult pause() override { return key(ADB_KEY_PAUSE, 1); }
     CastResult resume() override { return key(ADB_KEY_PLAY, 1); }
-    CastResult stop() override { return key(ADB_KEY_STOP, 1); }
+    CastResult stop() override;
     CastResult seekTo(int32_t) override { return CastResult::Fail("seek not supported"); }
     CastResult seekBy(int32_t) override { return CastResult::Fail("seek not supported"); }
     CastResult fastForward(int32_t) override { return key(ADB_KEY_FF, 1); }

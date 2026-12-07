@@ -443,13 +443,30 @@ CastResult FireTvDriver::play(const CastMedia &m)
     return CastResult::Ok();
 }
 
+CastResult FireTvDriver::stop()
+{
+    // Many players honour the stop key; YouTube (and the browser) ignore it, so whatever still
+    // plays afterwards is closed.
+    CastResult r = key(ADB_KEY_STOP, 1);
+    if (!r.ok) return r;
+    CastStatus st;
+    r = status(st);
+    if (!r.ok) return r;
+    std::string cmd = adbStopCommand(st);
+    if (cmd.empty()) return CastResult::Ok();
+    std::string out;
+    return run(cmd, out, nowMs() + ADB_COMMAND_MS);
+}
+
 CastResult FireTvDriver::status(CastStatus &st)
 {
     const int64_t deadline = nowMs() + ADB_COMMAND_MS;
     std::string out;
-    // Only the lines the parser reads, so a TV with many sessions stays under the 8 KB cap.
-    CastResult r = run("dumpsys media_session | grep -E 'package=|active=|state=PlaybackState|duration='", out,
-                       deadline);
+    // Only the lines the parser reads, so a TV with many sessions stays under the 8 KB cap. The
+    // uptime lets the parser advance a playing position past the session's last update.
+    CastResult r = run("dumpsys media_session | grep -E 'package=|active=|state=PlaybackState|duration='; "
+                       "cat /proc/uptime",
+                       out, deadline);
     if (!r.ok) return r;
     CastStatus s;
     if (adbParseMediaSession(out, s))

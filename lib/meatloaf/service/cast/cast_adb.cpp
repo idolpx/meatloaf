@@ -177,10 +177,24 @@ static bool adbNumberAfter(const std::string &s, const char *key, long &out)
     return true;
 }
 
+// `cat /proc/uptime` ("700042.27 2635174.00") in milliseconds; -1 when no line is one.
+static double adbUptimeMs(const std::vector<std::string> &lines)
+{
+    for (const std::string &l : lines)
+    {
+        if (l.empty() || l[0] < '0' || l[0] > '9') continue;
+        char *end = nullptr;
+        double up = strtod(l.c_str(), &end);
+        if (end && *end == ' ' && l.find('=') == std::string::npos) return up * 1000.0;
+    }
+    return -1;
+}
+
 bool adbParseMediaSession(const std::string &dumpsys, CastStatus &out)
 {
     // A session's record runs from its package= line to the next one.
     std::vector<std::string> lines = adbLines(dumpsys);
+    const double uptime_ms = adbUptimeMs(lines);
     std::vector<std::string> blocks;
     for (const std::string &raw : lines)
     {
@@ -205,7 +219,19 @@ bool adbParseMediaSession(const std::string &dumpsys, CastStatus &out)
         CastStatus s;
         s.state = state;
         long v = 0;
-        if (adbNumberAfter(pstate, "position=", v) && v >= 0) s.position = (int32_t)(v / 1000);
+        if (adbNumberAfter(pstate, "position=", v) && v >= 0)
+        {
+            // The position is as of `updated` (elapsed-realtime ms); while playing, add what has
+            // played since then.
+            double pos = (double)v;
+            long updated = 0;
+            size_t sp = pstate.find("speed=");
+            double speed = sp == std::string::npos ? 0 : strtod(pstate.c_str() + sp + 6, nullptr);
+            if (state == CastState::Playing && speed > 0 && uptime_ms > 0 &&
+                adbNumberAfter(pstate, "updated=", updated) && updated > 0 && uptime_ms > updated)
+                pos += (uptime_ms - (double)updated) * speed;
+            s.position = (int32_t)(pos / 1000);
+        }
         if (adbNumberAfter(b, "duration=", v) && v >= 0) s.duration = (int32_t)(v / 1000);
         size_t pk = b.find('\n');
         s.source = b.substr(8, pk - 8);
@@ -221,6 +247,18 @@ bool adbSilkFocused(const std::string &dumpsys_window)
         if (raw.find("mCurrentFocus=") != std::string::npos && raw.find("com.amazon.cloud9") != std::string::npos)
             return true;
     return false;
+}
+
+std::string adbStopCommand(const CastStatus &st)
+{
+    if (st.state != CastState::Playing && st.state != CastState::Paused && st.state != CastState::Buffering)
+        return "";
+    std::string pkg = st.source == "browser" ? "com.amazon.cloud9" : st.source;
+    if (pkg.empty()) return "";
+    for (char c : pkg)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_'))
+            return "";
+    return "am force-stop " + pkg;
 }
 
 #endif // DISABLE_CAST
