@@ -45,6 +45,14 @@ void test_parse_play_keeps_case()
     TEST_ASSERT_TRUE(c.verb == CastVerb::Play);
     TEST_ASSERT_EQUAL_STRING("https://youtu.be/dQw4w9WgXcQ", c.arg.c_str());
 }
+void test_parse_play_without_link_resumes()
+{
+    CastCommand c; std::string e;
+    TEST_ASSERT_TRUE(castParseCommand("play", c, e));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Resume);
+    TEST_ASSERT_TRUE(castParseCommand("PLAY \r", c, e));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Resume);
+}
 void test_parse_seek_forms()
 {
     CastCommand c; std::string e;
@@ -1276,6 +1284,7 @@ static void test_open_target_splits_device_and_fragment()
 int main(int, char **)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_parse_play_without_link_resumes);
     RUN_TEST(test_adb_encode_header); RUN_TEST(test_adb_take_message_whole_and_split);
     RUN_TEST(test_adb_take_message_bad); RUN_TEST(test_adb_connect_message);
     RUN_TEST(test_adb_n0inv); RUN_TEST(test_adb_base64); RUN_TEST(test_adb_public_key_blob);

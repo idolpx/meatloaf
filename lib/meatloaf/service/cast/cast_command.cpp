@@ -64,7 +64,7 @@ bool castParseCommand(const std::string &line, CastCommand &out, std::string &er
 
     if (verb == "play")
     {
-        if (arg.empty()) { err = "missing link"; return false; }
+        if (arg.empty()) { out.verb = CastVerb::Resume; return true; } // a play button
         out.verb = CastVerb::Play;
         out.arg = arg;
         return true;
