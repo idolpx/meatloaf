@@ -344,6 +344,8 @@ void CastLineBuffer::clear()
     ready_.clear();
 }
 
+// AppleTV is left out on purpose although it has a driver now: an _airplay answer is a fallback,
+// and a player's own protocol (a Roku's ECP, a Sonos's UPnP) must win the IP dedupe over it.
 static bool castHasDriver(CastType t)
 {
     return t == CastType::Roku || t == CastType::Chromecast || t == CastType::Sonos;

@@ -362,7 +362,7 @@ MFile *CASTMFile::getNextFileInDir()
     const CastDevice &d = list_[dir_index_++];
     CASTMFile *f = new CASTMFile("cast://" + d.name);
     f->extension = castTypeTag(d.type);
-    f->note = d.model;
+    f->model_ = d.model;
     f->size = 0;
     return f;
 }

@@ -494,7 +494,6 @@ public:
     std::string media_archive;
     std::string media_image;
     std::string media_dir;
-    std::string note;   // free text the console ls prints after the name (a cast:// player's model)
     uint8_t media_partition = 0;
     uint16_t media_blocks_free = 0;
     uint16_t media_block_size = 256;
@@ -502,6 +501,9 @@ public:
     bool operator!=(nullptr_t ptr);
 
     // bool copyTo(MFile* dst);
+
+    // Free text the console ls prints after the name (a cast:// player's model); empty for most.
+    virtual std::string listNote() { return ""; }
 
     // has to return OPENED stream
     virtual std::shared_ptr<MStream> getSourceStream(std::ios_base::openmode mode=std::ios_base::in);

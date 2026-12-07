@@ -73,6 +73,8 @@ public:
     std::shared_ptr<MStream> getSourceStream(std::ios_base::openmode mode = std::ios_base::in) override;
     std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src) override { return src; }
 
+    std::string listNote() override { return model_; }
+
     bool isDirectory() override { return device_.empty() && !action_.hasAction(); }
     bool exists() override;
     bool remove() override { return false; }
@@ -85,6 +87,7 @@ private:
     std::shared_ptr<CASTMSession> session_;
     std::string device_;  // empty = root, or the last player when action_ has one
     CastOpenTarget action_;
+    std::string model_;   // a listing entry's receiver model (AirPlay TXT), shown by console ls
     std::vector<CastDevice> list_;
     size_t dir_index_ = 0;
     bool dir_open_ = false;

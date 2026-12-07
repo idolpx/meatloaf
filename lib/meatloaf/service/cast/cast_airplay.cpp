@@ -126,22 +126,32 @@ void AirPlayMSession::disconnect()
     unlock();
 }
 
-void AirPlayMSession::playing(bool on)
+void AirPlayMSession::playing(bool on, const std::string &source)
 {
-    if (!lock(UINT32_MAX)) return;
+    // Bounded: a keep-alive holds the lock for at most one reply.
+    if (!lock(AIRPLAY_REPLY_MS + 500)) return;
     if (on)
     {
         play_ms_ = nowMs();
         loaded_ = false;
+        source_ = source;
         if (!playing_) { hold(); playing_ = true; }
     }
     else if (playing_) { unhold(); playing_ = false; }
     unlock();
 }
 
+std::string AirPlayMSession::source()
+{
+    if (!lock(AIRPLAY_REPLY_MS + 500)) return "";
+    std::string s = source_;
+    unlock();
+    return s;
+}
+
 CastState AirPlayMSession::settle(CastState parsed)
 {
-    if (!lock(UINT32_MAX)) return parsed;
+    if (!lock(AIRPLAY_REPLY_MS + 500)) return parsed;
     CastState r = parsed;
     if (playing_)
     {
@@ -204,9 +214,8 @@ AirPlayMSession::Rx AirPlayMSession::receive(int &code, std::string &body, int64
             rx_.append(buf, (size_t)n);
             continue;
         }
-        // MeatSocket reports every recv() failure as "no data"; a reset or dead peer is not one.
-        if (n == (int)_MEAT_NO_DATA_AVAIL &&
-            (e == ECONNRESET || e == ENOTCONN || e == ETIMEDOUT || e == EPIPE || e == ECONNABORTED))
+        // MeatSocket reports every recv() failure as "no data"; only "try again" really is.
+        if (n == (int)_MEAT_NO_DATA_AVAIL && e != 0 && e != EAGAIN && e != EWOULDBLOCK && e != EINTR)
             n = 0;
         if (n == (int)_MEAT_NO_DATA_AVAIL)
         {
@@ -231,9 +240,13 @@ bool AirPlayMSession::request(const std::string &method, const std::string &path
     bool ok = false;
     err = "no response";
     const std::string req = airplayRequest(method, path, session_id_, body, content_type);
+    // A receiver may close an idle connection, and a request sent on it just as it closes is lost
+    // unread: one fresh connection is worth trying then. A POST on a connection we had just
+    // opened may already have been acted on, so only a GET is retried there.
+    const bool idempotent = method == "GET";
     for (int attempt = 0; attempt < 2 && nowMs() < deadline_ms; attempt++)
     {
-        // A receiver may close an idle connection; one fresh connection is worth trying.
+        const bool reused = connected && socket()->isOpen();
         if (!open(deadline_ms)) break;
         rx_.clear();
         size_t n = socket()->write(req.data(), req.size());
@@ -243,9 +256,16 @@ bool AirPlayMSession::request(const std::string &method, const std::string &path
             continue;
         }
         Rx r = receive(code, resp, deadline_ms);
+        if (r == Rx::Response && code < 0)
+        {
+            err = "bad airplay response";
+            drop();
+            break;
+        }
         if (r == Rx::Response) { ok = true; break; }
         if (r == Rx::Timeout) { drop(); break; } // the connection's state is unknown now
-        // Dead: closed before (all of) the reply arrived; try once more on a new connection.
+        // Dead: closed before the reply arrived; retry on a new connection only if safe.
+        if (!reused && !idempotent) break;
     }
     if (ok) updateActivity();
     unlock();
@@ -312,8 +332,7 @@ CastResult AirPlayDriver::play(const CastMedia &m)
     const int64_t deadline = nowMs() + AIRPLAY_PLAY_MS;
     CastResult r = call("POST", "/play", deadline, nullptr, airplayPlayBody(m.value), "text/parameters");
     if (!r.ok) return r;
-    source_ = m.value;
-    if (sess_) sess_->playing(true);
+    if (sess_) sess_->playing(true, m.value);
     // The load has started once a duration appears; a slow one is not an error. Every poll keeps a
     // full reply budget: a timed-out request drops the connection, which would stop the video.
     while (deadline - nowMs() >= AIRPLAY_PLAY_POLL_MS + AIRPLAY_REPLY_MS)
@@ -376,7 +395,7 @@ CastResult AirPlayDriver::status(CastStatus &st)
 {
     CastResult r = info(st, nowMs() + AIRPLAY_COMMAND_MS);
     if (!r.ok) return r;
-    if (st.state != CastState::Idle) st.source = source_;
+    if (st.state != CastState::Idle && sess_) st.source = sess_->source();
     return CastResult::Ok();
 }
 
