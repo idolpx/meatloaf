@@ -540,6 +540,7 @@ static int readChannel(int argc, char **argv)
     {
         Serial.printf("Usage: read {channel 0-15} [byte count]\r\n");
         Serial.printf("       reads to end of file when no count is given.\r\n");
+        Serial.printf("       a cast:// channel reads one status line.\r\n");
         Serial.printf("       channel 15 reads the status, as INPUT#15 does.\r\n");
         Serial.printf("       press ESC to cancel.\r\n");
         return EXIT_FAILURE;
@@ -569,6 +570,16 @@ static int readChannel(int argc, char **argv)
         limit = (size_t) value;
     }
 
+    // A cast:// channel never ends: every read builds a fresh status line. With
+    // no byte count, read one line and stop at its CR, as INPUT# does.
+    bool line_mode = false;
+    if (limit == 0)
+    {
+        for (const auto &info : drive->consoleChannels())
+            if (info.channel == channel && info.name.compare(0, 7, "cast://") == 0)
+                line_mode = true;
+    }
+
     ESP32Console::cancel_begin();
 
     // EOI ends the read as it ends an INPUT#: a REL channel raises it on each
@@ -577,12 +588,12 @@ static int readChannel(int argc, char **argv)
     bool ended = false;
     size_t total = ESP32Console::dos_read_loop(
         limit,
-        [drive, channel, &ended](uint8_t *buf, uint8_t len) -> uint8_t {
+        [drive, channel, line_mode, &ended](uint8_t *buf, uint8_t len) -> uint8_t {
             if (ended)
                 return 0;
             bool eoi = false;
             uint8_t n = drive->consoleRead(channel, buf, len, &eoi);
-            ended = eoi;
+            ended = eoi || (line_mode && n > 0 && memchr(buf, 0x0D, n) != nullptr);
             return n;
         },
         [](const uint8_t *buf, size_t len, size_t offset) {
