@@ -333,7 +333,10 @@ int ls(int argc, char **argv)
 
             // 'd' directory, 'h' hidden (only reachable with -a), '-' regular.
             char kind = entry->isDirectory() ? 'd' : (entry->is_hidden ? 'h' : '-');
-            Serial.printf("%c %8lu  \"%s\"\r\n", kind, entry->size, entry->name.c_str());
+            if (entry->note.empty())
+                Serial.printf("%c %8lu  \"%s\"\r\n", kind, entry->size, entry->name.c_str());
+            else
+                Serial.printf("%c %8lu  \"%s\"  %s\r\n", kind, entry->size, entry->name.c_str(), entry->note.c_str());
         }
         entry.reset(destPath->getNextFileInDir());
     }
