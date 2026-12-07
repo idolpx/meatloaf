@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <climits>
 #include <map>
 
 std::string airplayRequest(const std::string &method, const std::string &path, const std::string &session_id,
@@ -53,6 +54,14 @@ bool airplayParseResponse(const std::string &buf, int &code, std::string &body, 
         line = eol + 2;
     }
     size_t start = end + 4;
+    if (length > AIRPLAY_RESPONSE_MAX)
+    {
+        // Larger than anything a receiver sends here: report it rather than wait for it.
+        code = -1;
+        body.clear();
+        consumed = start;
+        return true;
+    }
     if (buf.size() < start + length) return false;
     body = buf.substr(start, length);
     consumed = start + length;
@@ -116,7 +125,7 @@ static bool plistTopLevel(const std::string &p, std::map<std::string, std::strin
             out[key] = tag == "true/" ? "true" : "false";
             key.clear();
         }
-        else if (depth == 0 && !key.empty() && tag[0] != '/' && tag.back() != '/')
+        else if (depth == 0 && !key.empty() && !tag.empty() && tag[0] != '/' && tag.back() != '/')
         {
             size_t close = p.find('<', next);
             if (close == std::string::npos) return false;
@@ -144,6 +153,12 @@ static bool plistBool(const std::map<std::string, std::string> &m, const char *n
     return it != m.end() && it->second == "true";
 }
 
+// Whole seconds of a finite, non-negative value, saturating instead of overflowing.
+static int32_t airplaySeconds(double v)
+{
+    return v >= (double)INT32_MAX ? INT32_MAX : (int32_t)v;
+}
+
 bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st)
 {
     st = CastStatus();
@@ -158,8 +173,8 @@ bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st)
     if (!has_duration)
         return true; // nothing loaded (or a load that failed): idle
 
-    st.duration = (std::isfinite(duration) && duration > 0) ? (int32_t)duration : -1;
-    st.position = (std::isfinite(position) && position >= 0) ? (int32_t)position : -1;
+    st.duration = (std::isfinite(duration) && duration > 0) ? airplaySeconds(duration) : -1;
+    st.position = (std::isfinite(position) && position >= 0) ? airplaySeconds(position) : -1;
     // playbackBufferEmpty stays true while playing or paused (Apple TV 3), so readyToPlay decides.
     if (rate > 0)
         st.state = CastState::Playing;
@@ -179,11 +194,11 @@ CastState airplayResolveState(CastState parsed, bool seen_loaded, int64_t ms_sin
 
 int32_t airplaySeekTarget(double position, double duration, int32_t delta)
 {
-    if (!(duration > 0)) return -1;
+    if (!std::isfinite(duration) || !(duration > 0)) return -1;
     double t = position + delta;
     if (t > duration) t = duration;
-    if (t < 0) t = 0;
-    return (int32_t)t;
+    if (!(t > 0)) t = 0;
+    return airplaySeconds(t);
 }
 
 std::string airplayHttpError(int code, const std::string &path)

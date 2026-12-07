@@ -12,7 +12,9 @@ std::string airplayRequest(const std::string &method, const std::string &path, c
 // The text/parameters body of POST /play.
 std::string airplayPlayBody(const std::string &url);
 // False until the status line, the headers and Content-Length bytes of body are all in buf (no
-// Content-Length = no body); consumed = the bytes the response used.
+// Content-Length = no body); consumed = the bytes the response used. A Content-Length over
+// AIRPLAY_RESPONSE_MAX answers true with code -1 (a broken or hostile reply).
+#define AIRPLAY_RESPONSE_MAX 16384
 bool airplayParseResponse(const std::string &buf, int &code, std::string &body, size_t &consumed);
 // GET /scrub: "duration: <s>\nposition: <s>\n".
 bool airplayParseScrub(const std::string &body, double &duration, double &position);

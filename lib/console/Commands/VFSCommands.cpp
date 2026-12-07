@@ -333,10 +333,11 @@ int ls(int argc, char **argv)
 
             // 'd' directory, 'h' hidden (only reachable with -a), '-' regular.
             char kind = entry->isDirectory() ? 'd' : (entry->is_hidden ? 'h' : '-');
-            if (entry->note.empty())
+            std::string note = entry->listNote();
+            if (note.empty())
                 Serial.printf("%c %8lu  \"%s\"\r\n", kind, entry->size, entry->name.c_str());
             else
-                Serial.printf("%c %8lu  \"%s\"  %s\r\n", kind, entry->size, entry->name.c_str(), entry->note.c_str());
+                Serial.printf("%c %8lu  \"%s\"  %s\r\n", kind, entry->size, entry->name.c_str(), note.c_str());
         }
         entry.reset(destPath->getNextFileInDir());
     }

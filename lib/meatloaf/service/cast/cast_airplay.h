@@ -38,7 +38,9 @@ public:
                  const std::string &content_type, int &code, std::string &resp, std::string &err,
                  int64_t deadline_ms);
     // Hold the session while media is loaded on the receiver; true also starts the loading grace.
-    void playing(bool on);
+    void playing(bool on, const std::string &source = "");
+    // The link last played on this session (kept across a closed and reopened channel).
+    std::string source();
     // The state to report for a parsed /playback-info state: an idle during the loading grace is
     // buffering. Releases the hold once the media has really ended.
     CastState settle(CastState parsed);
@@ -56,6 +58,7 @@ private:
     bool playing_ = false;
     bool loaded_ = false;   // a non-idle status was seen since the last play
     int64_t play_ms_ = 0;
+    std::string source_;
 };
 
 class AirPlayDriver : public CastDriver
@@ -84,5 +87,4 @@ private:
 
     CastDevice dev_;
     std::shared_ptr<AirPlayMSession> sess_; // held while this driver lives
-    std::string source_;
 };

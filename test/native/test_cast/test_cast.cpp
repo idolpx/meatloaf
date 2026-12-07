@@ -1,5 +1,7 @@
 // cast:// pure core tests.  pio test -e native -f native/test_cast
 #include <unity.h>
+#include <cmath>
+#include <climits>
 #include "cast_command.h"
 #include "cast_stream.h"
 #include "string_utils.h"
@@ -957,6 +959,33 @@ static void test_airplay_resolve_state_loading_grace()
     TEST_ASSERT_TRUE(airplayResolveState(CastState::Paused, true, 999999) == CastState::Paused);
 }
 
+static void test_airplay_info_malformed_tags()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>x</key><><key>duration</key><real>5</real><key>rate</key><real>1</real>"), st));
+    TEST_ASSERT_EQUAL(5, st.duration);
+    CastStatus s2; // a value with no closing tag
+    airplayParsePlaybackInfo("<plist><dict><key>duration</key><real>5", s2);
+}
+static void test_airplay_info_huge_values_clamp()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>duration</key><real>1e12</real><key>position</key><real>5e11</real><key>rate</key><real>1</real>"), st));
+    TEST_ASSERT_EQUAL(INT32_MAX, st.duration); TEST_ASSERT_EQUAL(INT32_MAX, st.position);
+    TEST_ASSERT_EQUAL(INT32_MAX, airplaySeekTarget(2e12, 3e12, 30));
+}
+static void test_airplay_seek_infinite_duration_is_live()
+{
+    TEST_ASSERT_EQUAL(-1, airplaySeekTarget(30, INFINITY, 30));
+    TEST_ASSERT_EQUAL(-1, airplaySeekTarget(30, NAN, 30));
+}
+static void test_airplay_response_oversized_length()
+{
+    int code = 0; std::string body; size_t used = 0;
+    TEST_ASSERT_TRUE(airplayParseResponse("HTTP/1.1 200 OK\r\nContent-Length: 4294967290\r\n\r\nx", code, body, used));
+    TEST_ASSERT_EQUAL(-1, code);
+}
+
 static void test_parse_volume()
 {
     CastCommand c; std::string err;
@@ -1268,6 +1297,6 @@ int main(int, char **)
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
     RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment); RUN_TEST(test_dedupe_keeps_model_from_airplay_entry);
-    RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error); RUN_TEST(test_airplay_info_captured_appletv3); RUN_TEST(test_airplay_info_reads_top_level_keys_only); RUN_TEST(test_airplay_resolve_state_loading_grace);
+    RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error); RUN_TEST(test_airplay_info_captured_appletv3); RUN_TEST(test_airplay_info_reads_top_level_keys_only); RUN_TEST(test_airplay_resolve_state_loading_grace); RUN_TEST(test_airplay_info_malformed_tags); RUN_TEST(test_airplay_info_huge_values_clamp); RUN_TEST(test_airplay_seek_infinite_duration_is_live); RUN_TEST(test_airplay_response_oversized_length);
     return UNITY_END();
 }
