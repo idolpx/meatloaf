@@ -67,6 +67,38 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
 
+## License header on new source files
+
+Every new source file Meatloaf authors (`.c`, `.cpp`, `.h`, `.hpp`, `.py`, `.sh`, under `lib/`,
+`src/`, `include/`, `test/`, `components/` or anywhere else in the repo) starts with the project's
+GPL v3 header, before anything else, including `#pragma once`, include guards and the
+`// MEATLOAF-GATE` line. Use the year the file is created:
+
+```
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2026 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+```
+
+Python and shell files use the same text with `#` instead of `//` (after a `#!` line, if any).
+**Vendored third-party code keeps its own license header** (libarchive, libsmb2, afpfs-ng, VICE,
+tapclean, sd2iec ports and the like): never replace or add to it. A file ported from such code
+names its origin and license below the Meatloaf header. Generated files (fixtures, tables
+produced by a script) need no header.
+
 ## What is Meatloaf?
 
 Meatloaf is an ESP32-based hardware device that emulates a floppy drive and other peripherals for Commodore computers (C64/C128/VIC20/+4). It connects to the IEC serial port and enables loading software from internal flash, SD cards, or via WiFi from various network protocols (HTTP, SMB, FTP, WebDAV, etc.). It also functions as a WiFi modem for telnet BBS access and provides a JSON parser for web service integration directly from BASIC v2.
