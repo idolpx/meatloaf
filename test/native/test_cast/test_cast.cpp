@@ -8,6 +8,7 @@
 #include "cast_sonos_xml.h"
 #include "cast_v2.h"
 #include "cast_chromecast_json.h"
+#include "cast_airplay_proto.h"
 #include "fixtures/fixtures.h"
 #include "cast_adb.h"
 #include "fixtures/adbkey_fixture.h"
@@ -815,6 +816,113 @@ static void test_dedupe_keeps_model_from_airplay_entry()
     TEST_ASSERT_EQUAL_STRING("A", e[0].model.c_str());
 }
 
+static std::string apPlist(const std::string &inner)
+{
+    return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n") + inner + "</dict>\n</plist>\n";
+}
+static void test_airplay_request_play()
+{
+    std::string r = airplayRequest("POST", "/play", "S1", airplayPlayBody("http://h/a.mp4"), "text/parameters");
+    TEST_ASSERT_EQUAL(0, (int)r.find("POST /play HTTP/1.1\r\n"));
+    TEST_ASSERT_TRUE(r.find("X-Apple-Session-ID: S1\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(r.find("User-Agent: MediaControl/1.0\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(r.find("Content-Type: text/parameters\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(r.find("Content-Length: 51\r\n") != std::string::npos);
+    const std::string tail = "\r\n\r\nContent-Location: http://h/a.mp4\nStart-Position: 0\n";
+    TEST_ASSERT_TRUE(r.size() >= tail.size() && r.compare(r.size() - tail.size(), tail.size(), tail) == 0);
+}
+static void test_airplay_request_no_body()
+{
+    std::string r = airplayRequest("POST", "/stop", "S1");
+    TEST_ASSERT_TRUE(r.find("Content-Length: 0\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(r.find("Content-Type") == std::string::npos);
+}
+static void test_airplay_response_complete()
+{
+    int code = 0; std::string body; size_t used = 0;
+    TEST_ASSERT_TRUE(airplayParseResponse("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhelloHTTP/1.1", code, body, used));
+    TEST_ASSERT_EQUAL(200, code); TEST_ASSERT_EQUAL_STRING("hello", body.c_str()); TEST_ASSERT_EQUAL(43, (int)used);
+    TEST_ASSERT_TRUE(airplayParseResponse("HTTP/1.1 404 Not Found\r\n\r\n", code, body, used));
+    TEST_ASSERT_EQUAL(404, code); TEST_ASSERT_EQUAL_STRING("", body.c_str());
+}
+static void test_airplay_response_incomplete()
+{
+    int code = 0; std::string body; size_t used = 0;
+    TEST_ASSERT_FALSE(airplayParseResponse("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel", code, body, used));
+    TEST_ASSERT_FALSE(airplayParseResponse("HTTP/1.1 200 OK\r\nContent-Len", code, body, used));
+}
+static void test_airplay_scrub()
+{
+    double d = 0, p = 0;
+    TEST_ASSERT_TRUE(airplayParseScrub("duration: 596.458333\nposition: 12.250000\n", d, p));
+    TEST_ASSERT_EQUAL(596458, (int)(d * 1000 + 0.5)); TEST_ASSERT_EQUAL(12250, (int)(p * 1000 + 0.5));
+    TEST_ASSERT_FALSE(airplayParseScrub("", d, p));
+}
+static void test_airplay_info_playing()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>duration</key>\n<real>596.458</real>\n<key>position</key>\n<real>12.7</real>\n<key>rate</key>\n<real>1</real>\n<key>readyToPlay</key>\n<true/>\n"), st));
+    TEST_ASSERT_TRUE(st.state == CastState::Playing); TEST_ASSERT_EQUAL(12, st.position); TEST_ASSERT_EQUAL(596, st.duration);
+}
+static void test_airplay_info_paused()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>duration</key><real>596</real><key>position</key><real>40</real><key>rate</key><integer>0</integer><key>readyToPlay</key><true/>"), st));
+    TEST_ASSERT_TRUE(st.state == CastState::Paused);
+}
+static void test_airplay_info_buffering()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>duration</key><real>596</real><key>rate</key><real>0</real><key>playbackBufferEmpty</key><true/><key>readyToPlay</key><false/>"), st));
+    TEST_ASSERT_TRUE(st.state == CastState::Buffering);
+}
+static void test_airplay_info_idle()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict/></plist>", st));
+    TEST_ASSERT_TRUE(st.state == CastState::Idle); TEST_ASSERT_EQUAL(-1, st.position); TEST_ASSERT_EQUAL(-1, st.duration);
+    CastStatus s2;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist(""), s2));
+    TEST_ASSERT_TRUE(s2.state == CastState::Idle);
+}
+static void test_airplay_info_failed_load_is_idle()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>readyToPlay</key><false/>"), st));
+    TEST_ASSERT_TRUE(st.state == CastState::Idle);
+}
+static void test_airplay_info_live_stream()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>duration</key><real>0</real><key>position</key><real>30</real><key>rate</key><real>1</real><key>readyToPlay</key><true/>"), st));
+    TEST_ASSERT_TRUE(st.state == CastState::Playing); TEST_ASSERT_EQUAL(30, st.position); TEST_ASSERT_EQUAL(-1, st.duration);
+    CastStatus s2;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>duration</key><string>inf</string><key>position</key><real>30</real><key>rate</key><real>1</real><key>readyToPlay</key><true/>"), s2));
+    TEST_ASSERT_TRUE(s2.state == CastState::Playing); TEST_ASSERT_EQUAL(-1, s2.duration);
+}
+static void test_airplay_info_not_plist()
+{
+    CastStatus st;
+    TEST_ASSERT_FALSE(airplayParsePlaybackInfo("garbage", st));
+}
+static void test_airplay_seek_target()
+{
+    TEST_ASSERT_EQUAL(42, airplaySeekTarget(12, 596, 30));
+    TEST_ASSERT_EQUAL(596, airplaySeekTarget(590, 596, 30));
+    TEST_ASSERT_EQUAL(0, airplaySeekTarget(10, 596, -30));
+    TEST_ASSERT_EQUAL(60, airplaySeekTarget(30, 0, 30));
+    TEST_ASSERT_EQUAL(0, airplaySeekTarget(30, -1, -60));
+}
+static void test_airplay_http_error()
+{
+    TEST_ASSERT_EQUAL_STRING("airplay pairing not supported yet", airplayHttpError(401, "/play").c_str());
+    TEST_ASSERT_EQUAL_STRING("airplay pairing not supported yet", airplayHttpError(470, "/rate?value=1.000000").c_str());
+    TEST_ASSERT_EQUAL_STRING("this airplay receiver cannot play links", airplayHttpError(404, "/play").c_str());
+    TEST_ASSERT_EQUAL_STRING("this airplay receiver cannot play links", airplayHttpError(501, "/play").c_str());
+    TEST_ASSERT_EQUAL_STRING("airplay http 404", airplayHttpError(404, "/scrub").c_str());
+    TEST_ASSERT_EQUAL_STRING("airplay http 500", airplayHttpError(500, "/play").c_str());
+}
+
 static void test_parse_volume()
 {
     CastCommand c; std::string err;
@@ -1126,5 +1234,6 @@ int main(int, char **)
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
     RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment); RUN_TEST(test_dedupe_keeps_model_from_airplay_entry);
+    RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error);
     return UNITY_END();
 }
