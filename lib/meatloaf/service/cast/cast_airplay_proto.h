@@ -23,3 +23,9 @@ bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st);
 int32_t airplaySeekTarget(double position, double duration, int32_t delta);
 // The error a failed request reports.
 std::string airplayHttpError(int code, const std::string &path);
+
+// After /play an Apple TV answers /playback-info with no duration until the media has loaded, which
+// parses as idle. Until something was seen loaded, an idle within this long of the play is still
+// loading: reported as buffering, and the connection that sent /play is kept.
+#define AIRPLAY_LOAD_GRACE_MS 60000
+CastState airplayResolveState(CastState parsed, bool seen_loaded, int64_t ms_since_play);

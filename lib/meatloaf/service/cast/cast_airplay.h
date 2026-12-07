@@ -37,8 +37,11 @@ public:
     bool request(const std::string &method, const std::string &path, const std::string &body,
                  const std::string &content_type, int &code, std::string &resp, std::string &err,
                  int64_t deadline_ms);
-    // Hold the session while media is loaded on the receiver.
+    // Hold the session while media is loaded on the receiver; true also starts the loading grace.
     void playing(bool on);
+    // The state to report for a parsed /playback-info state: an idle during the loading grace is
+    // buffering. Releases the hold once the media has really ended.
+    CastState settle(CastState parsed);
 
 private:
     enum class Rx { Response, Timeout, Dead };
@@ -51,6 +54,8 @@ private:
     std::string rx_;
     std::string name_, model_;
     bool playing_ = false;
+    bool loaded_ = false;   // a non-idle status was seen since the last play
+    int64_t play_ms_ = 0;
 };
 
 class AirPlayDriver : public CastDriver

@@ -170,6 +170,13 @@ bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st)
     return true;
 }
 
+CastState airplayResolveState(CastState parsed, bool seen_loaded, int64_t ms_since_play)
+{
+    if (parsed == CastState::Idle && !seen_loaded && ms_since_play < AIRPLAY_LOAD_GRACE_MS)
+        return CastState::Buffering;
+    return parsed;
+}
+
 int32_t airplaySeekTarget(double position, double duration, int32_t delta)
 {
     if (!(duration > 0)) return -1;
