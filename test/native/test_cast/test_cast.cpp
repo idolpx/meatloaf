@@ -948,6 +948,15 @@ static void test_airplay_info_reads_top_level_keys_only()
     TEST_ASSERT_TRUE(s2.state == CastState::Idle);
 }
 
+static void test_airplay_resolve_state_loading_grace()
+{
+    TEST_ASSERT_TRUE(airplayResolveState(CastState::Idle, false, 9500) == CastState::Buffering);
+    TEST_ASSERT_TRUE(airplayResolveState(CastState::Idle, false, AIRPLAY_LOAD_GRACE_MS) == CastState::Idle);
+    TEST_ASSERT_TRUE(airplayResolveState(CastState::Idle, true, 9500) == CastState::Idle); // loaded, then ended
+    TEST_ASSERT_TRUE(airplayResolveState(CastState::Playing, false, 100) == CastState::Playing);
+    TEST_ASSERT_TRUE(airplayResolveState(CastState::Paused, true, 999999) == CastState::Paused);
+}
+
 static void test_parse_volume()
 {
     CastCommand c; std::string err;
@@ -1259,6 +1268,6 @@ int main(int, char **)
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
     RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment); RUN_TEST(test_dedupe_keeps_model_from_airplay_entry);
-    RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error); RUN_TEST(test_airplay_info_captured_appletv3); RUN_TEST(test_airplay_info_reads_top_level_keys_only);
+    RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error); RUN_TEST(test_airplay_info_captured_appletv3); RUN_TEST(test_airplay_info_reads_top_level_keys_only); RUN_TEST(test_airplay_resolve_state_loading_grace);
     return UNITY_END();
 }
