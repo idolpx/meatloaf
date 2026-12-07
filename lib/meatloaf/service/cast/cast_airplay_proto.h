@@ -18,7 +18,8 @@ bool airplayParseResponse(const std::string &buf, int &code, std::string &body, 
 bool airplayParseScrub(const std::string &body, double &duration, double &position);
 // GET /playback-info (an XML plist) to state, position and duration in whole seconds (-1 unknown).
 bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st);
-// position + delta, not below 0, not past duration when the duration is known (> 0).
+// position + delta, clamped to 0..duration; -1 when there is no duration (a live stream cannot be
+// seeked: the receiver stops it).
 int32_t airplaySeekTarget(double position, double duration, int32_t delta);
 // The error a failed request reports.
 std::string airplayHttpError(int code, const std::string &path);

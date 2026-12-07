@@ -10,6 +10,7 @@
 #include "cast_chromecast_json.h"
 #include "cast_airplay_proto.h"
 #include "fixtures/fixtures.h"
+#include "fixtures/airplay_fixtures.h"
 #include "cast_adb.h"
 #include "fixtures/adbkey_fixture.h"
 
@@ -910,8 +911,9 @@ static void test_airplay_seek_target()
     TEST_ASSERT_EQUAL(42, airplaySeekTarget(12, 596, 30));
     TEST_ASSERT_EQUAL(596, airplaySeekTarget(590, 596, 30));
     TEST_ASSERT_EQUAL(0, airplaySeekTarget(10, 596, -30));
-    TEST_ASSERT_EQUAL(60, airplaySeekTarget(30, 0, 30));
-    TEST_ASSERT_EQUAL(0, airplaySeekTarget(30, -1, -60));
+    // A live stream: /scrub reports no duration, and seeking it stops the stream (Apple TV 3).
+    TEST_ASSERT_EQUAL(-1, airplaySeekTarget(30, 0, 30));
+    TEST_ASSERT_EQUAL(-1, airplaySeekTarget(30, -1, -60));
 }
 static void test_airplay_http_error()
 {
@@ -921,6 +923,29 @@ static void test_airplay_http_error()
     TEST_ASSERT_EQUAL_STRING("this airplay receiver cannot play links", airplayHttpError(501, "/play").c_str());
     TEST_ASSERT_EQUAL_STRING("airplay http 404", airplayHttpError(404, "/scrub").c_str());
     TEST_ASSERT_EQUAL_STRING("airplay http 500", airplayHttpError(500, "/play").c_str());
+}
+
+static void test_airplay_info_captured_appletv3()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(kAirPlayInfoPlaying, st));
+    TEST_ASSERT_TRUE(st.state == CastState::Playing); TEST_ASSERT_EQUAL(634, st.duration); TEST_ASSERT_TRUE(st.position >= 1);
+    CastStatus sp;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(kAirPlayInfoPaused, sp));
+    TEST_ASSERT_TRUE(sp.state == CastState::Paused); TEST_ASSERT_EQUAL(634, sp.duration); TEST_ASSERT_EQUAL(1, sp.position);
+    CastStatus si;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(kAirPlayInfoIdle, si));
+    TEST_ASSERT_TRUE(si.state == CastState::Idle);
+}
+static void test_airplay_info_reads_top_level_keys_only()
+{
+    CastStatus st;
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>loadedTimeRanges</key><array><dict><key>duration</key><real>17.7</real><key>start</key><real>0.04</real></dict></array>"
+        "<key>duration</key><real>634.5</real><key>position</key><real>2</real><key>rate</key><real>1</real><key>readyToPlay</key><true/>"), st));
+    TEST_ASSERT_EQUAL(634, st.duration);
+    CastStatus s2; // only a nested duration: nothing is loaded
+    TEST_ASSERT_TRUE(airplayParsePlaybackInfo(apPlist("<key>seekableTimeRanges</key><array><dict><key>duration</key><real>5</real></dict></array><key>readyToPlay</key><false/>"), s2));
+    TEST_ASSERT_TRUE(s2.state == CastState::Idle);
 }
 
 static void test_parse_volume()
@@ -1234,6 +1259,6 @@ int main(int, char **)
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
     RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment); RUN_TEST(test_dedupe_keeps_model_from_airplay_entry);
-    RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error);
+    RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error); RUN_TEST(test_airplay_info_captured_appletv3); RUN_TEST(test_airplay_info_reads_top_level_keys_only);
     return UNITY_END();
 }
