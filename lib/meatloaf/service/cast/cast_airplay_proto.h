@@ -1,0 +1,24 @@
+// AirPlay 1 (Apple TV 2nd/3rd gen, no pairing): request text and response parsing, no I/O.
+#pragma once
+#include "cast_driver.h"
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+// A whole HTTP/1.1 request: request line, User-Agent, X-Apple-Session-ID, Content-Type (when given),
+// Content-Length (always), blank line, body.
+std::string airplayRequest(const std::string &method, const std::string &path, const std::string &session_id,
+                           const std::string &body = "", const std::string &content_type = "");
+// The text/parameters body of POST /play.
+std::string airplayPlayBody(const std::string &url);
+// False until the status line, the headers and Content-Length bytes of body are all in buf (no
+// Content-Length = no body); consumed = the bytes the response used.
+bool airplayParseResponse(const std::string &buf, int &code, std::string &body, size_t &consumed);
+// GET /scrub: "duration: <s>\nposition: <s>\n".
+bool airplayParseScrub(const std::string &body, double &duration, double &position);
+// GET /playback-info (an XML plist) to state, position and duration in whole seconds (-1 unknown).
+bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st);
+// position + delta, not below 0, not past duration when the duration is known (> 0).
+int32_t airplaySeekTarget(double position, double duration, int32_t delta);
+// The error a failed request reports.
+std::string airplayHttpError(int code, const std::string &path);

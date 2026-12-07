@@ -12,5 +12,6 @@
 #include "../../../lib/meatloaf/service/cast/cast_v2.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_chromecast_json.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_adb.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_airplay_proto.cpp"
 #include "../test_disk_write/native_stubs.cpp"
 
