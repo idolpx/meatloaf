@@ -26,6 +26,8 @@ public:
     uint32_t position() override { return pos_; }
     bool eos() override { return false; }
     bool isNetwork() override { return true; }
+    // Runs one command line as if written; false if it failed (its error is the next status).
+    bool run(const std::string &line) { execute(line); return !has_error_; }
 
 private:
     void execute(const std::string &line);

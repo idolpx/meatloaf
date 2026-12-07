@@ -1036,6 +1036,38 @@ void test_adb_stop_command()
     TEST_ASSERT_EQUAL_STRING("", adbStopCommand(st).c_str());
 }
 
+static void test_open_target_splits_device_and_fragment()
+{
+    CastOpenTarget t;
+    castParseOpenTarget("roku ultra", t);
+    TEST_ASSERT_EQUAL_STRING("roku ultra", t.device.c_str());
+    TEST_ASSERT_FALSE(t.hasAction());
+    castParseOpenTarget("#http://h/a.mp4", t);
+    TEST_ASSERT_EQUAL_STRING("", t.device.c_str());
+    TEST_ASSERT_EQUAL_STRING("http://h/a.mp4", t.url.c_str());
+    TEST_ASSERT_EQUAL_STRING("", t.control.c_str());
+    castParseOpenTarget("roku ultra#https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=10", t);
+    TEST_ASSERT_EQUAL_STRING("roku ultra", t.device.c_str());
+    TEST_ASSERT_EQUAL_STRING("https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=10", t.url.c_str());
+    castParseOpenTarget("#c=pause", t);
+    TEST_ASSERT_EQUAL_STRING("", t.url.c_str());
+    TEST_ASSERT_EQUAL_STRING("pause", t.control.c_str());
+    castParseOpenTarget("#c=vol%2050", t);
+    TEST_ASSERT_EQUAL_STRING("vol 50", t.control.c_str());
+    castParseOpenTarget("#u=http://h/x?a=1&b=2&c=seek 30", t);
+    TEST_ASSERT_EQUAL_STRING("http://h/x?a=1&b=2", t.url.c_str());
+    TEST_ASSERT_EQUAL_STRING("seek 30", t.control.c_str());
+    castParseOpenTarget("#U=http://h/x", t);
+    TEST_ASSERT_EQUAL_STRING("http://h/x", t.url.c_str());
+    TEST_ASSERT_EQUAL_STRING("", t.control.c_str());
+    castParseOpenTarget("#c=mute&u=http://h/y", t);
+    TEST_ASSERT_EQUAL_STRING("http://h/y", t.url.c_str());
+    TEST_ASSERT_EQUAL_STRING("mute", t.control.c_str());
+    castParseOpenTarget("tv#", t);
+    TEST_ASSERT_EQUAL_STRING("tv", t.device.c_str());
+    TEST_ASSERT_FALSE(t.hasAction());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1076,6 +1108,6 @@ int main(int, char **)
     RUN_TEST(test_castv2_take_frame); RUN_TEST(test_cc_request_id_and_errors);
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
-    RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch);
+    RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment);
     return UNITY_END();
 }

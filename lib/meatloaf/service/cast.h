@@ -2,6 +2,10 @@
 //
 // cast://           lists the discovered players, type tag in the extension column
 // cast://<name>     opens the player's command/status channel (CASTMStream)
+// cast://[<name>]#<link>                  opens it and plays <link>
+// cast://[<name>]#c=<command>             opens it and sends <command>
+// cast://[<name>]#u=<link>&c=<command>    both, play first
+//                   (no <name> = the last player opened, kept in config)
 //
 // Google Cast references:
 // https://developers.google.com/cast/docs/reference/web_sender/chrome.cast.SenderApplication
@@ -22,6 +26,7 @@
 #include "string_utils.h"
 
 #include "cast/cast_driver.h"
+#include "cast/cast_command.h"
 
 #include <memory>
 #include <mutex>
@@ -68,7 +73,7 @@ public:
     std::shared_ptr<MStream> getSourceStream(std::ios_base::openmode mode = std::ios_base::in) override;
     std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src) override { return src; }
 
-    bool isDirectory() override { return device_.empty(); }
+    bool isDirectory() override { return device_.empty() && !action_.hasAction(); }
     bool exists() override;
     bool remove() override { return false; }
     bool rename(std::string) override { return false; }
@@ -78,7 +83,8 @@ public:
 
 private:
     std::shared_ptr<CASTMSession> session_;
-    std::string device_;  // empty = root
+    std::string device_;  // empty = root, or the last player when action_ has one
+    CastOpenTarget action_;
     std::vector<CastDevice> list_;
     size_t dir_index_ = 0;
     bool dir_open_ = false;

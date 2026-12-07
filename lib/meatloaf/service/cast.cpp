@@ -12,6 +12,7 @@
 #include "service/mdns.h"
 
 #include "fnSystem.h"
+#include "mlConfig.h"
 #include "../../../include/debug.h"
 #include "../../../include/global_defines.h"
 
@@ -286,18 +287,41 @@ std::shared_ptr<CastDriver> castMakeDriver(const CastDevice &dev)
  * CASTMFile
  ********************************************************/
 
+// The last player opened by name, so "cast://#<link>" knows where to go. Kept in config so a
+// program still works after a reboot; written only when it changes.
+static std::mutex s_last_mutex;
+
+static std::string castLastDevice()
+{
+    std::lock_guard<std::mutex> l(s_last_mutex);
+    return json_str(json_object_at(mlConfig.data(), "cast"), "last_device");
+}
+
+static void castSetLastDevice(const std::string &name)
+{
+    std::lock_guard<std::mutex> l(s_last_mutex);
+    auto &node = json_object_at(mlConfig.data(), "cast");
+    if (json_str(node, "last_device") == name) return;
+    node["last_device"] = name;
+    mlConfig.save();
+}
+
 CASTMFile::CASTMFile(std::string path) : MFile(path)
 {
     type = MFILE_SERVICE;
     session_ = SessionBroker::obtain<CASTMSession>("cast", 0);
 
-    // cast:, cast://, cast:/// -> root; cast://<name>[/] -> that player
+    // cast:, cast://, cast:/// -> root; cast://<name>[/] -> that player;
+    // cast://[<name>]#<fragment> -> that (or the last) player, with something to do on open
     std::string rest = path.size() >= 5 ? path.substr(5) : "";
     while (!rest.empty() && rest.front() == '/') rest.erase(0, 1);
-    while (!rest.empty() && rest.back() == '/') rest.pop_back();
-    device_ = rest;
+    castParseOpenTarget(rest, action_);
+    device_ = action_.device;
+    while (!device_.empty() && device_.back() == '/') device_.pop_back();
+    if (device_.empty() && action_.hasAction())
+        device_ = castLastDevice();
     url = "cast://" + device_;
-    if (!device_.empty())
+    if (!device_.empty() || action_.hasAction())
     {
         name = device_;
         // A player is a resource acted on in place, never a location: the drive
@@ -308,7 +332,7 @@ CASTMFile::CASTMFile(std::string path) : MFile(path)
 
 bool CASTMFile::exists()
 {
-    if (device_.empty()) return true;
+    if (device_.empty()) return !action_.hasAction();
     CastDevice d;
     return session_ && session_->find(device_, d);
 }
@@ -360,6 +384,12 @@ std::shared_ptr<MStream> CASTMFile::getSourceStream(std::ios_base::openmode mode
         "cast://" + dev.name, castMakeDriver(dev), fnSystem.Net.get_ip4_address_str(),
         std::vector<std::string>{ WWW_ROOT "/", "/sd" WWW_ROOT "/" }, local_file_ok);
     if (!stream->open(mode)) return nullptr;
+    castSetLastDevice(dev.name);
+    // Act on open; a failure shows as the first status line, and a failed play skips the command.
+    if (!action_.url.empty() && !stream->run("play " + action_.url))
+        return stream;
+    if (!action_.control.empty())
+        stream->run(action_.control);
     return stream;
 }
 
