@@ -4,6 +4,7 @@
 #include "cast_command.h"
 #include "string_utils.h"
 
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
@@ -408,6 +409,56 @@ bool castNameMatches(const std::string &name, const std::string &pattern)
 {
     std::string e = name, p = pattern;
     return mstr::compareFilename(e, p, true, false);
+}
+
+static std::string castPercentDecode(const std::string &in)
+{
+    std::string o;
+    for (size_t i = 0; i < in.size(); i++)
+    {
+        if (in[i] == '%' && i + 2 < in.size() && isxdigit((unsigned char)in[i + 1]) &&
+            isxdigit((unsigned char)in[i + 2]))
+        {
+            o += (char)strtol(in.substr(i + 1, 2).c_str(), nullptr, 16);
+            i += 2;
+        }
+        else
+            o += in[i];
+    }
+    return o;
+}
+
+static bool castKeyIs(const std::string &s, size_t at, char key)
+{
+    return at + 1 < s.size() && tolower((unsigned char)s[at]) == key && s[at + 1] == '=';
+}
+
+void castParseOpenTarget(const std::string &rest, CastOpenTarget &out)
+{
+    out = CastOpenTarget();
+    size_t hash = rest.find('#');
+    out.device = rest.substr(0, hash);
+    if (hash == std::string::npos) return;
+    std::string frag = rest.substr(hash + 1);
+    if (castKeyIs(frag, 0, 'c'))
+    {
+        // c=<command>[&u=<link>]: a command has no '&', so the first "&u=" ends it
+        size_t u = frag.find("&u=");
+        if (u == std::string::npos) u = frag.find("&U=");
+        out.control = castPercentDecode(frag.substr(2, u == std::string::npos ? std::string::npos : u - 2));
+        if (u != std::string::npos) out.url = frag.substr(u + 3);
+    }
+    else if (castKeyIs(frag, 0, 'u'))
+    {
+        // u=<link>[&c=<command>]: the link may hold '&' and '=', so the LAST "&c=" ends it
+        size_t c = frag.rfind("&c=");
+        size_t C = frag.rfind("&C=");
+        if (c == std::string::npos || (C != std::string::npos && C > c)) c = C;
+        out.url = frag.substr(2, c == std::string::npos ? std::string::npos : c - 2);
+        if (c != std::string::npos) out.control = castPercentDecode(frag.substr(c + 3));
+    }
+    else
+        out.url = frag;
 }
 
 #endif // DISABLE_CAST

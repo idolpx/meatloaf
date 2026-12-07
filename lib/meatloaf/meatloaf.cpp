@@ -855,7 +855,20 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
     //Debug_println("vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv");
     //Debug_printv("targetPath[%s]", path.c_str());
 
-    std::vector<std::string> paths = mstr::split(path,'/');
+    // A fragment can carry a whole URL ("cast://tv#http://host/a.mp4"): its '/'s are not path
+    // separators, and its names must not be sniffed for a filesystem. Split only the part before
+    // it, and put it back on the last component once the filesystems are chosen. A fragment with
+    // no '/' ("#cache=sd", a local "a#b.d64") splits exactly as it always did.
+    std::string fragment;
+    std::vector<std::string> paths;
+    {
+        size_t hash = path.find('#');
+        if (hash != std::string::npos && path.find('/', hash) != std::string::npos)
+            fragment = path.substr(hash);
+        else
+            hash = std::string::npos;
+        paths = mstr::split(hash == std::string::npos ? path : path.substr(0, hash), '/');
+    }
     auto pathIterator = paths.end();
     auto begin = paths.begin();
     auto end = paths.end();
@@ -876,6 +889,9 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
         if ( schemeFS != *availableFS.begin() )
             targetFileSystem = schemeFS;
     }
+
+    if ( !fragment.empty() && !paths.empty() )
+        paths.back() += fragment;
 
     // targetFile is for access to the file in the container stream
     auto sourcePath = mstr::joinToString(&begin, &pathIterator, "/");

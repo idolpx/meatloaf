@@ -53,3 +53,16 @@ private:
 void castDedupeByIp(std::vector<CastDevice> &devs);
 void castAssignNames(std::vector<CastDevice> &devs);
 bool castNameMatches(const std::string &name, const std::string &pattern);
+
+// The part of a cast:// path after "cast://": "<device>[#<fragment>]". The fragment is either a
+// link to play ("#http://...") or "u=<link>" and/or "c=<command>" ("#u=<link>&c=pause",
+// "#c=vol%2050"). The link is kept as typed; the command is percent-decoded. An empty device
+// means the last player opened.
+struct CastOpenTarget
+{
+    std::string device;
+    std::string url;
+    std::string control;
+    bool hasAction() const { return !url.empty() || !control.empty(); }
+};
+void castParseOpenTarget(const std::string &rest, CastOpenTarget &out);
