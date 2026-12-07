@@ -86,6 +86,13 @@ A connection the receiver closed (HTTP keep-alive timeout) is reopened once with
 as the Fire TV driver does. Reopening during playback would stop the video on a receiver that ties
 playback to the connection; the keep-alive poll is what prevents that from happening while playing.
 
+## Model
+
+Discovery keeps the `model` TXT value of each `_airplay` answer (`AppleTV2,1`, `AppleTV3,2`,
+`AudioAccessory5,1` ...) in a new `CastDevice::model` field (empty for other types). The driver logs
+`airplay <ip>: <name> model <model>` when its session connects, and the console `ls cast://` shows it
+after the name. The C64 listing is unchanged (its type column has room for 4 characters only).
+
 ## Files
 
 - `cast_airplay.h/.cpp`: `AirPlayMSession` (socket, HTTP/1.1 framing, keep-alive, hold) and
