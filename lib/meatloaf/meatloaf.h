@@ -494,6 +494,7 @@ public:
     std::string media_archive;
     std::string media_image;
     std::string media_dir;
+    std::string note;   // free text the console ls prints after the name (a cast:// player's model)
     uint8_t media_partition = 0;
     uint16_t media_blocks_free = 0;
     uint16_t media_block_size = 256;

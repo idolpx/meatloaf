@@ -26,6 +26,7 @@ struct CastDevice
     std::string ip;
     uint16_t port = 0;
     std::string id;
+    std::string model; // AirPlay TXT "model" (AppleTV3,2, 4670X ...); empty when not announced
 };
 
 enum class CastState { Idle, Buffering, Playing, Paused, Error };

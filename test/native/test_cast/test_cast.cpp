@@ -798,6 +798,23 @@ static void test_dedupe_sonos_beats_airplay()
     TEST_ASSERT_TRUE(d[0].type == CastType::Sonos);
 }
 
+static void test_dedupe_keeps_model_from_airplay_entry()
+{
+    std::vector<CastDevice> d(2);
+    d[0].type = CastType::AppleTV; d[0].ip = "192.168.1.153"; d[0].name = "Roku Ultra"; d[0].model = "4670X";
+    d[1].type = CastType::Roku; d[1].ip = "192.168.1.153"; d[1].name = "roku ultra";
+    castDedupeByIp(d);
+    TEST_ASSERT_EQUAL(1, (int)d.size());
+    TEST_ASSERT_TRUE(d[0].type == CastType::Roku);
+    TEST_ASSERT_EQUAL_STRING("4670X", d[0].model.c_str());
+
+    std::vector<CastDevice> e(2);
+    e[0].type = CastType::Roku; e[0].ip = "192.168.1.9"; e[0].model = "A";
+    e[1].type = CastType::AppleTV; e[1].ip = "192.168.1.9"; e[1].model = "B";
+    castDedupeByIp(e);
+    TEST_ASSERT_EQUAL_STRING("A", e[0].model.c_str());
+}
+
 static void test_parse_volume()
 {
     CastCommand c; std::string err;
@@ -1108,6 +1125,6 @@ int main(int, char **)
     RUN_TEST(test_castv2_take_frame); RUN_TEST(test_cc_request_id_and_errors);
     RUN_TEST(test_cc_receiver_picks_media_app); RUN_TEST(test_cc_update_media_clears_dead_session);
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
-    RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment);
+    RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment); RUN_TEST(test_dedupe_keeps_model_from_airplay_entry);
     return UNITY_END();
 }

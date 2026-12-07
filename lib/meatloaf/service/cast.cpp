@@ -194,6 +194,8 @@ bool CASTMSession::discover(bool force)
                 if (!n.empty()) d.name = n;
                 d.id = mdnsTxt(r, "u");
             }
+            else if (q.ct == CastType::AppleTV)
+                d.model = mdnsTxt(r, "model");
             found.push_back(d);
         }
         if (results) mdns_query_results_free(results);
@@ -360,6 +362,7 @@ MFile *CASTMFile::getNextFileInDir()
     const CastDevice &d = list_[dir_index_++];
     CASTMFile *f = new CASTMFile("cast://" + d.name);
     f->extension = castTypeTag(d.type);
+    f->note = d.model;
     f->size = 0;
     return f;
 }

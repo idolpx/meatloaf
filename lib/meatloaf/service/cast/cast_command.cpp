@@ -360,12 +360,16 @@ void castDedupeByIp(std::vector<CastDevice> &devs)
         if (!k) { out.push_back(d); continue; }
         if (castHasDriver(d.type) && !castHasDriver(k->type))
         {
-            std::string name = k->name;
+            std::string name = k->name, model = k->model;
             *k = d;
             if (k->name.empty()) k->name = name;
+            if (k->model.empty()) k->model = model;
         }
-        else if (k->name.empty())
-            k->name = d.name;
+        else
+        {
+            if (k->name.empty()) k->name = d.name;
+            if (k->model.empty()) k->model = d.model;
+        }
     }
     devs.swap(out);
 }
