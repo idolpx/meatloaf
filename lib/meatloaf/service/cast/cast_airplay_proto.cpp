@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 
 std::string airplayRequest(const std::string &method, const std::string &path, const std::string &session_id,
                            const std::string &body, const std::string &content_type)
@@ -75,69 +76,105 @@ bool airplayParseScrub(const std::string &body, double &duration, double &positi
     return scrubValue(body, "duration", duration) && scrubValue(body, "position", position);
 }
 
-// The element after <key>name</key>: "true"/"false" for <true/>/<false/>, else its text.
-static bool plistValue(const std::string &plist, const char *name, std::string &out)
+// The keys of the top-level dict and their values: "true"/"false" for <true/>/<false/>, the text
+// of <real>/<integer>/<string>. A nested dict or array (loadedTimeRanges carries its own
+// "duration") is skipped. False when there is no top-level dict.
+static bool plistTopLevel(const std::string &p, std::map<std::string, std::string> &out)
 {
-    std::string key = std::string("<key>") + name + "</key>";
-    size_t at = plist.find(key);
+    size_t at = p.find("<plist");
     if (at == std::string::npos) return false;
-    at = plist.find('<', at + key.size());
+    at = p.find("<dict", at);
     if (at == std::string::npos) return false;
-    if (plist.compare(at, 7, "<true/>") == 0) { out = "true"; return true; }
-    if (plist.compare(at, 8, "<false/>") == 0) { out = "false"; return true; }
-    size_t open_end = plist.find('>', at);
-    size_t close = plist.find('<', open_end == std::string::npos ? at : open_end);
-    if (open_end == std::string::npos || close == std::string::npos) return false;
-    out = plist.substr(open_end + 1, close - open_end - 1);
+    if (p.compare(at, 7, "<dict/>") == 0) return true;
+    at = p.find('>', at);
+    if (at == std::string::npos) return false;
+    at++;
+    int depth = 0;
+    std::string key;
+    while ((at = p.find('<', at)) != std::string::npos)
+    {
+        size_t end = p.find('>', at);
+        if (end == std::string::npos) return false;
+        std::string tag = p.substr(at + 1, end - at - 1);
+        size_t next = end + 1;
+        if (tag == "/dict" || tag == "/array")
+        {
+            if (depth == 0) return true; // end of the top-level dict
+            depth--;
+        }
+        else if (tag == "dict" || tag == "array")
+            depth++;
+        else if (depth == 0 && tag == "key")
+        {
+            size_t close = p.find("</key>", next);
+            if (close == std::string::npos) return false;
+            key = p.substr(next, close - next);
+            next = close + 6;
+        }
+        else if (depth == 0 && !key.empty() && (tag == "true/" || tag == "false/"))
+        {
+            out[key] = tag == "true/" ? "true" : "false";
+            key.clear();
+        }
+        else if (depth == 0 && !key.empty() && tag[0] != '/' && tag.back() != '/')
+        {
+            size_t close = p.find('<', next);
+            if (close == std::string::npos) return false;
+            out[key] = p.substr(next, close - next);
+            key.clear();
+            next = close;
+        }
+        at = next;
+    }
     return true;
 }
 
-static bool plistNumber(const std::string &plist, const char *name, double &out)
+static bool plistNumber(const std::map<std::string, std::string> &m, const char *name, double &out)
 {
-    std::string v;
-    if (!plistValue(plist, name, v)) return false;
+    auto it = m.find(name);
+    if (it == m.end()) return false;
     char *end = nullptr;
-    out = strtod(v.c_str(), &end); // "inf" parses as infinity
-    return end != v.c_str();
+    out = strtod(it->second.c_str(), &end); // "inf" parses as infinity
+    return end != it->second.c_str();
 }
 
-static bool plistBool(const std::string &plist, const char *name)
+static bool plistBool(const std::map<std::string, std::string> &m, const char *name)
 {
-    std::string v;
-    return plistValue(plist, name, v) && v == "true";
+    auto it = m.find(name);
+    return it != m.end() && it->second == "true";
 }
 
 bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st)
 {
     st = CastStatus();
-    if (plist.find("<plist") == std::string::npos || plist.find("<dict") == std::string::npos)
-        return false;
+    std::map<std::string, std::string> m;
+    if (!plistTopLevel(plist, m)) return false;
 
     double duration = 0, position = 0, rate = 0;
-    bool has_duration = plistNumber(plist, "duration", duration);
-    plistNumber(plist, "position", position);
-    plistNumber(plist, "rate", rate);
-    bool ready = plistBool(plist, "readyToPlay");
-    bool empty = plistBool(plist, "playbackBufferEmpty");
+    bool has_duration = plistNumber(m, "duration", duration);
+    plistNumber(m, "position", position);
+    plistNumber(m, "rate", rate);
 
     if (!has_duration)
         return true; // nothing loaded (or a load that failed): idle
 
     st.duration = (std::isfinite(duration) && duration > 0) ? (int32_t)duration : -1;
     st.position = (std::isfinite(position) && position >= 0) ? (int32_t)position : -1;
+    // playbackBufferEmpty stays true while playing or paused (Apple TV 3), so readyToPlay decides.
     if (rate > 0)
         st.state = CastState::Playing;
-    else if (!ready || empty)
-        st.state = CastState::Buffering;
-    else
+    else if (plistBool(m, "readyToPlay"))
         st.state = CastState::Paused;
+    else
+        st.state = CastState::Buffering;
     return true;
 }
 
 int32_t airplaySeekTarget(double position, double duration, int32_t delta)
 {
+    if (!(duration > 0)) return -1;
     double t = position + delta;
-    if (duration > 0 && t > duration) t = duration;
+    if (t > duration) t = duration;
     if (t < 0) t = 0;
     return (int32_t)t;
 }

@@ -84,6 +84,8 @@ void AirPlayMSession::unlock()
 void AirPlayMSession::setLabel(const std::string &name, const std::string &model)
 {
     if (!lock(AIRPLAY_REPLY_MS)) return;
+    if (name_ != name || model_ != model)
+        Debug_printv("airplay %s: %s model %s", host.c_str(), name.c_str(), model.empty() ? "?" : model.c_str());
     name_ = name;
     model_ = model;
     unlock();
@@ -102,9 +104,6 @@ bool AirPlayMSession::open(int64_t deadline_ms)
     connect_timeout_ms = std::min<uint32_t>(leftMs(deadline_ms), AIRPLAY_REPLY_MS);
     bool ok = TCPMSession::connect();
     connect_timeout_ms = AIRPLAY_REPLY_MS;
-    if (ok)
-        Debug_printv("airplay %s: %s model %s", host.c_str(), name_.c_str(),
-                     model_.empty() ? "?" : model_.c_str());
     return ok;
 }
 
@@ -326,8 +325,16 @@ CastResult AirPlayDriver::stop()
 
 CastResult AirPlayDriver::seekTo(int32_t sec)
 {
-    if (sec < 0) sec = 0;
-    return call("POST", "/scrub?position=" + std::to_string(sec) + ".000000", nowMs() + AIRPLAY_COMMAND_MS);
+    // Absolute = relative to the current position, so a live stream is refused the same way.
+    const int64_t deadline = nowMs() + AIRPLAY_COMMAND_MS;
+    std::string body;
+    CastResult r = call("GET", "/scrub", deadline, &body);
+    if (!r.ok) return r;
+    double duration = 0, position = 0;
+    if (!airplayParseScrub(body, duration, position)) return CastResult::Fail("bad airplay position");
+    int32_t target = airplaySeekTarget(0, duration, sec < 0 ? 0 : sec);
+    if (target < 0) return CastResult::Fail("cannot seek this stream");
+    return call("POST", "/scrub?position=" + std::to_string(target) + ".000000", deadline);
 }
 
 CastResult AirPlayDriver::seekBy(int32_t sec)
@@ -338,8 +345,9 @@ CastResult AirPlayDriver::seekBy(int32_t sec)
     if (!r.ok) return r;
     double duration = 0, position = 0;
     if (!airplayParseScrub(body, duration, position)) return CastResult::Fail("bad airplay position");
-    return call("POST", "/scrub?position=" + std::to_string(airplaySeekTarget(position, duration, sec)) + ".000000",
-                deadline);
+    int32_t target = airplaySeekTarget(position, duration, sec);
+    if (target < 0) return CastResult::Fail("cannot seek this stream");
+    return call("POST", "/scrub?position=" + std::to_string(target) + ".000000", deadline);
 }
 
 CastResult AirPlayDriver::status(CastStatus &st)
