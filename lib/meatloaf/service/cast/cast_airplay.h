@@ -1,0 +1,83 @@
+// AirPlay 1 driver (Apple TV 2nd/3rd gen, no pairing). Protocol notes are in cast_drivers.h.
+#pragma once
+#include "cast_driver.h"
+#include "network/tcp.h"
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+#include <memory>
+#include <string>
+
+// One HTTP connection per receiver. An AirPlay 1 receiver stops the video when the connection that
+// sent /play closes, so the session holds itself (MSession::hold) from a successful play until a
+// status reports idle, and its keep-alive polls /playback-info meanwhile: closing the C64 channel
+// leaves the video playing.
+//
+// Commands run on the IEC task and keep_alive()/disconnect() on the broker task, so every socket
+// use takes the session's RECURSIVE mutex. Deadlines are absolute, in esp_timer milliseconds.
+class AirPlayMSession : public TCPMSession
+{
+public:
+    AirPlayMSession(std::string host, uint16_t port = 7000);
+    ~AirPlayMSession() override;
+
+    static std::string getScheme() { return "airplay"; }
+
+    bool lock(uint32_t wait_ms);
+    void unlock();
+    void setLabel(const std::string &name, const std::string &model);
+
+    bool connect() override;
+    void disconnect() override;
+    bool keep_alive() override;
+
+    // One request and its response. A connection found dead before any reply byte is reopened
+    // once. False with err set otherwise.
+    bool request(const std::string &method, const std::string &path, const std::string &body,
+                 const std::string &content_type, int &code, std::string &resp, std::string &err,
+                 int64_t deadline_ms);
+    // Hold the session while media is loaded on the receiver.
+    void playing(bool on);
+
+private:
+    enum class Rx { Response, Timeout, Dead };
+    Rx receive(int &code, std::string &body, int64_t deadline_ms);
+    bool open(int64_t deadline_ms);
+    void drop();
+
+    SemaphoreHandle_t mutex_ = nullptr;
+    std::string session_id_;
+    std::string rx_;
+    std::string name_, model_;
+    bool playing_ = false;
+};
+
+class AirPlayDriver : public CastDriver
+{
+public:
+    explicit AirPlayDriver(CastDevice dev) : dev_(std::move(dev)) {}
+    ~AirPlayDriver() override;
+
+    CastResult play(const CastMedia &m) override;
+    CastResult pause() override;
+    CastResult resume() override;
+    CastResult stop() override;
+    CastResult seekTo(int32_t sec) override;
+    CastResult seekBy(int32_t sec) override;
+    CastResult fastForward(int32_t sec) override { return seekBy(sec); }
+    CastResult rewind(int32_t sec) override { return seekBy(-sec); }
+    CastResult status(CastStatus &st) override;
+
+private:
+    CastResult acquire(int64_t deadline_ms);
+    // One request; a non-2xx answer becomes airplayHttpError().
+    CastResult call(const std::string &method, const std::string &path, int64_t deadline_ms,
+                    std::string *resp = nullptr, const std::string &body = "",
+                    const std::string &content_type = "");
+    CastResult info(CastStatus &st, int64_t deadline_ms);
+
+    CastDevice dev_;
+    std::shared_ptr<AirPlayMSession> sess_; // held while this driver lives
+    std::string source_;
+};

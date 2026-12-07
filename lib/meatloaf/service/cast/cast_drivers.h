@@ -15,11 +15,13 @@
 //   (LAUNCH, GET_STATUS -> transportId), urn:x-cast:com.google.cast.media,
 //   urn:x-cast:com.google.youtube.mdx. YouTube receiver app id: 233637DE.
 //
-// Apple TV (mDNS _airplay._tcp, port 7000):
-//   POST /play, text/parameters body "Content-Location: <url>\nStart-Position: 0.0";
-//   YouTube deep link url = youtube://watch/<video id>. If a password is set, HTTP digest auth
-//   with user "AirPlay". POST /rate?value=1.0|0.0, POST /scrub?position=<s>.
-//   Devices that demand an on-screen code need AirPlay pairing (SRP), not implemented.
+// AirPlay 1 (mDNS _airplay._tcp, port 7000; Apple TV 2nd/3rd gen with device verification off):
+//   one kept-open HTTP/1.1 connection (the receiver stops the video when the connection that sent
+//   /play closes), every request with User-Agent MediaControl/1.0 and X-Apple-Session-ID.
+//   POST /play (text/parameters "Content-Location: <url>\nStart-Position: 0\n"),
+//   POST /rate?value=0.000000|1.000000, POST /stop, GET /scrub ("duration: s\nposition: s"),
+//   POST /scrub?position=<s>, GET /playback-info (XML plist). 401/403/470 = pairing required
+//   (stage 2, not implemented); 404/501 on /play = a receiver that cannot play links (Roku, LG).
 //
 // Fire TV (mDNS _amzn-wplay._tcp for discovery; control is ADB over TCP 5555, which the user turns
 //   on in Settings > My Fire TV > Developer options > ADB debugging):
