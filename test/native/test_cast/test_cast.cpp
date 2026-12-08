@@ -677,6 +677,16 @@ void test_cc_load_progress()
     const char *other = "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"playerState\":\"PLAYING\"}],\"requestId\":5}";
     TEST_ASSERT_EQUAL(0, ccLoadProgress(other, 7, e)); // a reply to a different request
     TEST_ASSERT_EQUAL(0, ccLoadProgress("{bad", 7, e));
+    // The receiver's own ERROR frame (seen 2026-12-08 on an onn. 4k streaming box, a file it could
+    // not decode): requestId 0, a detailedErrorCode, and it arrives right after the LOAD reply.
+    e.clear();
+    TEST_ASSERT_EQUAL(-1, ccLoadProgress("{\"type\":\"ERROR\",\"requestId\":0,\"detailedErrorCode\":102,\"itemId\":1}", 7, e));
+    TEST_ASSERT_EQUAL_STRING("cannot decode this media", e.c_str());
+    TEST_ASSERT_EQUAL(-1, ccLoadProgress("{\"type\":\"ERROR\",\"requestId\":0,\"detailedErrorCode\":104}", 7, e));
+    TEST_ASSERT_EQUAL_STRING("media format not supported", e.c_str());
+    TEST_ASSERT_EQUAL(-1, ccLoadProgress("{\"type\":\"ERROR\",\"requestId\":0,\"detailedErrorCode\":311}", 7, e));
+    TEST_ASSERT_EQUAL_STRING("media error 311", e.c_str());
+    TEST_ASSERT_EQUAL(0, ccLoadProgress("{\"type\":\"ERROR\",\"requestId\":3,\"detailedErrorCode\":102}", 7, e)); // another request's
 }
 void test_cc_seek_target()
 {
