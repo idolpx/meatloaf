@@ -28,6 +28,7 @@
 #include "cast_v2.h"
 #include "cast_chromecast_json.h"
 #include "cast_airplay_proto.h"
+#include "cast_youtube_lounge.h"
 #include "fixtures/fixtures.h"
 #include "fixtures/airplay_fixtures.h"
 #include "cast_adb.h"
@@ -1281,9 +1282,83 @@ static void test_open_target_splits_device_and_fragment()
     TEST_ASSERT_FALSE(t.hasAction());
 }
 
+
+// ---- YouTube lounge (Chromecast YouTube app) ----
+
+void test_yt_mdx_screen_id()
+{
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"getMdxSessionStatus\"}", ytMdxStatusRequest().c_str());
+    TEST_ASSERT_EQUAL_STRING("f606",
+        ytMdxScreenId("{\"type\":\"mdxSessionStatus\",\"data\":{\"screenId\":\"f606\",\"deviceId\":\"a0\"}}").c_str());
+    TEST_ASSERT_EQUAL_STRING("", ytMdxScreenId("{\"type\":\"MEDIA_STATUS\",\"data\":{\"screenId\":\"x\"}}").c_str());
+    TEST_ASSERT_EQUAL_STRING("", ytMdxScreenId("{\"type\":\"mdxSessionStatus\",\"data\":7}").c_str());
+    TEST_ASSERT_EQUAL_STRING("", ytMdxScreenId("{not json").c_str());
+}
+
+void test_yt_form_escape_and_token_body()
+{
+    TEST_ASSERT_EQUAL_STRING("a-b_c.d~e%20%26%3D%2B", ytFormEscape("a-b_c.d~e &=+").c_str());
+    TEST_ASSERT_EQUAL_STRING("screen_ids=f606", ytLoungeTokenBody("f606").c_str());
+}
+
+void test_yt_parse_lounge_token()
+{
+    std::string t;
+    TEST_ASSERT_TRUE(ytParseLoungeToken(
+        "{\"screens\":[{\"screenId\":\"f606\",\"refreshIntervalInMillis\":1123200000,\"loungeToken\":\"AB-_Rl\",\"expiration\":1}]}", t));
+    TEST_ASSERT_EQUAL_STRING("AB-_Rl", t.c_str());
+    TEST_ASSERT_FALSE(ytParseLoungeToken("{\"screens\":[]}", t));
+    TEST_ASSERT_FALSE(ytParseLoungeToken("{\"screens\":[{\"loungeToken\":5}]}", t));
+    TEST_ASSERT_FALSE(ytParseLoungeToken("<html>", t));
+}
+
+void test_yt_bind_url_and_body()
+{
+    TEST_ASSERT_EQUAL_STRING("https://www.youtube.com/api/lounge/bc/bind?RID=0&VER=8&CVER=1", ytBindUrl().c_str());
+    TEST_ASSERT_EQUAL_STRING(
+        "https://www.youtube.com/api/lounge/bc/bind?SID=28F1&gsessionid=8pm-V_K&RID=1&VER=8&CVER=1",
+        ytBindUrl("28F1", "8pm-V_K", 1).c_str());
+    const std::string b = ytBindBody();
+    TEST_ASSERT_TRUE(b.find("device=REMOTE_CONTROL") != std::string::npos);
+    TEST_ASSERT_TRUE(b.find("pairing_type=cast") != std::string::npos);
+    TEST_ASSERT_TRUE(b.find("mdx-version=3") != std::string::npos);
+    TEST_ASSERT_TRUE(b.find("name=Meatloaf") != std::string::npos);
+}
+
+void test_yt_parse_bind()
+{
+    // Shape of a real reply (2026-12-07, Chromecast with Google TV), trimmed.
+    const char *reply = "1521\n[[0,[\"c\",\"28F16D4C61F16590\",\"\",8]]\n"
+                        ",[1,[\"S\",\"8pmVKOalfpJoCfVKktKFlO-puVPvceg1XrYZvcGHTFU\"]]\n"
+                        ",[2,[\"loungeStatus\",{\"queueId\":\"RQ\",\"devices\":\"[{\\\"app\\\":\\\"lb-v4\\\"}]\"}]]\n";
+    std::string sid, gs;
+    TEST_ASSERT_TRUE(ytParseBind(reply, sid, gs));
+    TEST_ASSERT_EQUAL_STRING("28F16D4C61F16590", sid.c_str());
+    TEST_ASSERT_EQUAL_STRING("8pmVKOalfpJoCfVKktKFlO-puVPvceg1XrYZvcGHTFU", gs.c_str());
+    TEST_ASSERT_FALSE(ytParseBind("[[0,[\"c\",\"28F1\",\"\",8]]", sid, gs));   // no gsessionid
+    TEST_ASSERT_FALSE(ytParseBind("[[1,[\"S\",\"8pm\"]]", sid, gs));           // no SID
+    TEST_ASSERT_FALSE(ytParseBind("", sid, gs));
+}
+
+void test_yt_set_playlist_body()
+{
+    // The keys are req0 + the casttube name: "_videoId" -> "req0_videoId", "__sc" -> "req0__sc".
+    // A double underscore after req0 on the data keys is silently ignored by YouTube.
+    TEST_ASSERT_EQUAL_STRING(
+        "req0__sc=setPlaylist&req0_videoId=HsqAYqMKlyw&req0_currentTime=0&req0_currentIndex=-1"
+        "&req0_listId=&req0_audioOnly=false&count=1",
+        ytSetPlaylistBody("HsqAYqMKlyw").c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_yt_mdx_screen_id);
+    RUN_TEST(test_yt_form_escape_and_token_body);
+    RUN_TEST(test_yt_parse_lounge_token);
+    RUN_TEST(test_yt_bind_url_and_body);
+    RUN_TEST(test_yt_parse_bind);
+    RUN_TEST(test_yt_set_playlist_body);
     RUN_TEST(test_parse_play_without_link_resumes);
     RUN_TEST(test_adb_encode_header); RUN_TEST(test_adb_take_message_whole_and_split);
     RUN_TEST(test_adb_take_message_bad); RUN_TEST(test_adb_connect_message);
