@@ -203,6 +203,19 @@ int ccLoadProgress(const std::string &s, int32_t request_id, std::string &err)
     if (!parseObj(s, j)) return 0;
     int32_t rid = ccRequestId(s);
     std::string t = strField(j, "type");
+    if (t == "ERROR" && (rid == request_id || rid == 0 || rid == -1))
+    {
+        // The receiver's own report of a media failure (Cast DetailedErrorCode). It can follow
+        // a LOAD reply that already said PLAYING.
+        int32_t code = -1;
+        auto c = j.find("detailedErrorCode");
+        if (c != j.end() && c->is_number_integer()) code = c->get<int32_t>();
+        if (code == 102) err = "cannot decode this media";
+        else if (code == 103) err = "media network error";
+        else if (code == 104) err = "media format not supported";
+        else err = "media error " + std::to_string(code);
+        return -1;
+    }
     if (t != "MEDIA_STATUS")
     {
         if (rid != request_id) return 0;

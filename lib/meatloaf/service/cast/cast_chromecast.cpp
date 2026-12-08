@@ -17,7 +17,8 @@
 #define CC_PORT 8009
 #define CC_REPLY_MS 3000   // every wait for one reply
 #define CC_COMMAND_MS 5000 // a control or status command, all steps together
-#define CC_PLAY_MS 9000    // play: connect, launch the receiver app, load
+#define CC_PLAY_MS 12000   // play: connect, launch the receiver app, load, settle
+#define CC_LOAD_SETTLE_MS 1500 // after a load starts, how long a late failure is still caught
 #define CC_YOUTUBE_MS 20000 // play a YouTube link: launch the YouTube app, then three HTTPS posts
 #define CC_YT_LAUNCH_MS 12000 // a cold YouTube app took 7.4 s to get a transport (2026-12-07)
 #define YT_REPLY_MAX 8192  // the bind reply is ~1.5 KB; the others are smaller
@@ -581,7 +582,15 @@ CastResult ChromecastDriver::play(const CastMedia &media)
     CastV2Message m{ChromecastMSession::SENDER, transport_, CC_NS_MEDIA,
                     ccLoadPayload(id, r.session_id, media.value, ct)};
     std::string reply;
-    if (!sess_->request(m, id, reply, replyBy(deadline))) return CastResult::Fail(sess_->lastError());
+    // The receiver answers LOAD only once the media has started or failed: 1.9-2.8 s for a remote
+    // mp4 on an onn. 4k streaming box (2026-12-08), so one reply time (3 s) is not enough. Wait for
+    // it within the play budget; if none comes on a live connection, the load was sent and is still
+    // going, and the status shows what becomes of it.
+    if (!sess_->request(m, id, reply, deadline))
+    {
+        if (sess_->lastError() == "no response" && sess_->isConnected()) return CastResult::Ok();
+        return CastResult::Fail(sess_->lastError());
+    }
     std::string err = ccReplyError(reply);
     if (!err.empty()) return CastResult::Fail(err);
     CastStatus st;
@@ -597,9 +606,23 @@ CastResult ChromecastDriver::play(const CastMedia &media)
         if (sess_->receive(f, deadline) != ChromecastMSession::Rx::Frame) break;
         if (f.ns == CC_NS_MEDIA) k = ccLoadProgress(f.payload, id, err);
     }
+    // A file the receiver cannot decode is reported right AFTER a LOAD reply that said PLAYING
+    // (an ERROR frame, then IDLE/ERROR, ~50 ms later). The receiver then drops the session, so a
+    // later status would only read idle: listen a little longer before calling it started.
+    if (k > 0)
+    {
+        const int64_t until = std::min(deadline, nowMs() + CC_LOAD_SETTLE_MS);
+        while (k > 0 && nowMs() < until)
+        {
+            CastV2Message f;
+            if (sess_->receive(f, until) != ChromecastMSession::Rx::Frame) break;
+            if (f.ns == CC_NS_MEDIA && ccLoadProgress(f.payload, id, err) < 0) k = -1;
+        }
+    }
     if (k < 0)
     {
         media_session_id_ = -1;
+        Debug_printv("chromecast: load failed: %s", err.c_str());
         return CastResult::Fail(err);
     }
     return CastResult::Ok();
