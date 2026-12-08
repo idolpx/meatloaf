@@ -4,9 +4,12 @@
 
 #include "cast_chromecast.h"
 #include "cast_drivers.h"
+#include "cast_youtube_lounge.h"
 
 #include "../../../../include/debug.h"
 
+#include <esp_crt_bundle.h>
+#include <esp_http_client.h>
 #include <esp_timer.h>
 
 #include <algorithm>
@@ -15,6 +18,9 @@
 #define CC_REPLY_MS 3000   // every wait for one reply
 #define CC_COMMAND_MS 5000 // a control or status command, all steps together
 #define CC_PLAY_MS 9000    // play: connect, launch the receiver app, load
+#define CC_YOUTUBE_MS 20000 // play a YouTube link: launch the YouTube app, then three HTTPS posts
+#define CC_YT_LAUNCH_MS 12000 // a cold YouTube app took 7.4 s to get a transport (2026-12-07)
+#define YT_REPLY_MAX 8192  // the bind reply is ~1.5 KB; the others are smaller
 #define CC_KEEPALIVE_MS 5000
 #define CC_SILENCE_MS 15000 // the receiver PINGs every 5 s; three missed means it is gone
 
@@ -516,9 +522,44 @@ CastResult ChromecastDriver::setMuted(bool muted)
     return receiverCommand(ccMutePayload(id, muted), id, deadline);
 }
 
+// Start `app_id` unless it is already the running app, and wait until it has a transport.
+CastResult ChromecastDriver::launchApp(const char *app_id, CcReceiver &r, int64_t deadline, uint32_t wait_ms)
+{
+    CastResult res = receiverStatus(r, deadline);
+    if (!res.ok) return res;
+    if (r.app_id == app_id && !r.transport_id.empty()) return CastResult::Ok();
+
+    // The launch, its reply and the wait for the transport share one bound (`wait_ms`), still
+    // inside the caller's budget: the default media receiver is up within a reply time, a cold
+    // YouTube app is not, and its LAUNCH reply may come only when it is.
+    const int64_t until = std::min(deadline, nowMs() + (int64_t)wait_ms);
+    int32_t id = sess_->nextRequestId();
+    CastV2Message m{ChromecastMSession::SENDER, ChromecastMSession::RECEIVER, CC_NS_RECEIVER,
+                    ccLaunchPayload(id, app_id)};
+    std::string reply;
+    if (!sess_->request(m, id, reply, until)) return CastResult::Fail(sess_->lastError());
+    std::string err = ccReplyError(reply);
+    if (!err.empty()) return CastResult::Fail(err);
+    if (!ccParseReceiverStatus(reply, r)) return CastResult::Fail("bad response");
+    // The reply can arrive before the app has a transport; later RECEIVER_STATUS
+    // broadcasts carry it.
+    while (r.app_id != app_id || r.transport_id.empty())
+    {
+        if (nowMs() >= until) return CastResult::Fail("launch failed");
+        CastV2Message f;
+        if (sess_->receive(f, until) != ChromecastMSession::Rx::Frame) return CastResult::Fail("launch failed");
+        if (f.ns == CC_NS_RECEIVER && ccMessageType(f.payload) == "RECEIVER_STATUS")
+        {
+            CcReceiver n;
+            if (ccParseReceiverStatus(f.payload, n)) r = n;
+        }
+    }
+    return CastResult::Ok();
+}
+
 CastResult ChromecastDriver::play(const CastMedia &media)
 {
-    if (media.kind == CastMedia::YouTube) return CastResult::Fail("youtube not supported on chromecast yet");
+    if (media.kind == CastMedia::YouTube) return playYouTube(media.value);
 
     const int64_t deadline = nowMs() + CC_PLAY_MS;
     CastResult res = acquire(deadline);
@@ -528,34 +569,8 @@ CastResult ChromecastDriver::play(const CastMedia &media)
     if (!sess_->ensureReceiver(replyBy(deadline))) return CastResult::Fail("no response");
 
     CcReceiver r;
-    res = receiverStatus(r, deadline);
+    res = launchApp(CC_APP_DEFAULT_MEDIA, r, deadline);
     if (!res.ok) return res;
-
-    if (r.app_id != CC_APP_DEFAULT_MEDIA || r.transport_id.empty())
-    {
-        int32_t id = sess_->nextRequestId();
-        CastV2Message m{ChromecastMSession::SENDER, ChromecastMSession::RECEIVER, CC_NS_RECEIVER,
-                        ccLaunchPayload(id, CC_APP_DEFAULT_MEDIA)};
-        std::string reply;
-        if (!sess_->request(m, id, reply, replyBy(deadline))) return CastResult::Fail(sess_->lastError());
-        std::string err = ccReplyError(reply);
-        if (!err.empty()) return CastResult::Fail(err);
-        if (!ccParseReceiverStatus(reply, r)) return CastResult::Fail("bad response");
-        // The reply can arrive before the app has a transport; later RECEIVER_STATUS
-        // broadcasts carry it. That wait gets its own reply bound, still inside the play budget.
-        const int64_t until = replyBy(deadline);
-        while (r.app_id != CC_APP_DEFAULT_MEDIA || r.transport_id.empty())
-        {
-            if (nowMs() >= until) return CastResult::Fail("launch failed");
-            CastV2Message f;
-            if (sess_->receive(f, until) != ChromecastMSession::Rx::Frame) return CastResult::Fail("launch failed");
-            if (f.ns == CC_NS_RECEIVER && ccMessageType(f.payload) == "RECEIVER_STATUS")
-            {
-                CcReceiver n;
-                if (ccParseReceiverStatus(f.payload, n)) r = n;
-            }
-        }
-    }
 
     transport_ = r.transport_id;
     if (!sess_->join(transport_, deadline)) return CastResult::Fail("no response");
@@ -588,6 +603,127 @@ CastResult ChromecastDriver::play(const CastMedia &media)
         return CastResult::Fail(err);
     }
     return CastResult::Ok();
+}
+
+/********************************************************
+ * YouTube: the receiver's own YouTube app, driven through the lounge API
+ * (cast_youtube_lounge.h). Measured 2026-12-07 on a Chromecast with Google TV: a plain media
+ * LOAD of the video id to that app is ignored; the lounge exchange plays it.
+ ********************************************************/
+
+// One POST, reusing `c` (one TLS connection to www.youtube.com for the whole exchange).
+// 2xx: the body goes to `out` (capped) and true. Anything else: false, `err` says what.
+static bool ytPost(esp_http_client_handle_t c, const std::string &url, const std::string &body,
+                   const std::string &token, std::string &out, std::string &err, int64_t deadline_ms)
+{
+    out.clear();
+    if (nowMs() >= deadline_ms)
+    {
+        err = "no response";
+        return false;
+    }
+    esp_http_client_set_url(c, url.c_str());
+    esp_http_client_set_method(c, HTTP_METHOD_POST);
+    esp_http_client_set_timeout_ms(c, (int)leftMs(deadline_ms));
+    esp_http_client_set_header(c, "Content-Type", "application/x-www-form-urlencoded");
+    esp_http_client_set_header(c, "Origin", "https://www.youtube.com");
+    if (token.empty())
+        esp_http_client_delete_header(c, YT_LOUNGE_HEADER);
+    else
+        esp_http_client_set_header(c, YT_LOUNGE_HEADER, token.c_str());
+
+    bool ok = false;
+    if (esp_http_client_open(c, (int)body.size()) != ESP_OK ||
+        esp_http_client_write(c, body.data(), (int)body.size()) != (int)body.size() ||
+        esp_http_client_fetch_headers(c) < 0)
+        err = "youtube unreachable";
+    else
+    {
+        int code = esp_http_client_get_status_code(c);
+        char buf[512];
+        while (out.size() < YT_REPLY_MAX && nowMs() < deadline_ms)
+        {
+            int n = esp_http_client_read(c, buf, sizeof(buf));
+            if (n <= 0) break;
+            out.append(buf, (size_t)n);
+        }
+        if (code >= 200 && code < 300)
+            ok = true;
+        else
+            err = "youtube http " + std::to_string(code);
+    }
+    esp_http_client_close(c);
+    return ok;
+}
+
+CastResult ChromecastDriver::playYouTube(const std::string &video_id)
+{
+    const int64_t deadline = nowMs() + CC_YOUTUBE_MS;
+    std::string screen_id;
+    {
+        // The receiver part, under the session lock. The HTTPS part below runs without it, so
+        // the keep-alive is not shut out for the seconds that takes.
+        CastResult res = acquire(deadline);
+        if (!res.ok) return res;
+        Guard g(sess_.get(), deadline);
+        if (!g.ok()) return CastResult::Fail("busy");
+        if (!sess_->ensureReceiver(replyBy(deadline))) return CastResult::Fail("no response");
+
+        CcReceiver r;
+        const int64_t t0 = nowMs();
+        res = launchApp(YT_APP_ID, r, deadline, CC_YT_LAUNCH_MS);
+        if (!res.ok)
+        {
+            Debug_printv("youtube: launch failed after %d ms: %s", (int)(nowMs() - t0), res.error.c_str());
+            return res;
+        }
+        Debug_printv("youtube: app ready after %d ms", (int)(nowMs() - t0));
+        transport_ = r.transport_id;
+        media_session_id_ = -1;
+        if (!sess_->join(transport_, deadline)) return CastResult::Fail("no response");
+
+        // The app answers getMdxSessionStatus with no request id, so wait for its type.
+        CastV2Message m{ChromecastMSession::SENDER, transport_, YT_NS_MDX, ytMdxStatusRequest()};
+        const int64_t until = replyBy(deadline);
+        if (!sess_->send(m, until)) return CastResult::Fail("no response");
+        while (screen_id.empty())
+        {
+            if (nowMs() >= until) return CastResult::Fail("youtube app did not answer");
+            CastV2Message f;
+            if (sess_->receive(f, until) != ChromecastMSession::Rx::Frame)
+                return CastResult::Fail("youtube app did not answer");
+            if (f.ns == YT_NS_MDX) screen_id = ytMdxScreenId(f.payload);
+        }
+        Debug_printv("youtube: screen id received");
+    }
+
+    esp_http_client_config_t cfg = {};
+    cfg.url = YT_LOUNGE_TOKEN_URL;
+    cfg.method = HTTP_METHOD_POST;
+    cfg.timeout_ms = (int)leftMs(deadline);
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.keep_alive_enable = true;
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return CastResult::Fail("out of memory");
+
+    std::string reply, err, token, sid, gsessionid;
+    CastResult res = CastResult::Ok();
+    if (!ytPost(c, YT_LOUNGE_TOKEN_URL, ytLoungeTokenBody(screen_id), "", reply, err, deadline))
+        res = CastResult::Fail(err);
+    else if (!ytParseLoungeToken(reply, token))
+        res = CastResult::Fail("youtube refused the screen");
+    else if (!ytPost(c, ytBindUrl(), ytBindBody(), token, reply, err, deadline))
+        res = CastResult::Fail(err);
+    else if (!ytParseBind(reply, sid, gsessionid))
+        res = CastResult::Fail("youtube bind failed");
+    else if (!ytPost(c, ytBindUrl(sid, gsessionid, 1), ytSetPlaylistBody(video_id), token, reply, err, deadline))
+        res = CastResult::Fail(err);
+    esp_http_client_cleanup(c);
+    if (res.ok)
+        Debug_printv("youtube: playing %s", video_id.c_str());
+    else
+        Debug_printv("youtube: lounge failed: %s", res.error.c_str());
+    return res;
 }
 
 std::shared_ptr<CastDriver> makeChromecastDriver(const CastDevice &dev)

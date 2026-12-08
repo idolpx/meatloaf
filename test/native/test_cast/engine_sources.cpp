@@ -30,5 +30,6 @@
 #include "../../../lib/meatloaf/service/cast/cast_chromecast_json.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_adb.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_airplay_proto.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_youtube_lounge.cpp"
 #include "../test_disk_write/native_stubs.cpp"
 

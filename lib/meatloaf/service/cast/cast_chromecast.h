@@ -87,6 +87,8 @@ private:
     int64_t last_rx_ms_ = 0;  // the receiver PINGs every 5 s; silence past that means it is gone
 };
 
+#define CC_LAUNCH_WAIT_MS 6000 // default media receiver: launch reply + transport (was 3 s + 3 s)
+
 class ChromecastDriver : public CastDriver
 {
 public:
@@ -116,6 +118,8 @@ private:
     CastResult receiverStatus(CcReceiver &r, int64_t deadline_ms);
     CastResult mediaStatus(CastStatus &st, int64_t deadline_ms);
     CastResult control(const char *type, bool relative, int32_t sec);
+    CastResult launchApp(const char *app_id, CcReceiver &r, int64_t deadline_ms, uint32_t wait_ms = CC_LAUNCH_WAIT_MS);
+    CastResult playYouTube(const std::string &video_id);
 
     CastDevice dev_;
     std::shared_ptr<ChromecastMSession> sess_; // held (see MSession::hold) while this driver lives
