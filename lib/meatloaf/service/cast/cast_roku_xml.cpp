@@ -106,19 +106,20 @@ std::string rokuPercentEncode(const std::string &s)
     return o;
 }
 
-bool rokuPlayPath(const CastMedia &m, std::string &path, std::string &err)
+std::string rokuLaunchPath(const CastMedia &m)
 {
-    if (m.value.empty())
-    {
-        err = "no media";
-        return false;
-    }
+    if (m.value.empty()) return "";
     if (m.kind == CastMedia::YouTube)
-        path = "/launch/837?contentId=" + rokuPercentEncode(m.value) + "&mediaType=movie";
-    else
-        path = std::string("/input/15985?t=") + (m.audio ? "a" : "v") + "&u=" + rokuPercentEncode(m.value) +
-               "&k=(null)";
-    return true;
+        return "/launch/837?contentId=" + rokuPercentEncode(m.value) + "&mediaType=movie";
+    std::string p = "/launch/dev?u=" + rokuPercentEncode(m.value);
+    switch (m.media)
+    {
+    case CastKind::Video: p += "&t=v"; break;
+    case CastKind::Audio: p += "&t=a"; break;
+    case CastKind::Image: p += "&t=i"; break;
+    case CastKind::Unknown: break; // the player asks the server
+    }
+    return p;
 }
 
 int rokuPlayKeyAction(bool want_playing, CastState cur)
@@ -140,6 +141,103 @@ std::string rokuPluginId(const std::string &xml)
     a += 5;
     size_t b = head.find('"', a);
     return b == std::string::npos ? "" : head.substr(a, b - a);
+}
+
+
+// Text of the first <tag>...</tag>; "" when absent.
+static std::string tagText(const std::string &xml, const char *tag)
+{
+    std::string open = std::string("<") + tag + ">";
+    size_t a = xml.find(open);
+    if (a == std::string::npos) return "";
+    a += open.size();
+    size_t b = xml.find('<', a);
+    return b == std::string::npos ? "" : xml.substr(a, b - a);
+}
+
+// Value of attribute `attr` in an element's start tag `head` ("<app id=... >"); "" when absent.
+static std::string attrOf(const std::string &head, const char *attr)
+{
+    std::string key = std::string(" ") + attr + "=\"";
+    size_t a = head.find(key);
+    if (a == std::string::npos) return "";
+    a += key.size();
+    size_t b = head.find('"', a);
+    return b == std::string::npos ? "" : head.substr(a, b - a);
+}
+
+// The <app id="dev" ...>Name</app> element: its start tag and text. false when there is none.
+static bool devApp(const std::string &xml, std::string &head, std::string &name)
+{
+    size_t pos = 0;
+    while ((pos = xml.find("<app ", pos)) != std::string::npos)
+    {
+        size_t end = xml.find('>', pos);
+        if (end == std::string::npos) return false;
+        head = xml.substr(pos, end - pos);
+        size_t close = xml.find("</app>", end);
+        if (attrOf(head, "id") == "dev" && close != std::string::npos)
+        {
+            name = xml.substr(end + 1, close - end - 1);
+            return true;
+        }
+        pos = end;
+    }
+    return false;
+}
+
+bool rokuDeveloperEnabled(const std::string &xml) { return tagText(xml, "developer-enabled") == "true"; }
+
+std::string rokuSerialNumber(const std::string &xml) { return tagText(xml, "serial-number"); }
+
+std::string rokuPlayerVersion(const std::string &xml)
+{
+    std::string head, name;
+    if (!devApp(xml, head, name) || name != ROKU_PLAYER_NAME) return "";
+    return attrOf(head, "version");
+}
+
+bool rokuPlayerIsCurrent(const std::string &xml)
+{
+    // media-player names the channel in <plugin id= name=>, active-app in <app id=>Name</app>.
+    size_t t = xml.find("<plugin");
+    if (t != std::string::npos)
+    {
+        size_t end = xml.find('>', t);
+        if (end == std::string::npos) return false;
+        std::string head = xml.substr(t, end - t);
+        return attrOf(head, "id") == "dev" && attrOf(head, "name") == ROKU_PLAYER_NAME;
+    }
+    if (xml.find("<active-app") == std::string::npos) return false;
+    std::string head, name;
+    return devApp(xml, head, name) && name == ROKU_PLAYER_NAME;
+}
+
+std::string rokuInputSeek(int32_t sec) { return "/input?seek=" + std::to_string(sec < 0 ? 0 : sec); }
+
+std::string rokuInputCmd(const char *cmd) { return std::string("/input?cmd=") + cmd; }
+
+std::string rokuInstallBody(const std::string &boundary, const uint8_t *zip, size_t len)
+{
+    std::string b;
+    b += "--" + boundary + "\r\n";
+    b += "Content-Disposition: form-data; name=\"mysubmit\"\r\n\r\nInstall\r\n";
+    b += "--" + boundary + "\r\n";
+    b += "Content-Disposition: form-data; name=\"archive\"; filename=\"meatloaf-player.zip\"\r\n";
+    b += "Content-Type: application/octet-stream\r\n\r\n";
+    b.append((const char *)zip, len);
+    b += "\r\n--" + boundary + "--\r\n";
+    return b;
+}
+
+CastResult rokuInstallResult(int code, const std::string &body)
+{
+    if (code == 401) return CastResult::Fail("roku developer password rejected: install <password>");
+    if (code >= 200 && code < 300 &&
+        (body.find("Install Success") != std::string::npos ||
+         body.find("Identical to previous version") != std::string::npos))
+        return CastResult::Ok();
+    return CastResult::Fail("roku player install failed");
 }
 
 #endif // DISABLE_CAST

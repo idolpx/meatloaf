@@ -25,10 +25,29 @@ std::string rokuParseDeviceName(const std::string &xml);
 
 // Roku ECP request construction (pure).
 std::string rokuPercentEncode(const std::string &s);
-// Path+query for a play request; false (err set) when the media is empty.
-bool rokuPlayPath(const CastMedia &m, std::string &path, std::string &err);
+// Path+query that plays the media: YouTube in its app (837), any other link in Meatloaf Player
+// (channel "dev") with t=v/a/i from the media kind (no t when unknown); "" when the media is empty.
+std::string rokuLaunchPath(const CastMedia &m);
 // Play key (a toggle) decision for pause/resume: 1 = send, 0 = already there or in flux (do
 // not send), -1 = nothing is playing (Idle/Error).
 int rokuPlayKeyAction(bool want_playing, CastState cur);
 // Channel id of the <plugin> element in /query/media-player; "" when absent.
 std::string rokuPluginId(const std::string &xml);
+
+// Meatloaf Player: the Roku channel Meatloaf installs as the developer ("dev") channel.
+#define ROKU_PLAYER_NAME "Meatloaf Player"
+// /query/device-info
+bool rokuDeveloperEnabled(const std::string &device_info_xml);
+std::string rokuSerialNumber(const std::string &device_info_xml);
+// /query/apps: version of the installed Meatloaf Player; "" when the dev slot is empty or holds
+// another channel.
+std::string rokuPlayerVersion(const std::string &apps_xml);
+// /query/media-player or /query/active-app: Meatloaf Player is the one in front.
+bool rokuPlayerIsCurrent(const std::string &xml);
+// ECP input events, delivered to the running channel.
+std::string rokuInputSeek(int32_t sec);
+std::string rokuInputCmd(const char *cmd);
+// multipart/form-data body for POST /plugin_install (boundary without the leading "--").
+std::string rokuInstallBody(const std::string &boundary, const uint8_t *zip, size_t len);
+// What the developer installer's answer means.
+CastResult rokuInstallResult(int http_code, const std::string &body);
