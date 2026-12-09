@@ -459,17 +459,17 @@ void test_roku_media_player_none_idle()
 void test_roku_play_paths()
 {
     CastMedia y; y.kind = CastMedia::YouTube; y.value = "dQw4w9WgXcQ";
-    std::string p, e;
-    TEST_ASSERT_TRUE(rokuPlayPath(y, p, e));
-    TEST_ASSERT_EQUAL_STRING("/launch/837?contentId=dQw4w9WgXcQ&mediaType=movie", p.c_str());
-    CastMedia u; u.kind = CastMedia::Url; u.value = "http://a/b c.mp3?x=1&y=2"; u.audio = true;
-    TEST_ASSERT_TRUE(rokuPlayPath(u, p, e));
-    TEST_ASSERT_EQUAL_STRING("/input/15985?t=a&u=http%3A%2F%2Fa%2Fb%20c.mp3%3Fx%3D1%26y%3D2&k=(null)", p.c_str());
-    u.audio = false;
-    TEST_ASSERT_TRUE(rokuPlayPath(u, p, e));
-    TEST_ASSERT_TRUE(p.find("?t=v&") != std::string::npos);
-    u.value = "";
-    TEST_ASSERT_FALSE(rokuPlayPath(u, p, e));
+    TEST_ASSERT_EQUAL_STRING("/launch/837?contentId=dQw4w9WgXcQ&mediaType=movie", rokuLaunchPath(y).c_str());
+    CastMedia m; m.value = "https://x/v.mp4?a=1&b=2"; m.media = CastKind::Video;
+    TEST_ASSERT_EQUAL_STRING("/launch/dev?u=https%3A%2F%2Fx%2Fv.mp4%3Fa%3D1%26b%3D2&t=v", rokuLaunchPath(m).c_str());
+    m.media = CastKind::Audio; m.value = "http://a/b c.mp3";
+    TEST_ASSERT_EQUAL_STRING("/launch/dev?u=http%3A%2F%2Fa%2Fb%20c.mp3&t=a", rokuLaunchPath(m).c_str());
+    m.media = CastKind::Unknown; m.value = "https://s/mp3-128";
+    TEST_ASSERT_EQUAL_STRING("/launch/dev?u=https%3A%2F%2Fs%2Fmp3-128", rokuLaunchPath(m).c_str());
+    m.media = CastKind::Image; m.value = "http://p/a.jpg";
+    TEST_ASSERT_EQUAL_STRING("/launch/dev?u=http%3A%2F%2Fp%2Fa.jpg&t=i", rokuLaunchPath(m).c_str());
+    m.value = "";
+    TEST_ASSERT_EQUAL_STRING("", rokuLaunchPath(m).c_str());
 }
 void test_roku_play_key_decision()
 {
@@ -1463,6 +1463,74 @@ void test_stream_install_dispatch()
     TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"not supported\"\r"));
 }
 
+// ---- Roku: Meatloaf Player helpers (fixtures captured 2026-12-09, Roku Ultra OS 16.0.4) ----
+static const char *DEVINFO_ON = "<device-info>\n\t<serial-number>YJ000A596013</serial-number>\n\t<developer-enabled>true</developer-enabled>\n</device-info>";
+static const char *DEVINFO_OFF = "<device-info>\n\t<serial-number>X02500VCT8M4</serial-number>\n\t<developer-enabled>false</developer-enabled>\n</device-info>";
+static const char *APPS_OURS = "<apps>\n\t<app id=\"12\" type=\"appl\" version=\"5.2.1\">Netflix</app>\n\t<app id=\"dev\" type=\"appl\" version=\"1.0.1\">Meatloaf Player</app>\n</apps>";
+static const char *APPS_OTHER = "<apps>\n\t<app id=\"dev\" type=\"appl\" version=\"2.0.0\">Some Dev Channel</app>\n</apps>";
+static const char *MP_OURS = "<player state=\"play\" error=\"false\">\t<plugin id=\"dev\" name=\"Meatloaf Player\" bandwidth=\"1 bps\" />\t<position>1054 ms</position>\t<duration>7927959 ms</duration></player>";
+static const char *MP_YOUTUBE = "<player state=\"play\" error=\"false\">\t<plugin id=\"837\" name=\"YouTube\" bandwidth=\"1 bps\" /></player>";
+static const char *MP_OTHER_DEV = "<player state=\"play\" error=\"false\">\t<plugin id=\"dev\" name=\"Some Dev Channel\" bandwidth=\"1 bps\" /></player>";
+static const char *ACTIVE_OURS = "<active-app>\n\t<app id=\"dev\" type=\"appl\" version=\"1.0.1\" ui-location=\"dev\">Meatloaf Player</app>\n</active-app>";
+
+void test_roku_device_info()
+{
+    TEST_ASSERT_TRUE(rokuDeveloperEnabled(DEVINFO_ON));
+    TEST_ASSERT_FALSE(rokuDeveloperEnabled(DEVINFO_OFF));
+    TEST_ASSERT_FALSE(rokuDeveloperEnabled("<device-info></device-info>"));
+    TEST_ASSERT_EQUAL_STRING("YJ000A596013", rokuSerialNumber(DEVINFO_ON).c_str());
+    TEST_ASSERT_EQUAL_STRING("", rokuSerialNumber("<device-info></device-info>").c_str());
+}
+
+void test_roku_player_version()
+{
+    TEST_ASSERT_EQUAL_STRING("1.0.1", rokuPlayerVersion(APPS_OURS).c_str());
+    TEST_ASSERT_EQUAL_STRING("", rokuPlayerVersion(APPS_OTHER).c_str());
+    TEST_ASSERT_EQUAL_STRING("", rokuPlayerVersion("<apps></apps>").c_str());
+}
+
+void test_roku_player_is_current()
+{
+    TEST_ASSERT_TRUE(rokuPlayerIsCurrent(MP_OURS));
+    TEST_ASSERT_TRUE(rokuPlayerIsCurrent(ACTIVE_OURS));
+    TEST_ASSERT_FALSE(rokuPlayerIsCurrent(MP_YOUTUBE));
+    TEST_ASSERT_FALSE(rokuPlayerIsCurrent(MP_OTHER_DEV));
+    TEST_ASSERT_FALSE(rokuPlayerIsCurrent(APPS_OTHER));
+    TEST_ASSERT_FALSE(rokuPlayerIsCurrent(""));
+}
+
+void test_roku_input_paths()
+{
+    TEST_ASSERT_EQUAL_STRING("/input?seek=600", rokuInputSeek(600).c_str());
+    TEST_ASSERT_EQUAL_STRING("/input?seek=0", rokuInputSeek(-5).c_str());
+    TEST_ASSERT_EQUAL_STRING("/input?cmd=pause", rokuInputCmd("pause").c_str());
+}
+
+void test_roku_install_body()
+{
+    const uint8_t zip[] = {'P', 'K', 3, 4, 0, 0xFF, '\r', '\n'};
+    std::string b = rokuInstallBody("XyZ", zip, sizeof(zip));
+    TEST_ASSERT_TRUE(b.compare(0, 7, "--XyZ\r\n") == 0);
+    TEST_ASSERT_TRUE(b.find("Content-Disposition: form-data; name=\"mysubmit\"\r\n\r\nInstall\r\n--XyZ\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(b.find("Content-Disposition: form-data; name=\"archive\"; filename=\"meatloaf-player.zip\"\r\n"
+                            "Content-Type: application/octet-stream\r\n\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(b.find(std::string((const char *)zip, sizeof(zip)) + "\r\n--XyZ--\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(b.size() >= 9 && b.compare(b.size() - 9, 9, "--XyZ--\r\n") == 0);
+}
+
+void test_roku_install_result()
+{
+    TEST_ASSERT_TRUE(rokuInstallResult(200, "<font color=\"red\">Install Success.</font>").ok);
+    TEST_ASSERT_TRUE(rokuInstallResult(200, "<font>Identical to previous version -- not replacing.</font>").ok);
+    CastResult r = rokuInstallResult(200, "Install Failure: Compilation Failed.");
+    TEST_ASSERT_FALSE(r.ok);
+    TEST_ASSERT_EQUAL_STRING("roku player install failed", r.error.c_str());
+    r = rokuInstallResult(401, "");
+    TEST_ASSERT_EQUAL_STRING("roku developer password rejected: install <password>", r.error.c_str());
+    r = rokuInstallResult(500, "Install Success");
+    TEST_ASSERT_EQUAL_STRING("roku player install failed", r.error.c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1514,5 +1582,6 @@ int main(int, char **)
     RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error); RUN_TEST(test_airplay_info_captured_appletv3); RUN_TEST(test_airplay_info_reads_top_level_keys_only); RUN_TEST(test_airplay_resolve_state_loading_grace); RUN_TEST(test_airplay_info_malformed_tags); RUN_TEST(test_airplay_info_huge_values_clamp); RUN_TEST(test_airplay_seek_infinite_duration_is_live); RUN_TEST(test_airplay_response_oversized_length);
     RUN_TEST(test_content_type_images); RUN_TEST(test_resolve_media_image_with_query); RUN_TEST(test_sonos_refuses_images); RUN_TEST(test_firetv_image_is_typed);
     RUN_TEST(test_parse_install_keeps_password); RUN_TEST(test_open_target_install_is_decoded); RUN_TEST(test_stream_install_dispatch);
+    RUN_TEST(test_roku_device_info); RUN_TEST(test_roku_player_version); RUN_TEST(test_roku_player_is_current); RUN_TEST(test_roku_input_paths); RUN_TEST(test_roku_install_body); RUN_TEST(test_roku_install_result);
     return UNITY_END();
 }

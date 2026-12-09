@@ -84,8 +84,8 @@ CastResult RokuDriver::key(const char *k, int64_t deadline_ms)
 
 CastResult RokuDriver::play(const CastMedia &m)
 {
-    std::string path, err;
-    if (!rokuPlayPath(m, path, err)) return CastResult::Fail(err);
+    std::string path = rokuLaunchPath(m);
+    if (path.empty()) return CastResult::Fail("no media");
     CastResult r = request(true, path, nullptr, budget());
     if (r.ok)
     {
