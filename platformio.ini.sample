@@ -86,6 +86,9 @@ wifi_pass = "meatloaf"
 ; tooling in .claude/skills/commodore64-debugging. Not compiled into the
 ; firmware. The U64_IP_ADDRESS environment variable overrides it.
 u64_ip_address = 192.168.1.64
+; Its WiFi MAC (wifi_mac in /v1/info), for `meatloaf_debug.py power on`. Optional: the tooling
+; also learns it while the U64 is on. U64_MAC_ADDRESS overrides it.
+;u64_mac_address = 00:00:00:00:00:00
 
 ; Required flags, leave as is
 build_platform = BUILD_IEC
