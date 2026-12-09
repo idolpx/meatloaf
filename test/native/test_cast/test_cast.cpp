@@ -1360,6 +1360,62 @@ void test_yt_set_playlist_body()
         ytSetPlaylistBody("HsqAYqMKlyw").c_str());
 }
 
+// ---- media kind: video / audio / image / unknown ----
+void test_content_type_images()
+{
+    CastKind k;
+    TEST_ASSERT_EQUAL_STRING("image/jpeg", castContentType("/a/tree.jpg", k).c_str());
+    TEST_ASSERT_TRUE(k == CastKind::Image);
+    TEST_ASSERT_EQUAL_STRING("image/jpeg", castContentType("/a/Tree.JPEG", k).c_str());
+    TEST_ASSERT_TRUE(k == CastKind::Image);
+    TEST_ASSERT_EQUAL_STRING("image/png", castContentType("/a/b.png", k).c_str());
+    TEST_ASSERT_EQUAL_STRING("image/gif", castContentType("/a/b.gif", k).c_str());
+    TEST_ASSERT_EQUAL_STRING("image/bmp", castContentType("/a/b.bmp", k).c_str());
+    TEST_ASSERT_EQUAL_STRING("image/webp", castContentType("/a/b.webp", k).c_str());
+    TEST_ASSERT_EQUAL_STRING("audio/mpeg", castContentType("/a/b.mp3", k).c_str());
+    TEST_ASSERT_TRUE(k == CastKind::Audio);
+    TEST_ASSERT_EQUAL_STRING("video/mp4", castContentType("/a/b.mp4", k).c_str());
+    TEST_ASSERT_TRUE(k == CastKind::Video);
+    TEST_ASSERT_EQUAL_STRING("video/mp4", castContentType("/mp3-128", k).c_str());
+    TEST_ASSERT_TRUE(k == CastKind::Unknown);
+}
+
+void test_resolve_media_image_with_query()
+{
+    CastMedia m;
+    std::string err;
+    TEST_ASSERT_TRUE(castResolveMedia("HTTPS://x.org/Tree.JPG?w=1", "1.2.3.4", {}, nullptr, m, err));
+    TEST_ASSERT_TRUE(m.media == CastKind::Image);
+    TEST_ASSERT_EQUAL_STRING("image/jpeg", m.content_type.c_str());
+    TEST_ASSERT_FALSE(m.audio);
+    TEST_ASSERT_TRUE(castResolveMedia("https://x.org/live/mp3-128", "1.2.3.4", {}, nullptr, m, err));
+    TEST_ASSERT_TRUE(m.media == CastKind::Unknown);
+    TEST_ASSERT_TRUE(castResolveMedia("https://x.org/a.mp3", "1.2.3.4", {}, nullptr, m, err));
+    TEST_ASSERT_TRUE(m.media == CastKind::Audio);
+    TEST_ASSERT_TRUE(m.audio);
+}
+
+void test_sonos_refuses_images()
+{
+    CastMedia m;
+    m.value = "http://x/a.jpg";
+    m.media = CastKind::Image;
+    m.content_type = "image/jpeg";
+    std::string uri, err;
+    TEST_ASSERT_FALSE(sonosPlayUri(m, uri, err));
+    TEST_ASSERT_EQUAL_STRING("sonos cannot show images", err.c_str());
+}
+
+void test_firetv_image_is_typed()
+{
+    CastMedia m;
+    m.value = "http://x/a.png";
+    m.media = CastKind::Image;
+    m.content_type = "image/png";
+    TEST_ASSERT_EQUAL_STRING("am start -a android.intent.action.VIEW -d 'http://x/a.png' -t 'image/png'",
+                             adbPlayCommand(m, true).c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1409,5 +1465,6 @@ int main(int, char **)
     RUN_TEST(test_cc_seek_target); RUN_TEST(test_cc_payloads); RUN_TEST(test_cc_match_reply);
     RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment); RUN_TEST(test_dedupe_keeps_model_from_airplay_entry);
     RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error); RUN_TEST(test_airplay_info_captured_appletv3); RUN_TEST(test_airplay_info_reads_top_level_keys_only); RUN_TEST(test_airplay_resolve_state_loading_grace); RUN_TEST(test_airplay_info_malformed_tags); RUN_TEST(test_airplay_info_huge_values_clamp); RUN_TEST(test_airplay_seek_infinite_duration_is_live); RUN_TEST(test_airplay_response_oversized_length);
+    RUN_TEST(test_content_type_images); RUN_TEST(test_resolve_media_image_with_query); RUN_TEST(test_sonos_refuses_images); RUN_TEST(test_firetv_image_is_typed);
     return UNITY_END();
 }

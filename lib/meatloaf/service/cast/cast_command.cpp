@@ -157,22 +157,27 @@ bool castYouTubeId(const std::string &link, std::string &id)
     return true;
 }
 
-std::string castContentType(const std::string &path, bool &audio)
+std::string castContentType(const std::string &path, CastKind &kind)
 {
-    audio = false;
+    kind = CastKind::Unknown;
     size_t d = path.rfind('.');
     size_t sl = path.rfind('/');
     std::string ext = (d == std::string::npos || (sl != std::string::npos && d < sl)) ? "" : lowerAscii(path.substr(d + 1));
-    struct E { const char *ext, *type; bool audio; };
+    struct E { const char *ext, *type; CastKind kind; };
     static const E tbl[] = {
-        {"mp3", "audio/mpeg", true}, {"m4a", "audio/mp4", true}, {"aac", "audio/aac", true},
-        {"ogg", "audio/ogg", true}, {"flac", "audio/flac", true}, {"wav", "audio/wav", true},
-        {"mp4", "video/mp4", false}, {"m4v", "video/mp4", false}, {"webm", "video/webm", false},
-        {"mkv", "video/x-matroska", false}, {"m3u8", "application/x-mpegURL", false}};
+        {"mp3", "audio/mpeg", CastKind::Audio}, {"m4a", "audio/mp4", CastKind::Audio},
+        {"aac", "audio/aac", CastKind::Audio}, {"ogg", "audio/ogg", CastKind::Audio},
+        {"flac", "audio/flac", CastKind::Audio}, {"wav", "audio/wav", CastKind::Audio},
+        {"mp4", "video/mp4", CastKind::Video}, {"m4v", "video/mp4", CastKind::Video},
+        {"webm", "video/webm", CastKind::Video}, {"mkv", "video/x-matroska", CastKind::Video},
+        {"m3u8", "application/x-mpegURL", CastKind::Video},
+        {"jpg", "image/jpeg", CastKind::Image}, {"jpeg", "image/jpeg", CastKind::Image},
+        {"png", "image/png", CastKind::Image}, {"gif", "image/gif", CastKind::Image},
+        {"bmp", "image/bmp", CastKind::Image}, {"webp", "image/webp", CastKind::Image}};
     for (auto &e : tbl)
         if (ext == e.ext)
         {
-            audio = e.audio;
+            kind = e.kind;
             return e.type;
         }
     return "video/mp4";
@@ -257,7 +262,8 @@ bool castResolveMedia(const std::string &arg, const std::string &ip,
     {
         out.kind = CastMedia::Url;
         out.value = arg;
-        out.content_type = castContentType(arg.substr(0, arg.find_first_of("?#")), out.audio);
+        out.content_type = castContentType(arg.substr(0, arg.find_first_of("?#")), out.media);
+        out.audio = out.media == CastKind::Audio;
         return true;
     }
     if (!arg.empty() && arg[0] == '/')
@@ -272,7 +278,8 @@ bool castResolveMedia(const std::string &arg, const std::string &ip,
         }
         out.kind = CastMedia::Url;
         out.value = url;
-        out.content_type = castContentType(arg, out.audio);
+        out.content_type = castContentType(arg, out.media);
+        out.audio = out.media == CastKind::Audio;
         return true;
     }
     err = "unsupported link";

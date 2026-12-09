@@ -180,6 +180,11 @@ bool sonosPlayUri(const CastMedia &m, std::string &uri, std::string &err)
         err = "youtube not supported on sonos";
         return false;
     }
+    if (m.media == CastKind::Image)
+    {
+        err = "sonos cannot show images";
+        return false;
+    }
     uri = m.value;
     return true;
 }
