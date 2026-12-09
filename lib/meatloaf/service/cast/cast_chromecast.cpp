@@ -408,11 +408,22 @@ CastResult ChromecastDriver::mediaStatus(CastStatus &st, int64_t deadline_ms)
     CcReceiver r;
     CastResult res = receiverStatus(r, deadline_ms);
     if (!res.ok) return res;
+    // A picture is not media: the receiver reports no playing media while it shows one. While the
+    // default media receiver still runs after our image play, report that picture as playing.
+    auto image = [&](CastStatus &s) {
+        if (last_image_ && s.state == CastState::Idle && r.app_id == CC_APP_DEFAULT_MEDIA)
+        {
+            s = CastStatus();
+            s.state = CastState::Playing;
+            s.source = last_image_src_;
+        }
+    };
     if (r.idle || !r.media || r.transport_id.empty())
     {
         transport_.clear();
         media_session_id_ = -1;
         st = CastStatus();
+        image(st);
         return CastResult::Ok();
     }
     transport_ = r.transport_id;
@@ -425,6 +436,7 @@ CastResult ChromecastDriver::mediaStatus(CastStatus &st, int64_t deadline_ms)
     if (!err.empty()) return CastResult::Fail(err);
     CastStatus s;
     if (!ccUpdateMedia(reply, s, media_session_id_)) return CastResult::Fail("bad response");
+    image(s);
     st = s;
     return CastResult::Ok();
 }
@@ -442,6 +454,8 @@ CastResult ChromecastDriver::status(CastStatus &st)
 
 CastResult ChromecastDriver::control(const char *type, bool relative, int32_t sec)
 {
+    const bool stopping = std::string(type) == "STOP";
+    if (last_image_ && !stopping) return CastResult::Fail("not supported for images");
     const int64_t deadline = nowMs() + CC_COMMAND_MS;
     CastResult r = acquire(deadline);
     if (!r.ok) return r;
@@ -454,6 +468,18 @@ CastResult ChromecastDriver::control(const char *type, bool relative, int32_t se
     CastStatus st;
     r = mediaStatus(st, deadline);
     if (!r.ok) return r;
+    if (stopping && last_image_ && media_session_id_ < 0)
+    {
+        // A picture keeps no media session: stop the receiver app that shows it.
+        last_image_ = false;
+        CcReceiver rc;
+        r = receiverStatus(rc, deadline);
+        if (!r.ok) return r;
+        if (rc.session_id.empty()) return CastResult::Ok();
+        int32_t sid = sess_->nextRequestId();
+        return receiverCommand(ccStopAppPayload(sid, rc.session_id), sid, deadline);
+    }
+    if (stopping) last_image_ = false;
     if (media_session_id_ < 0) return CastResult::Fail("nothing playing");
 
     int32_t id = sess_->nextRequestId();
@@ -560,6 +586,7 @@ CastResult ChromecastDriver::launchApp(const char *app_id, CcReceiver &r, int64_
 
 CastResult ChromecastDriver::play(const CastMedia &media)
 {
+    last_image_ = false;
     if (media.kind == CastMedia::YouTube) return playYouTube(media.value);
 
     const int64_t deadline = nowMs() + CC_PLAY_MS;
@@ -594,7 +621,16 @@ CastResult ChromecastDriver::play(const CastMedia &media)
     std::string err = ccReplyError(reply);
     if (!err.empty()) return CastResult::Fail(err);
     CastStatus st;
-    if (!ccUpdateMedia(reply, st, media_session_id_) || media_session_id_ < 0)
+    const bool ok = ccUpdateMedia(reply, st, media_session_id_);
+    if (media.media == CastKind::Image)
+    {
+        // A picture has no playback to start or fail later; the reply is the outcome.
+        if (st.state == CastState::Error) return CastResult::Fail("load failed");
+        last_image_ = true;
+        last_image_src_ = media.value;
+        return CastResult::Ok();
+    }
+    if (!ok || media_session_id_ < 0)
         return CastResult::Fail("load failed");
     // The reply usually says LOADING; a fetch that fails (404, bad format) only shows up after it,
     // and the receiver then drops the session, so a later status would just read idle. Wait for the

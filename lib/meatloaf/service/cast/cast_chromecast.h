@@ -125,4 +125,6 @@ private:
     std::shared_ptr<ChromecastMSession> sess_; // held (see MSession::hold) while this driver lives
     std::string transport_;                    // the media application's transport
     int32_t media_session_id_ = -1;            // -1 = no live media session
+    bool last_image_ = false;                  // the last play showed a picture
+    std::string last_image_src_;               // ... and this was its link
 };

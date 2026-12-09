@@ -281,6 +281,15 @@ std::string ccLaunchPayload(int32_t request_id, const std::string &app_id)
     return j.dump();
 }
 
+std::string ccStopAppPayload(int32_t request_id, const std::string &session_id)
+{
+    json j;
+    j["type"] = "STOP";
+    j["requestId"] = request_id;
+    j["sessionId"] = session_id;
+    return j.dump();
+}
+
 std::string ccLoadPayload(int32_t request_id, const std::string &session_id, const std::string &content_id,
                           const std::string &content_type)
 {

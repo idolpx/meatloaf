@@ -1531,6 +1531,12 @@ void test_roku_install_result()
     TEST_ASSERT_EQUAL_STRING("roku player install failed", r.error.c_str());
 }
 
+void test_cc_stop_app_payload()
+{
+    TEST_ASSERT_EQUAL_STRING("{\"requestId\":9,\"sessionId\":\"sess-1\",\"type\":\"STOP\"}",
+                             ccStopAppPayload(9, "sess-1").c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1583,5 +1589,6 @@ int main(int, char **)
     RUN_TEST(test_content_type_images); RUN_TEST(test_resolve_media_image_with_query); RUN_TEST(test_sonos_refuses_images); RUN_TEST(test_firetv_image_is_typed);
     RUN_TEST(test_parse_install_keeps_password); RUN_TEST(test_open_target_install_is_decoded); RUN_TEST(test_stream_install_dispatch);
     RUN_TEST(test_roku_device_info); RUN_TEST(test_roku_player_version); RUN_TEST(test_roku_player_is_current); RUN_TEST(test_roku_input_paths); RUN_TEST(test_roku_install_body); RUN_TEST(test_roku_install_result);
+    RUN_TEST(test_cc_stop_app_payload);
     return UNITY_END();
 }
