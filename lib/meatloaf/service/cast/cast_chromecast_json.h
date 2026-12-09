@@ -63,6 +63,8 @@ int32_t ccSeekTarget(int32_t position, int32_t delta, int32_t duration);
 std::string ccTypePayload(const char *type); // {"type":...} (CONNECT, CLOSE, PING, PONG)
 std::string ccGetStatusPayload(int32_t request_id);
 std::string ccLaunchPayload(int32_t request_id, const std::string &app_id);
+// Receiver namespace: stop a running app (by its sessionId) - ends a shown picture.
+std::string ccStopAppPayload(int32_t request_id, const std::string &session_id);
 std::string ccLoadPayload(int32_t request_id, const std::string &session_id, const std::string &content_id,
                           const std::string &content_type);
 // PAUSE / PLAY / STOP / GET_STATUS on the media namespace.
