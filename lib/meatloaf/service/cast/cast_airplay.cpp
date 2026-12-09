@@ -150,9 +150,9 @@ void AirPlayMSession::playing(bool on, const std::string &source)
 {
     // Bounded: a keep-alive holds the lock for at most one reply.
     if (!lock(AIRPLAY_REPLY_MS + 500)) return;
+    failed_.clear();
     if (on)
     {
-        play_ms_ = nowMs();
         loaded_ = false;
         source_ = source;
         if (!playing_) { hold(); playing_ = true; }
@@ -169,18 +169,27 @@ std::string AirPlayMSession::source()
     return s;
 }
 
-CastState AirPlayMSession::settle(CastState parsed)
+void AirPlayMSession::settle(CastStatus &st)
 {
-    if (!lock(AIRPLAY_REPLY_MS + 500)) return parsed;
-    CastState r = parsed;
+    if (!lock(AIRPLAY_REPLY_MS + 500)) return;
     if (playing_)
     {
-        r = airplayResolveState(parsed, loaded_, nowMs() - play_ms_);
-        if (parsed != CastState::Idle) loaded_ = true;
+        if (st.duration != -1 || st.state == CastState::Playing || st.state == CastState::Paused)
+            loaded_ = true;
+        CastState r = airplayResolveState(st.state, loaded_);
         if (r == CastState::Idle) playing(false);
+        if (r == CastState::Error)
+        {
+            playing(false);
+            failed_ = AIRPLAY_LOAD_FAILED;
+        }
+    }
+    if (!failed_.empty() && st.state == CastState::Idle)
+    {
+        st.state = CastState::Error;
+        st.error = failed_;
     }
     unlock();
-    return r;
 }
 
 bool AirPlayMSession::keep_alive()
@@ -195,7 +204,7 @@ bool AirPlayMSession::keep_alive()
         CastStatus st;
         if (request("GET", "/playback-info", "", "", code, body, err, nowMs() + AIRPLAY_REPLY_MS) &&
             code / 100 == 2 && airplayParsePlaybackInfo(body, st))
-            settle(st.state);
+            settle(st);
     }
     if (connected) updateActivity();
     unlock();
@@ -423,7 +432,7 @@ CastResult AirPlayDriver::info(CastStatus &st, int64_t deadline_ms)
     CastResult r = call("GET", "/playback-info", deadline_ms, &body);
     if (!r.ok) return r;
     if (!airplayParsePlaybackInfo(body, st)) return CastResult::Fail("bad airplay status");
-    if (sess_) st.state = sess_->settle(st.state);
+    if (sess_) sess_->settle(st);
     return CastResult::Ok();
 }
 
@@ -491,16 +500,22 @@ CastResult AirPlayDriver::play(const CastMedia &m)
     CastResult r = call("POST", "/play", deadline, nullptr, airplayPlayBody(m.value), "text/parameters");
     if (!r.ok) return r;
     if (sess_) sess_->playing(true, m.value);
-    // The load has started once a duration appears; a slow one is not an error. Every poll keeps a
-    // full reply budget: a timed-out request drops the connection, which would stop the video.
+    // The load has started once a duration appears; a slow one is not an error, but an item the
+    // receiver dropped (idle) is a refused link. Every poll keeps a full reply budget: a timed-out
+    // request drops the connection, which would stop the video.
     while (deadline - nowMs() >= AIRPLAY_PLAY_POLL_MS + AIRPLAY_REPLY_MS)
     {
         vTaskDelay(pdMS_TO_TICKS(AIRPLAY_PLAY_POLL_MS));
         CastStatus st;
         std::string body;
         if (!call("GET", "/playback-info", deadline, &body).ok) break;
-        if (airplayParsePlaybackInfo(body, st) && st.duration != -1) break;
-        if (st.state != CastState::Idle) break; // live stream: playing with no duration
+        if (!airplayParsePlaybackInfo(body, st)) continue;
+        if (st.duration != -1 || st.state == CastState::Playing) break; // loaded, or a live stream
+        if (st.state == CastState::Idle)
+        {
+            if (sess_) sess_->playing(false);
+            return CastResult::Fail(AIRPLAY_LOAD_FAILED);
+        }
     }
     return CastResult::Ok();
 }

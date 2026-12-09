@@ -199,7 +199,11 @@ bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st)
     plistNumber(m, "rate", rate);
 
     if (!has_duration)
-        return true; // nothing loaded (or a load that failed): idle
+    {
+        // An item that is still loading carries a uuid; no item at all is idle.
+        if (m.count("uuid")) st.state = CastState::Buffering;
+        return true;
+    }
 
     st.duration = (std::isfinite(duration) && duration > 0) ? airplaySeconds(duration) : -1;
     st.position = (std::isfinite(position) && position >= 0) ? airplaySeconds(position) : -1;
@@ -213,10 +217,9 @@ bool airplayParsePlaybackInfo(const std::string &plist, CastStatus &st)
     return true;
 }
 
-CastState airplayResolveState(CastState parsed, bool seen_loaded, int64_t ms_since_play)
+CastState airplayResolveState(CastState parsed, bool seen_loaded)
 {
-    if (parsed == CastState::Idle && !seen_loaded && ms_since_play < AIRPLAY_LOAD_GRACE_MS)
-        return CastState::Buffering;
+    if (parsed == CastState::Idle && !seen_loaded) return CastState::Error;
     return parsed;
 }
 
