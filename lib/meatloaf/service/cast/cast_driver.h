@@ -103,6 +103,9 @@ public:
     virtual CastResult setVolume(int32_t) { return CastResult::Fail("volume not supported"); }
     virtual CastResult stepVolume(int32_t) { return CastResult::Fail("volume not supported"); }
     virtual CastResult setMuted(bool) { return CastResult::Fail("volume not supported"); }
+    // Install the player app the driver plays links through (Roku: Meatloaf Player) using this
+    // developer password. Drivers with no such app keep the default.
+    virtual CastResult installPlayer(const std::string &) { return CastResult::Fail("not supported"); }
 };
 
 class UnsupportedCastDriver : public CastDriver
