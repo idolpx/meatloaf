@@ -61,13 +61,14 @@ public:
     bool requestStream(const std::string &method, const std::string &path, const std::string &content_type,
                        MStream &body, size_t length, const uint8_t *first, size_t first_len, int &code,
                        std::string &resp, std::string &err, int64_t deadline_ms);
-    // Hold the session while media is loaded on the receiver; true also starts the loading grace.
+    // Hold the session while media is loaded on the receiver. Either way it clears a refused load.
     void playing(bool on, const std::string &source = "");
     // The link last played on this session (kept across a closed and reopened channel).
     std::string source();
-    // The state to report for a parsed /playback-info state: an idle during the loading grace is
-    // buffering. Releases the hold once the media has really ended.
-    CastState settle(CastState parsed);
+    // The status to report for a parsed /playback-info: an idle before anything loaded is a refused
+    // load, reported as an error until the next play or stop. Releases the hold once the media has
+    // ended or was refused.
+    void settle(CastStatus &st);
 
 private:
     enum class Rx { Response, Timeout, Dead };
@@ -80,8 +81,8 @@ private:
     std::string rx_;
     std::string name_, model_;
     bool playing_ = false;
-    bool loaded_ = false;   // a non-idle status was seen since the last play
-    int64_t play_ms_ = 0;
+    bool loaded_ = false;   // a duration or playback was seen since the last play
+    std::string failed_;    // the last play was refused by the receiver
     std::string source_;
 };
 
