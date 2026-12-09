@@ -334,6 +334,7 @@ bool AirPlayMSession::requestStream(const std::string &method, const std::string
         {
             if (nowMs() >= deadline_ms)
             {
+                err = "image send timed out";
                 sent = false;
                 break;
             }
@@ -348,6 +349,7 @@ bool AirPlayMSession::requestStream(const std::string &method, const std::string
             socket()->setPlainWriteTimeout(leftMs(deadline_ms));
             if (socket()->write(buf, n) != n)
             {
+                err = "image send failed";
                 sent = false;
                 break;
             }
@@ -434,6 +436,15 @@ CastResult AirPlayDriver::showPhoto(const CastMedia &m)
     if (!f) return CastResult::Fail("image not found");
     auto s = f->getSourceStream(std::ios_base::in);
     if (!s || !s->isOpen()) return CastResult::Fail("image not found");
+    // One open-ended request for the whole image. Without it an HTTP stream fetches every chunk with
+    // its own range request, which over HTTPS used up the 15 s budget on a 125 KB photo. The HTTP
+    // client is shared per host, so the setting is put back on every way out.
+    struct Sequential
+    {
+        MStream *s;
+        ~Sequential() { s->setSequentialAccess(false); }
+    } sequential{s.get()};
+    s->setSequentialAccess(true);
     const size_t length = s->size();
     if (length == 0) return CastResult::Fail("image size unknown"); // no Content-Length: nothing to announce
     uint8_t *first = (uint8_t *)malloc(AIRPLAY_PHOTO_CHUNK);
