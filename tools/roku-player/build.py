@@ -74,6 +74,14 @@ def main():
         "#include <cstddef>",
         "#include <cstdint>",
         "",
+    ]
+    # The channel's source, for reference: the array below is these files, zipped.
+    for rel in channel_files():
+        lines += ["//", "// ---- %s ----" % rel.replace(os.sep, "/")]
+        with open(os.path.join(HERE, rel)) as f:
+            lines += [("// " + l).rstrip() for l in f.read().splitlines()]
+    lines += [
+        "",
         '#define ROKU_PLAYER_VERSION "%s"' % version,
         "static const uint8_t ROKU_PLAYER_ZIP[] = {",
     ]
