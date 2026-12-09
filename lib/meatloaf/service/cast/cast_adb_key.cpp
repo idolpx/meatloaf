@@ -28,6 +28,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <esp_timer.h>
 
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
