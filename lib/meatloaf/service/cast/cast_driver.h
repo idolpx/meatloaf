@@ -46,6 +46,9 @@ struct CastDevice
     std::string model; // AirPlay TXT "model" (AppleTV3,2, 4670X ...); empty when not announced
 };
 
+// What a link holds, from its extension; Unknown when the extension says nothing.
+enum class CastKind { Unknown, Video, Audio, Image };
+
 enum class CastState { Idle, Buffering, Playing, Paused, Error };
 
 struct CastStatus
@@ -62,7 +65,8 @@ struct CastMedia
     enum Kind { YouTube, Url } kind = Url;
     std::string value;
     std::string content_type;
-    bool audio = false;
+    CastKind media = CastKind::Unknown;
+    bool audio = false; // media == CastKind::Audio
 };
 
 struct CastResult

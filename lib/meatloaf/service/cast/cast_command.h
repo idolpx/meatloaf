@@ -39,7 +39,8 @@ struct CastCommand
 
 bool castParseCommand(const std::string &line, CastCommand &out, std::string &err);
 bool castYouTubeId(const std::string &link, std::string &id);
-std::string castContentType(const std::string &path, bool &audio);
+// Content type from the extension; an unknown extension answers "video/mp4" with kind Unknown.
+std::string castContentType(const std::string &path, CastKind &kind);
 bool castLocalUrl(const std::string &path, const std::string &ip,
                   const std::vector<std::string> &web_roots, std::string &url, std::string &err);
 bool castResolveMedia(const std::string &arg, const std::string &ip,
