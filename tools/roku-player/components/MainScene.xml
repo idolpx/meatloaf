@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+Meatloaf - A Commodore 64/128 multi-device emulator
+https://github.com/idolpx/meatloaf
+Copyright(C) 2026 James Johnston
+
+Meatloaf is free software : you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Meatloaf is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+-->
+<!-- One scene: a full-screen Video, an Audio and a full-screen Poster. cmd carries u/t/seek/cmd. -->
+<component name="MainScene" extends="Scene">
+<interface><field id="cmd" type="assocarray" onChange="onCmd" /></interface>
+<script type="text/brightscript"><![CDATA[
+sub init()
+    m.video = CreateObject("roSGNode", "Video")
+    m.video.width = 1920
+    m.video.height = 1080
+    m.top.appendChild(m.video)
+    m.audio = CreateObject("roSGNode", "Audio")
+    m.top.appendChild(m.audio)
+    m.poster = CreateObject("roSGNode", "Poster")
+    m.poster.width = 1920
+    m.poster.height = 1080
+    m.poster.loadDisplayMode = "scaleToFit"
+    m.top.appendChild(m.poster)
+    m.cur = invalid
+    m.video.setFocus(true)
+end sub
+
+sub onCmd()
+    c = m.top.cmd
+    if c = invalid then return
+    if c.u <> invalid and c.u <> ""
+        m.video.control = "stop"
+        m.audio.control = "stop"
+        m.poster.uri = ""
+        if c.t = "i"
+            m.poster.uri = c.u
+            m.cur = invalid
+        else
+            content = CreateObject("roSGNode", "ContentNode")
+            content.url = c.u
+            if c.t = "a"
+                m.cur = m.audio
+            else
+                if c.u.InStr(".m3u8") >= 0 then content.streamFormat = "hls"
+                if c.u.InStr(".mp4") >= 0 then content.streamFormat = "mp4"
+                m.cur = m.video
+            end if
+            m.cur.content = content
+            m.cur.control = "play"
+        end if
+    end if
+    if m.cur = invalid then return
+    if c.seek <> invalid then m.cur.seek = Val(c.seek)
+    if c.cmd = "pause" then m.cur.control = "pause"
+    if c.cmd = "resume" then m.cur.control = "resume"
+    if c.cmd = "stop" then m.cur.control = "stop"
+end sub
+]]></script>
+</component>
