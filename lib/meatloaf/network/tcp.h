@@ -386,6 +386,15 @@ public:
     // what is left of its own command deadline so a stalled peer cannot hold
     // the bus for the full default.
     void setTLSWriteTimeout(uint32_t ms) { tls_write_timeout_ms = ms ? ms : 1; }
+    // Bound each plain (non-TLS) send() to ms (SO_SNDTIMEO); 0 = no bound, the default. A peer
+    // that stops reading otherwise blocks send() until lwIP gives up retransmitting (minutes).
+    void setPlainWriteTimeout(uint32_t ms) {
+        if (sock < 0 || tls != nullptr) return;
+        struct timeval tv;
+        tv.tv_sec = ms / 1000;
+        tv.tv_usec = (ms % 1000) * 1000;
+        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    }
 
     void close() {
         if (tls != nullptr) {

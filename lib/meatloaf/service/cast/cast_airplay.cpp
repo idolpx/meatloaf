@@ -317,6 +317,9 @@ bool AirPlayMSession::requestStream(const std::string &method, const std::string
         const bool reused = connected && socket()->isOpen();
         if (!open(deadline_ms)) break;
         rx_.clear();
+        // Every write is bounded by what is left of the deadline: a receiver that stops reading
+        // mid-photo would otherwise block send(), and the IEC task, until lwIP gives up.
+        socket()->setPlainWriteTimeout(leftMs(deadline_ms));
         if (socket()->write(head.data(), head.size()) != head.size())
         {
             drop();
@@ -324,6 +327,7 @@ bool AirPlayMSession::requestStream(const std::string &method, const std::string
             break;
         }
         // From here the body is consumed and cannot be sent again.
+        socket()->setPlainWriteTimeout(leftMs(deadline_ms));
         bool sent = first_len == 0 || socket()->write(first, first_len) == first_len;
         size_t done = first_len;
         while (sent && done < length)
@@ -341,6 +345,7 @@ bool AirPlayMSession::requestStream(const std::string &method, const std::string
                 sent = false;
                 break;
             }
+            socket()->setPlainWriteTimeout(leftMs(deadline_ms));
             if (socket()->write(buf, n) != n)
             {
                 sent = false;
@@ -353,6 +358,7 @@ bool AirPlayMSession::requestStream(const std::string &method, const std::string
             drop();
             break;
         }
+        socket()->setPlainWriteTimeout(0); // the session's other requests keep the default
         Rx r = receive(code, resp, deadline_ms);
         if (r == Rx::Response && code < 0) err = "bad airplay response";
         if (r == Rx::Response && code >= 0) ok = true;
