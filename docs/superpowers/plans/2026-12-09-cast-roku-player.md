@@ -314,30 +314,49 @@ Expected: `SUCCESS`. Also run the native suite (Task 1 command): `0 Failures`.
 
 ---
 
-### Task 7: AirPlay photos
+### Task 7: AirPlay photos, streamed through an MStream
+
+The image is never saved to flash or SD and never held whole in RAM: Meatloaf opens the link as an
+`MStream` and copies it to the Apple TV in chunks, inside one `PUT /photo`.
 
 **Files:**
-- Modify: `lib/meatloaf/service/cast/cast_airplay_proto.h/.cpp`, `cast_airplay.h/.cpp`
+- Modify: `lib/meatloaf/service/cast/cast_airplay_proto.h/.cpp` (request head builder, JPEG check)
+- Modify: `lib/meatloaf/service/cast/cast_airplay.h/.cpp` (streaming request, photo play)
 - Test: `test/native/test_cast/test_cast.cpp`
 
 **Interfaces:**
-- Produces: `bool airplayIsJpeg(const std::string &bytes);` (starts `FF D8 FF`).
-- Produces: `#define AIRPLAY_PHOTO_MAX (4 * 1024 * 1024)` and `#define AIRPLAY_PHOTO_MS 10000` in `cast_airplay.cpp`.
+- Produces: `std::string airplayRequestHead(const std::string &method, const std::string &path, const std::string &session_id, size_t content_length, const std::string &content_type);` — the request line and headers up to and including the blank line; `airplayRequest()` becomes `airplayRequestHead(..., body.size(), ...) + body` (its existing tests must still pass unchanged).
+- Produces: `bool airplayIsJpeg(const uint8_t *p, size_t n);` (true when `n >= 3` and the bytes start `FF D8 FF`).
+- Produces: `bool AirPlayMSession::requestStream(const std::string &method, const std::string &path, const std::string &content_type, MStream &body, size_t length, const uint8_t *first, size_t first_len, int &code, std::string &resp, std::string &err, int64_t deadline_ms);` — sends the head, then `first`, then reads `body` in 4 KB chunks and writes them until `length` bytes went out, then receives the response. Same lock, reopen and `receive()` handling as `request()`, except: a reused connection found dead while sending the HEAD is reopened once (no body byte has been read yet beyond `first`); once any chunk after `first` has been read it is never retried. A short read before `length` → `err = "image read failed"`.
+- Produces: `#define AIRPLAY_PHOTO_MS 15000` (whole photo send) in `cast_airplay.cpp`.
 
-- [ ] **Step 1: Failing test**
+- [ ] **Step 1: Failing tests**
 
 ```cpp
 void test_airplay_is_jpeg()
 {
-    TEST_ASSERT_TRUE(airplayIsJpeg(std::string("\xFF\xD8\xFF\xE0xx", 6)));
-    TEST_ASSERT_FALSE(airplayIsJpeg(std::string("\x89PNG\r\n", 6)));
-    TEST_ASSERT_FALSE(airplayIsJpeg(""));
+    const uint8_t jpg[] = {0xFF, 0xD8, 0xFF, 0xE0}, png[] = {0x89, 'P', 'N', 'G'};
+    TEST_ASSERT_TRUE(airplayIsJpeg(jpg, 4));
+    TEST_ASSERT_FALSE(airplayIsJpeg(png, 4));
+    TEST_ASSERT_FALSE(airplayIsJpeg(jpg, 2));
+}
+
+void test_airplay_request_head()
+{
+    std::string h = airplayRequestHead("PUT", "/photo", "sid", 12345, "image/jpeg");
+    TEST_ASSERT_EQUAL_STRING(airplayRequest("PUT", "/photo", "sid", std::string(12345, 'x'), "image/jpeg")
+                                 .substr(0, h.size()).c_str(), h.c_str());
+    TEST_ASSERT_TRUE(h.find("Content-Length: 12345\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(h.size() >= 4 && h.compare(h.size() - 4, 4, "\r\n\r\n") == 0);
 }
 ```
 - [ ] **Step 2: Run — expect compile failure**
-- [ ] **Step 3: Implement** — `airplayIsJpeg`; in `AirPlayDriver::play()` an image: download the link with `esp_http_client` into a `std::string` (cap `AIRPLAY_PHOTO_MAX` → `Fail("image too large")`, bound `AIRPLAY_PHOTO_MS` → `Fail("no response")`), not JPEG → `Fail("airplay shows jpeg images only")`, then `call("PUT", "/photo", deadline, nullptr, bytes, "image/jpeg")`. `last_image_` flag: status Idle + `last_image_` → `Playing`, no time, source the link; cleared by play of a non-image and by stop; pause/resume/seek while set → `not supported for images`.
-- [ ] **Step 4: Run tests — PASS; build — SUCCESS**
-- [ ] **Step 5: Commit** — `feat(cast): AirPlay shows jpeg image links`
+- [ ] **Step 3: Implement the pure parts** (`airplayRequestHead`, `airplayRequest` on top of it, `airplayIsJpeg`); run tests — PASS.
+- [ ] **Step 4: Implement the photo play** in `AirPlayDriver::play()` for `m.media == CastKind::Image`:
+  `std::unique_ptr<MFile> f(MFSOwner::File(m.value))`, `auto s = f->getSourceStream(std::ios_base::in)`; no stream or not open → `Fail("image not found")`; `length = s->size()`, 0 → `Fail("image size unknown")` (a chunked response with no Content-Length; nothing is buffered to work around it); read the first chunk (up to 4 KB); not JPEG → `Fail("airplay shows jpeg images only")`; then `sess_->requestStream("PUT", "/photo", "image/jpeg", *s, length, first, n, ...)` bounded by `AIRPLAY_PHOTO_MS`; a non-2xx answer goes through `airplayHttpError()` as other calls do.
+  `last_image_` flag: status Idle + `last_image_` → `Playing`, no time, source the link; cleared by a non-image play and by stop; pause/resume/seek while set → `not supported for images`.
+- [ ] **Step 5: Build — SUCCESS; native suite — 0 Failures**
+- [ ] **Step 6: Commit** — `feat(cast): AirPlay shows jpeg image links, streamed through an MStream`
 
 ---
 
@@ -352,7 +371,7 @@ void test_airplay_is_jpeg()
 Expected: each as stated. Set `ROKU_INSTALL_MS` to ≥ 2× the measured install time.
 - [ ] **Step 3: Bedroom Roku (Developer Mode off)** — `play <mp4>` → `error,,,"roku: turn on developer mode, password meatloaf"`, and the TV shows nothing changed.
 - [ ] **Step 4: Chromecast (onn. 4k streaming box)** — `play <jpg>`: picture shows (user confirms); capture the LOAD reply and media status in the log; status reads `playing`; `pause` → `not supported for images`. Adjust Task 6's settle handling if the reply shows the image as PLAYING.
-- [ ] **Step 5: Apple TV 3** — `play <jpg>` shows the photo; `play <png>` → `airplay shows jpeg images only`.
+- [ ] **Step 5: Apple TV 3** — `play <jpg>` shows the photo (log the image size and send time; check internal heap stays flat, `meminfo` before and after); `play <png>` → `airplay shows jpeg images only`; a large jpg (several MB) also shows.
 - [ ] **Step 6: Fire TV (kitchen)** — `play <jpg>` shows the picture (in an image app or Silk).
 - [ ] **Step 7: castmas regression** — on the C64, castmas plays a movie on the Roku Ultra and changes movies.
 - [ ] **Step 8: Docs** — AGENTS.md entries with the measured install time and what was and was not hardware-verified; file map.
