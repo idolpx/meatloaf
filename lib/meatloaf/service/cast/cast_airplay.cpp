@@ -25,6 +25,7 @@
 
 #include "../../../../include/debug.h"
 #include "meat_session.h"
+#include "meatloaf.h"
 
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -39,6 +40,8 @@
 #define AIRPLAY_PLAY_POLL_MS 500
 #define AIRPLAY_KEEPALIVE_MS 4000 // shorter than the receiver's HTTP idle timeout
 #define AIRPLAY_RX_MAX 16384
+#define AIRPLAY_PHOTO_MS 15000    // a whole photo: open the link, stream it, the reply
+#define AIRPLAY_PHOTO_CHUNK 4096
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
@@ -289,6 +292,79 @@ bool AirPlayMSession::request(const std::string &method, const std::string &path
     return ok;
 }
 
+bool AirPlayMSession::requestStream(const std::string &method, const std::string &path,
+                                    const std::string &content_type, MStream &body, size_t length,
+                                    const uint8_t *first, size_t first_len, int &code, std::string &resp,
+                                    std::string &err, int64_t deadline_ms)
+{
+    uint8_t *buf = (uint8_t *)malloc(AIRPLAY_PHOTO_CHUNK);
+    if (!buf)
+    {
+        err = "out of memory";
+        return false;
+    }
+    if (!lock(leftMs(deadline_ms)))
+    {
+        free(buf);
+        err = "busy";
+        return false;
+    }
+    bool ok = false;
+    err = "no response";
+    const std::string head = airplayRequestHead(method, path, session_id_, length, content_type);
+    for (int attempt = 0; attempt < 2 && nowMs() < deadline_ms; attempt++)
+    {
+        const bool reused = connected && socket()->isOpen();
+        if (!open(deadline_ms)) break;
+        rx_.clear();
+        if (socket()->write(head.data(), head.size()) != head.size())
+        {
+            drop();
+            if (reused) continue; // the receiver had closed an idle connection: nothing sent yet
+            break;
+        }
+        // From here the body is consumed and cannot be sent again.
+        bool sent = first_len == 0 || socket()->write(first, first_len) == first_len;
+        size_t done = first_len;
+        while (sent && done < length)
+        {
+            if (nowMs() >= deadline_ms)
+            {
+                sent = false;
+                break;
+            }
+            uint32_t want = (uint32_t)std::min<size_t>(AIRPLAY_PHOTO_CHUNK, length - done);
+            uint32_t n = body.read(buf, want);
+            if (n == 0 || n > want)
+            {
+                err = "image read failed";
+                sent = false;
+                break;
+            }
+            if (socket()->write(buf, n) != n)
+            {
+                sent = false;
+                break;
+            }
+            done += n;
+        }
+        if (!sent)
+        {
+            drop();
+            break;
+        }
+        Rx r = receive(code, resp, deadline_ms);
+        if (r == Rx::Response && code < 0) err = "bad airplay response";
+        if (r == Rx::Response && code >= 0) ok = true;
+        else drop();
+        break;
+    }
+    if (ok) updateActivity();
+    unlock();
+    free(buf);
+    return ok;
+}
+
 /********************************************************
  * AirPlayDriver
  ********************************************************/
@@ -343,9 +419,53 @@ CastResult AirPlayDriver::info(CastStatus &st, int64_t deadline_ms)
     return CastResult::Ok();
 }
 
+CastResult AirPlayDriver::showPhoto(const CastMedia &m)
+{
+    const int64_t deadline = nowMs() + AIRPLAY_PHOTO_MS;
+    // The image is read through an MStream and copied to the receiver as it arrives: never saved
+    // to flash or SD, never held whole in RAM.
+    std::unique_ptr<MFile> f(MFSOwner::File(m.value));
+    if (!f) return CastResult::Fail("image not found");
+    auto s = f->getSourceStream(std::ios_base::in);
+    if (!s || !s->isOpen()) return CastResult::Fail("image not found");
+    const size_t length = s->size();
+    if (length == 0) return CastResult::Fail("image size unknown"); // no Content-Length: nothing to announce
+    uint8_t *first = (uint8_t *)malloc(AIRPLAY_PHOTO_CHUNK);
+    if (!first) return CastResult::Fail("out of memory");
+    const uint32_t n = s->read(first, (uint32_t)std::min<size_t>(AIRPLAY_PHOTO_CHUNK, length));
+    if (!airplayIsJpeg(first, n))
+    {
+        free(first);
+        return CastResult::Fail("airplay shows jpeg images only");
+    }
+    CastResult r = acquire(deadline);
+    if (!r.ok)
+    {
+        free(first);
+        return r;
+    }
+    const int64_t t0 = nowMs();
+    int code = 0;
+    std::string out, err;
+    sess_->acquireIO();
+    bool ok = sess_->requestStream("PUT", "/photo", "image/jpeg", *s, length, first, n, code, out, err, deadline);
+    sess_->releaseIO();
+    free(first);
+    Debug_printv("airplay %s: photo %u bytes in %d ms: %s", dev_.ip.c_str(), (unsigned)length,
+                 (int)(nowMs() - t0), ok ? std::to_string(code).c_str() : err.c_str());
+    if (!ok) return CastResult::Fail(err);
+    if (code / 100 != 2) return CastResult::Fail(airplayHttpError(code, "/photo"));
+    if (sess_) sess_->playing(false);
+    last_image_ = true;
+    last_image_src_ = m.value;
+    return CastResult::Ok();
+}
+
 CastResult AirPlayDriver::play(const CastMedia &m)
 {
     if (m.kind == CastMedia::YouTube) return CastResult::Fail("youtube not supported on airplay");
+    if (m.media == CastKind::Image) return showPhoto(m);
+    last_image_ = false;
     const int64_t deadline = nowMs() + AIRPLAY_PLAY_MS;
     CastResult r = call("POST", "/play", deadline, nullptr, airplayPlayBody(m.value), "text/parameters");
     if (!r.ok) return r;
@@ -366,11 +486,13 @@ CastResult AirPlayDriver::play(const CastMedia &m)
 
 CastResult AirPlayDriver::pause()
 {
+    if (last_image_) return CastResult::Fail("not supported for images");
     return call("POST", "/rate?value=0.000000", nowMs() + AIRPLAY_COMMAND_MS);
 }
 
 CastResult AirPlayDriver::resume()
 {
+    if (last_image_) return CastResult::Fail("not supported for images");
     return call("POST", "/rate?value=1.000000", nowMs() + AIRPLAY_COMMAND_MS);
 }
 
@@ -378,11 +500,13 @@ CastResult AirPlayDriver::stop()
 {
     CastResult r = call("POST", "/stop", nowMs() + AIRPLAY_COMMAND_MS);
     if (r.ok && sess_) sess_->playing(false);
+    if (r.ok) last_image_ = false;
     return r;
 }
 
 CastResult AirPlayDriver::seekTo(int32_t sec)
 {
+    if (last_image_) return CastResult::Fail("not supported for images");
     // Absolute = relative to the current position, so a live stream is refused the same way.
     const int64_t deadline = nowMs() + AIRPLAY_COMMAND_MS;
     std::string body;
@@ -397,6 +521,7 @@ CastResult AirPlayDriver::seekTo(int32_t sec)
 
 CastResult AirPlayDriver::seekBy(int32_t sec)
 {
+    if (last_image_) return CastResult::Fail("not supported for images");
     const int64_t deadline = nowMs() + AIRPLAY_COMMAND_MS;
     std::string body;
     CastResult r = call("GET", "/scrub", deadline, &body);
@@ -412,6 +537,14 @@ CastResult AirPlayDriver::status(CastStatus &st)
 {
     CastResult r = info(st, nowMs() + AIRPLAY_COMMAND_MS);
     if (!r.ok) return r;
+    if (st.state == CastState::Idle && last_image_)
+    {
+        // A photo is not playback: /playback-info reads idle while it shows.
+        st = CastStatus();
+        st.state = CastState::Playing;
+        st.source = last_image_src_;
+        return CastResult::Ok();
+    }
     if (st.state != CastState::Idle && sess_) st.source = sess_->source();
     return CastResult::Ok();
 }

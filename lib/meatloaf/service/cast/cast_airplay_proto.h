@@ -26,6 +26,12 @@
 // Content-Length (always), blank line, body.
 std::string airplayRequest(const std::string &method, const std::string &path, const std::string &session_id,
                            const std::string &body = "", const std::string &content_type = "");
+// The request line and headers of such a request, through the blank line, for a body of
+// content_length bytes sent separately (a streamed photo).
+std::string airplayRequestHead(const std::string &method, const std::string &path, const std::string &session_id,
+                               size_t content_length, const std::string &content_type = "");
+// The bytes start like a JPEG (FF D8 FF): what PUT /photo takes.
+bool airplayIsJpeg(const uint8_t *p, size_t n);
 // The text/parameters body of POST /play.
 std::string airplayPlayBody(const std::string &url);
 // False until the status line, the headers and Content-Length bytes of body are all in buf (no

@@ -28,15 +28,26 @@
 #include <climits>
 #include <map>
 
-std::string airplayRequest(const std::string &method, const std::string &path, const std::string &session_id,
-                           const std::string &body, const std::string &content_type)
+std::string airplayRequestHead(const std::string &method, const std::string &path, const std::string &session_id,
+                               size_t content_length, const std::string &content_type)
 {
     std::string r = method + " " + path + " HTTP/1.1\r\n";
     r += "User-Agent: MediaControl/1.0\r\n";
     r += "X-Apple-Session-ID: " + session_id + "\r\n";
     if (!content_type.empty()) r += "Content-Type: " + content_type + "\r\n";
-    r += "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
-    return r + body;
+    r += "Content-Length: " + std::to_string(content_length) + "\r\n\r\n";
+    return r;
+}
+
+std::string airplayRequest(const std::string &method, const std::string &path, const std::string &session_id,
+                           const std::string &body, const std::string &content_type)
+{
+    return airplayRequestHead(method, path, session_id, body.size(), content_type) + body;
+}
+
+bool airplayIsJpeg(const uint8_t *p, size_t n)
+{
+    return n >= 3 && p[0] == 0xFF && p[1] == 0xD8 && p[2] == 0xFF;
 }
 
 std::string airplayPlayBody(const std::string &url)
