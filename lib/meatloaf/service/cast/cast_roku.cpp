@@ -28,7 +28,11 @@
 #include "mlConfig.h"
 
 #include <esp_http_client.h>
+#include <esp_random.h>
 #include <esp_timer.h>
+#include <mbedtls/md5.h>
+
+#include <strings.h>
 
 #include <algorithm>
 #include <mutex>
@@ -37,8 +41,8 @@
 #define ROKU_HTTP_MAX_BYTES 4096
 #define ROKU_VOLUME_MS 5000
 #define ROKU_VOLUME_MAX_STEPS 25
-// Upload plus the Roku's own install, measured on hardware (Task 8 of the plan sets it).
-#define ROKU_INSTALL_MS 20000
+// Challenge, upload and the Roku's own install: 4.2 s measured on a Roku Ultra (2026-12-09).
+#define ROKU_INSTALL_MS 12000
 // A play that has to check developer mode, the installed player and install it.
 #define ROKU_PLAY_MS (ROKU_HTTP_TIMEOUT_MS * 3 + ROKU_INSTALL_MS)
 #define ROKU_DEV_USER "rokudev"
@@ -142,44 +146,120 @@ CastResult RokuDriver::ensurePlayer(int64_t deadline_ms)
     return CastResult::Ok();
 }
 
+// A response body (capped) and its WWW-Authenticate challenge; the handler collects the header.
+struct RokuHttpOut
+{
+    std::string body;
+    std::string challenge;
+};
+
 static esp_err_t rokuCollect(esp_http_client_event_t *e)
 {
-    if (e->event_id == HTTP_EVENT_ON_DATA && e->user_data)
-    {
-        auto *b = static_cast<std::string *>(e->user_data);
-        if (b->size() < ROKU_HTTP_MAX_BYTES) b->append(static_cast<const char *>(e->data), e->data_len);
-    }
+    auto *o = static_cast<RokuHttpOut *>(e->user_data);
+    if (!o) return ESP_OK;
+    if (e->event_id == HTTP_EVENT_ON_HEADER && e->header_key && e->header_value &&
+             strcasecmp(e->header_key, "WWW-Authenticate") == 0)
+        o->challenge = e->header_value;
     return ESP_OK;
 }
 
-CastResult RokuDriver::install(const std::string &password, int64_t deadline_ms)
+static std::string md5hex(const std::string &in)
 {
-    const int64_t left = std::min(deadline_ms, nowMs() + ROKU_INSTALL_MS) - nowMs();
-    if (left < 100) return CastResult::Fail("no response");
-    // The developer installer listens on port 80, behind HTTP digest auth.
-    const std::string url = "http://" + dev_.ip + "/plugin_install";
-    const std::string boundary = "MeatloafPlayerBoundary7a1c";
-    const std::string body = rokuInstallBody(boundary, ROKU_PLAYER_ZIP, ROKU_PLAYER_ZIP_LEN);
-    std::string resp;
+    unsigned char d[16];
+    mbedtls_md5((const unsigned char *)in.data(), in.size(), d);
+    static const char *hex = "0123456789abcdef";
+    std::string o;
+    for (unsigned char c : d)
+    {
+        o += hex[c >> 4];
+        o += hex[c & 15];
+    }
+    return o;
+}
+
+// One POST to the developer installer (port 80) on a new connection; true when it was answered.
+// open/write/fetch_headers/read, not esp_http_client_perform(): on a 401 with a challenge,
+// perform() turns on digest auth itself and resends on the same connection, which the Roku has
+// already closed.
+static bool rokuInstallerPost(const std::string &url, const std::string *content_type, const std::string *body,
+                              const std::string *authorization, int64_t deadline_ms, int &code, RokuHttpOut &out)
+{
+    const int64_t left = deadline_ms - nowMs();
+    if (left < 100) return false;
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
     cfg.method = HTTP_METHOD_POST;
     cfg.timeout_ms = (int)left;
-    cfg.username = ROKU_DEV_USER;
-    cfg.password = password.c_str();
-    cfg.auth_type = HTTP_AUTH_TYPE_DIGEST;
     cfg.event_handler = rokuCollect;
-    cfg.user_data = &resp;
+    cfg.user_data = &out;
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    if (!c) return CastResult::Fail("no response");
-    esp_http_client_set_header(c, "Content-Type", ("multipart/form-data; boundary=" + boundary).c_str());
-    esp_http_client_set_post_field(c, body.data(), (int)body.size());
-    const int64_t t0 = nowMs();
-    CastResult r = CastResult::Fail("no response");
-    if (esp_http_client_perform(c) == ESP_OK)
-        r = rokuInstallResult(esp_http_client_get_status_code(c), resp);
-    Debug_printv("roku: install took %d ms: %s", (int)(nowMs() - t0), r.ok ? "ok" : r.error.c_str());
+    if (!c) return false;
+    if (content_type) esp_http_client_set_header(c, "Content-Type", content_type->c_str());
+    if (authorization) esp_http_client_set_header(c, "Authorization", authorization->c_str());
+    const int len = body ? (int)body->size() : 0;
+    bool ok = false;
+    esp_err_t e = esp_http_client_open(c, len);
+    if (e == ESP_OK)
+    {
+        int sent = 0;
+        while (sent < len)
+        {
+            int n = esp_http_client_write(c, body->data() + sent, len - sent);
+            if (n <= 0) break;
+            sent += n;
+        }
+        if (sent == len && esp_http_client_fetch_headers(c) >= 0)
+        {
+            code = esp_http_client_get_status_code(c);
+            char buf[512];
+            while (out.body.size() < ROKU_HTTP_MAX_BYTES && nowMs() < deadline_ms)
+            {
+                int n = esp_http_client_read(c, buf, sizeof(buf));
+                if (n <= 0) break;
+                out.body.append(buf, (size_t)n);
+            }
+            ok = true;
+        }
+        else
+            Debug_printv("roku: installer post failed after %d of %d bytes", sent, len);
+    }
+    else
+        Debug_printv("roku: installer post failed: %s", esp_err_to_name(e));
+    esp_http_client_close(c);
     esp_http_client_cleanup(c);
+    return ok;
+}
+
+CastResult RokuDriver::install(const std::string &password, int64_t deadline_ms)
+{
+    const int64_t deadline = std::min(deadline_ms, nowMs() + ROKU_INSTALL_MS);
+    const int64_t t0 = nowMs();
+    const std::string url = "http://" + dev_.ip + "/plugin_install";
+    // HTTP digest auth by hand: the Roku closes the connection after its 401 challenge, and
+    // esp_http_client would send the authorized retry on that closed connection (measured
+    // 2026-12-09: ESP_ERR_HTTP_FETCH_HEADER after 32 ms). So: an empty POST for the challenge, then
+    // the upload with its Authorization on a new connection.
+    int code = 0;
+    RokuHttpOut ch;
+    if (!rokuInstallerPost(url, nullptr, nullptr, nullptr, step(deadline), code, ch))
+        return CastResult::Fail("no response");
+    RokuDigest dg;
+    if (code != 401 || !rokuParseDigestChallenge(ch.challenge, dg))
+    {
+        Debug_printv("roku: installer answered %d without a digest challenge", code);
+        return CastResult::Fail("roku player install failed");
+    }
+    char cnonce[17];
+    snprintf(cnonce, sizeof(cnonce), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    const std::string auth =
+        rokuDigestAuthorization(dg, ROKU_DEV_USER, password, "POST", "/plugin_install", cnonce, md5hex);
+    const std::string boundary = "MeatloafPlayerBoundary7a1c";
+    const std::string type = "multipart/form-data; boundary=" + boundary;
+    const std::string body = rokuInstallBody(boundary, ROKU_PLAYER_ZIP, ROKU_PLAYER_ZIP_LEN);
+    RokuHttpOut out;
+    CastResult r = CastResult::Fail("no response");
+    if (rokuInstallerPost(url, &type, &body, &auth, deadline, code, out)) r = rokuInstallResult(code, out.body);
+    Debug_printv("roku: install took %d ms: %s (http %d)", (int)(nowMs() - t0), r.ok ? "ok" : r.error.c_str(), code);
     return r;
 }
 

@@ -240,4 +240,51 @@ CastResult rokuInstallResult(int code, const std::string &body)
     return CastResult::Fail("roku player install failed");
 }
 
+static std::string digestParam(const std::string &h, const char *key)
+{
+    std::string k = std::string(key) + "=";
+    size_t pos = 0;
+    while ((pos = h.find(k, pos)) != std::string::npos)
+    {
+        // a whole parameter name: at the start or after a space or comma
+        if (pos == 0 || h[pos - 1] == ' ' || h[pos - 1] == ',')
+        {
+            size_t a = pos + k.size();
+            if (a < h.size() && h[a] == '"')
+            {
+                size_t b = h.find('"', a + 1);
+                return b == std::string::npos ? "" : h.substr(a + 1, b - a - 1);
+            }
+            size_t b = h.find_first_of(", ", a);
+            return h.substr(a, b == std::string::npos ? std::string::npos : b - a);
+        }
+        pos += k.size();
+    }
+    return "";
+}
+
+bool rokuParseDigestChallenge(const std::string &header, RokuDigest &out)
+{
+    if (header.compare(0, 7, "Digest ") != 0) return false;
+    RokuDigest d;
+    d.realm = digestParam(header, "realm");
+    d.nonce = digestParam(header, "nonce");
+    d.qop = digestParam(header, "qop");
+    if (d.nonce.empty()) return false;
+    out = d;
+    return true;
+}
+
+std::string rokuDigestAuthorization(const RokuDigest &d, const std::string &user, const std::string &password,
+                                    const std::string &method, const std::string &uri, const std::string &cnonce,
+                                    const std::function<std::string(const std::string &)> &md5hex)
+{
+    const std::string nc = "00000001";
+    const std::string ha1 = md5hex(user + ":" + d.realm + ":" + password);
+    const std::string ha2 = md5hex(method + ":" + uri);
+    const std::string resp = md5hex(ha1 + ":" + d.nonce + ":" + nc + ":" + cnonce + ":auth:" + ha2);
+    return "Digest username=\"" + user + "\", realm=\"" + d.realm + "\", nonce=\"" + d.nonce + "\", uri=\"" + uri +
+           "\", algorithm=\"MD5\", qop=auth, nc=" + nc + ", cnonce=\"" + cnonce + "\", response=\"" + resp + "\"";
+}
+
 #endif // DISABLE_CAST
