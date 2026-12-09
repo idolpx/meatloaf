@@ -69,6 +69,17 @@ bool castParseCommand(const std::string &line, CastCommand &out, std::string &er
         out.arg = arg;
         return true;
     }
+    if (verb == "install")
+    {
+        if (arg.empty())
+        {
+            err = "install needs a password";
+            return false;
+        }
+        out.verb = CastVerb::Install;
+        out.arg = arg; // kept as typed: a password is case-sensitive
+        return true;
+    }
     if (verb == "pause") { out.verb = CastVerb::Pause; return true; }
     if (verb == "resume") { out.verb = CastVerb::Resume; return true; }
     if (verb == "next" || verb == "prev" || verb == "previous")

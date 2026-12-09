@@ -295,6 +295,13 @@ struct FakeDriver : CastDriver
     CastResult next() override { calls.push_back("next"); return CastResult::Ok(); }
     CastResult previous() override { calls.push_back("prev"); return CastResult::Ok(); }
     CastResult status(CastStatus &s) override { status_calls++; s = st; return CastResult::Ok(); }
+    bool install_default = false; // true: behave like a driver that does not override installPlayer
+    CastResult installPlayer(const std::string &pw) override
+    {
+        if (install_default) return CastDriver::installPlayer(pw);
+        calls.push_back("install:" + pw);
+        return CastResult::Ok();
+    }
 };
 
 static std::shared_ptr<CASTMStream> mk(std::shared_ptr<CastDriver> d, bool local_ok = true)
@@ -1416,6 +1423,46 @@ void test_firetv_image_is_typed()
                              adbPlayCommand(m, true).c_str());
 }
 
+// ---- install <password> ----
+void test_parse_install_keeps_password()
+{
+    CastCommand c;
+    std::string err;
+    TEST_ASSERT_TRUE(castParseCommand("INSTALL My Pass&1=x", c, err));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Install);
+    TEST_ASSERT_EQUAL_STRING("My Pass&1=x", c.arg.c_str());
+    TEST_ASSERT_FALSE(castParseCommand("install", c, err));
+    TEST_ASSERT_EQUAL_STRING("install needs a password", err.c_str());
+}
+
+void test_open_target_install_is_decoded()
+{
+    CastOpenTarget t;
+    castParseOpenTarget("roku ultra#c=install%20My%20Pass", t);
+    CastCommand c;
+    std::string err;
+    TEST_ASSERT_TRUE(castParseCommand(t.control, c, err));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Install);
+    TEST_ASSERT_EQUAL_STRING("My Pass", c.arg.c_str());
+}
+
+void test_stream_install_dispatch()
+{
+    auto d = std::make_shared<FakeDriver>();
+    auto s = mk(d);
+    put(*s, "install secret\r");
+    TEST_ASSERT_EQUAL(1, (int)d->calls.size());
+    TEST_ASSERT_EQUAL_STRING("install:secret", d->calls[0].c_str());
+
+    auto d2 = std::make_shared<FakeDriver>();
+    d2->install_default = true;
+    auto s2 = mk(d2);
+    put(*s2, "install secret\r");
+    uint32_t n;
+    std::string a = get(*s2, 512, n);
+    TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"not supported\"\r"));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1466,5 +1513,6 @@ int main(int, char **)
     RUN_TEST(test_cc_queue_jump_payload); RUN_TEST(test_parse_next_prev); RUN_TEST(test_stream_next_prev_dispatch); RUN_TEST(test_open_target_splits_device_and_fragment); RUN_TEST(test_dedupe_keeps_model_from_airplay_entry);
     RUN_TEST(test_airplay_request_play); RUN_TEST(test_airplay_request_no_body); RUN_TEST(test_airplay_response_complete); RUN_TEST(test_airplay_response_incomplete); RUN_TEST(test_airplay_scrub); RUN_TEST(test_airplay_info_playing); RUN_TEST(test_airplay_info_paused); RUN_TEST(test_airplay_info_buffering); RUN_TEST(test_airplay_info_idle); RUN_TEST(test_airplay_info_failed_load_is_idle); RUN_TEST(test_airplay_info_live_stream); RUN_TEST(test_airplay_info_not_plist); RUN_TEST(test_airplay_seek_target); RUN_TEST(test_airplay_http_error); RUN_TEST(test_airplay_info_captured_appletv3); RUN_TEST(test_airplay_info_reads_top_level_keys_only); RUN_TEST(test_airplay_resolve_state_loading_grace); RUN_TEST(test_airplay_info_malformed_tags); RUN_TEST(test_airplay_info_huge_values_clamp); RUN_TEST(test_airplay_seek_infinite_duration_is_live); RUN_TEST(test_airplay_response_oversized_length);
     RUN_TEST(test_content_type_images); RUN_TEST(test_resolve_media_image_with_query); RUN_TEST(test_sonos_refuses_images); RUN_TEST(test_firetv_image_is_typed);
+    RUN_TEST(test_parse_install_keeps_password); RUN_TEST(test_open_target_install_is_decoded); RUN_TEST(test_stream_install_dispatch);
     return UNITY_END();
 }
