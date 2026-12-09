@@ -1556,6 +1556,31 @@ void test_airplay_request_head()
     TEST_ASSERT_TRUE(h.size() >= 4 && h.compare(h.size() - 4, 4, "\r\n\r\n") == 0);
 }
 
+// ---- Roku installer digest auth (done by hand: the Roku closes the connection after its 401) ----
+void test_roku_digest_challenge()
+{
+    RokuDigest d;
+    TEST_ASSERT_TRUE(rokuParseDigestChallenge("Digest qop=\"auth\", realm=\"rokudev\", nonce=\"1796800367\"", d));
+    TEST_ASSERT_EQUAL_STRING("rokudev", d.realm.c_str());
+    TEST_ASSERT_EQUAL_STRING("1796800367", d.nonce.c_str());
+    TEST_ASSERT_EQUAL_STRING("auth", d.qop.c_str());
+    TEST_ASSERT_FALSE(rokuParseDigestChallenge("Basic realm=\"x\"", d));
+    TEST_ASSERT_FALSE(rokuParseDigestChallenge("Digest realm=\"x\"", d)); // no nonce
+}
+
+void test_roku_digest_authorization()
+{
+    RokuDigest d;
+    d.realm = "rokudev"; d.nonce = "123"; d.qop = "auth";
+    auto fake = [](const std::string &in) { return "H(" + in + ")"; };
+    std::string a = rokuDigestAuthorization(d, "rokudev", "pw", "POST", "/plugin_install", "cn", fake);
+    TEST_ASSERT_EQUAL_STRING(
+        "Digest username=\"rokudev\", realm=\"rokudev\", nonce=\"123\", uri=\"/plugin_install\", "
+        "algorithm=\"MD5\", qop=auth, nc=00000001, cnonce=\"cn\", "
+        "response=\"H(H(rokudev:rokudev:pw):123:00000001:cn:auth:H(POST:/plugin_install))\"",
+        a.c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1610,5 +1635,6 @@ int main(int, char **)
     RUN_TEST(test_roku_device_info); RUN_TEST(test_roku_player_version); RUN_TEST(test_roku_player_is_current); RUN_TEST(test_roku_input_paths); RUN_TEST(test_roku_install_body); RUN_TEST(test_roku_install_result);
     RUN_TEST(test_cc_stop_app_payload);
     RUN_TEST(test_airplay_is_jpeg); RUN_TEST(test_airplay_request_head);
+    RUN_TEST(test_roku_digest_challenge); RUN_TEST(test_roku_digest_authorization);
     return UNITY_END();
 }

@@ -18,6 +18,7 @@
 // Roku ECP XML parsing (pure).
 #pragma once
 #include "cast_driver.h"
+#include <functional>
 #include <string>
 
 bool rokuParseMediaPlayer(const std::string &xml, CastStatus &out);
@@ -51,3 +52,16 @@ std::string rokuInputCmd(const char *cmd);
 std::string rokuInstallBody(const std::string &boundary, const uint8_t *zip, size_t len);
 // What the developer installer's answer means.
 CastResult rokuInstallResult(int http_code, const std::string &body);
+
+// HTTP digest auth for the developer installer, done by hand: the Roku closes the connection after
+// its 401 challenge, so the authorized request has to go out on a new connection (RFC 2617, qop=auth).
+struct RokuDigest
+{
+    std::string realm, nonce, qop;
+};
+// The WWW-Authenticate value ("Digest qop=\"auth\", realm=..., nonce=..."); false without a nonce.
+bool rokuParseDigestChallenge(const std::string &header, RokuDigest &out);
+// The Authorization value for one request (nc 00000001). md5hex returns the lowercase hex MD5.
+std::string rokuDigestAuthorization(const RokuDigest &d, const std::string &user, const std::string &password,
+                                    const std::string &method, const std::string &uri, const std::string &cnonce,
+                                    const std::function<std::string(const std::string &)> &md5hex);

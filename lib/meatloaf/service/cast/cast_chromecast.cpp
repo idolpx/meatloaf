@@ -408,10 +408,12 @@ CastResult ChromecastDriver::mediaStatus(CastStatus &st, int64_t deadline_ms)
     CcReceiver r;
     CastResult res = receiverStatus(r, deadline_ms);
     if (!res.ok) return res;
-    // A picture is not media: the receiver reports no playing media while it shows one. While the
-    // default media receiver still runs after our image play, report that picture as playing.
+    // A picture is not playback: the default media receiver reports a shown picture as PAUSED at
+    // 0/0 (measured 2026-12-09, onn. 4k streaming box), or idle once its session is gone. While it
+    // still runs after our image play, report the picture as playing, with no time.
     auto image = [&](CastStatus &s) {
-        if (last_image_ && s.state == CastState::Idle && r.app_id == CC_APP_DEFAULT_MEDIA)
+        if (last_image_ && (s.state == CastState::Idle || s.state == CastState::Paused) &&
+            r.app_id == CC_APP_DEFAULT_MEDIA)
         {
             s = CastStatus();
             s.state = CastState::Playing;
