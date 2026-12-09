@@ -54,6 +54,13 @@ public:
     bool request(const std::string &method, const std::string &path, const std::string &body,
                  const std::string &content_type, int &code, std::string &resp, std::string &err,
                  int64_t deadline_ms);
+    // The same for a body streamed from `body`: the head, then `first` (already read, e.g. to
+    // check the type), then `body` in 4 KB chunks until `length` bytes went out, then the response.
+    // Nothing is buffered whole. A connection found dead while sending the head is reopened once;
+    // once the body is being read it is never retried.
+    bool requestStream(const std::string &method, const std::string &path, const std::string &content_type,
+                       MStream &body, size_t length, const uint8_t *first, size_t first_len, int &code,
+                       std::string &resp, std::string &err, int64_t deadline_ms);
     // Hold the session while media is loaded on the receiver; true also starts the loading grace.
     void playing(bool on, const std::string &source = "");
     // The link last played on this session (kept across a closed and reopened channel).
@@ -101,7 +108,11 @@ private:
                     std::string *resp = nullptr, const std::string &body = "",
                     const std::string &content_type = "");
     CastResult info(CastStatus &st, int64_t deadline_ms);
+    // An image link: streamed from an MStream into PUT /photo (JPEG only).
+    CastResult showPhoto(const CastMedia &m);
 
     CastDevice dev_;
     std::shared_ptr<AirPlayMSession> sess_; // held while this driver lives
+    bool last_image_ = false;               // the last play showed a photo
+    std::string last_image_src_;
 };

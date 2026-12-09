@@ -1537,6 +1537,25 @@ void test_cc_stop_app_payload()
                              ccStopAppPayload(9, "sess-1").c_str());
 }
 
+// ---- AirPlay photos ----
+void test_airplay_is_jpeg()
+{
+    const uint8_t jpg[] = {0xFF, 0xD8, 0xFF, 0xE0}, png[] = {0x89, 'P', 'N', 'G'};
+    TEST_ASSERT_TRUE(airplayIsJpeg(jpg, 4));
+    TEST_ASSERT_FALSE(airplayIsJpeg(png, 4));
+    TEST_ASSERT_FALSE(airplayIsJpeg(jpg, 2));
+}
+
+void test_airplay_request_head()
+{
+    std::string h = airplayRequestHead("PUT", "/photo", "sid", 12345, "image/jpeg");
+    std::string whole = airplayRequest("PUT", "/photo", "sid", std::string(12345, 'x'), "image/jpeg");
+    TEST_ASSERT_EQUAL_STRING(whole.substr(0, h.size()).c_str(), h.c_str());
+    TEST_ASSERT_EQUAL((int)(h.size() + 12345), (int)whole.size());
+    TEST_ASSERT_TRUE(h.find("Content-Length: 12345\r\n") != std::string::npos);
+    TEST_ASSERT_TRUE(h.size() >= 4 && h.compare(h.size() - 4, 4, "\r\n\r\n") == 0);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1590,5 +1609,6 @@ int main(int, char **)
     RUN_TEST(test_parse_install_keeps_password); RUN_TEST(test_open_target_install_is_decoded); RUN_TEST(test_stream_install_dispatch);
     RUN_TEST(test_roku_device_info); RUN_TEST(test_roku_player_version); RUN_TEST(test_roku_player_is_current); RUN_TEST(test_roku_input_paths); RUN_TEST(test_roku_install_body); RUN_TEST(test_roku_install_result);
     RUN_TEST(test_cc_stop_app_payload);
+    RUN_TEST(test_airplay_is_jpeg); RUN_TEST(test_airplay_request_head);
     return UNITY_END();
 }
