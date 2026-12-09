@@ -40,7 +40,7 @@
 #define AIRPLAY_PLAY_POLL_MS 500
 #define AIRPLAY_KEEPALIVE_MS 4000 // shorter than the receiver's HTTP idle timeout
 #define AIRPLAY_RX_MAX 16384
-#define AIRPLAY_PHOTO_MS 15000    // a whole photo: open the link, stream it, the reply
+#define AIRPLAY_PHOTO_MS 15000    // sending a photo to the receiver and its reply; starts once the image is open
 #define AIRPLAY_PHOTO_CHUNK 4096
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
