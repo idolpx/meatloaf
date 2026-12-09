@@ -58,6 +58,7 @@ The Ultimate 64 exposes a REST API on port 80. Key endpoints:
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
 | `/v1/machine:reset` | PUT | Hardware reset |
+| `/v1/machine:poweroff` | PUT | Power the machine off (U64 / C64 Ultimate only) |
 | `/v1/machine:writemem` | PUT | Write hex bytes (≤128 bytes) |
 | `/v1/machine:writemem` | POST | Write binary (unlimited, for BASIC programs) |
 | `/v1/machine:readmem` | GET | Read binary from memory |
@@ -121,6 +122,7 @@ python3 scripts/meatloaf_debug.py config
   "mcu": "esp32",
   "flash_size": "16m",
   "u64_ip_address": "192.168.1.176",
+  "u64_mac_address": "",
   "upload_port": "/dev/cu.usbserial-14520",
   "serial_port": "/dev/cu.usbserial-14520",
   "monitor_speed": "2000000",
@@ -139,6 +141,7 @@ python3 scripts/meatloaf_debug.py config
 | Serial debug baud | `monitor_speed` |
 | Verbose flags | active `-D` flags in the env's `build_flags` (commented-out flags are correctly ignored) |
 | Ultimate 64 address | `[meatloaf] u64_ip_address` (debug tooling only — not compiled into firmware) |
+| Ultimate 64 WiFi MAC (magic packet) | `[meatloaf] u64_mac_address`, optional (debug tooling only) |
 
 `scripts/pio_config.py` does the parsing (`${section.key}` interpolation and
 `;` comments included) and is imported by both `meatloaf_debug.py` and
@@ -670,6 +673,12 @@ python3 scripts/meatloaf_debug.py stop
 # Hardware reset
 python3 scripts/meatloaf_debug.py reset
 
+# Power: on = magic packet to the WiFi MAC, off = REST poweroff, status = does the API answer
+python3 scripts/meatloaf_debug.py power status   # exit 0 = on; learns the MAC
+python3 scripts/meatloaf_debug.py power off      # waits until the API goes quiet; refuses (exit 3) if Ethernet is connected
+python3 scripts/meatloaf_debug.py power on       # waits up to 60 s for the API
+python3 scripts/meatloaf_debug.py power on --mac 00:1e:..:..:..:.. --broadcast 192.168.1.255
+
 # Inject a compiled .prg (cc65, KickAss) — full cycle:
 python3 scripts/meatloaf_debug.py reset
 sleep 4
@@ -802,6 +811,57 @@ python3 scripts/meatloaf_debug.py cycle --basic my_test.bas
 # With firmware flash first
 python3 scripts/meatloaf_debug.py cycle --basic my_test.bas --firmware
 ```
+
+### Powering the Ultimate on and off
+
+`power on` sends a magic packet to the WiFi MAC (UDP 9 and 7, to
+`255.255.255.255` and the U64's /24 broadcast) and then polls `/v1/info`
+until it answers; `power off` sends `PUT /v1/machine:poweroff` and polls until
+the API stops answering. Both exit non-zero if the state never changes, so a
+script can tell "still booting" from "worked".
+
+- **A C64 Ultimate wakes on WiFi, not Ethernet.** The magic packet must
+  carry `wifi_mac` from `/v1/info`. The Ethernet MAC (what ARP shows for
+  `u64_ip_address`) never woke it.
+- **The MAC comes from**, in order: `--mac`, `U64_MAC_ADDRESS`,
+  `[meatloaf] u64_mac_address` in `platformio.ini`,
+  `~/.cache/meatloaf-debug/u64_mac.json`, and the host's ARP cache. The cache
+  file records `wifi_mac` whenever `power status`, `power on` or `power off`
+  sees the machine ON, so after it has been reached once nothing needs
+  configuring. A machine that is already off and was never seen on has no
+  MAC anywhere - pass `--mac` or set the key.
+- **Wake-on-WiFi is reliable only with the Ethernet cable UNPLUGGED.** The
+  setting is `Wake On Wi-Fi` under "U64 Specific Settings" (readable via
+  `GET /v1/configs/U64%20Specific%20Settings`). Measured on C64 Ultimate fw
+  1.2.1, 2026-12-08:
+  - Ethernet unplugged: 5 of 5 power cycles woke, in 6-7 s, to `READY.`
+    The REST API is then on the WiFi address, so point `u64_ip_address` /
+    `U64_IP_ADDRESS` there.
+  - Ethernet plugged in: 4 of 8 woke (8-9 s when it worked). Each failure
+    looked the same: after the REST poweroff the WiFi address stopped
+    answering ping, so the WiFi had left the network and nothing could wake
+    it until the power button was pressed. A cycle that worked was no
+    guarantee for the next one.
+  - Plugging Ethernet back in does not bring it up until the next boot.
+  - **A failed cycle is a HANG, not just a missed wake**: the power switch
+    does nothing either, and the only recovery is unplugging the C64
+    Ultimate's power supply and plugging it back in. Firmware issue.
+- **`power off` therefore refuses while the Ethernet is connected** (exit
+  3), naming the address it answers at; `--force` overrides. It checks the
+  address in use, every ARP entry carrying `ethernet_mac`, and the static IP
+  in "Ethernet Settings", each confirmed by ping + ARP. A DHCP Ethernet
+  address the host has never talked to can slip past it.
+- The packet is a broadcast (plus unicast to the IP): it does not cross a
+  router.
+- **`poweroff` may cut the connection before replying**; a dropped
+  connection after sending is expected and the poll is the real check. A 403
+  means the U64 has a password and `U64_PASSWORD` is not set.
+- **Power cycling is not a reset.** Use it to recover a hung Ultimate or to
+  start a session from cold, not in the normal cycle - `reset` is far faster.
+  Meatloaf stays powered either way; it is on its own supply.
+- **Turning the machine off is outward-facing**: if someone else may be using
+  the C64, ask before `power off` - and never pass `--force` unattended,
+  since a hang needs someone at the power supply.
 
 ### Diagnostics
 
@@ -1245,6 +1305,7 @@ exist to override it for a single run (a second board, a different port);
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `U64_IP_ADDRESS` | `[meatloaf] u64_ip_address`, else `192.168.1.176` | IP of the Ultimate 64 |
+| `U64_MAC_ADDRESS` | `[meatloaf] u64_mac_address`, else the remembered wifi_mac, else ARP | MAC for the magic packet (`power on`) |
 | `U64_PASSWORD` | (empty) | X-Password header if configured. Env var only — never put it in `platformio.ini`, which is shared with the sample file |
 | `MEATLOAF_DIR` | auto-detected (nearest ancestor with a `platformio.ini`) | Path to meatloaf firmware source |
 | `MEATLOAF_BUILD_ENV` | `[meatloaf] environment` | Build environment (e.g. fujiloaf-rev0); also selects which `[env:…]` section board/flags are read from |
