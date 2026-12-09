@@ -429,7 +429,6 @@ CastResult AirPlayDriver::info(CastStatus &st, int64_t deadline_ms)
 
 CastResult AirPlayDriver::showPhoto(const CastMedia &m)
 {
-    const int64_t deadline = nowMs() + AIRPLAY_PHOTO_MS;
     // The image is read through an MStream and copied to the receiver as it arrives: never saved
     // to flash or SD, never held whole in RAM.
     std::unique_ptr<MFile> f(MFSOwner::File(m.value));
@@ -455,6 +454,11 @@ CastResult AirPlayDriver::showPhoto(const CastMedia &m)
         free(first);
         return CastResult::Fail("airplay shows jpeg images only");
     }
+    // The budget is for the receiver, so it starts once the image is open and its first chunk is
+    // in hand. Opening it is one blocking call the deadline never bounded (the HTTP client's own
+    // timeouts do); counting it left a slow image server too little time to send: a Wikimedia
+    // redirect over two TLS connections took 9 s of the 15.
+    const int64_t deadline = nowMs() + AIRPLAY_PHOTO_MS;
     CastResult r = acquire(deadline);
     if (!r.ok)
     {

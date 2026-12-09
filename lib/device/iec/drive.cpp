@@ -1048,7 +1048,10 @@ uint8_t iecChannelHandlerDir::readBufferData()
             }
             if ( ext[0] == '_' )
                 ext.clear();
-            if ( !m_dir->isCBM && !x00_letter && !m_ext_types && !isCbmTypeName(ext) )
+            // A cast:// entry's type is the kind of player (roku, sonos...), not a host file
+            // extension, so the extension_types setting does not hide it: programs pick
+            // commands by it.
+            if ( !m_dir->isCBM && !x00_letter && !m_ext_types && !isCbmTypeName(ext) && m_dir->scheme != "cast" )
                 ext.clear();   // DIR or PRG below
 
             // Set the extension, then convert to PETSCII. Only the EXTENSION
