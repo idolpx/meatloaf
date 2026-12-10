@@ -21,6 +21,11 @@
 #include <string>
 #include <vector>
 #include "network/ws_proto.h"
+#include "network/ws_stream.h"
+#include "string_utils.h"
+#include <algorithm>
+#include <deque>
+#include <memory>
 
 void setUp() {}
 void tearDown() {}
@@ -243,6 +248,135 @@ static void test_close_payload()
     TEST_ASSERT_EQUAL(-1, wsCloseCode(""));
 }
 
+// ---- WSMStream ----
+
+struct FakeTransport : WSTransport
+{
+    struct Item { Rx rx; std::string msg; bool binary; };
+    std::deque<Item> q;
+    std::vector<std::string> sent;
+    int receives = 0;
+    bool up = true;
+    bool closed = false;
+    bool sendText(const std::string &utf8) override { sent.push_back(utf8); return up; }
+    Rx receive(std::string &msg, bool &binary, uint32_t) override
+    {
+        receives++;
+        if (q.empty()) return Rx::Timeout;
+        Item it = q.front();
+        q.pop_front();
+        msg = it.msg;
+        binary = it.binary;
+        if (it.rx == Rx::Closed) up = false;
+        return it.rx;
+    }
+    bool connected() override { return up; }
+    void close() override { closed = true; up = false; }
+};
+
+static std::shared_ptr<WSMStream> openStream(std::shared_ptr<FakeTransport> &t)
+{
+    t = std::make_shared<FakeTransport>();
+    auto s = std::make_shared<WSMStream>("wss://example.com/", t);
+    TEST_ASSERT_TRUE(s->open(std::ios_base::in | std::ios_base::out));
+    return s;
+}
+
+static void test_channel_line_text()
+{
+    TEST_ASSERT_EQUAL_STRING((mstr::toPETSCII2("hello") + "\r").c_str(), wsChannelLine("hello", false).c_str());
+}
+static void test_channel_line_drops_inner_cr()
+{
+    std::string l = wsChannelLine("{\r\n \"a\": 1\r\n}", false);
+    TEST_ASSERT_EQUAL('\r', l.back());
+    TEST_ASSERT_TRUE(l.substr(0, l.size() - 1).find('\r') == std::string::npos);
+    TEST_ASSERT_EQUAL(2, (int)std::count(l.begin(), l.end(), '\n'));
+}
+static void test_channel_line_binary_raw()
+{
+    std::string l = wsChannelLine(std::string("\x00\xFF\x0D", 3), true);
+    TEST_ASSERT_EQUAL(4, (int)l.size());
+    TEST_ASSERT_EQUAL_MEMORY("\x00\xFF\x0D\x0D", l.data(), 4);
+}
+static void test_stream_message_then_zero()
+{
+    std::shared_ptr<FakeTransport> t;
+    auto s = openStream(t);
+    t->q.push_back({WSTransport::Rx::Message, "hi", false});
+    uint8_t buf[64];
+    uint32_t n = s->read(buf, sizeof(buf));
+    TEST_ASSERT_EQUAL(3, (int)n);
+    TEST_ASSERT_EQUAL('\r', buf[2]);
+    TEST_ASSERT_EQUAL(0, (int)s->read(buf, sizeof(buf)));
+    t->q.push_back({WSTransport::Rx::Timeout, "", false});
+    TEST_ASSERT_EQUAL(1, (int)s->read(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL(0, (int)s->read(buf, sizeof(buf)));
+}
+static void test_stream_timeout_gives_empty_line()
+{
+    std::shared_ptr<FakeTransport> t;
+    auto s = openStream(t);
+    uint8_t buf[8];
+    TEST_ASSERT_EQUAL(1, (int)s->read(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL('\r', buf[0]);
+    TEST_ASSERT_FALSE(s->eos());
+}
+static void test_stream_long_message_partial_reads()
+{
+    std::shared_ptr<FakeTransport> t;
+    auto s = openStream(t);
+    t->q.push_back({WSTransport::Rx::Message, std::string(300, 'a'), false});
+    uint8_t buf[64];
+    int got[6], total = 0;
+    for (int i = 0; i < 5; i++) { got[i] = (int)s->read(buf, sizeof(buf)); total += got[i]; }
+    TEST_ASSERT_EQUAL(64, got[0]); TEST_ASSERT_EQUAL(64, got[3]); TEST_ASSERT_EQUAL(45, got[4]);
+    TEST_ASSERT_EQUAL(301, total);
+    TEST_ASSERT_EQUAL(0, (int)s->read(buf, sizeof(buf)));
+}
+static void test_stream_server_close_ends_channel()
+{
+    std::shared_ptr<FakeTransport> t;
+    auto s = openStream(t);
+    t->q.push_back({WSTransport::Rx::Closed, "", false});
+    uint8_t buf[8];
+    TEST_ASSERT_EQUAL(0, (int)s->read(buf, sizeof(buf)));
+    TEST_ASSERT_TRUE(s->eos());
+    int r = t->receives;
+    TEST_ASSERT_EQUAL(0, (int)s->read(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL(r, t->receives);
+    TEST_ASSERT_EQUAL(0, (int)s->available());
+}
+static void test_stream_write_lines()
+{
+    std::shared_ptr<FakeTransport> t;
+    auto s = openStream(t);
+    std::string a = mstr::toPETSCII2("abc") + "\r" + mstr::toPETSCII2("de");
+    std::string b = mstr::toPETSCII2("f") + "\r";
+    TEST_ASSERT_EQUAL(a.size(), s->write((const uint8_t *)a.data(), a.size()));
+    s->write((const uint8_t *)b.data(), b.size());
+    TEST_ASSERT_EQUAL(2, (int)t->sent.size());
+    TEST_ASSERT_EQUAL_STRING("abc", t->sent[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("def", t->sent[1].c_str());
+}
+static void test_stream_write_overlong_dropped()
+{
+    std::shared_ptr<FakeTransport> t;
+    auto s = openStream(t);
+    std::string a = std::string(1500, 'A') + "\r" + mstr::toPETSCII2("ok") + "\r";
+    s->write((const uint8_t *)a.data(), a.size());
+    TEST_ASSERT_EQUAL(1, (int)t->sent.size());
+    TEST_ASSERT_EQUAL_STRING("ok", t->sent[0].c_str());
+}
+static void test_stream_keeps_read_ahead()
+{
+    std::shared_ptr<FakeTransport> t;
+    auto s = openStream(t);
+    TEST_ASSERT_FALSE(s->discardsReadAheadOnWrite());
+    s->close();
+    TEST_ASSERT_TRUE(t->closed);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -254,5 +388,9 @@ int main(int, char **)
     RUN_TEST(test_take_frame_split); RUN_TEST(test_take_frame_16_and_64_bit); RUN_TEST(test_take_frame_rejects_masked);
     RUN_TEST(test_take_frame_rejects_rsv); RUN_TEST(test_take_frame_rejects_big_control); RUN_TEST(test_take_frame_rejects_oversize);
     RUN_TEST(test_assemble_fragments); RUN_TEST(test_assemble_errors); RUN_TEST(test_close_payload);
+    RUN_TEST(test_channel_line_text); RUN_TEST(test_channel_line_drops_inner_cr); RUN_TEST(test_channel_line_binary_raw);
+    RUN_TEST(test_stream_message_then_zero); RUN_TEST(test_stream_timeout_gives_empty_line); RUN_TEST(test_stream_long_message_partial_reads);
+    RUN_TEST(test_stream_server_close_ends_channel); RUN_TEST(test_stream_write_lines); RUN_TEST(test_stream_write_overlong_dropped);
+    RUN_TEST(test_stream_keeps_read_ahead);
     return UNITY_END();
 }
