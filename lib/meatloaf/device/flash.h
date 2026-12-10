@@ -89,6 +89,7 @@ public:
 
 protected:
     std::unique_ptr<FlashHandle> handle;
+    bool m_wrote = false;   // close() drops the cached flash free space
 };
 
 /********************************************************
@@ -127,6 +128,16 @@ public:
 
         //Debug_printv("basepath[%s] path[%s] valid[%d]", basepath.c_str(), this->path.c_str(), m_isNull);
     };
+
+    // For directory listings: the name came from readdir() (exact, no
+    // wildcard) and the caller sets is_dir and size itself, so the two
+    // stat() calls above are skipped. On LittleFS each stat() walks the path
+    // from the root, which made every listed entry cost four of them.
+    struct listing_tag {};
+    FlashMFile(std::string path, listing_tag): MFile(path) {
+        m_isNull = !pathValid(path.c_str());
+        isWritable = true;
+    }
     ~FlashMFile() {
         //printf("*** Destroying flashfile %s\r\n", url.c_str());
         closeDir();

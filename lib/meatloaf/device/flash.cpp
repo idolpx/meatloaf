@@ -123,6 +123,7 @@ bool FlashMFile::mkDir()
         return false;
     }
     int rc = mkdir(fullPath().c_str(), ALLPERMS);
+    flashSpaceChanged();
     return (rc==0);
 }
 
@@ -132,6 +133,7 @@ bool FlashMFile::rmDir()
         return false;
     }
     int rc = rmdir(fullPath().c_str());
+    flashSpaceChanged();
     return (rc==0);
 }
 
@@ -158,6 +160,7 @@ bool FlashMFile::remove() {
         return false;
 
     int rc = ::remove( fullPath().c_str() );
+    flashSpaceChanged();
     if (rc != 0) {
         //Debug_printv("remove: rc=%d path=`%s`\r\n", rc, path.c_str());
         return false;
@@ -174,6 +177,7 @@ bool FlashMFile::rename(std::string pathTo) {
     pathTo = basepath + pathToFile() + pathTo;
     Debug_printv("from[%s] to[%s]", fullPath().c_str(), pathTo.c_str());
     int rc = ::rename( fullPath().c_str(), pathTo.c_str() );
+    flashSpaceChanged();
     if (rc != 0) {
         return false;
     }
@@ -251,17 +255,24 @@ MFile* FlashMFile::getNextFileInDir()
         //Debug_printv("path[%s] name[%s]", this->path.c_str(), dirent->d_name);
         std::string entry_name = this->path + ((this->path == "/") ? "" : "/") + std::string(dirent->d_name);
 
-        auto file = new FlashMFile(entry_name);
+        auto file = new FlashMFile(entry_name, FlashMFile::listing_tag{});
 
-        if( file->isDirectory() ) {
-            file->size = 0;
+        // readdir() already says whether this is a directory; only a file
+        // needs a stat(), for its size. DT_UNKNOWN (a filesystem that does
+        // not fill d_type) falls back to one stat() for both.
+        file->size = 0;
+        file->is_dir = 0;
+        if ( dirent->d_type == DT_DIR ) {
             file->is_dir = 1;
         }
         else {
             struct stat info;
-            stat( std::string(entry_name).c_str(), &info);
-            file->size = info.st_size;
-            file->is_dir = 0;
+            if ( stat( entry_name.c_str(), &info ) == 0 ) {
+                if ( S_ISDIR(info.st_mode) )
+                    file->is_dir = 1;
+                else
+                    file->size = info.st_size;
+            }
         }
 
         if ( dirent->d_name[0] == '.')
@@ -384,6 +395,12 @@ void FlashMStream::close() {
     // fclose() writes out what is still buffered, so a full card or a dead
     // card reports here; error() is how a writer learns of it.
     if(isOpen() && !handle->dispose()) _error = EIO;
+    // LittleFS commits a file's blocks at close, so the free-space figure
+    // changes here, not only in write().
+    if (m_wrote) {
+        MFile::flashSpaceChanged();
+        m_wrote = false;
+    }
 };
 
 uint32_t FlashMStream::read(uint8_t* buf, uint32_t size) {
@@ -420,6 +437,8 @@ uint32_t FlashMStream::write(const uint8_t *buf, uint32_t size) {
     // buffer, element size, count, handle
     uint32_t count = fwrite((void*) buf, 1, size, handle->file_h );
     _position += count;
+    m_wrote = true;
+    MFile::flashSpaceChanged();
     // _size is taken at open, and read() caps at it: a file opened "w+" (or
     // grown past its old end) would otherwise read back 0 bytes of what was
     // just written. A format reads the BAM back while writing the image.
