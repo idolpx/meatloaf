@@ -164,6 +164,18 @@ void CASTMStream::execute(const std::string &line)
         r = driver_->play(m);
         break;
     }
+    case CastVerb::Clip:
+    {
+        CastMedia m;
+        if (!castResolveMedia(c.arg, ip_, roots_, local_ok_, m, err))
+        {
+            has_error_ = true;
+            error_ = err;
+            return;
+        }
+        r = driver_->clip(m, c.level);
+        break;
+    }
     case CastVerb::Pause: r = driver_->pause(); break;
     case CastVerb::Resume: r = driver_->resume(); break;
     case CastVerb::Stop: r = driver_->stop(); break;
