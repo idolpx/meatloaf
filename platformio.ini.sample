@@ -223,6 +223,7 @@ build_flags =
     ; they include the gated library AND the caller code that goes with it.
     ; The ten below free 1,067,152 bytes if all are set.
     ;
+    ;-D DISABLE_CAST            ; Disables cast:// support
     ;-D DISABLE_LOCATEDB        ; 406,890 - sqlite3. Removes the 'updatedb' and
     ;                             'locate' console commands. Sits inside
     ;                             #ifdef SD_CARD, so frees nothing on a board
@@ -366,8 +367,6 @@ build_flags =
 extends = esp32_base
 board = esp32-wrover-16m
 build_flags =
-    ; cast:// overflows iram0_2_seg by ~17.6 KB on this board
-    -D DISABLE_CAST
     ${env.build_flags}
     -D PINMAP_LOLIN_D32_PRO
     -D NO_BUTTONS
@@ -379,7 +378,10 @@ build_flags =
     ; with this flag, and the iram0_0_seg headroom on this board class is tight.
     ; Without it "baud" exists but AT+IPR and modem_shell_pump do not -- half
     ; the feature, with no build error to say so.
-    -D ENABLE_MODEM
+    ;-D ENABLE_MODEM
+    -D DISABLE_AFP          ; flash text: main + C64 OS work overflowed iram0_2_seg by 6,841 bytes (2026-11-30)
+    -D DISABLE_LOCATEDB     ; make room for cast (2026-12-04)
+    -D DISABLE_TAPE         ; make room for cast
 
 [env:iec-nugget]
 extends = esp32_base
@@ -392,6 +394,9 @@ build_flags =
     -D ENABLE_DISPLAY
     -D ENABLE_CONSOLE
     -D ENABLE_CONSOLE_TCP
+    -D DISABLE_AFP          ; flash text: main + C64 OS work overflowed iram0_2_seg by 6,841 bytes (2026-11-30)
+    -D DISABLE_LOCATEDB     ; make room for cast (2026-12-04)
+    -D DISABLE_TAPE         ; make room for cast
 
 [env:fujiapple-rev0]
 extends = esp32_base
