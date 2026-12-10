@@ -22,6 +22,10 @@
 #include "cast_sonos.h"
 #include "cast_drivers.h"
 #include "cast_sonos_xml.h"
+#if !defined(DISABLE_WS) // MEATLOAF-GATE
+#include "cast_sonos_ws.h"
+#include "../../network/ws.h"
+#endif
 
 #include <esp_http_client.h>
 #include <esp_timer.h>
@@ -29,6 +33,7 @@
 #define SONOS_REQUEST_MS 3000 // one SOAP request
 #define SONOS_COMMAND_MS 5000 // a command made of two requests (play, seek by, status)
 #define SONOS_HTTP_MAX_BYTES 8192
+#define SONOS_CLIP_MS 6000    // a whole clip: connect, household, groups, load
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
@@ -97,6 +102,52 @@ CastResult SonosDriver::play(const CastMedia &m)
     if (!r.ok) return r;
     return action("Play", "<Speed>1</Speed>", nullptr, deadline);
 }
+
+#if !defined(DISABLE_WS) // MEATLOAF-GATE
+CastResult SonosDriver::clip(const CastMedia &m, int32_t volume)
+{
+    std::string ignored, err;
+    if (!sonosPlayUri(m, ignored, err)) return CastResult::Fail(err); // youtube, images
+    const int64_t deadline = nowMs() + SONOS_CLIP_MS;
+    const std::string url = sonosWsUrl(dev_.ip);
+
+    // A private connection, not registered with the broker: it lives for this command.
+    auto ws = std::make_shared<WSMSession>(url);
+    ws->setProtocol(SONOS_WS_PROTOCOL);
+    ws->addHeader("X-Sonos-Api-Key", SONOS_WS_API_KEY);
+    ws->connect_timeout_ms = SONOS_CLIP_MS / 2;
+    if (!ws->connect()) return CastResult::Fail("no response");
+
+    // One request, its reply, inside what is left of the budget.
+    auto ask = [&](const std::string &req, std::string &reply) -> bool {
+        if (!ws->sendText(req)) return false;
+        int64_t left = deadline - nowMs();
+        if (left <= 0) return false;
+        bool binary = false;
+        return ws->receive(reply, binary, (uint32_t)left) == WSTransport::Rx::Message;
+    };
+
+    CastResult r = CastResult::Ok();
+    std::string reply;
+    if (household_.empty())
+    {
+        if (!ask(sonosWsHouseholdRequest(), reply)) r = CastResult::Fail("no response");
+        else if (!sonosWsHouseholdId(reply, household_)) r = CastResult::Fail("bad response");
+    }
+    if (r.ok && player_.empty())
+    {
+        if (!ask(sonosWsGroupsRequest(household_), reply)) r = CastResult::Fail("no response");
+        else if (!sonosWsPlayerId(reply, url, player_, err)) r = CastResult::Fail(err);
+    }
+    if (r.ok)
+    {
+        if (!ask(sonosWsClipRequest(player_, m.value, volume), reply)) r = CastResult::Fail("no response");
+        else if (!sonosWsClipResult(reply, err)) r = CastResult::Fail(err);
+    }
+    ws->close();
+    return r;
+}
+#endif // DISABLE_WS
 
 CastResult SonosDriver::pause() { return action("Pause", "", nullptr, nowMs() + SONOS_REQUEST_MS); }
 

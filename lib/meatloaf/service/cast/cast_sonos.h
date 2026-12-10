@@ -38,6 +38,10 @@ public:
     CastResult setVolume(int32_t level) override;
     CastResult stepVolume(int32_t delta) override;
     CastResult setMuted(bool muted) override;
+#if !defined(DISABLE_WS) // MEATLOAF-GATE
+    // An alert over the current audio: the local WebSocket API's audioClip:1.
+    CastResult clip(const CastMedia &m, int32_t volume) override;
+#endif
 
 private:
     // One AVTransport action bounded by the absolute deadline (esp_timer ms); response body to `out`.
@@ -46,4 +50,6 @@ private:
     CastResult seekAbs(int32_t sec, int64_t deadline_ms);
 
     CastDevice dev_;
+    std::string household_; // learnt on the first clip, kept for the driver's life
+    std::string player_;
 };

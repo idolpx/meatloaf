@@ -26,6 +26,33 @@ requests.
   is part of a group.
 - The status line carries the state, position, length and the link.
 
+## Alerts: `clip <link> [volume]`
+
+`clip` plays a short sound **over** whatever the speaker is playing, without stopping it: the music
+dips, the clip plays, the music comes back. It is meant for alerts and notifications.
+
+```
+clip http://192.168.1.10/ding.mp3
+clip http://192.168.1.10/ding.mp3 40
+```
+
+The number at the end, 0-100, is the clip's volume; leave it out for the speaker's own level. A
+number over 100 answers `bad volume`.
+
+It uses the speaker's local WebSocket API (port 1443) rather than UPnP, and only Sonos S2 speakers
+that report the `AUDIO_CLIP` capability can play clips. Like `play`, it refuses YouTube links and
+pictures. On every other player `clip` answers `not supported`.
+
+`clip` has **not been tested on a real speaker**. It is built from Sonos's documented messages.
+
+| Status | Meaning |
+|---|---|
+| `this sonos cannot play clips` | the speaker does not have the `AUDIO_CLIP` capability (an S1 speaker, for example) |
+| `speaker not found` | the speaker is not in its own household's player list |
+| `bad response` | the speaker answered with something unexpected |
+| `no response` | the speaker did not answer within 6 seconds |
+| anything else | the speaker's own reason for refusing the clip, lowercased |
+
 ## Groups
 
 When speakers are grouped, only the group's **coordinator** (the speaker the group was started
