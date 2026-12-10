@@ -17,4 +17,10 @@
 
 // Translation units for test_ws, included by relative path (see
 // test/native/test_console_dos/engine_sources.cpp for why).
+#include "../../../lib/utils/punycode.cpp"
+#undef min
+#include "../../../lib/utils/U8Char.cpp"
+#include "../../../lib/utils/string_utils.cpp"
 #include "../../../lib/meatloaf/network/ws_proto.cpp"
+#include "../../../lib/meatloaf/network/ws_stream.cpp"
+#include "../test_disk_write/native_stubs.cpp"

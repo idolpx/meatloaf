@@ -2000,7 +2000,7 @@ uint8_t iecDrive::write(uint8_t channel, uint8_t *data, uint8_t dataLen, bool eo
             {
                 std::shared_ptr<MStream> s = handler->getStream();
                 const std::ios_base::openmode rw = std::ios_base::in | std::ios_base::out;
-                if( s != nullptr && (s->mode & rw) == rw )
+                if( s != nullptr && (s->mode & rw) == rw && s->discardsReadAheadOnWrite() )
                     clearReadBuffer(channel);
             }
             return n;
