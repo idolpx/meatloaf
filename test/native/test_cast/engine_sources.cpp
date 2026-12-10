@@ -26,6 +26,7 @@
 #include "../../../lib/meatloaf/service/cast/cast_ssdp.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_roku_xml.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_sonos_xml.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_sonos_ws.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_v2.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_chromecast_json.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_adb.cpp"

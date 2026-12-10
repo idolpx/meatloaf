@@ -25,6 +25,8 @@
 #include "cast_ssdp.h"
 #include "cast_roku_xml.h"
 #include "cast_sonos_xml.h"
+#include "cast_sonos_ws.h"
+#include <json.hpp>
 #include "cast_v2.h"
 #include "cast_chromecast_json.h"
 #include "cast_airplay_proto.h"
@@ -1471,6 +1473,116 @@ void test_stream_install_dispatch()
     TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"not supported\"\r"));
 }
 
+
+// ---- clip ----
+static void test_parse_clip_link_only()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_TRUE(castParseCommand("clip http://x/a.mp3", c, err));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Clip);
+    TEST_ASSERT_EQUAL_STRING("http://x/a.mp3", c.arg.c_str());
+    TEST_ASSERT_EQUAL(-1, c.level);
+}
+
+static void test_parse_clip_with_volume()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_TRUE(castParseCommand("clip http://x/a.mp3 30", c, err));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Clip);
+    TEST_ASSERT_EQUAL_STRING("http://x/a.mp3", c.arg.c_str());
+    TEST_ASSERT_EQUAL(30, c.level);
+}
+
+static void test_parse_clip_volume_out_of_range()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_FALSE(castParseCommand("clip http://x/a.mp3 150", c, err));
+    TEST_ASSERT_EQUAL_STRING("bad volume", err.c_str());
+}
+
+static void test_parse_clip_needs_link()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_FALSE(castParseCommand("clip", c, err));
+    TEST_ASSERT_EQUAL_STRING("clip needs a link", err.c_str());
+    err.clear();
+    TEST_ASSERT_FALSE(castParseCommand("clip 30", c, err));
+    TEST_ASSERT_EQUAL_STRING("clip needs a link", err.c_str());
+}
+
+static void test_stream_clip_default_not_supported()
+{
+    auto d = std::make_shared<FakeDriver>();
+    auto s = mk(d);
+    put(*s, "clip http://x/a.mp3\r");
+    uint32_t n;
+    std::string a = get(*s, 512, n);
+    TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"not supported\"\r"));
+}
+
+// Sonos local WebSocket API. These reply shapes follow Sonos's documented
+// Control API and the sonos-websocket library; they are NOT captured from a
+// speaker.
+static void test_sonos_ws_requests()
+{
+    TEST_ASSERT_EQUAL_STRING("wss://192.168.1.7:1443/websocket/api", sonosWsUrl("192.168.1.7").c_str());
+    TEST_ASSERT_EQUAL_STRING("[{},{}]", sonosWsHouseholdRequest().c_str());
+
+    auto g = nlohmann::json::parse(sonosWsGroupsRequest("Sonos_abc"), nullptr, false);
+    TEST_ASSERT_TRUE(g.is_array() && g.size() == 2);
+    TEST_ASSERT_EQUAL_STRING("groups:1", g[0]["namespace"].get<std::string>().c_str());
+    TEST_ASSERT_EQUAL_STRING("getGroups", g[0]["command"].get<std::string>().c_str());
+    TEST_ASSERT_EQUAL_STRING("Sonos_abc", g[0]["householdId"].get<std::string>().c_str());
+
+    auto c = nlohmann::json::parse(sonosWsClipRequest("RINCON_1", "http://x/a.mp3", 30), nullptr, false);
+    TEST_ASSERT_TRUE(c.is_array() && c.size() == 2);
+    TEST_ASSERT_EQUAL_STRING("audioClip:1", c[0]["namespace"].get<std::string>().c_str());
+    TEST_ASSERT_EQUAL_STRING("loadAudioClip", c[0]["command"].get<std::string>().c_str());
+    TEST_ASSERT_EQUAL_STRING("RINCON_1", c[0]["playerId"].get<std::string>().c_str());
+    TEST_ASSERT_EQUAL_STRING("Meatloaf", c[1]["name"].get<std::string>().c_str());
+    TEST_ASSERT_EQUAL_STRING("cc.meatloaf", c[1]["appId"].get<std::string>().c_str());
+    TEST_ASSERT_EQUAL_STRING("http://x/a.mp3", c[1]["streamUrl"].get<std::string>().c_str());
+    TEST_ASSERT_EQUAL(30, c[1]["volume"].get<int>());
+
+    auto c2 = nlohmann::json::parse(sonosWsClipRequest("RINCON_1", "http://x/a.mp3", -1), nullptr, false);
+    TEST_ASSERT_FALSE(c2[1].contains("volume"));
+}
+
+static void test_sonos_ws_household()
+{
+    std::string id;
+    TEST_ASSERT_TRUE(sonosWsHouseholdId("[{\"householdId\":\"Sonos_abc\",\"success\":false,\"type\":\"globalError\"},"
+                                        "{\"_objectType\":\"globalError\",\"errorCode\":\"ERROR_MISSING_PARAMETERS\"}]", id));
+    TEST_ASSERT_EQUAL_STRING("Sonos_abc", id.c_str());
+    TEST_ASSERT_FALSE(sonosWsHouseholdId("garbage", id));
+}
+
+static void test_sonos_ws_player()
+{
+    const char *r = "[{\"namespace\":\"groups:1\",\"response\":\"getGroups\",\"success\":true},"
+                    "{\"groups\":[],\"players\":["
+                    "{\"id\":\"RINCON_1\",\"websocketUrl\":\"wss://192.168.1.7:1443/websocket/api\",\"capabilities\":[\"PLAYBACK\",\"AUDIO_CLIP\"]},"
+                    "{\"id\":\"RINCON_2\",\"websocketUrl\":\"wss://192.168.1.8:1443/websocket/api\",\"capabilities\":[\"PLAYBACK\"]}]}]";
+    std::string id, err;
+    TEST_ASSERT_TRUE(sonosWsPlayerId(r, "wss://192.168.1.7:1443/websocket/api", id, err));
+    TEST_ASSERT_EQUAL_STRING("RINCON_1", id.c_str());
+    TEST_ASSERT_FALSE(sonosWsPlayerId(r, "wss://192.168.1.8:1443/websocket/api", id, err));
+    TEST_ASSERT_EQUAL_STRING("this sonos cannot play clips", err.c_str());
+    TEST_ASSERT_FALSE(sonosWsPlayerId(r, "wss://192.168.1.9:1443/websocket/api", id, err));
+    TEST_ASSERT_EQUAL_STRING("speaker not found", err.c_str());
+}
+
+static void test_sonos_ws_clip_result()
+{
+    std::string err;
+    TEST_ASSERT_TRUE(sonosWsClipResult("[{\"namespace\":\"audioClip:1\",\"response\":\"loadAudioClip\",\"success\":true},"
+                                       "{\"_objectType\":\"audioClip\",\"id\":\"1\",\"status\":\"ACTIVE\"}]", err));
+    TEST_ASSERT_FALSE(sonosWsClipResult("[{\"success\":false},{\"_objectType\":\"globalError\",\"errorCode\":\"ERROR_INVALID_PARAMETER\",\"reason\":\"Bad streamUrl\"}]", err));
+    TEST_ASSERT_EQUAL_STRING("bad streamurl", err.c_str());
+    TEST_ASSERT_FALSE(sonosWsClipResult("garbage", err));
+    TEST_ASSERT_EQUAL_STRING("bad response", err.c_str());
+}
+
 // ---- Roku: Meatloaf Player helpers (fixtures captured 2026-12-09, Roku Ultra OS 16.0.4) ----
 static const char *DEVINFO_ON = "<device-info>\n\t<serial-number>YJ000A596013</serial-number>\n\t<developer-enabled>true</developer-enabled>\n</device-info>";
 static const char *DEVINFO_OFF = "<device-info>\n\t<serial-number>X02500VCT8M4</serial-number>\n\t<developer-enabled>false</developer-enabled>\n</device-info>";
@@ -1645,5 +1757,10 @@ int main(int, char **)
     RUN_TEST(test_cc_stop_app_payload);
     RUN_TEST(test_airplay_is_jpeg); RUN_TEST(test_airplay_request_head);
     RUN_TEST(test_roku_digest_challenge); RUN_TEST(test_roku_digest_authorization);
+    RUN_TEST(test_parse_clip_link_only); RUN_TEST(test_parse_clip_with_volume);
+    RUN_TEST(test_parse_clip_volume_out_of_range); RUN_TEST(test_parse_clip_needs_link);
+    RUN_TEST(test_stream_clip_default_not_supported);
+    RUN_TEST(test_sonos_ws_requests); RUN_TEST(test_sonos_ws_household);
+    RUN_TEST(test_sonos_ws_player); RUN_TEST(test_sonos_ws_clip_result);
     return UNITY_END();
 }

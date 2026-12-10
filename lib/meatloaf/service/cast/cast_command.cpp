@@ -69,6 +69,25 @@ bool castParseCommand(const std::string &line, CastCommand &out, std::string &er
         out.arg = arg;
         return true;
     }
+    if (verb == "clip")
+    {
+        // clip <link> [volume]: a trailing number is the volume, the rest the link.
+        size_t last = arg.find_last_of(" \t");
+        std::string tail = last == std::string::npos ? arg : arg.substr(last + 1);
+        std::string link = arg;
+        out.level = -1;
+        if (!tail.empty() && tail.find_first_not_of("0123456789") == std::string::npos)
+        {
+            long v;
+            if (!parseInt(tail, v) || v > 100) { err = "bad volume"; return false; }
+            out.level = (int32_t)v;
+            link = last == std::string::npos ? "" : trim(arg.substr(0, last));
+        }
+        if (link.empty()) { err = "clip needs a link"; return false; }
+        out.verb = CastVerb::Clip;
+        out.arg = link;
+        return true;
+    }
     if (verb == "install")
     {
         if (arg.empty())
