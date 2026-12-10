@@ -1768,6 +1768,26 @@ bool MFile::remove() {
     return ok;
 }
 
+// esp_littlefs_info() runs lfs_fs_size(), which walks every block in use, so
+// it costs more the fuller the flash is (about a second at 2 MB used) and a
+// directory listing asks for it on every footer. The figure is cached and
+// dropped by flashSpaceChanged() on writes that go through FlashMFile and
+// FlashMStream; writes that bypass them (mlConfig, WebDAV's own fopen) are
+// covered by the age limit.
+#ifndef MEATLOAF_FS
+static volatile bool s_flash_free_valid = false;
+static size_t s_flash_free = 0;
+static int64_t s_flash_free_time = 0;
+static const int64_t FLASH_FREE_MAX_AGE_US = 60LL * 1000 * 1000;
+#endif
+
+void MFile::flashSpaceChanged()
+{
+#ifndef MEATLOAF_FS
+    s_flash_free_valid = false;
+#endif
+}
+
 uint64_t MFile::getAvailableSpace()
 {
     //Debug_printv("url[%s]", url.c_str());
@@ -1789,6 +1809,12 @@ uint64_t MFile::getAvailableSpace()
     }
     else
     {
+#ifndef MEATLOAF_FS
+        int64_t now = esp_timer_get_time();
+        if ( s_flash_free_valid && now - s_flash_free_time < FLASH_FREE_MAX_AGE_US )
+            return s_flash_free;
+#endif
+
         size_t total = 0, used = 0;
 #ifdef FLASH_SPIFFS
         esp_spiffs_info("storage", &total, &used);
@@ -1797,6 +1823,11 @@ uint64_t MFile::getAvailableSpace()
 #endif
         size_t free = total - used;
         //Debug_printv("total[%d] used[%d] free[%d]", total, used, free);
+#ifndef MEATLOAF_FS
+        s_flash_free = free;
+        s_flash_free_time = now;
+        s_flash_free_valid = true;
+#endif
         return free;
     }
 

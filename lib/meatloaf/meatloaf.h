@@ -575,6 +575,9 @@ public:
     virtual time_t getLastWrite() { return 0; };
     virtual time_t getCreationTime() { return 0; };
     virtual uint64_t getAvailableSpace();
+    // Forget the cached flash free-space figure; call after anything that
+    // writes, removes or renames on the flash filesystem.
+    static void flashSpaceChanged();
 
     // Filename to use when saving this file locally (e.g. `wget`). Defaults
     // to the URL-derived name; filesystems that can learn a more accurate
