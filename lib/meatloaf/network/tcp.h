@@ -76,9 +76,15 @@ class MeatSocket {
         // Chromecast's control port) present self-signed certificates. With no
         // verification option set, esp-tls relies on
         // CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY, which every board sets.
+        // A NAMED host still gets its name set: skip_common_name also drops
+        // SNI, and a shared front end (echo.websocket.org on Fly) closes a
+        // handshake without one (-0x7280). With verification off the name is
+        // only sent, never checked. An IP literal is not a valid SNI name.
         esp_tls_cfg_t cfg = {};
         cfg.timeout_ms = timeout_ms ? timeout_ms : 10000;
-        cfg.skip_common_name = true;
+        struct in_addr a4;
+        struct in6_addr a6;
+        cfg.skip_common_name = inet_pton(AF_INET, address, &a4) == 1 || inet_pton(AF_INET6, address, &a6) == 1;
 
         int res = esp_tls_conn_new_sync(address, strlen(address), port, &cfg, t);
         if (res != 1) {

@@ -540,7 +540,7 @@ static int readChannel(int argc, char **argv)
     {
         Serial.printf("Usage: read {channel 0-15} [byte count]\r\n");
         Serial.printf("       reads to end of file when no count is given.\r\n");
-        Serial.printf("       a cast:// channel reads one status line.\r\n");
+        Serial.printf("       a cast:// or ws:// channel reads one line.\r\n");
         Serial.printf("       channel 15 reads the status, as INPUT#15 does.\r\n");
         Serial.printf("       press ESC to cancel.\r\n");
         return EXIT_FAILURE;
@@ -570,13 +570,16 @@ static int readChannel(int argc, char **argv)
         limit = (size_t) value;
     }
 
-    // A cast:// channel never ends: every read builds a fresh status line. With
-    // no byte count, read one line and stop at its CR, as INPUT# does.
+    // A cast:// or ws:// channel never ends: every read yields a fresh line (a
+    // status line, or a message / an empty line). With no byte count, read one
+    // line and stop at its CR, as INPUT# does.
     bool line_mode = false;
     if (limit == 0)
     {
         for (const auto &info : drive->consoleChannels())
-            if (info.channel == channel && info.name.compare(0, 7, "cast://") == 0)
+            if (info.channel == channel && (info.name.compare(0, 7, "cast://") == 0 ||
+                                            info.name.compare(0, 5, "ws://") == 0 ||
+                                            info.name.compare(0, 6, "wss://") == 0))
                 line_mode = true;
     }
 

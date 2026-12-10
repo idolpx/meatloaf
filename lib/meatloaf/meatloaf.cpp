@@ -177,7 +177,9 @@
 #endif // !DISABLE_ISCSI
 
 // #include "network/ipfs.h"
-// #include "network/ws.h"
+#ifndef DISABLE_WS   // MEATLOAF-GATE
+#include "network/ws.h"
+#endif // !DISABLE_WS
 #endif
 #endif // !MEATLOAF_FS
 
@@ -524,7 +526,9 @@ ISCSIMFileSystem iscsiFS;
 #endif // !DISABLE_ISCSI
 
 // IPFSMFileSystem ipfsFS;
-// WSMFileSystem wsFS;
+#ifndef DISABLE_WS   // MEATLOAF-GATE
+WSMFileSystem wsFS;
+#endif // !DISABLE_WS
 #endif
 #endif // !MEATLOAF_FS
 
@@ -646,7 +650,10 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
 #ifndef DISABLE_ISCSI   // MEATLOAF-GATE
     &iscsiFS,
 #endif
-    //&ipfsFS, &wsFS, &tcpFS,
+#ifndef DISABLE_WS   // MEATLOAF-GATE
+    &wsFS,
+#endif
+    //&ipfsFS,
 #endif
 
     // Service
