@@ -334,6 +334,23 @@ static void test_stream_long_message_partial_reads()
     TEST_ASSERT_EQUAL(301, total);
     TEST_ASSERT_EQUAL(0, (int)s->read(buf, sizeof(buf)));
 }
+// iecChannelHandlerFile::readBufferData() fills 512 bytes and stops on FULL
+// without calling read() again. A line that ends exactly at the requested size
+// therefore never sees its 0 inside that fill; the next fill must start the
+// next line, or its first read() returns 0, the fill is empty and EOS latches.
+static void test_stream_line_ending_exactly_at_size()
+{
+    std::shared_ptr<FakeTransport> t;
+    auto s = openStream(t);
+    t->q.push_back({WSTransport::Rx::Message, std::string(511, 'a'), false});
+    uint8_t buf[512];
+    TEST_ASSERT_EQUAL(512, (int)s->read(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL(0x0D, buf[511]);
+    TEST_ASSERT_EQUAL(1, (int)s->read(buf, sizeof(buf))); // the next line (empty: nothing received)
+    TEST_ASSERT_EQUAL(0x0D, buf[0]);
+    TEST_ASSERT_EQUAL(0, (int)s->read(buf, sizeof(buf)));
+    TEST_ASSERT_FALSE(s->eos());
+}
 static void test_stream_server_close_ends_channel()
 {
     std::shared_ptr<FakeTransport> t;
@@ -389,7 +406,7 @@ int main(int, char **)
     RUN_TEST(test_take_frame_rejects_rsv); RUN_TEST(test_take_frame_rejects_big_control); RUN_TEST(test_take_frame_rejects_oversize);
     RUN_TEST(test_assemble_fragments); RUN_TEST(test_assemble_errors); RUN_TEST(test_close_payload);
     RUN_TEST(test_channel_line_text); RUN_TEST(test_channel_line_drops_inner_cr); RUN_TEST(test_channel_line_binary_raw);
-    RUN_TEST(test_stream_message_then_zero); RUN_TEST(test_stream_timeout_gives_empty_line); RUN_TEST(test_stream_long_message_partial_reads);
+    RUN_TEST(test_stream_message_then_zero); RUN_TEST(test_stream_timeout_gives_empty_line); RUN_TEST(test_stream_long_message_partial_reads); RUN_TEST(test_stream_line_ending_exactly_at_size);
     RUN_TEST(test_stream_server_close_ends_channel); RUN_TEST(test_stream_write_lines); RUN_TEST(test_stream_write_overlong_dropped);
     RUN_TEST(test_stream_keeps_read_ahead);
     return UNITY_END();

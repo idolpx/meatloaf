@@ -88,6 +88,10 @@ uint32_t WSMStream::read(uint8_t *buf, uint32_t size)
     memcpy(buf, line_.data() + line_pos_, n);
     line_pos_ += n;
     pos_ += (uint32_t)n;
+    // The line ended exactly at the requested size: the caller's buffer is full
+    // and its fill ends without another read(), so no 0 is owed. Owing one
+    // would make the NEXT fill start with 0, which latches EOS.
+    if (line_pos_ >= line_.size() && n == size) line_active_ = false;
     return (uint32_t)n;
 }
 

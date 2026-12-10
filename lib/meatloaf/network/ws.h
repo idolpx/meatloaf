@@ -41,6 +41,8 @@
 
 #define WS_HANDSHAKE_MS 5000 // connect + upgrade
 #define WS_CLOSE_MS 500      // the close frame on the way out
+#define WS_PING_IDLE_MS 30000 // silence before we ask the server whether it is still there
+#define WS_PONG_WAIT_MS 10000 // ...and how long it has to answer
 
 /********************************************************
  * Session: one WebSocket connection
@@ -77,6 +79,7 @@ private:
     void unlock();
     bool sendFrame(uint8_t opcode, const std::string &payload);
     bool writeAll(const std::string &bytes);
+    int readSome(char *buf, size_t size); // >0 bytes, _MEAT_NO_DATA_AVAIL, or <=0 = gone
     void drop();
 
     SemaphoreHandle_t mutex_ = nullptr;
@@ -88,6 +91,8 @@ private:
     std::vector<std::pair<std::string, std::string>> headers_;
     std::string rx_;
     WSMessageAssembler asm_;
+    int64_t last_rx_ms_ = 0;   // when bytes last arrived
+    int64_t ping_sent_ms_ = 0; // our PING still unanswered (0 = none)
 };
 
 /********************************************************
