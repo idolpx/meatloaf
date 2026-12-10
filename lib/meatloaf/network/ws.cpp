@@ -28,6 +28,7 @@
 #include <freertos/task.h>
 
 #include <atomic>
+#include <cerrno>
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
@@ -116,6 +117,19 @@ bool WSMSession::writeAll(const std::string &bytes)
     return socket()->write(bytes.data(), bytes.size()) == bytes.size();
 }
 
+int WSMSession::readSome(char *buf, size_t size)
+{
+    errno = 0;
+    int n = socket()->read(buf, size);
+    int e = errno;
+    // MeatSocket reports every recv() failure as "no data"; a reset or a dead
+    // peer is not one (the Fire TV driver has the same check).
+    if (n == (int)_MEAT_NO_DATA_AVAIL &&
+        (e == ECONNRESET || e == ENOTCONN || e == ETIMEDOUT || e == EPIPE || e == ECONNABORTED))
+        return 0;
+    return n;
+}
+
 bool WSMSession::connect()
 {
     if (!valid_) return false;
@@ -158,7 +172,7 @@ bool WSMSession::connect()
                     break;
                 }
                 char buf[512];
-                int n = socket()->read(buf, sizeof(buf));
+                int n = readSome(buf, sizeof(buf));
                 if (n > 0) rx_.append(buf, (size_t)n);
                 else if (n == (int)_MEAT_NO_DATA_AVAIL)
                 {
@@ -174,7 +188,12 @@ bool WSMSession::connect()
         }
     }
     if (!ok) drop();
-    else updateActivity();
+    else
+    {
+        updateActivity();
+        last_rx_ms_ = nowMs();
+        ping_sent_ms_ = 0;
+    }
     unlock();
     return ok;
 }
@@ -258,15 +277,36 @@ WSTransport::Rx WSMSession::receive(std::string &msg, bool &binary, uint32_t tim
             break;
         }
         char buf[512];
-        int n = socket()->read(buf, sizeof(buf));
+        int n = readSome(buf, sizeof(buf));
         if (n > 0)
         {
             rx_.append(buf, (size_t)n);
+            last_rx_ms_ = nowMs();
+            ping_sent_ms_ = 0;
             continue;
         }
         if (n == (int)_MEAT_NO_DATA_AVAIL)
         {
-            if (nowMs() >= deadline) break; // Timeout
+            // A link that died without a reset (WiFi gone, server crashed) only
+            // shows as silence: ask, and give up when the answer does not come.
+            const int64_t now = nowMs();
+            if (ping_sent_ms_ == 0 && now - last_rx_ms_ >= WS_PING_IDLE_MS)
+            {
+                uint8_t mask[4];
+                wsRandomMask(mask);
+                socket()->setTLSWriteTimeout(WS_CLOSE_MS);
+                writeAll(wsEncodeFrame(WS_PING, "", mask));
+                socket()->setTLSWriteTimeout(WS_HANDSHAKE_MS); // not the bound for ordinary messages
+                ping_sent_ms_ = now ? now : 1;
+            }
+            else if (ping_sent_ms_ != 0 && now - ping_sent_ms_ >= WS_PONG_WAIT_MS)
+            {
+                Debug_printv("ws %s: no answer to ping, closing", host.c_str());
+                drop();
+                r = Rx::Closed;
+                break;
+            }
+            if (now >= deadline) break; // Timeout
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }

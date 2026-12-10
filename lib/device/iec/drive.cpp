@@ -326,12 +326,18 @@ uint8_t iecChannelHandlerFile::write(uint8_t *data, uint8_t n) {
         // refills from the stream's freshly-positioned cursor.
         // Mode-switch commands (r-h, r-b, status) reposition the stream's
         // internal _responseBufPos — stale m_data bytes must be discarded.
-        m_ptr = 0;
-        m_len = 0;
-        m_eos = false;
-        // Zero the buffer so stale "Co" bytes from a prior response
-        // can't leak into the next readBufferData refill.
-        memset(m_data, 0, BUFFER_SIZE);
+        // A stream whose read side is a separate flow of messages (ws://)
+        // opts out: what is buffered is data the server already sent, and
+        // dropping it would lose part of a line (see discardsReadAheadOnWrite).
+        if (m_stream->discardsReadAheadOnWrite())
+        {
+            m_ptr = 0;
+            m_len = 0;
+            m_eos = false;
+            // Zero the buffer so stale "Co" bytes from a prior response
+            // can't leak into the next readBufferData refill.
+            memset(m_data, 0, BUFFER_SIZE);
+        }
         return written;
     }
     return iecChannelHandler::write(data, n);
