@@ -6,6 +6,7 @@
 #include "../Helpers/PWDHelpers.h"
 #include "../../www/ws/activity.h"
 #include "../../device/iec/meatloaf.h"
+#include "../../config-ml/mlConfig.h"
 #include "../console_cancel.h"
 #include "../dos_encode.h"
 #include "../dos_transfer.h"
@@ -26,6 +27,29 @@ static const char *deviceTypeLabel(uint8_t devnr)
     if (devnr < BUS_DEVICEID_OTHER)   return "network";
     if (devnr < BUS_DEVICEID_SYSTEM)  return "other";
     return "meatloaf";
+}
+
+// What a probe found, in one word. A device at a printer address is never sent
+// a command (it would print it), so that is all that can be said about it.
+static const char *deviceKindLabel(uint8_t kind)
+{
+    switch (kind)
+    {
+    case IEC_KIND_DRIVE:   return "drive";
+    case IEC_KIND_PRINTER: return "printer";
+    default:               return "unknown";
+    }
+}
+
+// Switch a virtual device off at an ID where a physical device answered, and
+// record it in devices.iec.<id>.enabled. Written straight into mlConfig rather
+// than through iecDrive::persistConfig() because a clash can be with a printer,
+// a network device or the Meatloaf drive itself, and only iecDrive has one.
+static void recordVirtualDisabled(uint8_t devnr)
+{
+    auto &iec = json_object_at(json_object_at(mlConfig.data(), "devices"), "iec");
+    auto &entry = json_object_at(iec, std::to_string(devnr).c_str());
+    entry["enabled"] = 0;
 }
 
 static void iecStatus()
@@ -85,7 +109,8 @@ static int iecScan(int argc, char **argv)
     Serial.printf("Scanning IEC devices in range %u-%u ...\r\n", first, last);
 
     IECHost host(IEC);
-    int found = host.scanBus(first, last);
+    bool truncated = false;
+    int found = host.scanBus(first, last, &truncated);
 
     if (found < 0)
     {
@@ -93,15 +118,23 @@ static int iecScan(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    if (found == 0)
+    if (found == 0 && !truncated)
     {
         Serial.printf("No physical IEC devices discovered.\r\n");
+        Serial.printf("Last host error: %s. Lines then: ATN%s CLK%s DATA%s\r\n",
+                      host.lastError(),
+                      (host.lastLevels() & 1) ? "[0]" : "[1]",
+                      (host.lastLevels() & 2) ? "[0]" : "[1]",
+                      (host.lastLevels() & 4) ? "[0]" : "[1]");
         return EXIT_SUCCESS;
     }
 
     // scanBus() pre-populates an entry for every ID in the scanned range, whether
     // or not anything responded, so only entries with present==true are real.
-    Serial.printf("Discovered %d physical IEC device(s):\r\n", found);
+    if (found > 0)
+        Serial.printf("Discovered %d physical IEC device(s):\r\n", found);
+
+    bool disabledAny = false;
     for (const auto &entry : host.getDevices())
     {
         if (!entry.second.present)
@@ -109,20 +142,77 @@ static int iecScan(int argc, char **argv)
 
         uint8_t devnr = entry.first;
         const auto &device = entry.second;
-        Serial.printf(" #%-2d:  %s\r\n", devnr, device.status);
+        Serial.printf(" #%-2d:  %-8s %s\r\n", devnr, deviceKindLabel(device.kind), device.status);
+        if (device.status[0] == '\0' || strcmp(host.lastError(), "none") != 0)
+            Serial.printf("          %s\r\n", host.lastError());
 
         // Only disable a virtual device if a physical device with the same ID
         // actually responded on the wire.
         IECDevice *virt = IEC.findDevice(devnr);
-        if (virt != nullptr)
+        if (virt != nullptr && virt->isActive())
         {
             virt->setActive(false);
             notify_activity("device" + std::to_string(devnr), "disabled", "conflicting physical device detected");
             Serial.printf(" #%-2d: disabled conflicting virtual %s device\r\n", devnr, deviceTypeLabel(devnr));
+            recordVirtualDisabled(devnr);
+            disabledAny = true;
         }
     }
 
+    if (disabledAny)
+    {
+        // restoreActiveFromConfig() reads devices.iec.<id>.enabled back on every
+        // bus RESET, so a disable that is not saved lasts only until the C64
+        // resets.
+        mlConfig.save();
+        Serial.printf("Conflict fix saved to devices.json.\r\n");
+    }
+
+    if (truncated)
+    {
+        Serial.printf("Scan stopped early: the bus became busy. Results are partial.\r\n");
+        return EXIT_FAILURE;
+    }
+
     return EXIT_SUCCESS;
+}
+
+static int iecAtnTest(int argc, char **argv)
+{
+    uint32_t ms = 500;
+    if (argc >= 3)
+    {
+        int value = atoi(argv[2]);
+        if (value < 10 || value > 5000)
+        {
+            Serial.printf("Hold time must be 10-5000 ms.\r\n");
+            return EXIT_FAILURE;
+        }
+        ms = static_cast<uint32_t>(value);
+    }
+
+    IECHost host(IEC);
+    IECLineLevels levels = host.atnTest(ms);
+
+    Serial.printf("Held ATN for %u ms. Lines as read back:\r\n", (unsigned) ms);
+    Serial.printf("  ATN  %s\r\n", levels.atn ? "low" : "high");
+    Serial.printf("  CLK  %s\r\n", levels.clk ? "low" : "high");
+    Serial.printf("  DATA %s\r\n", levels.data ? "low" : "high");
+
+    if (levels.ackUs == 0xFFFFFFFFu)
+        Serial.printf("  No device acknowledged ATN within %u ms.\r\n", (unsigned) ms);
+    else
+        Serial.printf("  A device acknowledged ATN after %u us.\r\n", (unsigned) levels.ackUs);
+
+    if (!levels.idle)
+        Serial.printf("The bus was not idle before the test, so these levels are not certain.\r\n");
+
+    if (levels.atn)
+        Serial.printf("ATN works: the board pulls the line low.\r\n");
+    else
+        Serial.printf("ATN stayed high: this board cannot pull ATN low.\r\n");
+
+    return levels.atn ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 static int iec(int argc, char **argv)
@@ -191,6 +281,10 @@ static int iec(int argc, char **argv)
     {
         return iecScan(argc, argv);
     }
+    else if (strcmp(argv[1], "atn") == 0)
+    {
+        return iecAtnTest(argc, argv);
+    }
     else if (strcmp(argv[1], "state") == 0)
     {
         char buf[256];
@@ -207,7 +301,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|state|reset]\r\n");
+    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|atn [ms]|state|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -748,7 +842,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|state|reset]");
+            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|atn [ms]|state|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {

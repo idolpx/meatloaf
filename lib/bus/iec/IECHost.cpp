@@ -59,9 +59,18 @@ static unsigned long h_timer_start;
 // ---------------------------------------------------------------------------
 
 IECHost::IECHost(IECBusHandler& bus)
-    : m_bus(bus), m_wasATNEnabled(false)
+    : m_bus(bus), m_wasATNEnabled(false), m_deadlineMs(2000), m_startedUs(0),
+      m_lastError(nullptr), m_lastLevels(0)
 {
     H_TIMER_INIT();
+}
+
+void IECHost::fail(const char* why)
+{
+    m_lastError = why;
+    m_lastLevels = (m_bus.readPinATN()  ? 0 : 1)
+                 | (m_bus.readPinCLK()  ? 0 : 2)
+                 | (m_bus.readPinDATA() ? 0 : 4);
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +79,7 @@ IECHost::IECHost(IECBusHandler& bus)
 
 void IECHost::enterHostMode()
 {
+    m_startedUs = micros();   // this transaction's deadline starts here
     m_wasATNEnabled = m_bus.isATNInterruptEnabled();
     m_bus.setATNInterruptEnabled(false);
     m_bus.setHostMode(true);
@@ -77,8 +87,56 @@ void IECHost::enterHostMode()
 
 void IECHost::exitHostMode()
 {
+    // Release CLK and DATA: a failed transfer can leave one of them driven LOW,
+    // which loads the bus until the C64 happens to use it again.
+    m_bus.writePinCLK(true);
+    m_bus.writePinDATA(true);
     m_bus.setHostMode(false);
     m_bus.setATNInterruptEnabled(m_wasATNEnabled);
+}
+
+// ---------------------------------------------------------------------------
+// atnTest — assert ATN, hold it, and read the lines back.
+//
+// Does not wait for a device to acknowledge: the point is to see whether the
+// board drives ATN at all. If the bus was already busy the levels cannot be
+// trusted, so that is reported too rather than refused.
+// ---------------------------------------------------------------------------
+
+IECLineLevels IECHost::atnTest(uint32_t holdMs)
+{
+    IECLineLevels levels;
+    levels.idle = false;
+    levels.atn = levels.clk = levels.data = false;
+
+    enterHostMode();
+    levels.idle = m_bus.readPinATN() && m_bus.readPinCLK();
+
+    hAssertATN();
+    m_bus.writePinCLK(true);    // release CLK, so only ATN is driven
+    m_bus.writePinDATA(true);
+
+    // How long the device(s) take to pull DATA low. The IEC standard allows
+    // 1 ms, so anything slower means the acknowledge is late or missing.
+    uint32_t t0 = micros();
+    levels.ackUs = waitPinDataLow(holdMs * 1000u)
+                       ? (uint32_t)(micros() - t0) : 0xFFFFFFFFu;
+
+    delay(holdMs);
+
+    levels.atn  = !m_bus.readPinATN();
+    levels.clk  = !m_bus.readPinCLK();
+    levels.data = !m_bus.readPinDATA();
+
+    hReleaseATN();
+    exitHostMode();
+
+    return levels;
+}
+
+bool IECHost::deadlineExpired() const
+{
+    return (uint32_t)(micros() - m_startedUs) > (m_deadlineMs * 1000u);
 }
 
 // ---------------------------------------------------------------------------
@@ -123,10 +181,38 @@ void IECHost::hReleaseATN()
 }
 
 // ---------------------------------------------------------------------------
+// waitPinDataLow / waitPinDataHigh — read DATA directly, with a timeout.
+//
+// IECBusHandler::waitPinDATA() returns true for DATA LOW whenever we hold ATN
+// (it assumes a device only sees DATA LOW on an ATN edge). Our host mode holds
+// ATN, so that function cannot be used to see a listener acknowledge.
+// ---------------------------------------------------------------------------
+
+bool IECHost::waitPinDataLow(uint16_t timeoutUs)
+{
+    uint32_t start = micros();
+    while (m_bus.readPinDATA())
+        if ((uint32_t)(micros() - start) > (uint32_t)timeoutUs) return false;
+    return true;
+}
+
+bool IECHost::waitPinDataHigh(uint16_t timeoutUs)
+{
+    uint32_t start = micros();
+    while (!m_bus.readPinDATA())
+        if ((uint32_t)(micros() - start) > (uint32_t)timeoutUs) return false;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // hBeginATN — assert ATN and wait for any device to acknowledge (DATA LOW).
-// Returns false immediately if ATN is already asserted by another bus master,
-// or if nothing responds within 1 ms.
-// ATN remains asserted on return; caller must hReleaseATN() when done.
+// Returns false immediately if another bus master holds ATN, or if nothing
+// responds within 1 ms. ATN stays LOW on return; caller must hReleaseATN().
+//
+// CLK is left RELEASED while ATN goes LOW: a device answers ATN by pulling
+// DATA LOW, and a measured 1541 releases it again as soon as it sees CLK high.
+// Holding CLK LOW here hides that acknowledge (see hSendByte, which pulls CLK
+// to start the first command byte).
 // ---------------------------------------------------------------------------
 
 bool IECHost::hBeginATN()
@@ -135,21 +221,26 @@ bool IECHost::hBeginATN()
     if (m_bus.m_pinATNout == 0xFF)
         return false;
 #endif
-    // If ATN or CLK is already asserted by someone else (e.g. a real C64 also on the
-    // bus, mid-transaction), don't drive our own ATN on top of it -- abort
-    // instead of taking over a bus another master is already using.
-    if (!m_bus.readPinATN() || !m_bus.readPinCLK())
+    // Release our own lines first: a byte transfer leaves CLK LOW, and the
+    // open-drain lines need a moment to rise.
+    m_bus.writePinCLK(true);
+    m_bus.writePinDATA(true);
+    delayMicroseconds(50);
+
+    // ATN LOW means another master is using the bus. CLK LOW alone does not:
+    // a C64 holds CLK low from reset, and a talker we addressed holds it low
+    // between its bytes. scanBus() checks CLK once, when the bus must be idle.
+    if (!m_bus.readPinATN()) {
+        fail("another bus master holds ATN low");
         return false;
+    }
 
     hAssertATN();
-    m_bus.writePinCLK(false);   // CLK LOW = "not ready to send"
-    m_bus.writePinDATA(true);   // release DATA
 
-    // Devices pull DATA LOW within 1 ms to acknowledge ATN
-    if (!m_bus.waitPinDATA(LOW, 1000)) {
+    if (!waitPinDataLow(1000)) {
+        fail("no device pulled DATA low after ATN");
         hReleaseATN();
         m_bus.writePinCLK(true);
-        m_bus.writePinDATA(true);
         return false;
     }
     return true;
@@ -158,65 +249,63 @@ bool IECHost::hBeginATN()
 // ---------------------------------------------------------------------------
 // hSendByte — host sends one byte (host drives CLK).
 //
-// Standard IEC send protocol:
-//   1. CLK HIGH = "ready to send"  (device pulled DATA LOW after ATN or last byte)
-//   2. If eoi: hold CLK HIGH >200 µs; wait for device to ack (DATA LOW→HIGH)
-//   3. Wait for device DATA LOW = "ready for data"
-//   4. 8 bits LSB-first: CLK LOW | set DATA | wait 80 µs | CLK HIGH | wait 70 µs
-//   5. CLK LOW, release DATA
-//   6. Wait for device DATA LOW = accepted (timeout 1 ms)
-//
-// probeJiffy: on the 8th bit (bit 7) hold CLK LOW for 250 µs instead of 80 µs.
-//   A JiffyDOS-capable device responds by pulsing DATA LOW within that window.
-//   If jiffyAck is non-null, *jiffyAck is set accordingly.
+// This is the sender side of IECBusHandler::receiveIECByteATN():
+//   1. Release CLK ("ready"), wait for the listener to release DATA (HIGH)
+//      = "ready for data".
+//   2. For EOI, keep CLK HIGH: the listener waits 200 µs, then pulls DATA LOW
+//      for 80 µs to say it saw the EOI.
+//   3. CLK LOW = "ready to send", then 8 bits LSB first: DATA changes while
+//      CLK is LOW, and CLK HIGH is the edge at which the listener reads it.
+//   4. Release DATA and wait for DATA LOW = the byte was taken.
 // ---------------------------------------------------------------------------
 
-bool IECHost::hSendByte(uint8_t data, bool eoi,
-                        bool probeJiffy, bool* jiffyAck)
+bool IECHost::hSendByte(uint8_t data, bool eoi)
 {
-    if (jiffyAck) *jiffyAck = false;
-
-    // Step 1: release CLK = "ready to send"
+    // Step 1: release CLK, wait for every listener to release DATA. A receiver
+    // may hold DATA up to 1 ms after the previous byte, and a 1541 that has
+    // just been told to TALK takes longer than that to release it.
     m_bus.writePinCLK(true);
+    if (!waitPinDataHigh(20000)) {
+        fail("listener did not release DATA before the byte");
+        return false;
+    }
 
+    // Step 2: EOI is CLK staying HIGH longer than 200 µs
     if (eoi) {
-        // Hold CLK HIGH >200 µs to signal End-Of-Indicator
-        if (!m_bus.waitTimeout(250)) return false;
-        // Device acknowledges EOI by DATA LOW then DATA HIGH
-        if (!m_bus.waitPinDATA(LOW, 1000)) return false;
-        if (!m_bus.waitPinDATA(HIGH,  1000)) return false;
+        if (!waitPinDataLow(1000))  return false;   // DATA LOW = EOI seen
+        if (!waitPinDataHigh(1000)) return false;   // the 80 µs pulse ended
     }
 
-    // Step 3: device pulls DATA LOW ("ready for data")
-    if (!m_bus.waitPinDATA(LOW, 1000)) return false;
+    // Step 3: CLK LOW = data not valid. Hold it for 60 µs before the first
+    // bit: the listener waits for this CLK LOW as its "ready to send" edge, so
+    // a shorter pulse can be missed and every bit then shifts by one.
+    m_bus.writePinCLK(false);
+    m_bus.writePinDATA(true);
+    if (!m_bus.waitTimeout(60)) { fail("ATN changed before the first bit"); return false; }
 
-    // Step 4: send 8 bits, LSB first
     for (uint8_t i = 0; i < 8; i++) {
-        m_bus.writePinCLK(LOW);              // CLK LOW = data not valid
-        m_bus.writePinDATA((data & 1) != 0);   // set bit
+        // Place the bit while CLK is LOW and give it 60 µs to settle: the
+        // listener reads DATA right after the CLK edge, and a bit that changes
+        // with the edge can be read as the previous value.
+        m_bus.writePinDATA((data & 1) != 0);
         data >>= 1;
+        if (!m_bus.waitTimeout(60)) { fail("ATN changed during the byte"); return false; }
 
-        if (probeJiffy && i == 7) {
-            // JiffyDOS probe: hold CLK LOW for >200 µs so devices can detect us
-            if (!m_bus.waitTimeout(250)) return false;
+        m_bus.writePinCLK(true);                  // CLK HIGH = data valid
+        if (!m_bus.waitTimeout(60)) { fail("ATN changed during the byte"); return false; }
 
-            // Check if device acknowledged JiffyDOS (DATA LOW pulse)
-            if (jiffyAck && !m_bus.readPinDATA())
-                *jiffyAck = true;
-        } else {
-            if (!m_bus.waitTimeout(80)) return false;   // Tpr = 80 µs
-        }
-
-        m_bus.writePinCLK(HIGH);                   // CLK HIGH = data valid
-        if (!m_bus.waitTimeout(70)) return false;  // Tpa = 70 µs
+        m_bus.writePinCLK(false);                 // CLK LOW = data not valid
+        // Release DATA after each bit. DATA then reads HIGH between bits, so a
+        // LOW later is a real acknowledge and not our own last bit still falling.
+        m_bus.writePinDATA(true);
+        if (!m_bus.waitTimeout(60)) { fail("ATN changed during the byte"); return false; }
     }
 
-    // Step 5: CLK LOW, release DATA
-    m_bus.writePinCLK(LOW);
-    m_bus.writePinDATA(HIGH);
-
-    // Step 6: device pulls DATA LOW to acknowledge receipt
-    if (!m_bus.waitPinDATA(LOW, 1000)) return false;
+    // Step 4: the listener pulls DATA LOW to acknowledge receipt
+    if (!waitPinDataLow(1000)) {
+        fail("listener did not acknowledge the byte");
+        return false;
+    }
 
     return true;
 }
@@ -224,45 +313,61 @@ bool IECHost::hSendByte(uint8_t data, bool eoi,
 // ---------------------------------------------------------------------------
 // hRecvByte — host receives one byte from a talking device (device drives CLK).
 //
-// Standard IEC receive:
-//   1. Release DATA = "ready for data"
-//   2. Wait for device to release CLK HIGH = "ready to send" (200 µs timeout)
-//      If no CLK HIGH in 200 µs → device is signaling EOI
-//      Acknowledge EOI: DATA LOW ~80 µs then HIGH
-//      Then wait for CLK HIGH
-//   3. 8 bits LSB-first: wait CLK HIGH, read DATA, wait CLK LOW
-//   4. Pull DATA LOW = "data accepted"
+// This is the receiver side of IECBusHandler::transmitIECByte():
+//   1. Wait for the talker to release CLK = "ready to send".
+//   2. Release DATA = "ready for data".
+//   3. The talker pulls CLK within 200 µs ("data not valid"). If it does not,
+//      this is the last byte (EOI): pull DATA for 60 µs to acknowledge.
+//   4. 8 bits LSB first: DATA is valid while CLK is released.
+//   5. Pull DATA = "busy, data accepted".
 // ---------------------------------------------------------------------------
 
 bool IECHost::hRecvByte(uint8_t& data, bool& eoi)
 {
     eoi = false;
 
-    // Step 1: release DATA = ready for data
+    // Step 1: wait for CLK to be released. The talker may need milliseconds
+    // after being addressed before it has the first byte ready.
+    if (!m_bus.waitPinCLK(true, 5000)) {
+        fail("talker never released CLK");
+        return false;
+    }
+
+    // Step 2: release DATA = ready for data
     m_bus.writePinDATA(true);
 
-    // Step 2: wait for CLK HIGH, 200 µs timeout
-    if (!m_bus.waitPinCLK(true, 200)) {
-        // Timeout → EOI signaled
+    // Step 3: the talker pulls CLK, or delays to signal EOI. The delay is
+    // 200-256 µs (a longer one at >512 µs means an empty stream), so wait
+    // past 256 µs before this is read as EOI.
+    if (!m_bus.waitPinCLK(false, 350)) {
         eoi = true;
-        m_bus.writePinDATA(false);
-        if (!m_bus.waitTimeout(80)) return false;
+        m_bus.writePinDATA(false);          // acknowledge EOI
+        if (!m_bus.waitTimeout(60)) return false;
         m_bus.writePinDATA(true);
 
-        // Now wait for CLK HIGH (no short timeout — device will send as soon as ready)
-        if (!m_bus.waitPinCLK(true, 5000)) return false;
+        if (!m_bus.waitPinCLK(false, 5000)) {
+            fail("talker did not pull CLK after the EOI acknowledge");
+            return false;
+        }
     }
 
-    // Step 3: receive 8 bits, LSB first
+    // Step 4: 8 bits, LSB first. A bit is valid while CLK is released.
     data = 0;
     for (uint8_t i = 0; i < 8; i++) {
-        if (!m_bus.waitPinCLK(true,  1000)) return false;  // wait CLK HIGH = valid
+        if (!m_bus.waitPinCLK(true, 5000)) {
+            fail("talker did not release CLK for a bit");
+            return false;
+        }
         data >>= 1;
         if (m_bus.readPinDATA()) data |= 0x80;
-        if (!m_bus.waitPinCLK(false, 1000)) return false;  // wait CLK LOW = done
+
+        if (!m_bus.waitPinCLK(false, 5000)) {
+            fail("talker did not pull CLK after a bit");
+            return false;
+        }
     }
 
-    // Step 4: acknowledge
+    // Step 5: pull DATA = "busy" (data accepted)
     m_bus.writePinDATA(false);
     return true;
 }
@@ -443,20 +548,23 @@ bool IECHost::probeDevice(uint8_t devnr)
     // Address the specific device as a listener under ATN
     bool ok = hSendByte(IEC_CMD_LISTEN | (devnr & 0x1F), false);
 
+    // With ATN HIGH, unaddressed devices release DATA and the one we just
+    // addressed pulls it LOW ("I am here") until UNLISTEN. The drive's DOS is
+    // not instant, so poll rather than sampling once.
+    hReleaseATN();
     bool present = false;
     if (ok) {
-        // Allow the bus to settle then sample DATA.
-        // DATA LOW = addressed device is in listener holdoff = device present.
-        // DATA HIGH = no device at this address held the line.
-        present = m_bus.waitPinDATA(LOW, 1000);  // confirm DATA LOW is stable
+        // Let the devices we did not address release DATA (a 1541 keeps it up
+        // to ~150 µs) before this can be read as an answer for this ID.
+        delayMicroseconds(300);
+        present = waitPinDataLow(20000);
+        if (!present)
+            fail("no device kept DATA low for this address");
     }
 
-    hReleaseATN();
-    delayMicroseconds(20);   // Tbb: ≥20 µs before first CLK transition
-    hBeginATN();
-
     // UNLISTEN — broadcast cleanup so the listener is released
-    hSendByte(IEC_CMD_UNLISTEN, false);
+    if (hBeginATN())
+        hSendByte(IEC_CMD_UNLISTEN, false);
     hReleaseATN();
 
     exitHostMode();
@@ -474,6 +582,64 @@ bool IECHost::probeDevice(uint8_t devnr)
 }
 
 // ---------------------------------------------------------------------------
+// identify — ask a device what it is.
+//
+// The answer to "UI" on the command channel is the status line, e.g.
+// "73,CBM DOS V2.6 1541,00,00" from a 1541 or "73,CMD HD,00,00" from a CMD
+// unit. Addresses below the disk range never get the command: a CBM printer
+// PRINTS whatever arrives on its data channel, so a probe written to one would
+// appear on paper. Those IDs are reported as printers and left alone.
+// ---------------------------------------------------------------------------
+
+bool IECHost::identify(uint8_t devnr)
+{
+    auto it = m_devices.find(devnr);
+    if (it == m_devices.end())
+    {
+        IECDeviceInfo fresh;
+        memset(&fresh, 0, sizeof(fresh));
+        it = m_devices.insert(std::make_pair(devnr, fresh)).first;
+    }
+
+    IECDeviceInfo& info = it->second;
+    info.kind       = IEC_KIND_UNKNOWN;
+    info.status[0]  = '\0';
+    info.statusCode = 0xFF;
+    m_lastError     = nullptr;   // so a failure here reports its own reason
+
+    if (devnr < IEC_DEV_DISK_MIN)
+    {
+        info.kind = IEC_KIND_PRINTER;
+        return false;
+    }
+
+    if (!sendCommand(devnr, "UI", 2)) {
+        fail("the device did not accept the UI command");
+        return false;
+    }
+
+    // 255, not sizeof(buf): the length is a uint8_t and 256 would wrap to 0.
+    char buf[sizeof(info.status)];
+    uint8_t len = readStatus(devnr, buf, (uint8_t)(sizeof(buf) - 1));
+    if (len == 0) {
+        if (m_lastError == nullptr)
+            fail("the device did not return a status line");
+        return false;
+    }
+
+    IECDeviceIdentity id;
+    if (!iecParseIdentity(buf, &id))
+        return false;
+
+    memcpy(info.status, buf, sizeof(info.status));
+    info.status[sizeof(info.status) - 1] = '\0';
+    info.statusCode = id.code;
+    info.kind       = (uint8_t) id.kind;
+
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // isBusConnected
 // ---------------------------------------------------------------------------
 
@@ -486,13 +652,33 @@ bool IECHost::isBusConnected()
 // scanBus
 // ---------------------------------------------------------------------------
 
-int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr)
+int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
 {
+    if (truncated) *truncated = false;
+
     if (!isBusConnected())
         return -1;
 
+    // Take the bus only while it is idle. CLK counts here: a C64 holds it low
+    // after reset and no transfer can clock until it releases the line.
+    if (!m_bus.readPinATN() || !m_bus.readPinCLK()) {
+        fail("the bus is not idle (ATN or CLK is held low)");
+        return 0;
+    }
+
     int found = 0;
-    for (uint8_t d = fromDevnr; d <= toDevnr; d++) {
+    for (uint8_t d = fromDevnr; d <= toDevnr; d++)
+    {
+        // Another master using the bus (a C64 mid-transfer) makes a probe
+        // useless: hBeginATN() refuses and the ID would be reported as absent.
+        // The line level is only trusted once a device has answered, because a
+        // bus with nothing on it has no pull-ups and can read low on its own.
+        if (found > 0 && !m_bus.readPinATN())
+        {
+            if (truncated) *truncated = true;
+            break;
+        }
+
         // Pre-populate entry so probeDevice can update protocol field
         IECDeviceInfo info;
         memset(&info, 0, sizeof(info));
@@ -503,6 +689,7 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr)
 
         if (probeDevice(d)) {
             m_devices[d].present = true;
+            identify(d);
             found++;
         }
     }
@@ -565,8 +752,8 @@ bool IECHost::sendCommand(uint8_t devnr, const char* cmd, uint8_t len)
         ok = hSendByte((uint8_t)cmd[i], (i == len - 1));
 
     // UNLISTEN
-    if (!hBeginATN()) { exitHostMode(); return false; }
-    if (ok) hSendByte(IEC_CMD_UNLISTEN, false);
+    if (hBeginATN())
+        hSendByte(IEC_CMD_UNLISTEN, false);
     hReleaseATN();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
@@ -589,7 +776,14 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
     if (!hBeginATN()) { exitHostMode(); return 0; }
 
     bool ok = hSendByte(IEC_CMD_TALK | (devnr & 0x1F), false);
-    if (ok) ok = hSendByte(IEC_CMD_REOPEN | IEC_CHANNEL_CMD, false);
+    if (!ok && m_lastError == nullptr)
+        fail("the device refused TALK");
+
+    if (ok) {
+        ok = hSendByte(IEC_CMD_REOPEN | IEC_CHANNEL_CMD, false);
+        if (!ok && m_lastError == nullptr)
+            fail("the device refused the talk secondary address");
+    }
 
     // Turn-around: release ATN, host releases CLK, device takes CLK as talker
     hReleaseATN();
@@ -601,10 +795,13 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
         return 0;
     }
 
-    m_bus.writePinCLK(true);  // host releases CLK; device pulls it LOW
+    // Role reversal: the new talker waits for CLK HIGH and DATA LOW from us
+    m_bus.writePinDATA(false);
+    m_bus.writePinCLK(true);
 
-    // Wait for device to pull CLK LOW (talker turn-around, ≤80 µs)
+    // Wait for the device to pull CLK LOW (talker turn-around, ≤80 µs)
     if (!m_bus.waitPinCLK(false, 1000)) {
+        fail("no talker turn-around after TALK");
         m_bus.writePinDATA(true);
         exitHostMode();
         return 0;
@@ -621,7 +818,10 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
     uint8_t count = 0;
     bool eoi = false;
 
-    while (!eoi && count < (uint8_t)(bufSize - 1)) {
+    // A status line always ends with CR, so this reads until CR rather than
+    // until EOI: a talker that is slow between bytes must not end the line.
+    while (count < (uint8_t)(bufSize - 1)) {
+        if (deadlineExpired()) break;
         uint8_t byte;
         bool recvOk;
 
@@ -636,14 +836,15 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
     }
     buf[count] = '\0';
 
+    if (count == 0)
+        fail("the talker sent no data");
+
     // UNTALK
-    hAssertATN();
-    m_bus.writePinCLK(LOW);
-    m_bus.waitPinDATA(LOW, 1000);
-    hSendByte(IEC_CMD_UNTALK, false);
+    if (hBeginATN())
+        hSendByte(IEC_CMD_UNTALK, false);
     hReleaseATN();
-    m_bus.writePinCLK(HIGH);
-    m_bus.writePinDATA(HIGH);
+    m_bus.writePinCLK(true);
+    m_bus.writePinDATA(true);
 
     exitHostMode();
     return count;
@@ -669,8 +870,8 @@ bool IECHost::cmdOpen(uint8_t devnr, uint8_t channel,
     for (uint8_t i = 0; i < nameLen && ok; i++)
         ok = hSendByte((uint8_t)filename[i], (i == nameLen - 1));
 
-    if (!hBeginATN()) { exitHostMode(); return false; }
-    if (ok) hSendByte(IEC_CMD_UNLISTEN, false);
+    if (hBeginATN())
+        hSendByte(IEC_CMD_UNLISTEN, false);
     hReleaseATN();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
@@ -732,6 +933,7 @@ bool IECHost::writeData(uint8_t devnr, uint8_t channel,
     }
 
     for (uint8_t i = 0; i < len && ok; i++) {
+        if (deadlineExpired()) { ok = false; break; }
         bool isLast = (i == len - 1);
         if (prot == IEC_HOST_PROT_JIFFY)
             ok = hJiffySendByte(data[i], isLast);
@@ -739,8 +941,8 @@ bool IECHost::writeData(uint8_t devnr, uint8_t channel,
             ok = hSendByte(data[i], isLast);
     }
 
-    if (!hBeginATN()) { exitHostMode(); return false; }
-    if (ok) hSendByte(IEC_CMD_UNLISTEN, false);
+    if (hBeginATN())
+        hSendByte(IEC_CMD_UNLISTEN, false);
     hReleaseATN();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
@@ -776,7 +978,9 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
         return 0;
     }
 
-    m_bus.writePinCLK(true);  // host releases CLK; device pulls LOW
+    // Role reversal: the new talker waits for CLK HIGH and DATA LOW from us
+    m_bus.writePinDATA(false);
+    m_bus.writePinCLK(true);
 
     if (!m_bus.waitPinCLK(false, 1000)) {
         m_bus.writePinDATA(true);
@@ -792,6 +996,7 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
 
     uint8_t count = 0;
     while (!eoi && count < bufSize) {
+        if (deadlineExpired()) break;
         uint8_t byte;
         bool recvOk;
 
@@ -805,13 +1010,11 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
     }
 
     // UNTALK
-    hAssertATN();
-    m_bus.writePinCLK(LOW);
-    m_bus.waitPinDATA(LOW, 1000);
-    hSendByte(IEC_CMD_UNTALK, false);
+    if (hBeginATN())
+        hSendByte(IEC_CMD_UNTALK, false);
     hReleaseATN();
-    m_bus.writePinCLK(HIGH);
-    m_bus.writePinDATA(HIGH);
+    m_bus.writePinCLK(true);
+    m_bus.writePinDATA(true);
 
     exitHostMode();
     return count;

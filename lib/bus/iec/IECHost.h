@@ -21,6 +21,7 @@
 
 #include "IECBusHandler.h"
 #include "IECConfig.h"
+#include "iec_device_identity.h"
 
 #include <stdint.h>
 #include <string>
@@ -57,11 +58,23 @@
 #define IEC_HOST_PROT_SPEEDDOS  IEC_FP_SPEEDDOS   // 5 — SpeedDOS (parallel)
 
 
+// Line levels read back from the bus. true means the line is LOW, which is the
+// asserted state for all three.
+struct IECLineLevels {
+    bool idle;        // bus was free (ATN and CLK high) when the test started
+    bool atn;
+    bool clk;
+    bool data;
+    uint32_t ackUs;   // ATN assert to DATA LOW; 0xFFFFFFFF if nothing answered
+};
+
+
 // Information about a detected IEC device
 struct IECDeviceInfo {
     bool     present;           // device responded to probe
     bool     initialized;       // initialization command was sent
     uint8_t  protocol;          // negotiated transfer protocol (IEC_HOST_PROT_*)
+    uint8_t  kind;              // what it is (IEC_KIND_*, see iec_device_identity.h)
     char     status[256];       // last status string from channel 15
     uint8_t  statusCode;        // numeric part of status (e.g. 00, 73, ...)
 };
@@ -84,16 +97,28 @@ public:
     // state can't be detected there).
     bool isBusConnected();
 
-    // Probe a range of device IDs.  Detected devices are added to m_devices.
-    // Returns the number of devices found, or -1 if isBusConnected() is
-    // false (scan is aborted without touching the bus).
+    // Probe a range of device IDs.  Detected devices are added to m_devices and
+    // identified.  Returns the number of devices found, or -1 if
+    // isBusConnected() is false (scan is aborted without touching the bus).
     // Defaults to the full disk-drive range (8-15).
+    // *truncated is set when the scan stopped early because another master
+    // started using the bus (a C64 mid-transfer).
     int scanBus(uint8_t fromDevnr = IEC_DEV_DISK_MIN,
-                uint8_t toDevnr  = IEC_DEV_DISK_MAX);
+                uint8_t toDevnr  = IEC_DEV_DISK_MAX,
+                bool* truncated  = nullptr);
 
     // Probe a single device and negotiate its transfer protocol.
     // Returns true if the device is present.
     bool probeDevice(uint8_t devnr);
+
+    // Ask a device what it is ("UI" on channel 15) and record it in the
+    // m_devices entry: the status line, its numeric part, and its kind.
+    // Returns true when a status line was read.
+    bool identify(uint8_t devnr);
+
+    // Deadline for one host-mode transaction, in milliseconds (default 2000).
+    // Every entry into host mode restarts it.
+    void setTimeout(uint32_t ms) { m_deadlineMs = ms ? ms : 1; }
 
     // Send the "initialize" command ("I0") to a device.
     // If devnr==0 all known devices are initialized.
@@ -141,12 +166,28 @@ public:
     // Assert or release the hardware RESET line (if wired).
     void resetBus();
 
+    // Hold ATN LOW for holdMs, read the three lines back, then release it.
+    // Tells a board that cannot drive ATN apart from a device that does not
+    // answer: while ATN is held, the ATN line must read LOW.
+    IECLineLevels atnTest(uint32_t holdMs = 500);
+
+    // Why the last host-mode operation failed, and the line levels (bit 0 =
+    // ATN low, bit 1 = CLK low, bit 2 = DATA low) read at that moment.
+    const char* lastError() const { return m_lastError ? m_lastError : "none"; }
+    uint8_t lastLevels() const { return m_lastLevels; }
+
 private:
     // -------------------------------------------------------------------------
     // Host mode entry / exit (manages ATN interrupt and m_hostMode flag)
     // -------------------------------------------------------------------------
     void enterHostMode();
     void exitHostMode();
+
+    // True when the current host-mode transaction has run past m_deadlineMs.
+    bool deadlineExpired() const;
+
+    // Record why the current operation failed, with the line levels.
+    void fail(const char* why);
 
     // -------------------------------------------------------------------------
     // ATN line control
@@ -160,11 +201,14 @@ private:
     // Standard IEC byte transfer (host as sender / receiver)
     // -------------------------------------------------------------------------
 
-    // Send one byte under the current bus state.
-    // probeJiffy: if true, extend CLK-LOW on bit 7 to probe for JiffyDOS support.
-    // jiffyAck:   set to true if the device acknowledged the JiffyDOS probe.
-    bool hSendByte(uint8_t data, bool eoi,
-                   bool probeJiffy = false, bool* jiffyAck = nullptr);
+    // Send one byte to the listener(s).
+    bool hSendByte(uint8_t data, bool eoi);
+
+    // Wait for a DATA line level, with a timeout in microseconds.
+    // IECBusHandler::waitPinDATA() counts DATA LOW as already seen while we
+    // hold ATN, so it cannot see a listener acknowledge. These read the line.
+    bool waitPinDataLow(uint16_t timeoutUs);
+    bool waitPinDataHigh(uint16_t timeoutUs);
 
     // Receive one byte from a talking device.
     bool hRecvByte(uint8_t& data, bool& eoi);
@@ -181,9 +225,9 @@ private:
     // ATN sequence helpers
     // -------------------------------------------------------------------------
 
-    // Assert ATN, wait for device ack, send cmdLen bytes, leave ATN asserted.
-    // Caller must call hReleaseATN() then exitHostMode() when done.
-    // Returns false if no device responds within 1 ms.
+    // Assert ATN and wait for a device to acknowledge it, leaving ATN LOW.
+    // The caller sends bytes with hSendByte() and calls hReleaseATN() when done.
+    // Returns false if another master holds ATN or nothing answers in 1 ms.
     bool hBeginATN();
 
     // Full open: LISTEN|devnr, OPEN|ch, [filename], UNLISTEN
@@ -199,6 +243,10 @@ private:
     IECBusHandler&                   m_bus;
     std::map<uint8_t, IECDeviceInfo> m_devices;
     bool                             m_wasATNEnabled;  // saved interrupt state
+    uint32_t                         m_deadlineMs;     // per-transaction limit
+    uint32_t                         m_startedUs;      // when host mode was entered
+    const char*                      m_lastError;      // see lastError()
+    uint8_t                          m_lastLevels;     // see lastLevels()
 };
 
 #endif // IECHOST_H
