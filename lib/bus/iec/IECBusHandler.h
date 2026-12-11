@@ -233,16 +233,15 @@ class IECBusHandler
   // Host mode (this board is the bus master), called by IECHost.
   //
   // These are the mirror of atnRequest/handleATNSequence,
-  // receiveIECByteATN, receiveIECByte, transmitIECByte and the JiffyDOS
-  // pair above. There the device reads what the computer drives; here we
+  // receiveIECByteATN, receiveIECByte, transmitIECByte pair above.
+  // There the device reads what the computer drives; here we
   // drive what a device reads, so one routine cannot serve both roles.
   // ------------------------------------------------------------------
   bool beginATNSequenceHost();
   void endATNSequenceHost();
   bool transmitIECByteHost(uint8_t data, bool eoi);
   bool receiveIECByteHost(uint8_t &data, bool &eoi);
-  bool transmitJiffyByteHost(uint8_t data, bool eoi);
-  bool receiveJiffyByteHost(uint8_t &data, bool &eoi);
+
 
   // Why the last host-mode transaction failed, and the line levels at that
   // moment (bit 0 = ATN low, bit 1 = CLK low, bit 2 = DATA low).
@@ -286,6 +285,10 @@ class IECBusHandler
   bool receiveJiffyByte(bool canWriteOk);
   bool transmitJiffyByte(uint8_t numData);
   bool transmitJiffyBlock(uint8_t *buffer, uint8_t numBytes);
+
+  // JiffyDOS, host-mode functions for sending and receiving bytes.
+  bool transmitJiffyByteHost(uint8_t data, bool eoi);
+  bool receiveJiffyByteHost(uint8_t &data, bool &eoi);
 #endif
 
 #ifdef IEC_FP_SPEEDDOS

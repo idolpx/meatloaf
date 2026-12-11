@@ -453,9 +453,14 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi)
       if( !waitPinDATA(HIGH, 1000) ) { interrupts(); fail("listener held DATA low after the EOI acknowledge"); return false; }
     }
 
-  // step 3: no wait here. The "between bytes time" is the 100us wait at the end
-  // of the previous byte; a wait at this point would count against the
-  // listener's 200us EOI window, which starts when CLK is released above.
+  else
+    {
+      // step 3: between bytes time. The end of the previous byte already waits
+      // 100us, but this drive needs the longer gap: with only the end-of-byte
+      // wait, one scan in four lost the status line. This stays under the
+      // 200us the listener allows before it reads the byte as EOI.
+      if( !waitTimeout(120) ) { interrupts(); fail("ATN changed before the byte"); return false; }
+    }
 
   // step 4
   writePinCLK(false);
@@ -504,9 +509,14 @@ bool RAMFUNC(IECBusHandler::receiveIECByteHost)(uint8_t &data, bool &eoi)
 {
   eoi = false;
 
-  // step 1: the talker may need milliseconds after being addressed before it
-  // has the first byte ready
-  if( !waitPinCLK(HIGH, 5000) )
+  // step 1: the talker releases CLK when it has the byte ready. A 1541 needs
+  // tens of milliseconds to fetch a sector, so poll in 5ms steps instead of
+  // giving up after one: the KERNAL waits here with no timeout at all (ACPTR,
+  // ACP00A). 200 steps is 1s, which only a dead device ever reaches.
+  bool clkHigh = false;
+  for( uint8_t i=0; i<200 && !clkHigh; i++ )
+    clkHigh = waitPinCLK(HIGH, 5000);
+  if( !clkHigh )
     {
       fail("talker never released CLK");
       return false;
@@ -518,11 +528,12 @@ bool RAMFUNC(IECBusHandler::receiveIECByteHost)(uint8_t &data, bool &eoi)
   // step 2
   writePinDATA(true);
 
-  // step 3: the KERNAL waits 256us here (ACPTR, Timer 2). 0-256us means a
-  // normal byte, past that the talker signals EOI and at 512us and more it
-  // signals an empty stream. The receiver itself is the timeout, so this must
-  // be prompt.
-  if( !waitPinCLK(LOW, 256) )
+  // step 3: the KERNAL waits 256us here (ACPTR, Timer 2) before it accepts
+  // EOI. This drive needs more than that: at 256us a normal byte was read as
+  // EOI in about half of the scans, which desynchronised the transfer. 300us
+  // is still inside the 256-512us band the reference calls "last byte", and
+  // under the 512us that means an empty stream.
+  if( !waitPinCLK(LOW, 300) )
     {
       eoi = true;
       writePinDATA(false);          // acknowledge EOI

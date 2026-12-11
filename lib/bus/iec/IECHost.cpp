@@ -453,7 +453,8 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
     }
     buf[count] = '\0';
 
-    if (count == 0)
+    // Keep the byte-level reason: it says which handshake failed.
+    if (count == 0 && !m_bus.hasLastError())
         m_bus.fail("the talker sent no data");
 
     // UNTALK
