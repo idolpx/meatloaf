@@ -202,15 +202,25 @@ class IECBusHandler
   bool readPinATN();
   bool readPinCLK();
   bool readPinDATA();
+  bool readPinSRQ();
   bool readPinRESET();
+  
+  void writePinATN(bool v); // ATN is an input in device mode; only the bus master drives it.
   void writePinCLK(bool v);
   void writePinDATA(bool v);
+  void writePinSRQ(bool v);
+  void writePinRESET(bool v);
   void writePinCTRL(bool v);
+
   bool atnHostReady();
   bool waitTimeout(uint16_t timeout, uint8_t cond = 0);
-  bool waitPinDATA(bool state, uint16_t timeout = 1000);
-  bool waitPinCLK(bool state, uint16_t timeout = 1000);
+
   void waitPinATN(bool state);
+  bool waitPinCLK(bool state, uint16_t timeout = 1000);
+  bool waitPinDATA(bool state, uint16_t timeout = 1000);
+  bool waitPinSRQ(bool state, uint16_t timeout = 1000);
+  bool waitPinRESET(bool state, uint16_t timeout = 1000);
+
   void attachATNInterrupt();
   void atnRequest();
   bool receiveIECByteATN(uint8_t &data, uint8_t bytenum);
@@ -218,6 +228,30 @@ class IECBusHandler
   bool transmitIECByte(uint8_t numData);
   void handleFastLoadProtocols();
   void handleATNSequence();
+
+  // ------------------------------------------------------------------
+  // Host mode (this board is the bus master), called by IECHost.
+  //
+  // These are the mirror of atnRequest/handleATNSequence,
+  // receiveIECByteATN, receiveIECByte, transmitIECByte and the JiffyDOS
+  // pair above. There the device reads what the computer drives; here we
+  // drive what a device reads, so one routine cannot serve both roles.
+  // ------------------------------------------------------------------
+  bool beginATNSequenceHost();
+  void endATNSequenceHost();
+  bool transmitIECByteHost(uint8_t data, bool eoi);
+  bool receiveIECByteHost(uint8_t &data, bool &eoi);
+  bool transmitJiffyByteHost(uint8_t data, bool eoi);
+  bool receiveJiffyByteHost(uint8_t &data, bool &eoi);
+
+  // Why the last host-mode transaction failed, and the line levels at that
+  // moment (bit 0 = ATN low, bit 1 = CLK low, bit 2 = DATA low).
+  void fail(const char *why);
+  void clearLastError() { m_lastError = 0; }
+  bool hasLastError() const { return m_lastError != 0; }
+  const char *lastError() const { return m_lastError ? m_lastError : "none"; }
+  uint8_t lastLevels() const { return m_lastLevels; }
+  uint32_t lastAtnAckUs() const { return m_atnAckUs; }
 
   volatile uint16_t m_timeoutDuration;
   volatile uint32_t m_timeoutStart;
@@ -228,6 +262,10 @@ class IECBusHandler
   volatile uint8_t m_flags;
   uint8_t m_primary, m_secondary;
 
+  const char *m_lastError;
+  uint8_t m_lastLevels;
+  uint32_t m_atnAckUs;
+
   // Dedicated enable/disable latch for end()/begin(), checked by task() before
   // touching anything else.
   volatile bool m_enabled;
@@ -237,8 +275,8 @@ class IECBusHandler
 
 #ifdef IOREG_TYPE
   volatile IOREG_TYPE *m_regCLKwrite, *m_regCLKmode, *m_regDATAwrite, *m_regDATAmode;
-  volatile const IOREG_TYPE *m_regATNread, *m_regCLKread, *m_regDATAread, *m_regRESETread;
-  IOREG_TYPE m_bitATN, m_bitCLK, m_bitDATA, m_bitRESET;
+  volatile const IOREG_TYPE *m_regATNread, *m_regCLKread, *m_regDATAread, *m_regRESETread, *m_regSRQread;
+  IOREG_TYPE m_bitATN, m_bitCLK, m_bitDATA, m_bitRESET, m_bitSRQ;
 #ifdef IEC_USE_LINE_DRIVERS
   IOREG_TYPE m_bitCLKout, m_bitDATAout;
 #endif

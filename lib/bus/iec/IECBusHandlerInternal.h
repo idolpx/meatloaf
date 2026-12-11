@@ -315,6 +315,10 @@ void RAMFUNC(delayMicrosecondsISafe)(uint16_t t);
 #define TC_DATA_HIGH 2
 #define TC_CLK_LOW   3
 #define TC_CLK_HIGH  4
+#define TC_SRQ_LOW   5
+#define TC_SRQ_HIGH  6
+#define TC_RESET_LOW 7
+#define TC_RESET_HIGH 8
 
 // -----------------------------------------------------------------------------
 // pin accessors -- inline so a loader's bit loop pays no call per edge
@@ -376,6 +380,11 @@ inline bool RAMFUNC(IECBusHandler::readPinDATA)()
   return digitalReadFastExtIEC(m_pinDATA, m_regDATAread, m_bitDATA)!=0;
 }
 
+inline bool RAMFUNC(IECBusHandler::readPinSRQ)()
+{
+  if( m_pinSRQ==0xFF ) return true;
+  return digitalReadFastExtIEC(m_pinSRQ, m_regSRQread, m_bitSRQ)!=0;
+}
 
 inline bool RAMFUNC(IECBusHandler::readPinRESET)()
 {

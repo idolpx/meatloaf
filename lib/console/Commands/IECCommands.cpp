@@ -126,6 +126,8 @@ static int iecScan(int argc, char **argv)
                       (host.lastLevels() & 1) ? "[0]" : "[1]",
                       (host.lastLevels() & 2) ? "[0]" : "[1]",
                       (host.lastLevels() & 4) ? "[0]" : "[1]");
+        Serial.printf("ATN ack %lu us. DATA trace 0x%02X (bit 0 = 300 us after ATN, then every 150 us; 1 = DATA low).\r\n",
+                      (unsigned long)host.lastAtnAckUs(), host.lastDataTrace());
         return EXIT_SUCCESS;
     }
 
@@ -143,7 +145,11 @@ static int iecScan(int argc, char **argv)
         uint8_t devnr = entry.first;
         const auto &device = entry.second;
         Serial.printf(" #%-2d:  %-8s %s\r\n", devnr, deviceKindLabel(device.kind), device.status);
-        if (device.status[0] == '\0' || strcmp(host.lastError(), "none") != 0)
+        if (host.lastProbeByTalk())
+            Serial.printf("          found by the talker turn-around; it did not keep DATA low after LISTEN\r\n");
+        // lastError() belongs to the last ID probed, not to this one, so only
+        // show it when this device sent no status to print above.
+        if (device.status[0] == '\0')
             Serial.printf("          %s\r\n", host.lastError());
 
         // Only disable a virtual device if a physical device with the same ID

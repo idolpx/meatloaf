@@ -173,8 +173,22 @@ public:
 
     // Why the last host-mode operation failed, and the line levels (bit 0 =
     // ATN low, bit 1 = CLK low, bit 2 = DATA low) read at that moment.
-    const char* lastError() const { return m_lastError ? m_lastError : "none"; }
-    uint8_t lastLevels() const { return m_lastLevels; }
+    // Both come from IECBusHandler, which records them where the byte
+    // transfers are.
+    const char* lastError() const { return m_bus.lastError(); }
+    uint8_t lastLevels() const { return m_bus.lastLevels(); }
+
+    // Time from ATN low to the first DATA low from a device, in microseconds.
+    uint32_t lastAtnAckUs() const { return m_bus.lastAtnAckUs(); }
+
+    // DATA levels sampled after the command byte: bit 0 is the first sample
+    // (300 µs after ATN was released), each later bit is 150 µs after that.
+    // A set bit means DATA was LOW.
+    uint8_t lastDataTrace() const { return m_dataTrace; }
+
+    // True when the last probeDevice() found its device through the talker
+    // turn-around instead of the DATA hold after LISTEN.
+    bool lastProbeByTalk() const { return m_probeByTalk; }
 
 private:
     // -------------------------------------------------------------------------
@@ -186,49 +200,14 @@ private:
     // True when the current host-mode transaction has run past m_deadlineMs.
     bool deadlineExpired() const;
 
-    // Record why the current operation failed, with the line levels.
-    void fail(const char* why);
+    // The ATN sequence and the byte transfers live in IECBusHandler, next to
+    // the device-side ones: beginATNSequenceHost, endATNSequenceHost,
+    // transmitIECByteHost, receiveIECByteHost, transmitJiffyByteHost,
+    // receiveJiffyByteHost.
 
-    // -------------------------------------------------------------------------
-    // ATN line control
-    // IECBusHandler has no writePinATN — we drive it directly and keep
-    // m_bus.m_flags in sync so its waitPin* functions remain consistent.
-    // -------------------------------------------------------------------------
-    void hAssertATN();
-    void hReleaseATN();
-
-    // -------------------------------------------------------------------------
-    // Standard IEC byte transfer (host as sender / receiver)
-    // -------------------------------------------------------------------------
-
-    // Send one byte to the listener(s).
-    bool hSendByte(uint8_t data, bool eoi);
-
-    // Wait for a DATA line level, with a timeout in microseconds.
-    // IECBusHandler::waitPinDATA() counts DATA LOW as already seen while we
-    // hold ATN, so it cannot see a listener acknowledge. These read the line.
-    bool waitPinDataLow(uint16_t timeoutUs);
-    bool waitPinDataHigh(uint16_t timeoutUs);
-
-    // Receive one byte from a talking device.
-    bool hRecvByte(uint8_t& data, bool& eoi);
-
-    // -------------------------------------------------------------------------
-    // JiffyDOS C64-side byte transfer
-    // These mirror transmitJiffyByte / receiveJiffyByte in IECBusHandler but
-    // implement the HOST (C64) perspective.
-    // -------------------------------------------------------------------------
-    bool hJiffyRecvByte(uint8_t& data, bool& eoi);   // host receives from talking device
-    bool hJiffySendByte(uint8_t data, bool eoi);      // host sends to listening device
-
-    // -------------------------------------------------------------------------
-    // ATN sequence helpers
-    // -------------------------------------------------------------------------
-
-    // Assert ATN and wait for a device to acknowledge it, leaving ATN LOW.
-    // The caller sends bytes with hSendByte() and calls hReleaseATN() when done.
-    // Returns false if another master holds ATN or nothing answers in 1 ms.
-    bool hBeginATN();
+    // Address devnr as a talker and wait for its turn-around (CLK LOW).
+    // Releases the talker with UNTALK before it returns.
+    bool talkTurnaround(uint8_t devnr);
 
     // Full open: LISTEN|devnr, OPEN|ch, [filename], UNLISTEN
     bool cmdOpen(uint8_t devnr, uint8_t channel,
@@ -245,8 +224,8 @@ private:
     bool                             m_wasATNEnabled;  // saved interrupt state
     uint32_t                         m_deadlineMs;     // per-transaction limit
     uint32_t                         m_startedUs;      // when host mode was entered
-    const char*                      m_lastError;      // see lastError()
-    uint8_t                          m_lastLevels;     // see lastLevels()
+    uint8_t                          m_dataTrace;      // see lastDataTrace()
+    bool                             m_probeByTalk;    // see lastProbeByTalk()
 };
 
 #endif // IECHOST_H
