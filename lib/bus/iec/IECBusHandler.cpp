@@ -319,20 +319,31 @@ void IECBusHandler::writePinSRQ(bool v)
 }
 
 
-void IECBusHandler::writePinRESET(bool v)
+// Some boards wire RESET to an input-only pin (lolin-d32-pro: GPIO34), so the
+// line can be read but never driven. Writing such a pin does nothing at all,
+// and pinMode() on it changes nothing either. The write is skipped and false
+// goes back, so a caller does not believe it pulled RESET.
+bool IECBusHandler::writePinRESET(bool v)
 {
 #ifdef IEC_SPLIT_RESET
-  if( m_pinRESETout==0xFF ) return;
+  if( m_pinRESETout==0xFF ) return false;
+#ifdef GPIO_IS_VALID_OUTPUT_GPIO
+  if( !GPIO_IS_VALID_OUTPUT_GPIO((gpio_num_t)m_pinRESETout) ) return false;
+#endif
 #if defined(IEC_USE_INVERTED_LINE_DRIVERS)
   digitalWrite(m_pinRESETout, v ? LOW : HIGH);
 #else
   digitalWrite(m_pinRESETout, v ? HIGH : LOW);
 #endif
 #else
-  if( m_pinRESET==0xFF ) return;
+  if( m_pinRESET==0xFF ) return false;
+#ifdef GPIO_IS_VALID_OUTPUT_GPIO
+  if( !GPIO_IS_VALID_OUTPUT_GPIO((gpio_num_t)m_pinRESET) ) return false;
+#endif
   digitalWrite(m_pinRESET, v ? HIGH : LOW);
   if( v ) { pinMode(m_pinRESET, INPUT); } else { pinMode(m_pinRESET, OUTPUT); }
 #endif
+  return true;
 }
 
 
@@ -378,6 +389,8 @@ bool IECBusHandler::beginATNSequenceHost()
     }
 #endif
 
+  m_jiffyDetected = false;
+
   // release our own lines first: a byte transfer leaves CLK LOW and the
   // open collector line needs a moment to rise
   writePinCLK(true);
@@ -412,10 +425,99 @@ bool IECBusHandler::beginATNSequenceHost()
 }
 
 
+// A device that was left in the middle of a hand-over holds CLK after the
+// master gives up, and every later scan then refuses with "bus is not idle".
+// The 1541 re-enters its serial code at $E85B whenever it sees ATN go low: it
+// clears its flags, initialises the stack and pulls CLK low. So one ATN pulse
+// puts such a device back in its wait loop. ATN is checked first, so a C64
+// that owns the bus is never disturbed.
+void IECBusHandler::clearBusHold()
+{
+  if( !readPinATN() ) return;
+
+  writePinCLK(true);
+  writePinDATA(true);
+  writePinATN(false);
+  delayMicrosecondsISafe(150);
+  writePinATN(true);
+  delayMicrosecondsISafe(250);
+}
+
+
 void IECBusHandler::endATNSequenceHost()
 {
   writePinATN(true);
   delayMicrosecondsISafe(20);   // Tbb: >=20us before the first CLK transition
+}
+
+
+// Release ATN and hand the bus to the new talker in one step: DATA LOW says the
+// receiver is ready and CLK HIGH gives the line back to the talker, which then
+// answers by pulling CLK low.
+// Things that a logic analyzer capture on 2026-12-12 settles:
+//  - DATA must stay LOW here. With DATA released the measured 1541 never
+//    answers with CLK low (40 of 40 scans failed), with DATA low it does.
+//  - the drive must see this hand-over on time: at ~100us the drive held CLK
+//    low, waited for DATA to be released and the scan stopped for a second.
+//    delayMicrosecondsISafe() was that late here once.
+// The 1541 DOS 2.6 ROM (serial bus code at $E8D7) tells the order:
+//  - as talker it drives DATA low and releases CLK at once ($E8F1, $E8F4),
+//    then pulls CLK low again ($E91F),
+//  - it then waits for the receiver: DATA low at $E923, DATA released at
+//    $E941, CLK held by the receiver until $E94B, DATA pulled low again at
+//    $E94E before the first bit.
+//  So DATA LOW must be on the bus before the drive samples it, and the only
+//  thing that has to follow ATN by a fixed time (Tbb, 20us) is the CLK
+//  transition. DATA is therefore set while ATN is still low, where the drive
+//  ignores it ($E87B reads ATN and CLK only).
+// A capture on 2026-12-12 shows that a hand-over later than ~100us leaves the
+// drive waiting with CLK low for a second, so the delay is measured: see
+// handLastUs() and `iec state`.
+// The 1541 DOS 2.6 ROM (serial bus code at $E8D7) tells the order:
+//  - as talker it drives DATA low and releases CLK at once ($E8F1, $E8F4),
+//    then pulls CLK low again ($E91F),
+//  - it then waits for the receiver: DATA low at $E923, DATA released at
+//    $E941, CLK held by the receiver until $E94B, DATA pulled low again at
+//    $E94E before the first bit.
+// Two things go wrong when the receiver is late:
+//  - DATA not low at $E923 makes the drive wait for the wrong level,
+//  - CLK released after $E91F is invisible: both sides pull CLK low, so the
+//    receiver never sees the low that says "the drive is the talker". A
+//    capture on 2026-12-12 shows exactly that: delayMicrosecondsISafe(20) here
+//    measured 120-160us when Wi-Fi interrupts hit, the CLK low was hidden, and
+//    every later scan failed with "bus is not idle (CLK held low)".
+// So both lines are set while ATN is still low, where the drive ignores them
+// ($E87B reads ATN and CLK only), and only ATN moves inside the timed part.
+void IECBusHandler::endATNSequenceReceiveHost()
+{
+  writePinDATA(false);          // receiver ready
+  writePinCLK(true);            // give CLK back, before ATN goes high
+
+  // the probe reads the CPU cycle counter, not micros(): a micros() call in
+  // this spot measured 120-130us by itself and hid what it was measuring
+  noInterrupts();
+#ifdef ESP_PLATFORM
+  esp_cpu_cycle_count_t c0 = esp_cpu_get_cycle_count();
+  writePinATN(true);
+  esp_cpu_cycle_count_t c1 = esp_cpu_get_cycle_count();
+#else
+  uint32_t c0 = micros();
+  writePinATN(true);
+  uint32_t c1 = micros();
+#endif
+  interrupts();
+
+#ifdef ESP_PLATFORM
+  uint32_t ticks = esp_rom_get_cpu_ticks_per_us();
+  uint32_t us = ticks ? (uint32_t)((c1 - c0) / ticks) : 0;
+#else
+  uint32_t us = c1 - c0;
+#endif
+  m_handDelayUs = us;           // just the ATN write now
+  m_handLastUs  = us;
+  if( m_handLastUs > m_handMaxUs ) m_handMaxUs = m_handLastUs;
+  m_handCount++;
+  if( m_handLastUs > 60 ) m_handSlow++;
 }
 
 
@@ -429,7 +531,7 @@ void IECBusHandler::endATNSequenceHost()
 //   4. pull CLK = "data not valid", then 8 bits LSB first: the bit is placed
 //      while CLK is LOW and released CLK makes it valid
 //   5. release DATA; the listeners pull DATA LOW to say the byte was taken
-bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi)
+bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool detectJiffy)
 {
   // step 1: a receiver may hold DATA up to 1ms after the previous byte, and a
   // 1541 that has just been told to TALK takes longer than that to release it
@@ -470,6 +572,26 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi)
     {
       writePinDATA((data & 1)!=0);   // bit placed while CLK is LOW
       data >>= 1;
+
+      // JiffyDOS detection, last bit of the first command byte only: a device
+      // that speaks Jiffy waits 200us for CLK and then pulls DATA LOW for 80us
+      // to say so (that is the detection in receiveIECByteATN on the device
+      // side). 260us sits inside the 200..400us window the protocol allows.
+      if( detectJiffy && (i==7) )
+        {
+          if( !waitTimeout(260) ) { interrupts(); fail("ATN changed during the byte"); return false; }
+          writePinCLK(true);           // CLK released = data valid
+          m_jiffyDetected = waitPinDATA(LOW, 1000);
+          if( m_jiffyDetected && !waitPinDATA(HIGH, 1000) )
+            {
+              interrupts();
+              fail("device held DATA low after answering Jiffy");
+              return false;
+            }
+          writePinCLK(false);          // CLK LOW = data not valid
+          continue;
+        }
+
       if( !waitTimeout(60) ) { interrupts(); fail("ATN changed during the byte"); return false; }
 
       writePinCLK(true);             // CLK released = data valid
@@ -479,8 +601,15 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi)
     }
 
   // step 5
+  // interrupts stay off through the acknowledge and the between-bytes wait: an
+  // interrupt here delays the ATN release by up to a millisecond, and a drive
+  // that is still waiting for the next command byte then misses the turn-around
   writePinDATA(true);
   bool acked = waitPinDATA(LOW, 1000);
+
+  // between bytes time: the next byte (or the ATN release) starts at least
+  // 100us after the listeners said they are busy
+  bool gapOk = acked && waitTimeout(100);
   interrupts();
 
   if( !acked )
@@ -489,9 +618,7 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi)
       return false;
     }
 
-  // between bytes time: the next byte (or the ATN release) starts at least
-  // 100us after the listeners said they are busy
-  if( !waitTimeout(100) ) { fail("ATN changed between bytes"); return false; }
+  if( !gapOk ) { fail("ATN changed between bytes"); return false; }
 
   return true;
 }
@@ -533,9 +660,11 @@ bool RAMFUNC(IECBusHandler::receiveIECByteHost)(uint8_t &data, bool &eoi)
   // EOI in about half of the scans, which desynchronised the transfer. 300us
   // is still inside the 256-512us band the reference calls "last byte", and
   // under the 512us that means an empty stream.
+  //
   if( !waitPinCLK(LOW, 300) )
     {
       eoi = true;
+
       writePinDATA(false);          // acknowledge EOI
       if( !waitTimeout(60) ) { interrupts(); return false; }
       writePinDATA(true);
@@ -602,20 +731,22 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
 
   // the device reads pairs at 14, 27, 38 and 51us from CLK released. The bit
   // ordering is the one the 1541 JiffyDOS ROM uses.
-  writePinCLK((data >> 4) & 1);          // bits 4, 5
-  writePinDATA((data >> 5) & 1);
+  // The receiver reads "line LOW = 1" in this direction (receiveJiffyByte()
+  // does `if(!readPinCLK()) data |= bit(4)`), so each level is inverted here.
+  writePinCLK(((data >> 4) & 1)==0);     // bits 4, 5
+  writePinDATA(((data >> 5) & 1)==0);
   timer_wait_until(14);
 
-  writePinCLK((data >> 6) & 1);          // bits 6, 7
-  writePinDATA((data >> 7) & 1);
+  writePinCLK(((data >> 6) & 1)==0);     // bits 6, 7
+  writePinDATA(((data >> 7) & 1)==0);
   timer_wait_until(27);
 
-  writePinCLK((data >> 3) & 1);          // bits 3, 1
-  writePinDATA((data >> 1) & 1);
+  writePinCLK(((data >> 3) & 1)==0);     // bits 3, 1
+  writePinDATA(((data >> 1) & 1)==0);
   timer_wait_until(38);
 
-  writePinCLK((data >> 2) & 1);          // bits 2, 0
-  writePinDATA((data >> 0) & 1);
+  writePinCLK(((data >> 2) & 1)==0);     // bits 2, 0
+  writePinDATA(((data >> 0) & 1)==0);
   timer_wait_until(51);
 
   writePinCLK(eoi);                      // EOI on CLK at ~61us
@@ -655,21 +786,23 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
   writePinDATA(true);
   timer_reset();
 
+  // In this direction the talker drives "line HIGH = 1" (transmitJiffyByte()
+  // does `writePinCLK(data & bit(0))`), the opposite of the send direction.
   timer_wait_until(16);                  // bits 0, 1
-  if( !readPinCLK() )  data |= (1 << 0);
-  if( !readPinDATA() ) data |= (1 << 1);
+  if( readPinCLK() )  data |= (1 << 0);
+  if( readPinDATA() ) data |= (1 << 1);
 
   timer_wait_until(27);                  // bits 2, 3
-  if( !readPinCLK() )  data |= (1 << 2);
-  if( !readPinDATA() ) data |= (1 << 3);
+  if( readPinCLK() )  data |= (1 << 2);
+  if( readPinDATA() ) data |= (1 << 3);
 
   timer_wait_until(39);                  // bits 4, 5
-  if( !readPinCLK() )  data |= (1 << 4);
-  if( !readPinDATA() ) data |= (1 << 5);
+  if( readPinCLK() )  data |= (1 << 4);
+  if( readPinDATA() ) data |= (1 << 5);
 
   timer_wait_until(50);                  // bits 6, 7
-  if( !readPinCLK() )  data |= (1 << 6);
-  if( !readPinDATA() ) data |= (1 << 7);
+  if( readPinCLK() )  data |= (1 << 6);
+  if( readPinDATA() ) data |= (1 << 7);
 
   // at ~61us: CLK released + DATA released = more data, CLK released + DATA
   // LOW = EOI, both released = error
@@ -682,6 +815,82 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
   interrupts();
 
   return !(clk_high && dat_high);
+}
+
+
+// JiffyDOS block transfer, host side. The mirror of transmitJiffyBlock():
+//  - a block starts when the talker pulls DATA low and releases CLK; it holds
+//    DATA low for 60us, then releases it before each byte,
+//  - each byte starts when the receiver pulls DATA low, and the talker writes
+//    its bit pairs 6, 17, 27 and 39us later, so they are read at 16, 27, 39 and
+//    50us after DATA low,
+//  - CLK LOW with DATA released ends the block; a talker with no more data
+//    keeps DATA high and pulses CLK instead of starting.
+// Not yet checked against a real JiffyDOS 1541: see the note on
+// transferJiffyTests in the console command.
+bool RAMFUNC(IECBusHandler::receiveJiffyBlockHost)(uint8_t *buffer, uint8_t &numBytes, uint8_t maxBytes, bool &eoi)
+{
+  numBytes = 0;
+  eoi      = false;
+
+  timer_init();
+  writePinDATA(true);            // the receiver does not hold DATA low yet
+
+  noInterrupts();
+
+  // a block starts with DATA low (talker) and CLK high
+  if( !waitPinDATA(LOW, 20000) )
+    {
+      interrupts();
+      eoi = true;                // no block and no data: nothing left to send
+      return false;
+    }
+  if( !waitPinCLK(HIGH, 5000) )
+    {
+      interrupts();
+      fail("talker did not release CLK to start the block");
+      return false;
+    }
+
+  while( numBytes < maxBytes )
+    {
+      // the talker releases DATA before every byte, and CLK LOW ends the block
+      if( !waitPinDATA(HIGH, 5000) )
+        {
+          interrupts();
+          fail("talker held DATA low inside the block");
+          return false;
+        }
+      if( !readPinCLK() )
+        break;
+
+      // pulling DATA low starts this byte in the talker
+      timer_reset();
+      writePinDATA(false);
+
+      uint8_t data = 0;
+      timer_wait_until(16);      // bits 0, 1 (written at 6us)
+      if( readPinCLK() )  data |= (1 << 0);
+      if( readPinDATA() ) data |= (1 << 1);
+
+      timer_wait_until(27);      // bits 2, 3 (written at 17us)
+      if( readPinCLK() )  data |= (1 << 2);
+      if( readPinDATA() ) data |= (1 << 3);
+
+      timer_wait_until(39);      // bits 4, 5 (written at 27us)
+      if( readPinCLK() )  data |= (1 << 4);
+      if( readPinDATA() ) data |= (1 << 5);
+
+      timer_wait_until(50);      // bits 6, 7 (written at 39us)
+      if( readPinCLK() )  data |= (1 << 6);
+      if( readPinDATA() ) data |= (1 << 7);
+
+      buffer[numBytes++] = data;
+    }
+
+  writePinDATA(true);            // let the talker start the next block
+  interrupts();
+  return true;
 }
 
 
@@ -797,6 +1006,8 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
   m_lastError  = 0;
   m_lastLevels = 0;
   m_atnAckUs   = 0;
+  m_jiffyDetected = false;
+  clearHandProbe();
   m_flags      = 0xFF; // 0xFF means: begin() has not yet been called
   m_currentDevice = NULL;
   m_enabled    = false; // task() won't process ATN/transfers until begin() runs (see task())
@@ -2494,6 +2705,7 @@ void IECBusHandler::debugReset()
   m_dbgTimeouts = 0;
   m_dbgLastWaitWanted = 0;
   m_dbgLastWaitCond = 0;
+  clearHandProbe();
 
   writePinCLK(HIGH);
   writePinDATA(HIGH);

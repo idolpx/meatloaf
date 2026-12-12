@@ -175,6 +175,18 @@ class IECBusHandler
   void debugState(char *buf, int len);
   void debugReset();      // zero the counters, release the lines ("iec reset")
 
+  // Probe for endATNSequenceReceiveHost(): last and worst time in microseconds
+  // from the ATN release to the CLK release, the delay part of the last one,
+  // and how many hand-overs took more than 60us.
+  uint32_t handLastUs()  const { return m_handLastUs; }
+  uint32_t handDelayUs() const { return m_handDelayUs; }
+  uint32_t handMaxUs()   const { return m_handMaxUs; }
+  uint32_t handCount()   const { return m_handCount; }
+  uint32_t handSlow()    const { return m_handSlow; }
+
+  // Did the last transmitIECByteHost(detectJiffy=true) get the JiffyDOS answer?
+  bool jiffyDetected() const { return m_jiffyDetected; }
+
   IECDevice *m_currentDevice;
   IECDevice *m_devices[IEC_MAX_DEVICES];
 
@@ -209,7 +221,7 @@ class IECBusHandler
   void writePinCLK(bool v);
   void writePinDATA(bool v);
   void writePinSRQ(bool v);
-  void writePinRESET(bool v);
+  bool writePinRESET(bool v);   // false when the line is input only, so nothing was driven
   void writePinCTRL(bool v);
 
   bool atnHostReady();
@@ -238,8 +250,16 @@ class IECBusHandler
   // drive what a device reads, so one routine cannot serve both roles.
   // ------------------------------------------------------------------
   bool beginATNSequenceHost();
+
+  // Free a bus that a device left mid-handshake (ATN high, CLK held low) with
+  // one short ATN pulse. Does nothing when another master holds ATN low.
+  void clearBusHold();
   void endATNSequenceHost();
-  bool transmitIECByteHost(uint8_t data, bool eoi);
+  void endATNSequenceReceiveHost();
+  // detectJiffy: add the JiffyDOS detection delay to the last bit of this byte
+  // (only the first command byte of a transaction needs it) and report the
+  // answer through jiffyDetected().
+  bool transmitIECByteHost(uint8_t data, bool eoi, bool detectJiffy = false);
   bool receiveIECByteHost(uint8_t &data, bool &eoi);
 
 
@@ -251,6 +271,9 @@ class IECBusHandler
   const char *lastError() const { return m_lastError ? m_lastError : "none"; }
   uint8_t lastLevels() const { return m_lastLevels; }
   uint32_t lastAtnAckUs() const { return m_atnAckUs; }
+
+  void clearHandProbe() { m_handLastUs = m_handDelayUs = m_handMaxUs = m_handCount = m_handSlow = 0; }
+
 
   volatile uint16_t m_timeoutDuration;
   volatile uint32_t m_timeoutStart;
@@ -264,6 +287,8 @@ class IECBusHandler
   const char *m_lastError;
   uint8_t m_lastLevels;
   uint32_t m_atnAckUs;
+  uint32_t m_handLastUs, m_handDelayUs, m_handMaxUs, m_handCount, m_handSlow;
+  volatile bool m_jiffyDetected;
 
   // Dedicated enable/disable latch for end()/begin(), checked by task() before
   // touching anything else.
@@ -285,6 +310,10 @@ class IECBusHandler
   bool receiveJiffyByte(bool canWriteOk);
   bool transmitJiffyByte(uint8_t numData);
   bool transmitJiffyBlock(uint8_t *buffer, uint8_t numBytes);
+
+  // JiffyDOS block transfer, host side: one block from a talking device, at
+  // most maxBytes. numBytes is 0 and eoi true when the device has no more.
+  bool receiveJiffyBlockHost(uint8_t *buffer, uint8_t &numBytes, uint8_t maxBytes, bool &eoi);
 
   // JiffyDOS, host-mode functions for sending and receiving bytes.
   bool transmitJiffyByteHost(uint8_t data, bool eoi);

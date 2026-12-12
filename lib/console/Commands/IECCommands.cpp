@@ -149,8 +149,14 @@ static int iecScan(int argc, char **argv)
             Serial.printf("          found by the talker turn-around; it did not keep DATA low after LISTEN\r\n");
         // lastError() belongs to the last ID probed, not to this one, so only
         // show it when this device sent no status to print above.
-        if (device.status[0] == '\0')
-            Serial.printf("          %s\r\n", host.lastError());
+        // "none" is what clearLastError() leaves behind: nothing to report.
+        if (device.status[0] == '\0' ||
+            (host.lastError()[0] != '\0' && strcmp(host.lastError(), "none") != 0))
+            Serial.printf("          %s. Lines at the failure: ATN%s CLK%s DATA%s\r\n",
+                          host.lastError(),
+                          (host.lastLevels() & 1) ? "[0]" : "[1]",
+                          (host.lastLevels() & 2) ? "[0]" : "[1]",
+                          (host.lastLevels() & 4) ? "[0]" : "[1]");
 
         // Only disable a virtual device if a physical device with the same ID
         // actually responded on the wire.
@@ -221,6 +227,59 @@ static int iecAtnTest(int argc, char **argv)
     return levels.atn ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+// Test the three JiffyDOS host functions against one device:
+//  1. read the status line with the standard protocol (reference),
+//  2. read it again with the JiffyDOS detection answer and the Jiffy byte
+//     receive (receiveJiffyByteHost),
+//  3. read the first block of the directory with receiveJiffyBlockHost.
+// The two status lines must be the same. Nothing here is checked against a
+// real drive yet, so a FAIL is a finding, not a build error.
+static int iecJiffyTest(int argc, char **argv)
+{
+    uint8_t devnr = BUS_DEVICEID_SYSTEM;
+    if (argc >= 3)
+    {
+        int value = atoi(argv[2]);
+        if (value < 0 || value > 30)
+        {
+            Serial.printf("Invalid device ID. Must be 0-30.\r\n");
+            return EXIT_FAILURE;
+        }
+        devnr = static_cast<uint8_t>(value);
+    }
+
+    IECHost host(IEC);
+    char standard[64] = { 0 };
+    char jiffy[64] = { 0 };
+
+    uint8_t nStandard = host.readStatus(devnr, standard, sizeof(standard));
+    uint8_t nJiffy = host.readStatus(devnr, jiffy, sizeof(jiffy), true);
+
+    Serial.printf("iec   [%u] \"%s\"\r\n", (unsigned)nStandard, standard);
+    Serial.printf("jiffy [%u] \"%s\"\r\n", (unsigned)nJiffy, jiffy);
+    Serial.printf("detection answered %s\r\n", IEC.jiffyDetected() ? "yes" : "no");
+
+    bool pass = (nStandard > 0) && (nStandard == nJiffy) && (strcmp(standard, jiffy) == 0);
+    Serial.printf("Jiffy byte transfer: %s\r\n", pass ? "PASS" : "FAIL");
+
+    // receiveJiffyBlockHost: one block from channel 2 of the device
+    static uint8_t block[256];
+    uint8_t blockBytes = 0;
+    bool blockOk = host.readJiffyBlock(devnr, block, blockBytes);
+
+    Serial.printf("Jiffy block receive: %s (%u bytes)\r\n",
+                  blockOk ? "PASS" : "FAIL", (unsigned)blockBytes);
+    if (blockOk)
+    {
+        Serial.printf("  first bytes:");
+        for (uint8_t i = 0; i < blockBytes && i < 8; i++)
+            Serial.printf(" %02X", block[i]);
+        Serial.printf("\r\n");
+    }
+
+    return (pass && blockOk) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 static int iec(int argc, char **argv)
 {
     if (argc < 2)
@@ -287,27 +346,42 @@ static int iec(int argc, char **argv)
     {
         return iecScan(argc, argv);
     }
+    else if (strcmp(argv[1], "jiffy") == 0)
+    {
+        return iecJiffyTest(argc, argv);
+    }
     else if (strcmp(argv[1], "atn") == 0)
     {
         return iecAtnTest(argc, argv);
     }
     else if (strcmp(argv[1], "state") == 0)
     {
+        // "iec state reset" zeroes the counters before it prints them
+        if (argc > 2 && strcmp(argv[2], "reset") == 0)
+            IEC.debugReset();
+
         char buf[256];
         IEC.debugState(buf, sizeof(buf));
         Serial.printf("%s\r\n", buf);
+        Serial.printf("hand[last %lu us, delay %lu us, max %lu us, %lu of %lu over 60 us]\r\n",
+                      (unsigned long)IEC.handLastUs(), (unsigned long)IEC.handDelayUs(),
+                      (unsigned long)IEC.handMaxUs(), (unsigned long)IEC.handSlow(),
+                      (unsigned long)IEC.handCount());
         return EXIT_SUCCESS;
     }
     else if (strcmp(argv[1], "reset") == 0)
     {
-        IEC.debugReset();
-        char buf[256];
-        IEC.debugState(buf, sizeof(buf));
-        Serial.printf("%s\r\n", buf);
+        // Reset the drives with the RESET line. On a board where that line is
+        // input only there is nothing to pulse, so the bus is freed instead.
+        IECHost host(IEC);
+        if (host.resetBus())
+            Serial.printf("RESET line pulsed.\r\n");
+        else
+            Serial.printf("RESET line is input only on this board; freed a held bus instead.\r\n");
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|atn [ms]|state|reset]\r\n");
+    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|jiffy [id]|atn [ms]|state [reset]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else

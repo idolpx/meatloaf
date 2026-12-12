@@ -141,7 +141,14 @@ public:
 
     // Read the status string from channel 15 of the given device.
     // Returns number of bytes placed in buf (NUL-terminated).
-    uint8_t readStatus(uint8_t devnr, char* buf, uint8_t bufSize);
+    // forceJiffy sends the JiffyDOS detection delay with the TALK byte and
+    // reads the data phase with the Jiffy byte protocol ("iec jiffy").
+    uint8_t readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forceJiffy = false);
+
+    // Read one JiffyDOS block from channel 2 of a device. Fills numBytes and
+    // returns false when the device does not start a block (or has no more
+    // data). Uses receiveJiffyBlockHost().
+    bool readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint8_t& numBytes);
 
     // Open a channel on a device and write data to it.
     // channel: 2-14 for sequential files, 1 for save
@@ -163,8 +170,10 @@ public:
     // Close a channel on a device.
     bool closeChannel(uint8_t devnr, uint8_t channel);
 
-    // Assert or release the hardware RESET line (if wired).
-    void resetBus();
+    // Pulse the hardware RESET line. Returns false when the line is wired
+    // input only: then only a held bus is freed (clearBusHold), and the drives
+    // are not reset.
+    bool resetBus();
 
     // Hold ATN LOW for holdMs, read the three lines back, then release it.
     // Tells a board that cannot drive ATN apart from a device that does not
@@ -189,6 +198,11 @@ public:
     // True when the last probeDevice() found its device through the talker
     // turn-around instead of the DATA hold after LISTEN.
     bool lastProbeByTalk() const { return m_probeByTalk; }
+
+    // How long the talker took to pull CLK for the role reversal in the last
+    // readStatus() or probeDevice(). Near zero means CLK was already low, so
+    // the turn-around was not seen at all.
+    uint32_t lastTurnaroundUs() const { return m_turnUs; }
 
 private:
     // -------------------------------------------------------------------------
@@ -226,6 +240,7 @@ private:
     uint32_t                         m_startedUs;      // when host mode was entered
     uint8_t                          m_dataTrace;      // see lastDataTrace()
     bool                             m_probeByTalk;    // see lastProbeByTalk()
+    uint32_t                         m_turnUs;         // see lastTurnaroundUs()
 };
 
 #endif // IECHOST_H

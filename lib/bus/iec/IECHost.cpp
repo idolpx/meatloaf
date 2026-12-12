@@ -16,6 +16,7 @@
 
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 // ---------------------------------------------------------------------------
 // Constructor
@@ -119,21 +120,38 @@ bool IECHost::deadlineExpired() const
 bool IECHost::talkTurnaround(uint8_t devnr)
 {
     if (!m_bus.beginATNSequenceHost()) return false;
-    if (!m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false)) return false;
-    m_bus.endATNSequenceHost();
 
-    // Bus turn-around: the new receiver pulls DATA and releases CLK; the new
-    // talker answers by pulling CLK. Nothing else on the bus does that.
-    m_bus.writePinDATA(false);
-    m_bus.writePinCLK(true);
-    bool ok = m_bus.waitPinCLK(false, 5000);
+    // A failed byte leaves ATN LOW. Every later scan would then report
+    // "another bus master holds ATN low" and hide the real reason, so release
+    // ATN on this path too.
+    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false);
+
+    // The TALK address alone is not enough. 1541 DOS 2.6 enters its sender at
+    // $E909 and calls $D0EB ("open channel for read") at $E90A; when that open
+    // has no channel to open the drive returns at $E915 and goes idle again at
+    // $E8FA, without ever pulling CLK. The channel comes from the secondary
+    // address byte, so send the status channel with the TALK address.
+    if (ok)
+        ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | IEC_CHANNEL_CMD, false);
+
+    if (!ok) {
+        m_bus.endATNSequenceHost();
+        return false;
+    }
+
+    // Bus turn-around: DATA is released and CLK goes back to the talker;
+    // the new talker answers by pulling CLK. Nothing else on the bus does that.
+    m_bus.endATNSequenceReceiveHost();
+    uint32_t t0 = micros();
+    bool turned = m_bus.waitPinCLK(false, 5000);
+    m_turnUs = micros() - t0;
     m_bus.writePinDATA(true);
 
     // UNTALK, so the drive stops talking again
     if (m_bus.beginATNSequenceHost())
         m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
     m_bus.endATNSequenceHost();
-    return ok;
+    return turned;
 }
 
 bool IECHost::probeDevice(uint8_t devnr)
@@ -238,18 +256,29 @@ bool IECHost::identify(uint8_t devnr)
     // 255, not sizeof(buf): the length is a uint8_t and 256 would wrap to 0.
     char buf[sizeof(info.status)];
     uint8_t len = readStatus(devnr, buf, (uint8_t)(sizeof(buf) - 1));
+
+    // Keep what came back even when it is no use: a scan that fails then shows
+    // the bytes the drive sent instead of an empty status.
+    memcpy(info.status, buf, sizeof(info.status));
+    info.status[sizeof(info.status) - 1] = '\0';
+
     if (len == 0) {
-        if (!m_bus.hasLastError())
+        // clearLastError() leaves the text "none" behind, so test for that
+        // too: without it this failure reports "none" and hides the reason.
+        if (!m_bus.hasLastError() || strcmp(m_bus.lastError(), "none") == 0)
             m_bus.fail("the device did not return a status line");
         return false;
     }
 
     IECDeviceIdentity id;
-    if (!iecParseIdentity(buf, &id))
+    if (!iecParseIdentity(buf, &id)) {
+        // Keep a byte-level reason if the read set one: it says which
+        // handshake failed, which the parse result alone does not.
+        if (!m_bus.hasLastError() || strcmp(m_bus.lastError(), "none") == 0)
+            m_bus.fail("the status line did not parse");
         return false;
+    }
 
-    memcpy(info.status, buf, sizeof(info.status));
-    info.status[sizeof(info.status) - 1] = '\0';
     info.statusCode = id.code;
     info.kind       = (uint8_t) id.kind;
 
@@ -278,9 +307,19 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
 
     // Take the bus only while it is idle. CLK counts here: a C64 holds it low
     // after reset and no transfer can clock until it releases the line.
-    if (!m_bus.readPinATN() || !m_bus.readPinCLK()) {
-        m_bus.fail("the bus is not idle (ATN or CLK is held low)");
+    if (!m_bus.readPinATN()) {
+        m_bus.fail("the bus is not idle (ATN is held low by another master)");
         return 0;
+    }
+    if (!m_bus.readPinCLK()) {
+        // A device left mid-handshake by a failed transfer holds CLK. One ATN
+        // pulse restarts its serial code, which is better than reporting every
+        // later scan as "bus is not idle".
+        m_bus.clearBusHold();
+        if (!m_bus.readPinCLK()) {
+            m_bus.fail("the bus is not idle (CLK is held low)");
+            return 0;
+        }
     }
 
     int found = 0;
@@ -384,15 +423,17 @@ bool IECHost::sendCommand(uint8_t devnr, const char* cmd, uint8_t len)
 // Uses the device's negotiated protocol for the data phase.
 // ---------------------------------------------------------------------------
 
-uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
+uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forceJiffy)
 {
     if (bufSize == 0) return 0;
+    if (buf) buf[0] = '\0';
 
     enterHostMode();
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return 0; }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false);
+    // forceJiffy also asks for the JiffyDOS detection answer on the TALK byte
+    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false, forceJiffy);
     if (!ok && !m_bus.hasLastError())
         m_bus.fail("the device refused TALK");
 
@@ -402,27 +443,33 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
             m_bus.fail("the device refused the talk secondary address");
     }
 
-    // Turn-around: release ATN, host releases CLK, device takes CLK as talker
-    m_bus.endATNSequenceHost();
-
     if (!ok) {
+        m_bus.endATNSequenceHost();
         m_bus.writePinCLK(true);
         m_bus.writePinDATA(true);
         exitHostMode();
         return 0;
     }
 
-    // Role reversal: the new talker waits for CLK HIGH and DATA LOW from us
-    m_bus.writePinDATA(false);
-    m_bus.writePinCLK(true);
+    // Turn-around: release ATN, hold DATA low (receiver ready) and give CLK
+    // back, all in one step.
+    m_bus.endATNSequenceReceiveHost();
 
     // Wait for the device to pull CLK LOW (talker turn-around, ≤80 µs)
-    if (!m_bus.waitPinCLK(false, 1000)) {
+    uint32_t t0 = micros();
+    bool turned = m_bus.waitPinCLK(false, 1000);
+    m_turnUs = micros() - t0;
+    if (!turned) {
         m_bus.fail("no talker turn-around after TALK");
         m_bus.writePinDATA(true);
         exitHostMode();
         return 0;
     }
+
+    // CLK low means the talker owns the bus. The receiver keeps DATA low until
+    // the talker shows the first bit; receiveIECByteHost() releases it there.
+    // Releasing it here instead read a garbled first byte (5 good scans in 40).
+
 
     // Determine which receive function to use
     uint8_t prot = IEC_HOST_PROT_NONE;
@@ -431,13 +478,18 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
         if (it != m_devices.end())
             prot = it->second.protocol;
     }
+    if (forceJiffy)
+        prot = IEC_HOST_PROT_JIFFY;
 
     uint8_t count = 0;
     bool eoi = false;
+    bool lineEnded = false;   // CR seen (or buffer full), keep reading to EOI
 
-    // A status line always ends with CR, so this reads until CR rather than
-    // until EOI: a talker that is slow between bytes must not end the line.
-    while (count < (uint8_t)(bufSize - 1)) {
+    // The status line ends with CR, but the drive's EOI comes on the LAST byte
+    // of the stream. So read past the CR until EOI instead of stopping at it.
+    // A drive that is still inside a byte when ATN goes low for UNTALK can miss
+    // that command, stay a talker, and the next scan then waits for CLK.
+    while (!eoi) {
         if (deadlineExpired()) break;
         uint8_t byte;
         bool recvOk;
@@ -447,9 +499,20 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
         else
             recvOk = m_bus.receiveIECByteHost(byte, eoi);
 
-        if (!recvOk) break;
-        if (byte == 0x0D) break;  // CR = end of status string
-        buf[count++] = (char)byte;
+        if (!recvOk) {
+            // Say how far the line got: 0 = the first byte never came, which
+            // means the talker never started rather than that it stopped.
+            static char why[96];
+            snprintf(why, sizeof(why), "%s after %u bytes (turnaround %lu us)",
+                     m_bus.lastError(), (unsigned)count, (unsigned long)m_turnUs);
+            m_bus.fail(why);
+            break;
+        }
+
+        if (lineEnded) continue;
+        if (byte == 0x0D) { lineEnded = true; continue; }       // CR ends the line
+        if (count < (uint8_t)(bufSize - 1)) buf[count++] = (char)byte;
+        else lineEnded = true;
     }
     buf[count] = '\0';
 
@@ -466,6 +529,45 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize)
 
     exitHostMode();
     return count;
+}
+
+// ---------------------------------------------------------------------------
+// readJiffyBlock — one JiffyDOS block from channel 2 of a device.
+// TALK with the Jiffy detection answer, the block secondary address, the turn
+// around, then receiveJiffyBlockHost().
+// ---------------------------------------------------------------------------
+
+bool IECHost::readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint8_t& numBytes)
+{
+    numBytes = 0;
+
+    enterHostMode();
+    if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
+
+    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false, true);
+    if (ok) ok = m_bus.jiffyDetected();
+    // 0x61 is the secondary address the JiffyDOS ROM reads as "block transfer"
+    if (ok) ok = m_bus.transmitIECByteHost(0x61, false);
+    if (!ok) {
+        m_bus.endATNSequenceHost();
+    } else {
+        m_bus.endATNSequenceReceiveHost();
+        ok = m_bus.waitPinCLK(false, 1000);      // talker turn-around
+        if (ok) {
+            bool eoi = false;
+            ok = m_bus.receiveJiffyBlockHost(buffer, numBytes, 255, eoi);
+            if (eoi) ok = false;
+        }
+    }
+
+    if (m_bus.beginATNSequenceHost())
+        m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
+    m_bus.endATNSequenceHost();
+    m_bus.writePinCLK(true);
+    m_bus.writePinDATA(true);
+
+    exitHostMode();
+    return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -606,6 +708,8 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
         return 0;
     }
 
+
+
     uint8_t prot = IEC_HOST_PROT_NONE;
     {
         auto it = m_devices.find(devnr);
@@ -644,15 +748,26 @@ bool IECHost::closeChannel(uint8_t devnr, uint8_t channel)
 }
 
 // ---------------------------------------------------------------------------
-// resetBus — pulse the RESET line
+// resetBus — pulse the RESET line, or free a held bus when the board cannot
+// drive that line.
+// Returns false when RESET is wired input only (lolin-d32-pro: GPIO34). The
+// drives cannot be reset from here, so a bus that a device left held gets one
+// ATN pulse instead: the 1541 restarts its serial code at $E85B on ATN.
 // ---------------------------------------------------------------------------
 
-void IECHost::resetBus()
+bool IECHost::resetBus()
 {
-    m_bus.writePinRESET(false);        // assert
+    if (!m_bus.writePinRESET(false))   // assert
+    {
+        m_bus.clearBusHold();
+        return false;
+    }
+
     delayMicroseconds(500);
     m_bus.writePinRESET(true);         // release
 
     for (int i = 0; i < 500; i++)
         delayMicroseconds(1000);  // 500 ms re-init wait
+
+    return true;
 }
