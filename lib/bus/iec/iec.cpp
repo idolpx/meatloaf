@@ -201,7 +201,9 @@ void systemBus::service()
       for( int i = 0; i < MAX_DISK_DEVICES; ++i )
         {
           auto &drive = Meatloaf.get_disks(i)->disk_dev;
-          if( drive.id() != 8 || !drive.isActive() )
+          // The button belongs to this physical Meatloaf, not to IEC address 8.
+          // Reset the first active local drive, whatever address it uses.
+          if( !drive.isActive() )
             continue;
 
           bool failed = false;
