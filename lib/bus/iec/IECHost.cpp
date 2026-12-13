@@ -14,6 +14,16 @@
 #include "../../../include/esp-idf-arduino.h"
 #endif
 
+#if defined(ESP_PLATFORM)
+#include <esp_heap_caps.h>
+#else
+#define heap_caps_malloc(n, caps)      malloc(n)
+#define heap_caps_realloc(p, n, caps)  realloc(p, n)
+#define heap_caps_free(p)              free(p)
+#define MALLOC_CAP_SPIRAM              0
+#define MALLOC_CAP_8BIT                0
+#endif
+
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -455,9 +465,17 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
     // back, all in one step.
     m_bus.endATNSequenceReceiveHost();
 
-    // Wait for the device to pull CLK LOW (talker turn-around, ≤80 µs)
+    // Wait for the device to pull CLK LOW (talker turn-around, ≤80 µs).
+    // A JiffyDOS talker does not do that: a capture of 2026-12-12 shows CLK
+    // left HIGH after the ATN release and DATA released 119us later. Its own
+    // handshake (CLK high = "ready to send") is in receiveJiffyByteHost().
+    // After an OPEN the drive searches the whole disk before it can talk and
+    // holds the bus busy for that time, so poll in 5ms steps (1s in all) the
+    // way receiveIECByteHost() does.
     uint32_t t0 = micros();
-    bool turned = m_bus.waitPinCLK(false, 1000);
+    bool turned = forceJiffy;
+    for (uint8_t i = 0; !turned && i < 200; i++)
+        turned = m_bus.waitPinCLK(false, 5000);
     m_turnUs = micros() - t0;
     if (!turned) {
         m_bus.fail("no talker turn-around after TALK");
@@ -509,6 +527,20 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
             break;
         }
 
+        // The drive sends the first byte of a status line one bit low on some
+        // paths. Captures on 2026-12-13 (/tmp/ml_cap_stat5.raw and
+        // /tmp/ml_cap_stat7.raw, 2 MHz) show the 8 cells 0,0,0,0,0,1,1,0 where
+        // the byte is 0,0,0,0,1,1,0,0: '0' (0x30) arrives as 0x60 and '6'
+        // (0x36) as 0x6C, and the drive spends the same 8 cells, so nothing on
+        // the bus tells the two apart. A status line always starts with two
+        // decimal digits, and the lost bit 7 of a digit is 0, so the shift can
+        // be undone here in one TALK: a first byte outside '0'..'9' whose half
+        // is a digit is that shift.
+        if (count == 0 && (byte < 0x30 || byte > 0x39)) {
+            uint8_t half = (uint8_t)(byte >> 1);
+            if (half >= 0x30 && half <= 0x39) byte = half;
+        }
+
         if (lineEnded) continue;
         if (byte == 0x0D) { lineEnded = true; continue; }       // CR ends the line
         if (count < (uint8_t)(bufSize - 1)) buf[count++] = (char)byte;
@@ -551,13 +583,11 @@ bool IECHost::readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint8_t& numBytes)
     if (!ok) {
         m_bus.endATNSequenceHost();
     } else {
+        // no CLK-low turn-around here: a JiffyDOS talker keeps CLK high
         m_bus.endATNSequenceReceiveHost();
-        ok = m_bus.waitPinCLK(false, 1000);      // talker turn-around
-        if (ok) {
-            bool eoi = false;
-            ok = m_bus.receiveJiffyBlockHost(buffer, numBytes, 255, eoi);
-            if (eoi) ok = false;
-        }
+        bool eoi = false;
+        ok = m_bus.receiveJiffyBlockHost(buffer, numBytes, 255, eoi);
+        if (eoi) ok = false;
     }
 
     if (m_bus.beginATNSequenceHost())
@@ -689,20 +719,28 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
     bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK   | (devnr   & 0x1F), false);
     if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | (channel & 0x0F), false);
 
-    m_bus.endATNSequenceHost();
-
     if (!ok) {
+        m_bus.endATNSequenceHost();
         m_bus.writePinCLK(true);
         m_bus.writePinDATA(true);
         exitHostMode();
         return 0;
     }
 
-    // Role reversal: the new talker waits for CLK HIGH and DATA LOW from us
-    m_bus.writePinDATA(false);
-    m_bus.writePinCLK(true);
+    // Role reversal: DATA low says the receiver is ready, CLK is given back,
+    // and the drive answers by pulling CLK low. Both lines must be set while
+    // ATN is still low: see the capture note in readFileToPsram().
+    m_bus.endATNSequenceReceiveHost();
 
-    if (!m_bus.waitPinCLK(false, 1000)) {
+    // 5ms steps: between two chunks of a file the drive may still be busy with
+    // the sectors it just sent, and one missed turn-around loses the rest of
+    // the file (measured 2026-12-12: a read stopped after 3000 bytes).
+    bool turned = false;
+    for (uint8_t i = 0; !turned && i < 200; i++)
+        turned = m_bus.waitPinCLK(false, 5000);
+
+    if (!turned) {
+        m_bus.fail("no talker turn-around after TALK");
         m_bus.writePinDATA(true);
         exitHostMode();
         return 0;
@@ -728,6 +766,12 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
             recvOk = m_bus.receiveIECByteHost(byte, eoi);
 
         if (!recvOk) break;
+
+        // EOI is a signal of its own here (receiveIECByteHost() sets it when the
+        // talker sends nothing more), so it comes with no byte. Counting that
+        // byte added one junk byte at the end of every file.
+        if (eoi) break;
+
         buf[count++] = byte;
     }
 
@@ -742,10 +786,153 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
     return count;
 }
 
+// ---------------------------------------------------------------------------
+// readFileToPsram — every byte of one file, in one talk session.
+//
+// Staging a file through readData() gave a byte count that changed from run to
+// run (measured 2026-12-12: 11250 to 11256 bytes for the same file, read 200
+// bytes at a time): each block starts with its own TALK, and a byte that the
+// drive had already begun to send when the previous TALK ended is lost. One
+// TALK for the whole file removes every such boundary.
+// ---------------------------------------------------------------------------
+
+#define IEC_READ_START_BYTES  (8u * 1024u)
+#define IEC_READ_MAX_BYTES    (2u * 1024u * 1024u)
+
+static uint8_t* iecAllocReadBuffer(uint32_t bytes)
+{
+    // A capability request is a hard filter: ask for PSRAM first, because the
+    // internal heap is only a few KB after WiFi starts, then settle for any RAM
+    // on a board without PSRAM.
+    uint8_t *p = (uint8_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (p == nullptr)
+        p = (uint8_t*)heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+    return p;
+}
+
+static uint8_t* iecGrowReadBuffer(uint8_t *buffer, uint32_t bytes)
+{
+    uint8_t *p = (uint8_t*)heap_caps_realloc(buffer, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (p == nullptr)
+        p = (uint8_t*)heap_caps_realloc(buffer, bytes, MALLOC_CAP_8BIT);
+    return p;
+}
+
+
+uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& length)
+{
+    length = 0;
+
+    uint32_t capacity = IEC_READ_START_BYTES;
+    uint8_t *buffer = iecAllocReadBuffer(capacity);
+    if (buffer == nullptr)
+    {
+        m_bus.fail("no memory for the read buffer");
+        return nullptr;
+    }
+
+    enterHostMode();
+
+    if (!m_bus.beginATNSequenceHost())
+    {
+        heap_caps_free(buffer);
+        exitHostMode();
+        return nullptr;
+    }
+
+    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK   | (devnr   & 0x1F), false);
+    if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | (channel & 0x0F), false);
+
+    if (!ok)
+    {
+        m_bus.endATNSequenceHost();
+        m_bus.writePinCLK(true);
+        m_bus.writePinDATA(true);
+        heap_caps_free(buffer);
+        exitHostMode();
+        return nullptr;
+    }
+
+    // The same hand-over readData() uses: DATA low, CLK given back, then the
+    // drive answers by pulling CLK low.
+    //
+    // Both lines are set while ATN is still low, the way the C64 KERNAL does it
+    // (DATA low, ATN high, CLK high). A capture of a failing load on
+    // 2026-12-13 (/tmp/ml_bad.raw, 2 MHz) shows why the order matters: when the
+    // host releases ATN first and only then sets DATA low and CLK high, the
+    // drive has already released DATA and pulled CLK low by the time those
+    // levels appear. The drive then holds CLK low, neither side releases
+    // anything, and after its 1 s timeout the read stops at 0 bytes with
+    // "talker never released CLK". An interrupt in that short window is enough
+    // to trigger it, which is why it happened now and then. Setting the lines
+    // first and releasing ATN last (inside the no-interrupt block) removes the
+    // window: the drive always sees the receiver ready at once.
+    m_bus.endATNSequenceReceiveHost();
+
+    bool turned = false;
+    for (uint8_t i = 0; !turned && i < 200; i++)
+        turned = m_bus.waitPinCLK(false, 5000);
+
+    if (!turned)
+    {
+        m_bus.fail("no talker turn-around after TALK");
+        m_bus.writePinDATA(true);
+        heap_caps_free(buffer);
+        exitHostMode();
+        return nullptr;
+    }
+
+    bool eoi = false;
+    while (!eoi)
+    {
+        if (deadlineExpired()) { m_bus.fail("read deadline"); break; }
+
+        if (length == capacity)
+        {
+            uint32_t grown = capacity * 2;
+            if (grown > IEC_READ_MAX_BYTES) grown = IEC_READ_MAX_BYTES;
+            if (grown == capacity) { m_bus.fail("file is larger than 2 MB"); break; }
+
+            uint8_t *bigger = iecGrowReadBuffer(buffer, grown);
+            if (bigger == nullptr) { m_bus.fail("no memory to grow the read buffer"); break; }
+
+            buffer = bigger;
+            capacity = grown;
+        }
+
+        // EOI is a signal of its own here (receiveIECByteHost() sets it when the
+        // talker sends nothing more), so it comes with no byte.
+        uint8_t byte;
+        if (!m_bus.receiveIECByteHost(byte, eoi)) break;
+        if (eoi) break;
+
+        buffer[length++] = byte;
+    }
+
+    if (m_bus.beginATNSequenceHost())
+        m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
+    m_bus.endATNSequenceHost();
+    m_bus.writePinCLK(true);
+    m_bus.writePinDATA(true);
+
+    exitHostMode();
+
+    // A stream that did not end with EOI is a failed read, not a short file.
+    if (!eoi)
+    {
+        heap_caps_free(buffer);
+        return nullptr;
+    }
+
+    return buffer;
+}
+
+
 bool IECHost::closeChannel(uint8_t devnr, uint8_t channel)
 {
     return cmdClose(devnr, channel);
 }
+
 
 // ---------------------------------------------------------------------------
 // resetBus — pulse the RESET line, or free a held bus when the board cannot

@@ -450,5 +450,203 @@ bool RAMFUNC(IECBusHandler::transmitJiffyBlock)(uint8_t *buffer, uint8_t numByte
 }
 
 
+// ---- host side: the bus master as master of the same protocol ----
+
+// JiffyDOS, host sends to a listening device. Mirrors receiveJiffyByte():
+//   device releases DATA = "ready for data", host releases CLK = "ready to
+//   send" (this starts the device timer), 2 bits per step at fixed times,
+//   EOI on CLK at ~64us, device acknowledges at ~83us by pulling DATA LOW
+bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
+{
+  timer_init();
+  noInterrupts();
+
+  // wait for the device to release DATA ("ready for data")
+  {
+    uint32_t t0 = micros();
+    while( !readPinDATA() )
+      {
+        if( !readPinATN() ) { interrupts(); return false; }
+        if( (micros()-t0)>5000 ) { interrupts(); return false; }
+      }
+  }
+
+  // release CLK ("ready to send"), this starts the device's timer
+  writePinCLK(true);
+  timer_reset();
+
+  // the device reads pairs at 14, 27, 38 and 51us from CLK released. The bit
+  // ordering is the one the 1541 JiffyDOS ROM uses.
+  // The receiver reads "line LOW = 1" in this direction (receiveJiffyByte()
+  // does `if(!readPinCLK()) data |= bit(4)`), so each level is inverted here.
+  writePinCLK(((data >> 4) & 1)==0);     // bits 4, 5
+  writePinDATA(((data >> 5) & 1)==0);
+  timer_wait_until(14);
+
+  writePinCLK(((data >> 6) & 1)==0);     // bits 6, 7
+  writePinDATA(((data >> 7) & 1)==0);
+  timer_wait_until(27);
+
+  writePinCLK(((data >> 3) & 1)==0);     // bits 3, 1
+  writePinDATA(((data >> 1) & 1)==0);
+  timer_wait_until(38);
+
+  writePinCLK(((data >> 2) & 1)==0);     // bits 2, 0
+  writePinDATA(((data >> 0) & 1)==0);
+  timer_wait_until(51);
+
+  writePinCLK(eoi);                      // EOI on CLK at ~61us
+  writePinDATA(true);                    // release DATA
+  timer_wait_until(64);
+
+  interrupts();
+
+  // the device acknowledges by pulling DATA LOW
+  return waitPinDATA(LOW, 1000);
+}
+
+
+// JiffyDOS, host receives from a talking device. The reference is the 1541
+// JiffyDOS talk routine and the matching C64 receive routine in
+// .archive/jiffydos-timing.txt (C64 JIFFYDOS-LOAD):
+//   - the talker releases CLK when it is ready to send, the host releases DATA
+//     to say it is ready to receive, and there is no other handshake
+//     (MEGA65/open-roms doc/Protocol-JiffyDOS.md, "Receiving a byte"),
+//   - the bit pairs come without confirmation, two bits per step, bits 0+1 on
+//     CLK+DATA first (same document),
+//   - after the last pair CLK set means EOI, then the host pulls DATA.
+bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
+{
+  eoi = false;
+  data = 0;
+
+  timer_init();
+  noInterrupts();
+
+  // the talker shows "ready to send" by releasing CLK; the host answers by
+  // releasing DATA, and that is the only handshake
+  {
+    uint32_t t0 = micros();
+    while( !readPinCLK() )
+      {
+        if( !readPinATN() ) { interrupts(); return false; }
+        if( (micros()-t0)>5000 ) { interrupts(); return false; }
+      }
+  }
+  writePinDATA(true);
+  timer_reset();
+
+  // In this direction the talker drives "line HIGH = 1" (transmitJiffyByte()
+  // does `writePinCLK(data & bit(0))`), the opposite of the send direction.
+  timer_wait_until(17);                  // bits 0, 1
+  if( readPinCLK() )  data |= (1 << 0);
+  if( readPinDATA() ) data |= (1 << 1);
+
+  timer_wait_until(30);                  // bits 2, 3
+  if( readPinCLK() )  data |= (1 << 2);
+  if( readPinDATA() ) data |= (1 << 3);
+
+  timer_wait_until(41);                  // bits 4, 5
+  if( readPinCLK() )  data |= (1 << 4);
+  if( readPinDATA() ) data |= (1 << 5);
+
+  timer_wait_until(54);                  // bits 6, 7
+  if( readPinCLK() )  data |= (1 << 6);
+  if( readPinDATA() ) data |= (1 << 7);
+
+  // CLK set after the last pair means EOI (same document); an all-high pair
+  // with no EOI is the talker's error state
+  timer_wait_until(67);
+  bool clk_high = readPinCLK();
+  bool dat_high = readPinDATA();
+  eoi = (clk_high && !dat_high);
+
+  // acknowledge receipt
+  timer_wait_until(73);
+  writePinDATA(false);
+
+  interrupts();
+
+  return !(clk_high && dat_high);
+}
+
+
+// JiffyDOS block transfer, host side. The mirror of transmitJiffyBlock():
+//  - a block starts when the talker pulls DATA low and releases CLK; it holds
+//    DATA low for 60us, then releases it before each byte,
+//  - each byte starts when the receiver pulls DATA low, and the talker writes
+//    its bit pairs 6, 17, 27 and 39us later, so they are read at 16, 27, 39 and
+//    50us after DATA low,
+//  - CLK LOW with DATA released ends the block; a talker with no more data
+//    keeps DATA high and pulses CLK instead of starting.
+// Not yet checked against a real JiffyDOS 1541: see the note on iecJiffyTest in
+// the console command. Not RAMFUNC: IRAM overflowed by 20 bytes with it, and a
+// loader with no per-bit handshake must run from SRAM once it is verified (see
+// the fast loader notes in AGENTS.md).
+bool IECBusHandler::receiveJiffyBlockHost(uint8_t *buffer, uint8_t &numBytes, uint8_t maxBytes, bool &eoi)
+{
+  numBytes = 0;
+  eoi      = false;
+
+  timer_init();
+  writePinDATA(true);            // the receiver does not hold DATA low yet
+
+  noInterrupts();
+
+  // a block starts with DATA low (talker) and CLK high
+  if( !waitPinDATA(LOW, 20000) )
+    {
+      interrupts();
+      eoi = true;                // no block and no data: nothing left to send
+      return false;
+    }
+  if( !waitPinCLK(HIGH, 5000) )
+    {
+      interrupts();
+      fail("talker did not release CLK to start the block");
+      return false;
+    }
+
+  while( numBytes < maxBytes )
+    {
+      // the talker releases DATA before every byte, and CLK LOW ends the block
+      if( !waitPinDATA(HIGH, 5000) )
+        {
+          interrupts();
+          fail("talker held DATA low inside the block");
+          return false;
+        }
+      if( !readPinCLK() )
+        break;
+
+      // pulling DATA low starts this byte in the talker
+      timer_reset();
+      writePinDATA(false);
+
+      uint8_t data = 0;
+      timer_wait_until(16);      // bits 0, 1 (written at 6us)
+      if( readPinCLK() )  data |= (1 << 0);
+      if( readPinDATA() ) data |= (1 << 1);
+
+      timer_wait_until(27);      // bits 2, 3 (written at 17us)
+      if( readPinCLK() )  data |= (1 << 2);
+      if( readPinDATA() ) data |= (1 << 3);
+
+      timer_wait_until(39);      // bits 4, 5 (written at 27us)
+      if( readPinCLK() )  data |= (1 << 4);
+      if( readPinDATA() ) data |= (1 << 5);
+
+      timer_wait_until(50);      // bits 6, 7 (written at 39us)
+      if( readPinCLK() )  data |= (1 << 6);
+      if( readPinDATA() ) data |= (1 << 7);
+
+      buffer[numBytes++] = data;
+    }
+
+  writePinDATA(true);            // let the talker start the next block
+  interrupts();
+  return true;
+}
+
 #endif // IEC_FP_JIFFY
 

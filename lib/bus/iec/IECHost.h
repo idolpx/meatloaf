@@ -167,6 +167,13 @@ public:
     uint8_t readData(uint8_t devnr, uint8_t channel,
                      uint8_t* buf, uint8_t bufSize, bool& eoi);
 
+    // Read one whole file in ONE talk session, so no byte is lost where two
+    // blocks of a staged read would meet. The buffer grows in PSRAM (default
+    // heap where there is no PSRAM) and the caller frees it with
+    // heap_caps_free(). Returns nullptr when the stream did not end with EOI;
+    // length holds the bytes that did arrive in either case.
+    uint8_t* readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& length);
+
     // Close a channel on a device.
     bool closeChannel(uint8_t devnr, uint8_t channel);
 

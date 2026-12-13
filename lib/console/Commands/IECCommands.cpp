@@ -18,6 +18,12 @@
 #include <cstring>
 #include <string>
 
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
+#include <esp_rom_crc.h>
+#endif
+
 #ifdef BUILD_IEC
 static const char *deviceTypeLabel(uint8_t devnr)
 {
@@ -254,9 +260,12 @@ static int iecJiffyTest(int argc, char **argv)
 
     uint8_t nStandard = host.readStatus(devnr, standard, sizeof(standard));
     uint8_t nJiffy = host.readStatus(devnr, jiffy, sizeof(jiffy), true);
+    char jiffyState[192];
+    IEC.debugState(jiffyState, sizeof(jiffyState));
 
     Serial.printf("iec   [%u] \"%s\"\r\n", (unsigned)nStandard, standard);
     Serial.printf("jiffy [%u] \"%s\"\r\n", (unsigned)nJiffy, jiffy);
+    Serial.printf("  state %s\r\n", jiffyState);
     Serial.printf("detection answered %s\r\n", IEC.jiffyDetected() ? "yes" : "no");
 
     bool pass = (nStandard > 0) && (nStandard == nJiffy) && (strcmp(standard, jiffy) == 0);
@@ -279,6 +288,152 @@ static int iecJiffyTest(int argc, char **argv)
 
     return (pass && blockOk) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
+
+// ---------------------------------------------------------------------------
+// "iec dir [id]" and "iec load [id] {filename}" -- standard IEC serial only,
+// so these work on any drive before the fast protocols are tried.
+//
+// Opening is the C64's OPEN:  LISTEN|id, OPEN|channel, filename, UNLISTEN.
+// Reading is the C64's INPUT#: TALK|id, REOPEN|channel, then the data bytes
+// until the drive sends EOI.
+// ---------------------------------------------------------------------------
+
+// Read the whole open stream and return the byte count, or -1 on an error.
+// showText prints the bytes as a listing (CR starts a new line) and drops the
+// two-byte load address that BASIC files start with.
+static long iecReadStream(uint8_t devnr, uint8_t channel, const char *filename,
+                          bool showText, char *why, size_t whyLen)
+{
+    IECHost host(IEC);
+
+    // 10 minutes: a whole file is read in one talk session at ~400 bytes/s.
+    host.setTimeout(600000);
+
+    if (!host.openForRead(devnr, channel, filename))
+    {
+        snprintf(why, whyLen, "OPEN \"%s\" failed: %s", filename, host.lastError());
+        return -1;
+    }
+
+    // A drive that has just opened a file holds the bus while it searches the
+    // disk, and a TALK sent during that search is never answered ("talker never
+    // released CLK"). It needs about a second to find the file.
+    //
+    // Do NOT read the status channel here to fill that time: after such a read
+    // the drive answers the status read that follows the FILE with a single
+    // junk byte flagged EOI, so the line is lost. Measured on 2026-12-13
+    // against a 1541 with a 75-byte file: the read after the file came back
+    // wrong in 4 of the 5 loads that had read the status after OPEN, and right
+    // in all 20 that had not.
+    vTaskDelay(pdMS_TO_TICKS(1000));
+
+    uint32_t total = 0;
+    uint8_t *data = host.readFileToPsram(devnr, channel, total);
+
+    host.closeChannel(devnr, channel);
+
+    // The status channel says why a read stopped: 00, OK on a clean end.
+    char status[64] = { 0 };
+    if (host.readStatus(devnr, status, sizeof(status)) > 0)
+        Serial.printf("  status: %s\r\n", status);
+
+    if (data == nullptr)
+    {
+        snprintf(why, whyLen, "read stopped after %lu bytes: %s",
+                 (unsigned long)total, host.lastError());
+        return -1;
+    }
+
+    if (showText)
+    {
+        // the two-byte load address comes first, then the listing
+        for (uint32_t i = 2; i < total; i++)
+        {
+            uint8_t c = data[i];
+            if (c == 0x0D) Serial.printf("\r\n");
+            else if (c >= 0x20 && c < 0x7F) Serial.printf("%c", (char)c);
+            else Serial.printf(".");
+        }
+        Serial.printf("\r\n");
+    }
+
+    // The same file must give the same CRC on every run: that is the check
+    // that no byte was lost or repeated. The heap tag shows where the buffer
+    // lives - PSRAM on every board that has it.
+    Serial.printf("  crc32 %08lX in %s\r\n",
+                  (unsigned long)esp_rom_crc32_le(0, data, total),
+                  esp_ptr_external_ram(data) ? "PSRAM" : "internal RAM");
+
+    heap_caps_free(data);
+    return (long)total;
+}
+
+
+static bool iecParseDevice(int argc, char **argv, uint8_t *devnr, int argIdx)
+{
+    *devnr = BUS_DEVICEID_SYSTEM;
+    if (argc <= argIdx) return true;
+
+    int value = atoi(argv[argIdx]);
+    if (value < 0 || value > 30)
+    {
+        Serial.printf("Invalid device ID. Must be 0-30.\r\n");
+        return false;
+    }
+    *devnr = static_cast<uint8_t>(value);
+    return true;
+}
+
+
+static int iecDir(int argc, char **argv)
+{
+    uint8_t devnr = 0;
+    if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
+
+    Serial.printf("directory of #%u ($):\r\n", (unsigned) devnr);
+
+    char why[96] = { 0 };
+    long bytes = iecReadStream(devnr, IEC_CHANNEL_LOAD, "$", true, why, sizeof(why));
+
+    // The listing ends with CR, so only add a line break if the last one is open
+    Serial.printf("\r\n%s: %ld bytes%s%s\r\n",
+                  bytes < 0 ? "FAIL" : "PASS",
+                  bytes < 0 ? 0L : bytes,
+                  why[0] ? " -- " : "", why);
+    return bytes < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
+
+static int iecLoad(int argc, char **argv)
+{
+    uint8_t devnr = 0;
+    if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
+
+    if (argc < 4)
+    {
+        Serial.printf("Usage: iec load [id] {filename}\r\n");
+        return EXIT_FAILURE;
+    }
+
+    const char *filename = argv[3];
+    Serial.printf("load \"%s\" from #%u:\r\n", filename, (unsigned) devnr);
+
+    char why[96] = { 0 };
+    long bytes = iecReadStream(devnr, IEC_CHANNEL_LOAD, filename, false, why, sizeof(why));
+
+    // 0 bytes is never a good answer: the drive sends nothing when it has no
+    // such file, and reporting that as a pass hides the failure.
+    bool pass = (bytes > 0);
+    if (bytes == 0 && why[0] == '\0')
+        snprintf(why, sizeof(why), "the drive sent no data");
+
+    Serial.printf("%s: %ld bytes%s%s\r\n",
+                  pass ? "PASS" : "FAIL",
+                  bytes < 0 ? 0L : bytes,
+                  why[0] ? " -- " : "", why);
+    return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 
 static int iec(int argc, char **argv)
 {
@@ -350,6 +505,14 @@ static int iec(int argc, char **argv)
     {
         return iecJiffyTest(argc, argv);
     }
+    else if (strcmp(argv[1], "dir") == 0)
+    {
+        return iecDir(argc, argv);
+    }
+    else if (strcmp(argv[1], "load") == 0)
+    {
+        return iecLoad(argc, argv);
+    }
     else if (strcmp(argv[1], "atn") == 0)
     {
         return iecAtnTest(argc, argv);
@@ -381,7 +544,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|jiffy [id]|atn [ms]|state [reset]|reset]\r\n");
+    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|jiffy [id]|atn [ms]|state [reset]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -922,7 +1085,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|atn [ms]|state|reset]");
+            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|jiffy [id]|atn [ms]|state|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {
