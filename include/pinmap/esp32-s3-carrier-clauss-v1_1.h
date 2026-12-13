@@ -6,7 +6,9 @@
 #ifdef PINMAP_ESP32_S3_CARRIER_CLAUSS_V1_1
 
 #define PINMAP_ESP32S3
+#ifndef PSRAM_SIZE
 #define PSRAM_SIZE                    8
+#endif
 
 /* Hardware capabilities shared by both ClausS V1.1 memory variants. */
 #define MEATLOAF_CARD_DETECT_HOTPLUG
