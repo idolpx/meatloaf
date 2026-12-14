@@ -322,11 +322,18 @@ void RAMFUNC(delayMicrosecondsISafe)(uint16_t t);
 
 // -----------------------------------------------------------------------------
 // pin accessors -- inline so a loader's bit loop pays no call per edge
+//
+// weak, because at -Og a plain inline function also gets an out-of-line copy
+// in every unit that calls it, and those copies land in IRAM: the same 57
+// bytes a dozen times over, out of the 128 KB budget. With weak linkage the
+// linker keeps one copy and drops the rest.
 // -----------------------------------------------------------------------------
+
+#define IEC_PIN_INLINE __attribute__((weak))
 
 #ifdef IEC_USE_LINE_DRIVERS
 
-inline void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
+IEC_PIN_INLINE void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
 {
 #ifdef IEC_USE_INVERTED_LINE_DRIVERS
   digitalWriteFastExt(m_pinCLKout, m_regCLKwrite, m_bitCLKout, !v);
@@ -335,7 +342,7 @@ inline void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
 #endif
 }
 
-inline void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
+IEC_PIN_INLINE void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
 {
 #ifdef IEC_USE_INVERTED_LINE_DRIVERS
   digitalWriteFastExt(m_pinDATAout, m_regDATAwrite, m_bitDATAout, !v);
@@ -346,7 +353,7 @@ inline void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
 
 #else
 
-inline void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
+IEC_PIN_INLINE void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
 {
   // Emulate open collector behavior: 
   // - switch pin to INPUT  mode (high-Z output) for true
@@ -355,7 +362,7 @@ inline void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
 }
 
 
-inline void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
+IEC_PIN_INLINE void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
 {
   // Emulate open collector behavior: 
   // - switch pin to INPUT  mode (high-Z output) for true
@@ -363,19 +370,19 @@ inline void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
   pinModeFastExt(m_pinDATA, m_regDATAmode, m_bitDATA, v ? INPUT : OUTPUT);
 }
 #endif
-inline bool RAMFUNC(IECBusHandler::readPinATN)()
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinATN)()
 {
   return digitalReadFastExtIEC(m_pinATN, m_regATNread, m_bitATN)!=0;
 }
 
 
-inline bool RAMFUNC(IECBusHandler::readPinCLK)()
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinCLK)()
 {
   return digitalReadFastExtIEC(m_pinCLK, m_regCLKread, m_bitCLK)!=0;
 }
 
 
-inline bool RAMFUNC(IECBusHandler::readPinDATA)()
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinDATA)()
 {
   return digitalReadFastExtIEC(m_pinDATA, m_regDATAread, m_bitDATA)!=0;
 }

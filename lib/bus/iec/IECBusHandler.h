@@ -297,6 +297,11 @@ class IECBusHandler
   volatile bool m_jiffyDetected;
   volatile bool m_jiffyAnswered;
 
+  // A JiffyDOS LOAD block already showed its "next block ready" signal, so
+  // the next receiveJiffyBlockHost() must not wait for it again. Set by
+  // receiveJiffyBlockHost() and cleared when that block is taken.
+  volatile bool m_jiffyBlockPending;
+
   // Dedicated enable/disable latch for end()/begin(), checked by task() before
   // touching anything else.
   volatile bool m_enabled;
@@ -318,9 +323,10 @@ class IECBusHandler
   bool transmitJiffyByte(uint8_t numData);
   bool transmitJiffyBlock(uint8_t *buffer, uint8_t numBytes);
 
-  // JiffyDOS block transfer, host side: one block from a talking device, at
-  // most maxBytes. numBytes is 0 and eoi true when the device has no more.
-  bool receiveJiffyBlockHost(uint8_t *buffer, uint8_t &numBytes, uint8_t maxBytes, bool &eoi);
+  // JiffyDOS LOAD block transfer, host side: one block from a talking device,
+  // at most maxBytes (256). numBytes is the block length. eoi is set when the
+  // escape sequence after the block says there is no more data.
+  bool receiveJiffyBlockHost(uint8_t *buffer, uint16_t &numBytes, uint16_t maxBytes, bool &eoi);
 
   // JiffyDOS, host-mode functions for sending and receiving bytes.
   bool transmitJiffyByteHost(uint8_t data, bool eoi);

@@ -865,6 +865,7 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
   m_atnAckUs   = 0;
   m_jiffyDetected = false;
   m_jiffyAnswered = false;
+  m_jiffyBlockPending = false;
   clearHandProbe();
   m_flags      = 0xFF; // 0xFF means: begin() has not yet been called
   m_currentDevice = NULL;

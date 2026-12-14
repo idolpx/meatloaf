@@ -711,81 +711,175 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
 }
 
 
-// JiffyDOS block transfer, host side. The mirror of transmitJiffyBlock():
-//  - a block starts when the talker pulls DATA low and releases CLK; it holds
-//    DATA low for 60us, then releases it before each byte,
-//  - each byte starts when the receiver pulls DATA low, and the talker writes
-//    its bit pairs 6, 17, 27 and 39us later, so they are read at 16, 27, 39 and
-//    50us after DATA low,
-//  - CLK LOW with DATA released ends the block; a talker with no more data
-//    keeps DATA high and pulses CLK instead of starting.
-// One hardware attempt on 2026-12-14 (a directory opened on channel 0, SA 0x61)
-// got one byte and then stopped, so this is not trusted yet and no command uses
-// it. Not RAMFUNC: IRAM overflowed by 20 bytes with it, and a loader with no
-// per-bit handshake must run from SRAM once it is verified (see the fast
-// loader notes in AGENTS.md).
-bool IECBusHandler::receiveJiffyBlockHost(uint8_t *buffer, uint8_t &numBytes, uint8_t maxBytes, bool &eoi)
+// JiffyDOS LOAD, host side: one block from a talking device. The reference is
+// the C64's own LOAD receiver (JiffyDOS KERNAL $FB0C-$FB7A) and a drive's
+// transmitter (transmitJiffyBlock() above):
+//  - escape mode: a block starts with DATA low and CLK released; the end of
+//    the stream is DATA released with CLK released, then a CLK low pulse,
+//  - each byte: the host pulls DATA low (Go) and reads four inverted bit pairs
+//    that the talker writes 6, 17, 27 and 39us after it sees the Go. The host
+//    reads at 15, 25, 36 and 47us, the middle of each window, so a talker that
+//    detects the Go up to 7us late still lands inside it,
+//  - the last byte of a block is followed by CLK low with DATA released, and
+//    that flag is what the host samples 4us after the Go.
+// The one attempt before this rewrite (2026-12-14) read that flag BEFORE the
+// Go, so the talker never saw the next Go and the read stopped after one byte.
+// numBytes is the block length (0..256). eoi is set when the escape sequence
+// after the block says the file is complete; such a block is still valid.
+// Not RAMFUNC: IRAM overflowed by 20 bytes with it. A loader with no per-bit
+// handshake must run from SRAM once it is verified (see the fast loader notes
+// in AGENTS.md).
+bool IECBusHandler::receiveJiffyBlockHost(uint8_t *buffer, uint16_t &numBytes, uint16_t maxBytes, bool &eoi)
 {
   numBytes = 0;
   eoi      = false;
 
   timer_init();
-  writePinDATA(true);            // the receiver does not hold DATA low yet
+
+  if( m_jiffyBlockPending )
+    {
+      // The escape of the previous block already saw the talker's "next block
+      // ready" signal. It releases DATA for its first byte and then waits for
+      // the Go, so there is nothing left to wait for but that release.
+      m_jiffyBlockPending = false;
+      if( !waitPinDATA(HIGH, 1000) )
+        {
+          fail("talker did not start the block");
+          return false;
+        }
+    }
+  else
+    {
+      writePinDATA(true);        // the receiver holds neither line
+      writePinCLK(true);
+
+      // Escape mode. A 1541 can need a second to find the first sector, so
+      // poll in 5ms steps with interrupts on.
+      bool ready = false;
+      for( uint8_t i=0; i<200 && !ready; i++ )
+        {
+          if( !readPinATN() )
+            {
+              fail("ATN went low while waiting for a block");
+              return false;
+            }
+          ready = waitPinDATA(LOW, 5000);
+        }
+      if( !ready )
+        {
+          fail("no JiffyDOS block started");
+          return false;
+        }
+      if( !waitPinCLK(HIGH, 5000) )
+        {
+          fail("talker held CLK low at the block start");
+          return false;
+        }
+      if( !waitPinDATA(HIGH, 1000) )
+        {
+          fail("talker held DATA low at the block start");
+          return false;
+        }
+    }
 
   noInterrupts();
 
-  // a block starts with DATA low (talker) and CLK high
-  if( !waitPinDATA(LOW, 20000) )
+  for( ;; )
     {
-      interrupts();
-      eoi = true;                // no block and no data: nothing left to send
-      return false;
-    }
-  if( !waitPinCLK(HIGH, 5000) )
-    {
-      interrupts();
-      fail("talker did not release CLK to start the block");
-      return false;
-    }
-
-  while( numBytes < maxBytes )
-    {
-      // the talker releases DATA before every byte, and CLK LOW ends the block
+      // the talker releases DATA before every byte
       if( !waitPinDATA(HIGH, 5000) )
         {
           interrupts();
           fail("talker held DATA low inside the block");
           return false;
         }
-      if( !readPinCLK() )
-        break;
 
-      // pulling DATA low starts this byte in the talker
+      // Go: a short DATA pulse. The talker marks the block's last byte by
+      // holding CLK low, and the C64 reads that 4us after this edge.
       timer_reset();
       writePinDATA(false);
+      timer_wait_until(4);
+      bool blockEnd = !readPinCLK();
+      writePinDATA(true);
+
+      if( blockEnd )
+        break;
 
       uint8_t data = 0;
-      timer_wait_until(16);      // bits 0, 1 (written at 6us)
+      timer_wait_until(15);      // pair 0, written 6us after the Go
       if( readPinCLK() )  data |= (1 << 0);
       if( readPinDATA() ) data |= (1 << 1);
 
-      timer_wait_until(27);      // bits 2, 3 (written at 17us)
+      timer_wait_until(25);      // pair 1, written at 17us
       if( readPinCLK() )  data |= (1 << 2);
       if( readPinDATA() ) data |= (1 << 3);
 
-      timer_wait_until(39);      // bits 4, 5 (written at 27us)
+      timer_wait_until(36);      // pair 2, written at 27us
       if( readPinCLK() )  data |= (1 << 4);
       if( readPinDATA() ) data |= (1 << 5);
 
-      timer_wait_until(50);      // bits 6, 7 (written at 39us)
+      timer_wait_until(47);      // pair 3, written at 39us
       if( readPinCLK() )  data |= (1 << 6);
       if( readPinDATA() ) data |= (1 << 7);
 
+      // The talker ends the byte at 50us after ITS Go: it releases DATA,
+      // releases CLK and only then waits for the next Go. It can see the Go
+      // up to 7us late, so 57us is the latest that release can happen. A Go
+      // before it sampled an idle bus and cut the block after 6-9 bytes: CLK
+      // still held bit 6 of pair 3, so a 0 read as the block-end flag. 65us
+      // is past every case and still matches the C64's own slow byte loop.
+      timer_wait_until(65);
+
+      if( numBytes >= maxBytes )
+        {
+          interrupts();
+          fail("a JiffyDOS block was longer than the buffer");
+          return false;
+        }
       buffer[numBytes++] = data;
     }
 
-  writePinDATA(true);            // let the talker start the next block
   interrupts();
+
+  // The talker holds CLK low after the block and waits for the Go to end.
+  // It then either starts the next block or ends the stream.
+  bool clkHigh = false;
+  for( uint8_t i=0; i<200 && !clkHigh; i++ )
+    {
+      if( !readPinATN() )
+        {
+          fail("ATN went low after a block");
+          return false;
+        }
+      clkHigh = waitPinCLK(HIGH, 5000);
+    }
+  if( !clkHigh )
+    {
+      fail("talker held CLK low after the block");
+      return false;
+    }
+
+  if( !readPinDATA() )
+    {
+      // Next block: DATA low with CLK released. The talker releases DATA to
+      // start its first byte, and the next call waits for that release.
+      m_jiffyBlockPending = true;
+      return true;
+    }
+
+  // End of the stream: the talker pulses CLK low within 1100us.
+  if( !waitPinCLK(LOW, 1200) )
+    {
+      fail("no JiffyDOS end-of-file signal after the block");
+      return false;
+    }
+  if( !waitPinCLK(HIGH, 5000) )
+    {
+      fail("talker held CLK low after the end signal");
+      return false;
+    }
+
+  eoi = true;
   return true;
 }
 

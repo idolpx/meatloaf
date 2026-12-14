@@ -34,6 +34,10 @@
 // Constructor
 // ---------------------------------------------------------------------------
 
+// JiffyDOS is used whenever a drive answers its detection, unless a console
+// command turns it off ("iec jiffy disable").
+bool IECHost::s_jiffyEnabled = true;
+
 IECHost::IECHost(IECBusHandler& bus)
     : m_bus(bus), m_wasATNEnabled(false), m_deadlineMs(2000), m_startedUs(0),
       m_dataTrace(0), m_probeByTalk(false), m_statusEoi(false), m_lastReadJiffy(false)
@@ -431,6 +435,33 @@ bool IECHost::sendCommand(uint8_t devnr, const char* cmd, uint8_t len)
 }
 
 // ---------------------------------------------------------------------------
+// openCommandChannel — OPEN 15 with no name.
+//
+// The 1541 associates channel 15 with a buffer on every OPEN, and its CLOSE
+// for secondary address 15 branches to "close all files" (DOS 2.6 $DAD4: CMP
+// #$0F, BEQ -> CLSALL). So a session opens 15 once, sends each later command
+// with LISTEN + REOPEN 15 (PRINT#15), and never closes 15 between commands:
+// that would close the direct-access channel too.
+// ---------------------------------------------------------------------------
+
+bool IECHost::openCommandChannel(uint8_t devnr)
+{
+    return cmdOpen(devnr, IEC_CHANNEL_CMD, "", 0);
+}
+
+bool IECHost::sendCommandReopen(uint8_t devnr, const char* cmd)
+{
+    if (cmd == nullptr || cmd[0] == '\0') return false;
+    // EOI on the last byte. Without it the drive acknowledged the bytes but
+    // did not run the command at all (measured 2026-12-14: block 1 of a dump
+    // came back as 1 byte with EOI while the status still said 00, OK), so
+    // this drive executes the command at the EOI, not at UNLISTEN.
+    return writeChannel(devnr, IEC_CHANNEL_CMD, (const uint8_t*) cmd,
+                        (uint16_t) strlen(cmd), true);
+}
+
+
+// ---------------------------------------------------------------------------
 // readStatus — read status string from channel 15.
 // Uses the device's negotiated protocol for the data phase.
 // ---------------------------------------------------------------------------
@@ -490,6 +521,13 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
         resetStatusChannel(devnr);
 
     enterHostMode();
+
+    // A drive can still be busy with the command it just got (U1/U2 read or
+    // write a sector, about 20 ms) and holds CLK low until it is done. The ATN
+    // handshake needs that line high, so wait for the drive to let go before
+    // the first byte: without this, the status read after U1 failed with "no
+    // talker turn-around", and the read of the block was lost.
+    m_bus.waitPinCLK(true, 1000);
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return 0; }
 
@@ -625,7 +663,7 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
 // around, then receiveJiffyBlockHost().
 // ---------------------------------------------------------------------------
 
-bool IECHost::readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint8_t& numBytes)
+bool IECHost::readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint16_t& numBytes)
 {
     numBytes = 0;
 
@@ -634,16 +672,16 @@ bool IECHost::readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint8_t& numBytes)
 
     bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false, true);
     if (ok) ok = m_bus.jiffyDetected();
-    // 0x61 is the secondary address the JiffyDOS ROM reads as "block transfer"
+    // 0x61 is the secondary address the drive reads as channel 0 in block mode
+    m_bus.m_jiffyBlockPending = false;
     if (ok) ok = m_bus.transmitIECByteHost(0x61, false);
     if (!ok) {
         m_bus.endATNSequenceHost();
     } else {
-        // no CLK-low turn-around here: a JiffyDOS talker keeps CLK high
+        // no CLK-low turn-around here: a JiffyDOS talker keeps CLK released
         m_bus.endATNSequenceReceiveHost();
         bool eoi = false;
-        ok = m_bus.receiveJiffyBlockHost(buffer, numBytes, 255, eoi);
-        if (eoi) ok = false;
+        ok = m_bus.receiveJiffyBlockHost(buffer, numBytes, 256, eoi);
     }
 
     if (m_bus.beginATNSequenceHost())
@@ -720,6 +758,12 @@ bool IECHost::openForWrite(uint8_t devnr, uint8_t channel, const char* filename)
 bool IECHost::writeData(uint8_t devnr, uint8_t channel,
                         const uint8_t* data, uint8_t len)
 {
+    return writeChannel(devnr, channel, data, len, true);
+}
+
+bool IECHost::writeChannel(uint8_t devnr, uint8_t channel,
+                           const uint8_t* data, uint16_t len, bool eoi)
+{
     if (len == 0) return true;
 
     enterHostMode();
@@ -738,9 +782,9 @@ bool IECHost::writeData(uint8_t devnr, uint8_t channel,
         if (it != m_devices.end()) prot = it->second.protocol;
     }
 
-    for (uint8_t i = 0; i < len && ok; i++) {
-        if (deadlineExpired()) { ok = false; break; }
-        bool isLast = (i == len - 1);
+    for (uint16_t i = 0; i < len && ok; i++) {
+        if (deadlineExpired()) { m_bus.fail("write deadline"); ok = false; break; }
+        bool isLast = eoi && (i == len - 1);
         if (prot == IEC_HOST_PROT_JIFFY)
             ok = m_bus.transmitJiffyByteHost(data[i], isLast);
         else
@@ -765,14 +809,26 @@ bool IECHost::openForRead(uint8_t devnr, uint8_t channel, const char* filename)
 uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
                            uint8_t* buf, uint8_t bufSize, bool& eoi)
 {
+    return (uint8_t)readChannel(devnr, channel, buf, bufSize, eoi, false);
+}
+
+uint16_t IECHost::readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf,
+                              uint16_t want, bool& eoi, bool detectJiffy)
+{
     eoi = false;
-    if (bufSize == 0) return 0;
+    m_lastReadJiffy = false;
+    if (want == 0 || buf == nullptr) return 0;
+    if (!jiffyEnabled()) detectJiffy = false;
 
     enterHostMode();
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return 0; }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK   | (devnr   & 0x1F), false);
+    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK   | (devnr   & 0x1F), false, detectJiffy);
+    if (ok && detectJiffy && m_bus.jiffyDetected())
+    {
+        m_lastReadJiffy = true;
+    }
     if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | (channel & 0x0F), false);
 
     if (!ok) {
@@ -791,7 +847,9 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
     // 5ms steps: between two chunks of a file the drive may still be busy with
     // the sectors it just sent, and one missed turn-around loses the rest of
     // the file (measured 2026-12-12: a read stopped after 3000 bytes).
-    bool turned = false;
+    // A JiffyDOS talker does not pull CLK low: it shows "ready" by releasing
+    // CLK, and receiveJiffyByteHost() waits for that itself.
+    bool turned = m_lastReadJiffy;
     for (uint8_t i = 0; !turned && i < 200; i++)
         turned = m_bus.waitPinCLK(false, 5000);
 
@@ -802,21 +860,13 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
         return 0;
     }
 
-
-
-    uint8_t prot = IEC_HOST_PROT_NONE;
-    {
-        auto it = m_devices.find(devnr);
-        if (it != m_devices.end()) prot = it->second.protocol;
-    }
-
-    uint8_t count = 0;
-    while (!eoi && count < bufSize) {
-        if (deadlineExpired()) break;
+    uint16_t count = 0;
+    while (!eoi && count < want) {
+        if (deadlineExpired()) { m_bus.fail("read deadline"); break; }
         uint8_t byte;
         bool recvOk;
 
-        if (prot == IEC_HOST_PROT_JIFFY)
+        if (m_lastReadJiffy)
             recvOk = m_bus.receiveJiffyByteHost(byte, eoi);
         else
             recvOk = m_bus.receiveIECByteHost(byte, eoi);
@@ -827,6 +877,15 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
         // readFileToPsram()), so it is kept.
         buf[count++] = byte;
     }
+
+    // In Jiffy the receiver's DATA low means "busy", and the drive keeps the
+    // talker role until it sees DATA high. A block read can stop on the byte
+    // count instead of EOI, so release DATA and let the drive leave the talker
+    // role before UNTALK. Without this the drive never returned to its wait
+    // loop and the next U1 was not acknowledged (measured 2026-12-14: the dump
+    // stopped after 16 or 32 blocks, then the next run stopped at block 0).
+    m_bus.writePinDATA(true);
+    delayMicroseconds(200);
 
     // UNTALK
     if (m_bus.beginATNSequenceHost())
@@ -877,6 +936,7 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
 {
     length = 0;
     m_lastReadJiffy = false;
+    if (!jiffyEnabled()) detectJiffy = false;
 
     uint32_t capacity = IEC_READ_START_BYTES;
     uint8_t *buffer = iecAllocReadBuffer(capacity);

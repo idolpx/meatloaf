@@ -120,6 +120,12 @@ public:
     // Every entry into host mode restarts it.
     void setTimeout(uint32_t ms) { m_deadlineMs = ms ? ms : 1; }
 
+    // The JiffyDOS byte protocol is used automatically when the drive answers
+    // the detection on TALK, unless it is turned off here. One switch for the
+    // whole host side: every data read follows it ("iec jiffy disable").
+    static bool jiffyEnabled() { return s_jiffyEnabled; }
+    static void setJiffyEnabled(bool on) { s_jiffyEnabled = on; }
+
     // Send the "initialize" command ("I0") to a device.
     // If devnr==0 all known devices are initialized.
     bool initDevice(uint8_t devnr);
@@ -149,17 +155,28 @@ public:
     // so the whole line arrived. A read that stopped early leaves it false.
     bool lastStatusComplete() const { return m_statusEoi; }
 
-    // Read one JiffyDOS block from the channel the device has open. SA 0x61 is
-    // the JiffyDOS block request, so a channel must be open first; without one
+    // Read one JiffyDOS LOAD block from the channel the device has open. SA
+    // 0x61 is the block request, so a channel must be open first; without one
     // the drive has nothing to send. Fills numBytes and returns false when the
-    // device does not start a block (or has no more data).
-    bool readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint8_t& numBytes);
+    // device does not start a block.
+    bool readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint16_t& numBytes);
 
     // Reset the command channel the way the C64 does before a status read:
     // OPEN 15, CLOSE 15, then a 20 ms wait. Without it a status read after the
     // line was already read comes back empty. Used by readStatus(forceJiffy)
     // and by the console's reference read in "iec jiffy".
     void resetStatusChannel(uint8_t devnr);
+
+    // OPEN the command channel (15) with no file name, once per session.
+    // A C64 does this at the start and then sends every command with
+    // sendCommandReopen(), i.e. PRINT#15, which takes no new buffer.
+    bool openCommandChannel(uint8_t devnr);
+
+    // Send a command with LISTEN + REOPEN 15, the way PRINT#15 does. Use it
+    // only after openCommandChannel(): a repeated OPEN 15 takes another 1541
+    // buffer, and CLOSE 15 closes EVERY open file, so neither belongs in a
+    // loop.
+    bool sendCommandReopen(uint8_t devnr, const char* cmd);
 
     // Open a channel on a device and write data to it.
     // channel: 2-14 for sequential files, 1 for save
@@ -170,6 +187,12 @@ public:
     bool writeData(uint8_t devnr, uint8_t channel,
                    const uint8_t* data, uint8_t len);
 
+    // Write `len` bytes to an already-open channel in one listen session, with
+    // EOI on the last byte when eoi is true. 16-bit so a whole 256-byte
+    // direct-access block goes out in one session.
+    bool writeChannel(uint8_t devnr, uint8_t channel,
+                      const uint8_t* data, uint16_t len, bool eoi = true);
+
     // Open a channel on a device for reading.
     bool openForRead(uint8_t devnr, uint8_t channel, const char* filename);
 
@@ -177,6 +200,17 @@ public:
     // Returns number of bytes read, sets eoi=true on last byte.
     uint8_t readData(uint8_t devnr, uint8_t channel,
                      uint8_t* buf, uint8_t bufSize, bool& eoi);
+
+    // Read up to `want` bytes from an already-open channel, in one talk
+    // session. Returns the byte count; eoi is set when the drive flagged its
+    // last byte (the flag rides on that byte, so it is data too).
+    // detectJiffy asks for the JiffyDOS detection answer on the TALK byte and
+    // reads with the Jiffy byte protocol when the drive answers it.
+    // detectJiffy asks for the JiffyDOS detection answer on the TALK byte and
+    // reads with the Jiffy byte protocol when the drive answers it. It is on
+    // by default and follows IECHost::jiffyEnabled().
+    uint16_t readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf, uint16_t want,
+                         bool& eoi, bool detectJiffy = true);
 
     // Read one whole file in ONE talk session, so no byte is lost where two
     // blocks of a staged read would meet. The buffer grows in PSRAM (default
@@ -187,7 +221,7 @@ public:
     // reads with the Jiffy byte protocol when the drive answers it. A drive
     // without JiffyDOS ignores the detection and the standard protocol runs.
     uint8_t* readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& length,
-                             bool detectJiffy = false);
+                             bool detectJiffy = true);
 
     // True when the last readFileToPsram() used the Jiffy byte protocol.
     bool lastReadUsedJiffy() const { return m_lastReadJiffy; }
@@ -260,6 +294,7 @@ private:
     // -------------------------------------------------------------------------
     IECBusHandler&                   m_bus;
     std::map<uint8_t, IECDeviceInfo> m_devices;
+    static bool                      s_jiffyEnabled;   // "iec jiffy enable/disable"
     bool                             m_wasATNEnabled;  // saved interrupt state
     uint32_t                         m_deadlineMs;     // per-transaction limit
     uint32_t                         m_startedUs;      // when host mode was entered

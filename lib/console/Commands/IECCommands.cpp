@@ -16,6 +16,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 
 #ifdef ESP_PLATFORM
@@ -265,6 +266,18 @@ static bool looksLikeStatusLine(const char *s, uint8_t n)
 
 static int iecJiffyTest(int argc, char **argv)
 {
+    // "iec jiffy disable" / "iec jiffy enable": the automatic use of the Jiffy
+    // byte protocol. It is on at boot, and every read asks for the drive's
+    // detection answer while it is on.
+    if (argc >= 3 &&
+        (strcmp(argv[2], "disable") == 0 || strcmp(argv[2], "enable") == 0))
+    {
+        bool on = strcmp(argv[2], "enable") == 0;
+        IECHost::setJiffyEnabled(on);
+        Serial.printf("JiffyDOS protocol %s\r\n", on ? "enabled" : "disabled");
+        return EXIT_SUCCESS;
+    }
+
     uint8_t devnr = BUS_DEVICEID_SYSTEM;
     if (argc >= 3)
     {
@@ -381,6 +394,16 @@ static long iecReadStream(uint8_t devnr, uint8_t channel, const char *filename,
     // in all 20 that had not.
     vTaskDelay(pdMS_TO_TICKS(1000));
 
+    // Byte protocol, with the JiffyDOS variant when the drive answers the
+    // detection on TALK: measured faster than stock and proven on a 1541.
+    //
+    // The JiffyDOS LOAD block transfer (receiveJiffyBlockHost) is NOT used here.
+    // A 1541 with JiffyDOS 5.0/6.01 stays on the byte protocol after TALK 0x61,
+    // also with the detection on that byte and with the load address read
+    // first: measured on 2026-12-14, CLK low + DATA high for ~550us and then a
+    // byte, which is the byte protocol's "ready". The drive's block sender is
+    // a separate routine that the command sequence did not reach, so the block
+    // reader stays unused until its trigger is known.
     uint32_t total = 0;
     uint8_t *data = host.readFileToPsram(devnr, channel, total, true);
     Serial.printf("  protocol: %s\r\n",
@@ -428,6 +451,57 @@ static long iecReadStream(uint8_t devnr, uint8_t channel, const char *filename,
 
     heap_caps_free(data);
     return (long)total;
+}
+
+
+// ---------------------------------------------------------------------------
+// "iec save", "iec dump" and "iec write" -- moving files between the console's
+// own filesystem and a physical drive.
+// ---------------------------------------------------------------------------
+
+// One CBM block is always 256 bytes.
+#define IEC_BLOCK_SIZE 256
+
+// The direct-access channel for U1/U2. Any channel 2..14 works; the drive
+// gives it a buffer of its own.
+#define IEC_BLOCK_CHANNEL 2
+
+// 1541 sectors per track: 21 up to track 17, then 19, 18 and 17. 683 blocks in
+// all, which is exactly the 174848 bytes of a .D64 without error bytes.
+static uint8_t iecSectorsPerTrack(uint16_t track)
+{
+    if (track <= 17) return 21;
+    if (track <= 24) return 19;
+    if (track <= 30) return 18;
+    return 17;
+}
+
+// Resolve a console path to an MFSOwner URL, as "cp" does: a relative name is
+// taken from the console's current path, a URL or an absolute path as written.
+static std::string iecLocalPath(const char *arg)
+{
+    if (strstr(arg, "://") != nullptr) return arg;
+    if (arg[0] == '/' && arg[1] != '/') return arg;
+    std::string dir = ESP32Console::getCurrentPathUrl();
+    // The root path is "/": it must not become "//name", which is a
+    // directory, not a file.
+    if (!dir.empty() && dir.back() == '/') return dir + arg;
+    return dir + "/" + arg;
+}
+
+// The last path component: the name a saved file gets on the drive.
+static std::string iecBaseName(const char *path)
+{
+    std::string s(path);
+    size_t slash = s.find_last_of('/');
+    return (slash == std::string::npos) ? s : s.substr(slash + 1);
+}
+
+// A clean CBM status starts with "00": 00, OK,00,00. Anything else is the
+// drive's own reason for a failure.
+static bool iecIsOkStatus(const char *status)
+{
+    return status[0] == '0' && status[1] == '0';
 }
 
 
@@ -494,6 +568,476 @@ static int iecLoad(int argc, char **argv)
                   bytes < 0 ? 0L : bytes,
                   why[0] ? " -- " : "", why);
     return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+// "iec save {id} {file}": read a file from the console's current directory and
+// SAVE it to the drive: OPEN 1,<name>, then the bytes, EOI on the last one.
+static int iecSave(int argc, char **argv)
+{
+    uint8_t devnr = 0;
+    if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
+
+    if (argc < 4)
+    {
+        Serial.printf("Usage: iec save [id] {file}\r\n");
+        return EXIT_FAILURE;
+    }
+
+    const char *filename = argv[3];
+    std::unique_ptr<MFile> src(ESP32Console::resolveConsolePath(filename));
+    if (src == nullptr || !src->exists() || src->isDirectory())
+    {
+        Serial.printf("save: cannot read '%s'\r\n", filename);
+        return EXIT_FAILURE;
+    }
+
+    auto in = src->getSourceStream(std::ios_base::in);
+    if (!in || !in->isOpen())
+    {
+        Serial.printf("save: cannot open '%s'\r\n", filename);
+        return EXIT_FAILURE;
+    }
+
+    // CBM DOS names are 16 characters, and a C64 letter goes out as PETSCII
+    // $41-$5A, which the map makes from lower-case text.
+    std::string base = iecBaseName(filename);
+    if (base.empty())
+    {
+        Serial.printf("save: cannot derive a name from '%s'\r\n", filename);
+        return EXIT_FAILURE;
+    }
+    if (base.size() > 16) base.resize(16);
+    mstr::toLower(base);
+    std::string name = mstr::toPETSCII2(base);
+
+    Serial.printf("save \"%s\" to #%u:\r\n", base.c_str(), (unsigned) devnr);
+
+    IECHost host(IEC);
+    host.setTimeout(600000);
+
+    if (!host.openForWrite(devnr, IEC_CHANNEL_SAVE, name.c_str()))
+    {
+        Serial.printf("FAIL: OPEN failed: %s\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
+
+    // One chunk of look-ahead: only the last chunk of the file may carry EOI,
+    // and a stream does not always report its size.
+    uint8_t cur[256];
+    uint8_t next[256];
+    uint32_t curLen = in->read(cur, sizeof(cur));
+    uint32_t written = 0;
+    bool ok = true;
+    bool cancelled = false;
+
+    while (curLen > 0)
+    {
+        uint32_t nextLen = in->read(next, sizeof(next));
+        bool last = (nextLen == 0);
+
+        if (!host.writeChannel(devnr, IEC_CHANNEL_SAVE, cur, (uint16_t) curLen, last))
+        {
+            Serial.printf("FAIL: write stopped after %lu bytes: %s\r\n",
+                          (unsigned long) written, host.lastError());
+            ok = false;
+            break;
+        }
+
+        written += curLen;
+        memcpy(cur, next, nextLen);
+        curLen = nextLen;
+
+        if (ESP32Console::cancel_requested())
+        {
+            cancelled = true;
+            ok = false;
+            break;
+        }
+    }
+
+    host.closeChannel(devnr, IEC_CHANNEL_SAVE);
+
+    char status[64] = { 0 };
+    if (host.readStatus(devnr, status, sizeof(status)) > 0)
+        Serial.printf("  status: %s\r\n", status);
+
+    if (cancelled)
+    {
+        Serial.printf("FAIL: cancelled after %lu bytes\r\n", (unsigned long) written);
+        return EXIT_FAILURE;
+    }
+
+    bool pass = ok && iecIsOkStatus(status);
+    Serial.printf("%s: %lu bytes saved as \"%s\"\r\n",
+                  pass ? "PASS" : "FAIL", (unsigned long) written, base.c_str());
+    return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+// Send one block command to a drive that may still be busy. A 1541 retries a
+// marginal sector for seconds while it holds DATA low, and then reports
+// 00, OK; measured 2026-12-14, dumps stopped at block 239, 309 and 316 with
+// "listener did not release DATA before the byte" and the status afterwards
+// was 00, OK. Waiting is the only thing that helps: the command byte cannot be
+// sent while the drive is inside that retry.
+// Every command starts with a CR. A write that stopped partway (the drive was
+// busy) leaves its bytes in the drive's command buffer, and the next command is
+// appended to them: measured 2026-12-14, one broken U1 made the drive answer
+// 31, SYNTAX ERROR to every command of every run after it. The leading CR ends
+// that leftover line first, so the command that follows is parsed on its own.
+static bool iecSendBlockCommand(IECHost &host, uint8_t devnr, const char *cmd)
+{
+    for (uint8_t i = 0; i < 3; i++)
+    {
+        if (host.sendCommandReopen(devnr, cmd))
+            return true;
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
+    return false;
+}
+
+
+// "iec dump {id} {file}": read every block with U1, from track 1 sector 0 on,
+// into one file. A 1541 has the 683-block layout of a .D64, so the result is
+// named .d64; any other drive stops where the 1541 layout ends.
+static int iecDump(int argc, char **argv)
+{
+    uint8_t devnr = 0;
+    if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
+
+    if (argc < 4)
+    {
+        Serial.printf("Usage: iec dump [id] {file}\r\n");
+        return EXIT_FAILURE;
+    }
+
+    const char *filename = argv[3];
+
+    IECHost host(IEC);
+    host.setTimeout(10000);   // a 256-byte block is about 100 ms at 400 bytes/s
+
+    // A command write that stopped partway (the drive was busy) leaves its
+    // bytes in the drive's command buffer, and every later command is appended
+    // to them. Measured 2026-12-14: one broken U1 made the drive answer
+    // 31, SYNTAX ERROR to the UI command of every run after it, and a lone CR
+    // did not clear it. OPEN 15 then CLOSE 15 does: CLOSE 15 discards every
+    // open file, so it also drops the half-read command (nothing is open yet).
+    host.sendCommand(devnr, "\r");
+    host.resetStatusChannel(devnr);
+
+    // The status string names the drive model. The 1541 is the one whose
+    // layout is the .D64 container.
+    char status[64] = { 0 };
+    host.sendCommand(devnr, "UI");
+    if (host.readStatus(devnr, status, sizeof(status)) == 0)
+    {
+        Serial.printf("FAIL: the drive did not answer: %s\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
+    bool is1541 = strstr(status, "1541") != nullptr;
+
+    std::string url = iecLocalPath(filename);
+    if (iecBaseName(url.c_str()).find('.') == std::string::npos)
+        url += is1541 ? ".d64" : ".bin";
+
+    std::unique_ptr<MFile> dst(MFSOwner::File(url, true));
+    auto out = dst ? dst->getSourceStream(std::ios_base::out) : nullptr;
+    if (!out || !out->isOpen())
+    {
+        Serial.printf("FAIL: cannot create '%s'\r\n", url.c_str());
+        return EXIT_FAILURE;
+    }
+
+    Serial.printf("dump #%u (%s) to \"%s\":\r\n", (unsigned) devnr, status, url.c_str());
+
+    // A direct-access channel: OPEN 2,"#" gives the drive the block buffer
+    // that U1 fills and that TALK hands back.
+    if (!host.openForRead(devnr, IEC_BLOCK_CHANNEL, "#"))
+    {
+        Serial.printf("FAIL: cannot open the block channel: %s\r\n", host.lastError());
+        out->close();
+        return EXIT_FAILURE;
+    }
+    // Channel 15 is already open from the UI command and stays open for the
+    // whole dump: every U1 below is sent as PRINT#15 (LISTEN + REOPEN 15),
+    // which takes no new buffer on the drive. CLOSE 15 must never be sent
+    // inside the loop -- on a 1541 it closes ALL open files (ROM $DAD4), and
+    // that includes the block channel 2.
+    //
+    // The drive can still be settling the new channel; a U1 that arrives in
+    // that window is not answered (measured 2026-12-14: "no status").
+    vTaskDelay(pdMS_TO_TICKS(500));
+
+    uint8_t block[IEC_BLOCK_SIZE];
+    uint32_t blocks = 0;
+    bool ok = true;
+    bool shortStop = false;
+    char reason[96] = { 0 };
+
+    for (uint16_t track = 1; track <= 35 && ok; track++)
+    {
+        uint8_t sectors = iecSectorsPerTrack(track);
+        for (uint8_t sector = 0; sector < sectors; sector++)
+        {
+            char cmd[32];
+            snprintf(cmd, sizeof(cmd), "\rU1 %u 0 %u %u", (unsigned) IEC_BLOCK_CHANNEL,
+                     (unsigned) track, (unsigned) sector);
+
+            if (!iecSendBlockCommand(host, devnr, cmd))
+            {
+                snprintf(reason, sizeof(reason), "U1 %u/%u failed: %s",
+                         (unsigned) track, (unsigned) sector, host.lastError());
+                ok = false;
+                break;
+            }
+
+            // A sector read takes about 20 ms, and the drive does not answer
+            // a TALK while it runs. Give it that time before the block read.
+            vTaskDelay(pdMS_TO_TICKS(250));
+
+            // The block read is what checks U1: a sector the drive could not
+            // read leaves an error line on the channel instead of 256 bytes,
+            // so a short read names the problem and its status is read below.
+            //
+            // There is no status read per block. A TALK 15 that follows a
+            // JiffyDOS block read is refused now and then (measured
+            // 2026-12-14: the dump stopped after 6 good blocks with "no talker
+            // turn-around"), while the TALK 2 that reads the block never does.
+            // The drive sends the block with the Jiffy byte protocol when the
+            // TALK asks for its detection answer: a JiffyDOS talker shows
+            // "ready" by RELEASING CLK, so the standard read waits for a CLK
+            // low that never comes (measured 2026-12-14: "no talker
+            // turn-around after TALK", and 0 bytes on the channel).
+            // "iec load" reads its file the same way and works. A drive
+            // without JiffyDOS ignores the request and the standard protocol
+            // runs.
+            bool eoi = false;
+            uint16_t n = host.readChannel(devnr, IEC_BLOCK_CHANNEL, block,
+                                          IEC_BLOCK_SIZE, eoi);
+
+            // One more try of the whole block: the drive can still have been
+            // busy with the first U1, which leaves nothing to read.
+            if (n != IEC_BLOCK_SIZE)
+            {
+                vTaskDelay(pdMS_TO_TICKS(500));
+                if (iecSendBlockCommand(host, devnr, cmd))
+                {
+                    vTaskDelay(pdMS_TO_TICKS(250));
+                    eoi = false;
+                    n = host.readChannel(devnr, IEC_BLOCK_CHANNEL, block,
+                                         IEC_BLOCK_SIZE, eoi);
+                }
+            }
+
+            if (n != IEC_BLOCK_SIZE)
+            {
+                char why[64] = { 0 };
+                host.readStatus(devnr, why, sizeof(why));
+                snprintf(reason, sizeof(reason),
+                         "block %u/%u short (%u bytes, eoi %u, %s)%s%.40s",
+                         (unsigned) track, (unsigned) sector, (unsigned) n,
+                         eoi ? 1u : 0u, host.lastError(), why[0] ? ": " : "", why);
+                shortStop = true;
+                ok = false;
+                break;
+            }
+
+            if (out->write(block, IEC_BLOCK_SIZE) != IEC_BLOCK_SIZE)
+            {
+                snprintf(reason, sizeof(reason), "write failed after %lu blocks",
+                         (unsigned long) blocks);
+                ok = false;
+                break;
+            }
+
+            blocks++;
+            if ((blocks % 64) == 0)
+                Serial.printf("\r  %lu blocks", (unsigned long) blocks);
+
+            if (ESP32Console::cancel_requested())
+            {
+                snprintf(reason, sizeof(reason), "cancelled after %lu blocks",
+                         (unsigned long) blocks);
+                ok = false;
+                break;
+            }
+        }
+    }
+
+    host.closeChannel(devnr, IEC_BLOCK_CHANNEL);
+    host.closeChannel(devnr, IEC_CHANNEL_CMD);
+    out->close();
+
+    if (blocks >= 64) Serial.printf("\r\n");
+
+    // A drive that is not a 1541 runs out of the 1541 track list; that is the
+    // end of what this dump addresses, not a failure.
+    bool pass = ok || (!is1541 && shortStop && blocks > 0);
+
+    if (!pass)
+        dst->remove();
+    else if (!is1541)
+        Serial.printf("  not a 1541: %lu raw 256-byte blocks\r\n", (unsigned long) blocks);
+
+    Serial.printf("%s: %lu blocks (%lu bytes)%s%s\r\n",
+                  pass ? "PASS" : "FAIL",
+                  (unsigned long) blocks, (unsigned long)(blocks * IEC_BLOCK_SIZE),
+                  reason[0] ? " -- " : "", reason);
+    return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+// "iec write {id} {file}": put every 256-byte block of a local file back on the
+// drive with U2, from track 1 sector 0 on. The file must be a whole number of
+// blocks; a .D64 is 683 of them.
+static int iecWrite(int argc, char **argv)
+{
+    uint8_t devnr = 0;
+    if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
+
+    if (argc < 4)
+    {
+        Serial.printf("Usage: iec write [id] {file}\r\n");
+        return EXIT_FAILURE;
+    }
+
+    const char *filename = argv[3];
+    std::unique_ptr<MFile> src(ESP32Console::resolveConsolePath(filename));
+    if (src == nullptr || !src->exists() || src->isDirectory())
+    {
+        Serial.printf("write: cannot read '%s'\r\n", filename);
+        return EXIT_FAILURE;
+    }
+
+    auto in = src->getSourceStream(std::ios_base::in);
+    if (!in || !in->isOpen())
+    {
+        Serial.printf("write: cannot open '%s'\r\n", filename);
+        return EXIT_FAILURE;
+    }
+
+    uint32_t size = in->size();
+    if (size == 0 || (size % IEC_BLOCK_SIZE) != 0)
+    {
+        Serial.printf("write: '%s' must be a whole number of %u-byte blocks\r\n",
+                      filename, (unsigned) IEC_BLOCK_SIZE);
+        return EXIT_FAILURE;
+    }
+
+    uint32_t totalBlocks = size / IEC_BLOCK_SIZE;
+    if (totalBlocks > 683)
+    {
+        Serial.printf("write: '%s' is %lu blocks; the 1541 has 683\r\n",
+                      filename, (unsigned long) totalBlocks);
+        return EXIT_FAILURE;
+    }
+
+    Serial.printf("write \"%s\" to #%u (%lu blocks):\r\n",
+                  filename, (unsigned) devnr, (unsigned long) totalBlocks);
+
+    IECHost host(IEC);
+    host.setTimeout(20000);
+
+    if (!host.openForWrite(devnr, IEC_BLOCK_CHANNEL, "#"))
+    {
+        Serial.printf("FAIL: cannot open the block channel: %s\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
+
+    // Clear any partial command left by an earlier run; see iecDump().
+    host.sendCommand(devnr, "\r");
+    host.resetStatusChannel(devnr);
+
+    // One OPEN of the command channel for the whole write; each U2 below is
+    // PRINT#15 (LISTEN + REOPEN 15). See iecDump() for why 15 stays open.
+    if (!host.openCommandChannel(devnr))
+    {
+        Serial.printf("FAIL: cannot open the command channel: %s\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
+
+    uint8_t block[IEC_BLOCK_SIZE];
+    uint32_t blocks = 0;
+    uint16_t track = 1;
+    uint8_t sector = 0;
+    bool ok = true;
+    char reason[96] = { 0 };
+
+    while (ok && blocks < totalBlocks)
+    {
+        if (in->read(block, IEC_BLOCK_SIZE) != IEC_BLOCK_SIZE)
+        {
+            snprintf(reason, sizeof(reason), "short read at block %lu",
+                     (unsigned long) blocks);
+            ok = false;
+            break;
+        }
+
+        // No EOI on the last byte: PRINT#2 does not flag one either, and the
+        // block is complete at 256 bytes.
+        if (!host.writeChannel(devnr, IEC_BLOCK_CHANNEL, block, IEC_BLOCK_SIZE, false))
+        {
+            snprintf(reason, sizeof(reason), "block write %u/%u failed: %s",
+                     (unsigned) track, (unsigned) sector, host.lastError());
+            ok = false;
+            break;
+        }
+
+        char cmd[32];
+        snprintf(cmd, sizeof(cmd), "\rU2 %u 0 %u %u", (unsigned) IEC_BLOCK_CHANNEL,
+                 (unsigned) track, (unsigned) sector);
+        if (!host.sendCommandReopen(devnr, cmd))
+        {
+            snprintf(reason, sizeof(reason), "U2 %u/%u failed: %s",
+                     (unsigned) track, (unsigned) sector, host.lastError());
+            ok = false;
+            break;
+        }
+
+        // A sector write takes about 20 ms; a status read during it gets no
+        // answer.
+        vTaskDelay(pdMS_TO_TICKS(100));
+
+        char status[64] = { 0 };
+        if (host.readStatus(devnr, status, sizeof(status)) == 0 || !iecIsOkStatus(status))
+        {
+            snprintf(reason, sizeof(reason), "U2 %u/%u: %s",
+                     (unsigned) track, (unsigned) sector, status[0] ? status : "no status");
+            ok = false;
+            break;
+        }
+
+        blocks++;
+        sector++;
+        if (sector >= iecSectorsPerTrack(track))
+        {
+            sector = 0;
+            track++;
+        }
+
+        if ((blocks % 64) == 0)
+            Serial.printf("\r  %lu blocks", (unsigned long) blocks);
+
+        if (ESP32Console::cancel_requested())
+        {
+            snprintf(reason, sizeof(reason), "cancelled after %lu blocks",
+                     (unsigned long) blocks);
+            ok = false;
+            break;
+        }
+    }
+
+    host.closeChannel(devnr, IEC_BLOCK_CHANNEL);
+    host.closeChannel(devnr, IEC_CHANNEL_CMD);
+
+    if (blocks >= 64) Serial.printf("\r\n");
+
+    Serial.printf("%s: %lu of %lu blocks written%s%s\r\n",
+                  ok ? "PASS" : "FAIL",
+                  (unsigned long) blocks, (unsigned long) totalBlocks,
+                  reason[0] ? " -- " : "", reason);
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 
@@ -575,6 +1119,18 @@ static int iec(int argc, char **argv)
     {
         return iecLoad(argc, argv);
     }
+    else if (strcmp(argv[1], "save") == 0)
+    {
+        return iecSave(argc, argv);
+    }
+    else if (strcmp(argv[1], "dump") == 0)
+    {
+        return iecDump(argc, argv);
+    }
+    else if (strcmp(argv[1], "write") == 0)
+    {
+        return iecWrite(argc, argv);
+    }
     else if (strcmp(argv[1], "atn") == 0)
     {
         return iecAtnTest(argc, argv);
@@ -606,7 +1162,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|jiffy [id]|atn [ms]|state [reset]|reset]\r\n");
+    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump [id] {file}|write [id] {file}|jiffy [id]|atn [ms]|state [reset]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -1147,7 +1703,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|jiffy [id]|atn [ms]|state|reset]");
+            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump [id] {file}|write [id] {file}|jiffy [id]|atn [ms]|state|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {
