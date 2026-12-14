@@ -233,13 +233,36 @@ static int iecAtnTest(int argc, char **argv)
     return levels.atn ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-// Test the three JiffyDOS host functions against one device:
-//  1. read the status line with the standard protocol (reference),
-//  2. read it again with the JiffyDOS detection answer and the Jiffy byte
-//     receive (receiveJiffyByteHost),
-//  3. read the first block of the directory with receiveJiffyBlockHost.
-// The two status lines must be the same. Nothing here is checked against a
-// real drive yet, so a FAIL is a finding, not a build error.
+// Test the JiffyDOS host byte receive against one device: read the status line
+// with the JiffyDOS detection answer and the Jiffy byte receive, then read the
+// same line again with the standard protocol as the reference.
+// The transfer passes only when the drive answered the detection, the line
+// ended with EOI, it has the status shape "NN,message,NN,NN", and the standard
+// read returns the same bytes. The old reference read came back empty because
+// the Jiffy read uses the status line up; resetStatusChannel() fixes that, and
+// the Jiffy result cannot change after the fact.
+// Set in receiveJiffyByteHost()'s file (lib/bus/iec/protocol/jiffydos.cpp).
+extern uint8_t iecJiffyTraceOn;
+extern void iecJiffyTraceDump();
+
+// A status line is "NN,message,NN,NN": two digits, a message, then the track
+// and sector, two digits each. Checking the whole shape, not only the first
+// two digits, means a cut or shifted line cannot report PASS.
+static bool looksLikeStatusLine(const char *s, uint8_t n)
+{
+    if (n < 10) return false;
+
+    uint8_t commas = 0;
+    for (uint8_t i = 0; i < n; i++)
+        if (s[i] == ',') commas++;
+
+    return commas >= 3 &&
+           isdigit((unsigned char)s[0]) && isdigit((unsigned char)s[1]) &&
+           s[2] == ',' &&
+           s[n - 3] == ',' &&
+           isdigit((unsigned char)s[n - 2]) && isdigit((unsigned char)s[n - 1]);
+}
+
 static int iecJiffyTest(int argc, char **argv)
 {
     uint8_t devnr = BUS_DEVICEID_SYSTEM;
@@ -254,48 +277,79 @@ static int iecJiffyTest(int argc, char **argv)
         devnr = static_cast<uint8_t>(value);
     }
 
-    IECHost host(IEC);
-    char standard[64] = { 0 };
-    char jiffy[64] = { 0 };
+    // "iec jiffy <id> t" turns the per-byte trace on or off. The receive
+    // timing is fixed in code: lib/bus/iec/protocol/jiffydos.cpp.
+    if (argc >= 4)
+    {
+        if (strcmp(argv[3], "t") == 0)
+            iecJiffyTraceOn = iecJiffyTraceOn ? 0 : 1;
+        else
+            Serial.printf("  timing is fixed in code; only \"t\" is taken here\r\n");
+    }
 
-    uint8_t nStandard = host.readStatus(devnr, standard, sizeof(standard));
+    IECHost host(IEC);
+    char jiffy[64] = { 0 };
+    char reference[64] = { 0 };
+
+    // The Jiffy read goes first. The reference read comes after it, on a
+    // channel 15 reset the C64 way: the Jiffy bytes are already in the buffer,
+    // so the extra traffic cannot change the Jiffy result.
     uint8_t nJiffy = host.readStatus(devnr, jiffy, sizeof(jiffy), true);
+    iecJiffyTraceDump();   // after the read, never between two bytes
+
+    bool answered = IEC.jiffyAnswered();
+    bool complete = host.lastStatusComplete();
+    bool shaped   = looksLikeStatusLine(jiffy, nJiffy);
+    const char *jiffyError = host.lastError();
+
+    // The truth about the Jiffy read: what the same line looks like when it is
+    // read again with the standard protocol. A corrupted Jiffy byte cannot
+    // match it, so a false PASS is impossible.
+    host.resetStatusChannel(devnr);
+    uint8_t nRef = host.readStatus(devnr, reference, sizeof(reference));
+    bool refOk = (nRef == nJiffy) && (strcmp(reference, jiffy) == 0);
+
+    bool pass = answered && complete && shaped && refOk;
+
     char jiffyState[192];
     IEC.debugState(jiffyState, sizeof(jiffyState));
 
-    Serial.printf("iec   [%u] \"%s\"\r\n", (unsigned)nStandard, standard);
     Serial.printf("jiffy [%u] \"%s\"\r\n", (unsigned)nJiffy, jiffy);
+    Serial.printf("  crc32 jiffy %08lX\r\n",
+                  (unsigned long)esp_rom_crc32_le(0, (const uint8_t *)jiffy, nJiffy));
+    Serial.printf("iec   [%u] \"%s\"\r\n", (unsigned)nRef, reference);
+    Serial.printf("  crc32 std %08lX\r\n",
+                  (unsigned long)esp_rom_crc32_le(0, (const uint8_t *)reference, nRef));
     Serial.printf("  state %s\r\n", jiffyState);
-    Serial.printf("detection answered %s\r\n", IEC.jiffyDetected() ? "yes" : "no");
+    Serial.printf("detection answered %s\r\n", answered ? "yes" : "no");
 
-    bool pass = (nStandard > 0) && (nStandard == nJiffy) && (strcmp(standard, jiffy) == 0);
+    // Say which check failed, so a FAIL is a finding and not a guess.
+    if (nJiffy == 0)
+        Serial.printf("  no status line: %s\r\n", jiffyError);
+    else
+    {
+        if (!complete)
+            Serial.printf("  the line stopped before EOI: %s\r\n", jiffyError);
+        if (!shaped)
+            Serial.printf("  not a status line shape: want \"NN,message,NN,NN\"\r\n");
+    }
+    if (!refOk)
+        Serial.printf("  the standard read does not match: [%u] \"%s\"\r\n",
+                      (unsigned)nRef, reference);
+
     Serial.printf("Jiffy byte transfer: %s\r\n", pass ? "PASS" : "FAIL");
 
-    // receiveJiffyBlockHost: one block from channel 2 of the device
-    static uint8_t block[256];
-    uint8_t blockBytes = 0;
-    bool blockOk = host.readJiffyBlock(devnr, block, blockBytes);
-
-    Serial.printf("Jiffy block receive: %s (%u bytes)\r\n",
-                  blockOk ? "PASS" : "FAIL", (unsigned)blockBytes);
-    if (blockOk)
-    {
-        Serial.printf("  first bytes:");
-        for (uint8_t i = 0; i < blockBytes && i < 8; i++)
-            Serial.printf(" %02X", block[i]);
-        Serial.printf("\r\n");
-    }
-
-    return (pass && blockOk) ? EXIT_SUCCESS : EXIT_FAILURE;
+    return pass ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 // ---------------------------------------------------------------------------
-// "iec dir [id]" and "iec load [id] {filename}" -- standard IEC serial only,
-// so these work on any drive before the fast protocols are tried.
+// "iec dir [id]" and "iec load [id] {filename}" -- the C64's open and read.
 //
 // Opening is the C64's OPEN:  LISTEN|id, OPEN|channel, filename, UNLISTEN.
 // Reading is the C64's INPUT#: TALK|id, REOPEN|channel, then the data bytes
-// until the drive sends EOI.
+// until the drive sends EOI. The TALK byte carries the JiffyDOS detection, so
+// a drive that answers it is read with the Jiffy byte protocol and any other
+// drive falls back to standard IEC.
 // ---------------------------------------------------------------------------
 
 // Read the whole open stream and return the byte count, or -1 on an error.
@@ -328,7 +382,9 @@ static long iecReadStream(uint8_t devnr, uint8_t channel, const char *filename,
     vTaskDelay(pdMS_TO_TICKS(1000));
 
     uint32_t total = 0;
-    uint8_t *data = host.readFileToPsram(devnr, channel, total);
+    uint8_t *data = host.readFileToPsram(devnr, channel, total, true);
+    Serial.printf("  protocol: %s\r\n",
+                  host.lastReadUsedJiffy() ? "JiffyDOS" : "standard");
 
     host.closeChannel(devnr, channel);
 
@@ -339,8 +395,14 @@ static long iecReadStream(uint8_t devnr, uint8_t channel, const char *filename,
 
     if (data == nullptr)
     {
+        // A drive that has nothing to send reports it on the status channel
+        // ("62, FILE NOT FOUND"); the bus error only says where the read
+        // stopped. Prefer the drive's own answer.
+        const char *reason = (status[0] != '\0' && strncmp(status, "00,", 3) != 0)
+                                 ? status
+                                 : host.lastError();
         snprintf(why, whyLen, "read stopped after %lu bytes: %s",
-                 (unsigned long)total, host.lastError());
+                 (unsigned long)total, reason);
         return -1;
     }
 

@@ -597,22 +597,25 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
       writePinDATA(bitValue);        // bit placed while CLK is LOW
       data >>= 1;
 
-      // JiffyDOS detection, last bit of the first command byte only: a device
-      // that speaks Jiffy waits 200us for CLK and then pulls DATA LOW for 80us
-      // to say so (that is the detection in receiveIECByteATN on the device
-      // side). 260us sits inside the 200..400us window the protocol allows.
+      // JiffyDOS detection: the host holds CLK past the bit, releases DATA,
+      // and a Jiffy device answers by pulling DATA LOW. It stays before the
+      // LAST bit (index 7): moving it one bit earlier was measured on
+      // 2026-12-14 and the Jiffy read then returned 63 garbage bytes and 0
+      // after that.
       //
-      // The answer comes while the device waits for bit 7's clock, and it pulls
-      // DATA LOW for a few hundred us (1541 JiffyDOS f683: ~405us). DATA is
-      // released here so the answer is visible, and CLK stays LOW until the
-      // answer is over, because that wait is what makes the device answer.
-      // Measured 2026-12-12: with bit 7 = 0 still on DATA the host read its own
-      // low level as the answer, so "detection" said yes and the next wait
-      // timed out with "1000 us waiting for DATA high".
+      // Reference from a C64 Ultimate running the same status read as a BASIC
+      // program (/tmp/ml_c64u_status2.raw, TALK span 5662us, data phase in
+      // 10-11us Jiffy cells): DATA driven low 2441, released 2537, the drive
+      // pulls it low 2630 and releases it 93us later, CLK high 2652, and a
+      // 1186us CLK-low hold before the last bit at 3869. Ours (/tmp/ml_d2.raw,
+      // TALK span 4004us) releases at the same +96 but sees LOW again after
+      // 1us, then no long hold. The 1us is our own edge, so the answer wait
+      // skips the first 60us and then waits for a real edge.
       if( detectJiffy && (i==7) )
         {
           writePinDATA(true);          // release DATA so only the device can pull it low
-          m_jiffyDetected = waitPinDATA(LOW, 1000);
+          m_jiffyDetected = waitTimeout(60) && waitPinDATA(LOW, 1000);
+          m_jiffyAnswered = m_jiffyDetected;   // keep it: ATN clearing loses it
           if( m_jiffyDetected && !waitPinDATA(HIGH, 1000) )
             {
               interrupts();
@@ -620,20 +623,20 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
               return false;
             }
 
+          // No CLK hold here: the reference holds CLK low 1186us after the
+          // answer (C64 Ultimate capture /tmp/ml_c64u_status2.raw), but adding
+          // it on 2026-12-14 gave 0 of 8 full status lines against 3 of 17
+          // without it. Both samples are small, so this is not settled; the
+          // hold is simply not in until it measures better.
+
           // bit 7 still goes out as a normal bit, after the detection
           writePinDATA(bitValue);
-          if( !waitTimeout(60) ) { interrupts(); fail("ATN changed during the byte"); return false; }
-          writePinCLK(true);           // CLK released = data valid
-          if( !waitTimeout(60) ) { interrupts(); fail("ATN changed during the byte"); return false; }
-          writePinCLK(false);          // CLK LOW = data not valid
-          continue;
         }
 
-      if( !waitTimeout(60) ) { interrupts(); fail("ATN changed during the byte"); return false; }
-
+      std::string s_fail = "ATN changed during the byte";
+      if( !waitTimeout(60) ) { interrupts(); fail(s_fail.c_str()); return false; }
       writePinCLK(true);             // CLK released = data valid
-      if( !waitTimeout(60) ) { interrupts(); fail("ATN changed during the byte"); return false; }
-
+      if( !waitTimeout(60) ) { interrupts(); fail(s_fail.c_str()); return false; }
       writePinCLK(false);            // CLK LOW = data not valid
     }
 
@@ -861,6 +864,7 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
   m_lastLevels = 0;
   m_atnAckUs   = 0;
   m_jiffyDetected = false;
+  m_jiffyAnswered = false;
   clearHandProbe();
   m_flags      = 0xFF; // 0xFF means: begin() has not yet been called
   m_currentDevice = NULL;

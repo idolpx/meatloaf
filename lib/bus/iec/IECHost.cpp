@@ -28,13 +28,15 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+
+
 // ---------------------------------------------------------------------------
 // Constructor
 // ---------------------------------------------------------------------------
 
 IECHost::IECHost(IECBusHandler& bus)
     : m_bus(bus), m_wasATNEnabled(false), m_deadlineMs(2000), m_startedUs(0),
-      m_dataTrace(0), m_probeByTalk(false)
+      m_dataTrace(0), m_probeByTalk(false), m_statusEoi(false), m_lastReadJiffy(false)
 {
 }
 
@@ -433,10 +435,59 @@ bool IECHost::sendCommand(uint8_t devnr, const char* cmd, uint8_t len)
 // Uses the device's negotiated protocol for the data phase.
 // ---------------------------------------------------------------------------
 
+// The C64 resets the command channel before it reads the status: OPEN 15,
+// CLOSE 15, and only then the TALK. Measured 2026-12-14: with the CLOSE after
+// the TALK the drive answers a single byte, with both before it the whole line.
+void IECHost::resetStatusChannel(uint8_t devnr)
+{
+    enterHostMode();
+
+    if (m_bus.beginATNSequenceHost())
+    {
+        bool okOpen = m_bus.transmitIECByteHost(IEC_CMD_LISTEN | (devnr & 0x1F), false);
+        if (okOpen) m_bus.transmitIECByteHost(IEC_CMD_OPEN | IEC_CHANNEL_CMD, false);
+        m_bus.endATNSequenceHost();
+    }
+    if (m_bus.beginATNSequenceHost())
+    {
+        m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN, false);
+        m_bus.endATNSequenceHost();
+    }
+
+    if (m_bus.beginATNSequenceHost())
+    {
+        bool okClose = m_bus.transmitIECByteHost(IEC_CMD_LISTEN | (devnr & 0x1F), false);
+        if (okClose) m_bus.transmitIECByteHost(IEC_CMD_CLOSE | IEC_CHANNEL_CMD, false);
+        m_bus.endATNSequenceHost();
+    }
+    if (m_bus.beginATNSequenceHost())
+    {
+        m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN, false);
+        m_bus.endATNSequenceHost();
+    }
+
+    m_bus.writePinCLK(true);
+    m_bus.writePinDATA(true);
+    // 20ms for the drive to put the status line in place (measured: 0-255ms all
+    // leave the line readable, so this is not a tuning point).
+    vTaskDelay(pdMS_TO_TICKS(20));
+
+    exitHostMode();
+}
+
+
 uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forceJiffy)
 {
+    m_statusEoi = false;
     if (bufSize == 0) return 0;
     if (buf) buf[0] = '\0';
+
+    // The drive answers a Jiffy status read with one byte flagged "last" (its
+    // own byte count says 1) while the standard read of the same channel
+    // returns 13, and both send the identical 48 6F. The reset is what makes
+    // the drive answer with the whole line.
+    if (forceJiffy)
+        resetStatusChannel(devnr);
 
     enterHostMode();
 
@@ -466,12 +517,15 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
     m_bus.endATNSequenceReceiveHost();
 
     // Wait for the device to pull CLK LOW (talker turn-around, ≤80 µs).
-    // A JiffyDOS talker does not do that: a capture of 2026-12-12 shows CLK
-    // left HIGH after the ATN release and DATA released 119us later. Its own
-    // handshake (CLK high = "ready to send") is in receiveJiffyByteHost().
     // After an OPEN the drive searches the whole disk before it can talk and
     // holds the bus busy for that time, so poll in 5ms steps (1s in all) the
     // way receiveIECByteHost() does.
+    //
+    // The Jiffy path skips this wait. Measured 2026-12-13: with the wait in
+    // place every `iec jiffy` read stopped here (state reported "300 us waiting
+    // for CLK low") and delivered 1 byte; the 6-7 byte reads were taken with
+    // the skip. receiveJiffyByteHost() waits for the talker's own "ready" (CLK
+    // HIGH) anyway, so the turn-around is covered there.
     uint32_t t0 = micros();
     bool turned = forceJiffy;
     for (uint8_t i = 0; !turned && i < 200; i++)
@@ -547,6 +601,7 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
         else lineEnded = true;
     }
     buf[count] = '\0';
+    m_statusEoi = eoi;
 
     // Keep the byte-level reason: it says which handshake failed.
     if (count == 0 && !m_bus.hasLastError())
@@ -556,6 +611,7 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
     if (m_bus.beginATNSequenceHost())
         m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
     m_bus.endATNSequenceHost();
+
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
 
@@ -564,7 +620,7 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
 }
 
 // ---------------------------------------------------------------------------
-// readJiffyBlock — one JiffyDOS block from channel 2 of a device.
+// readJiffyBlock — one JiffyDOS block from the channel the device has open.
 // TALK with the Jiffy detection answer, the block secondary address, the turn
 // around, then receiveJiffyBlockHost().
 // ---------------------------------------------------------------------------
@@ -767,11 +823,8 @@ uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
 
         if (!recvOk) break;
 
-        // EOI is a signal of its own here (receiveIECByteHost() sets it when the
-        // talker sends nothing more), so it comes with no byte. Counting that
-        // byte added one junk byte at the end of every file.
-        if (eoi) break;
-
+        // EOI rides on the last byte, and that byte is data (see
+        // readFileToPsram()), so it is kept.
         buf[count++] = byte;
     }
 
@@ -819,9 +872,11 @@ static uint8_t* iecGrowReadBuffer(uint8_t *buffer, uint32_t bytes)
 }
 
 
-uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& length)
+uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& length,
+                                  bool detectJiffy)
 {
     length = 0;
+    m_lastReadJiffy = false;
 
     uint32_t capacity = IEC_READ_START_BYTES;
     uint8_t *buffer = iecAllocReadBuffer(capacity);
@@ -840,7 +895,16 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
         return nullptr;
     }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK   | (devnr   & 0x1F), false);
+    // A JiffyDOS drive answers the detection delay on the TALK byte and then
+    // sends the data with its own byte protocol. A drive without JiffyDOS
+    // ignores the delay, so the standard protocol runs below.
+    uint8_t prot = IEC_HOST_PROT_NONE;
+    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK   | (devnr   & 0x1F), false, detectJiffy);
+    if (ok && detectJiffy && m_bus.jiffyDetected())
+    {
+        prot = IEC_HOST_PROT_JIFFY;
+        m_lastReadJiffy = true;
+    }
     if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | (channel & 0x0F), false);
 
     if (!ok)
@@ -869,7 +933,10 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
     // window: the drive always sees the receiver ready at once.
     m_bus.endATNSequenceReceiveHost();
 
-    bool turned = false;
+    // A JiffyDOS talker does not pull CLK low for the turn-around: it shows
+    // "ready to send" by releasing CLK, and receiveJiffyByteHost() waits for
+    // that itself (readStatus() skips the wait for the same reason).
+    bool turned = (prot == IEC_HOST_PROT_JIFFY);
     for (uint8_t i = 0; !turned && i < 200; i++)
         turned = m_bus.waitPinCLK(false, 5000);
 
@@ -900,12 +967,17 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
             capacity = grown;
         }
 
-        // EOI is a signal of its own here (receiveIECByteHost() sets it when the
-        // talker sends nothing more), so it comes with no byte.
         uint8_t byte;
-        if (!m_bus.receiveIECByteHost(byte, eoi)) break;
-        if (eoi) break;
+        bool recvOk = (prot == IEC_HOST_PROT_JIFFY)
+                    ? m_bus.receiveJiffyByteHost(byte, eoi)
+                    : m_bus.receiveIECByteHost(byte, eoi);
+        if (!recvOk) break;
 
+        // Both protocols flag EOI on the last byte itself, and that byte is
+        // data: the standard talker holds CLK high before it, the receiver
+        // acknowledges, and "the character itself will still be coming"
+        // (pagetable.com/201, End of Stream). Dropping it cut the last byte
+        // off every file: T1 ended at the 'p' of "`ml.1.spr".
         buffer[length++] = byte;
     }
 

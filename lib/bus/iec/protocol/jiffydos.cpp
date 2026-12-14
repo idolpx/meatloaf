@@ -506,6 +506,90 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
 }
 
 
+// Four 2-bit bus states (bit 1 = CLK, bit 0 = DATA) to one byte: CLK carries
+// the even bit of each pair, DATA the odd one, pairs in the order the talker
+// sends them (bits 0+1 first). That is the mirror of transmitJiffyByte(),
+// which drives CLK from bit 0 and DATA from bit 1 of the same pair. Kept out
+// of the RAM function: IRAM has no room for it.
+__attribute__((noinline)) static uint8_t jrDecode(uint16_t p)
+{
+  uint8_t v = 0;
+  for (uint8_t i = 0; i < 4; i++)
+    {
+      uint8_t pv = (uint8_t)((p >> (8 - i * 2)) & 3);
+      if (pv & 2) v |= (uint8_t)(1 << (i * 2));
+      if (pv & 1) v |= (uint8_t)(1 << (i * 2 + 1));
+    }
+  return v;
+}
+
+
+// JiffyDOS receive timing, fixed in code. These were run-time values until
+// 2026-12-14; the numbers below are the ones this drive needs. All in us after
+// the Go unless marked:
+//   JR_GAP_US   wait after the talker says "ready" and before the Go
+//   JR_S1..S4   the four pair samples, counted from the start of pair 0
+//   JR_EOI_US   the EOI flag sample
+//   JR_ACK_US   DATA goes LOW again (R8) and stays until the next Go
+//   JR_CUT_US   a change later than this is not pair 0, so the grid stays
+//               nominal; without it a byte that starts 1,1 read a full pair late
+// Measured 2026-12-14: 11 of 11 plain reads gave "00, OK,00,00" and crc32
+// CF1B17F9 (8 with the trace on, 3 with it off). These are that set, fixed.
+enum : uint8_t
+{
+  JR_GAP_US    = 36,
+  JR_SETTLE_US = 3,    // after the Go, before pair 0 is first read
+  JR_GRID_US   = 14,   // nominal start of pair 0 when there is no change to see
+  JR_S1_US     = 2,
+  JR_S2_US     = 12,
+  JR_S3_US     = 22,
+  JR_S4_US     = 33,
+  JR_EOI_US    = 44,
+  JR_ACK_US    = 50,
+  JR_CUT_US    = 12,
+};
+
+
+// Receive trace. The console switch `iec jiffy <id> t` turns it on, and
+// iecJiffyTraceDump() prints what the read recorded - after the read, never
+// between two bytes, so the trace cannot land inside the handshake window.
+#define IEC_JIFFY_TRACE_MAX 16
+DRAM_ATTR uint8_t iecJiffyTraceOn = 0;
+DRAM_ATTR uint8_t iecJiffyTraceN = 0;
+DRAM_ATTR uint16_t iecJiffyTraceP[IEC_JIFFY_TRACE_MAX];
+DRAM_ATTR uint8_t iecJiffyTraceB[IEC_JIFFY_TRACE_MAX];
+DRAM_ATTR uint8_t iecJiffyTraceE[IEC_JIFFY_TRACE_MAX];   // bit 1 = edge, bit 0 = eoi
+
+// Called from the RAM function with interrupts back on. It only stores numbers:
+// no formatting and no serial write, so the next byte's window is untouched.
+// Kept out of the RAM function on purpose: IRAM has no room for it.
+__attribute__((noinline)) void iecJiffyTraceRecord(bool edged, uint16_t p, uint8_t b, bool eoi)
+{
+  if( !iecJiffyTraceOn || iecJiffyTraceN >= IEC_JIFFY_TRACE_MAX ) return;
+  iecJiffyTraceP[iecJiffyTraceN] = p;
+  iecJiffyTraceB[iecJiffyTraceN] = b;
+  iecJiffyTraceE[iecJiffyTraceN] = (uint8_t)((edged ? 2 : 0) | (eoi ? 1 : 0));
+  iecJiffyTraceN++;
+}
+
+// Print one line per received byte. Called by the console after the read.
+void iecJiffyTraceDump()
+{
+  if( !iecJiffyTraceOn ) return;
+  for( uint8_t i = 0; i < iecJiffyTraceN; i++ )
+    {
+      uint16_t p = iecJiffyTraceP[i];
+      Serial.printf("  jr %s p[%u,%u,%u,%u,%u] b[%02X] eoi[%u]\r\n",
+                    (iecJiffyTraceE[i] & 2) ? "edge" : "nom",
+                    (unsigned)((p >> 8) & 3), (unsigned)((p >> 6) & 3),
+                    (unsigned)((p >> 4) & 3), (unsigned)((p >> 2) & 3),
+                    (unsigned)(p & 3), (unsigned)iecJiffyTraceB[i],
+                    (unsigned)(iecJiffyTraceE[i] & 1));
+    }
+  iecJiffyTraceN = 0;
+}
+
+
 // JiffyDOS, host receives from a talking device. The reference is the 1541
 // JiffyDOS talk routine and the matching C64 receive routine in
 // .archive/jiffydos-timing.txt (C64 JIFFYDOS-LOAD):
@@ -523,51 +607,107 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
   timer_init();
   noInterrupts();
 
-  // the talker shows "ready to send" by releasing CLK; the host answers by
-  // releasing DATA, and that is the only handshake
-  {
-    uint32_t t0 = micros();
-    while( !readPinCLK() )
-      {
-        if( !readPinATN() ) { interrupts(); return false; }
-        if( (micros()-t0)>5000 ) { interrupts(); return false; }
-      }
-  }
-  writePinDATA(true);
+  // The talker shows "ready to send" by releasing CLK. It stays busy until the
+  // controller releases DATA, so a held ack leaves it here for ~438us before
+  // its own timeout moves it on (capture /tmp/ml_dp.raw). Between the blocks
+  // of a file a 1541 needs tens of milliseconds to fetch the next sector, and
+  // the KERNAL waits here with no timeout at all (jiffydos-load.txt, $fb57
+  // jumps back to this wait while the drive loads the next block), so poll in
+  // 5ms steps with interrupts on, the way receiveIECByteHost() does. 200 steps
+  // is 1s, which only a dead device reaches.
+  interrupts();
+  bool clkHigh = false;
+  for( uint8_t i=0; i<200 && !clkHigh; i++ )
+    clkHigh = waitPinCLK(HIGH, 5000);
+  if( !clkHigh || !readPinATN() )
+    return false;
+
+  noInterrupts();
+
+  // Leave a gap before the Go (JR_GAP_US). A C64 with JiffyDOS waits
+  // 36us between the talker releasing CLK ("ready to send") and releasing DATA
+  // (capture /tmp/ml_c64u.raw); with 1us the drive answered 42us late instead
+  // of 13us (probe capture /tmp/ml_probe.raw).
   timer_reset();
+  timer_wait_until(JR_GAP_US);
+
+  // The "ready" seen above may have been a short CLK pulse: this drive releases
+  // CLK while it loads, and a Go on that pulse sampled an idle bus as a byte
+  // (trace p[1,1,1,1] b[AA], 2026-12-14, one leading 0xAA before a good line in
+  // 1 of 8 reads). At the Go the drive must still be showing "ready".
+  if( !waitPinCLK(HIGH, 5000) ) { interrupts(); return false; }
 
   // In this direction the talker drives "line HIGH = 1" (transmitJiffyByte()
   // does `writePinCLK(data & bit(0))`), the opposite of the send direction.
-  timer_wait_until(17);                  // bits 0, 1
-  if( readPinCLK() )  data |= (1 << 0);
-  if( readPinDATA() ) data |= (1 << 1);
+#define JR_PAIR() ((uint8_t)((readPinCLK() ? 2 : 0) | (readPinDATA() ? 1 : 0)))
 
-  timer_wait_until(30);                  // bits 2, 3
-  if( readPinCLK() )  data |= (1 << 2);
-  if( readPinDATA() ) data |= (1 << 3);
+  // Go: DATA is released (cbmbus_doc "7 JiffyDOS.md", step R2). The talker
+  // starts pair 0 7..14 cycles later, so its first change marks the pair grid
+  // and takes out the talker's Go-detection jitter. When bits 0 and 1 are both
+  // 1 the lines are already HIGH and there is no change: the grid then uses the
+  // nominal start of 14 cycles, which is what the C64 counts (R3 = 14).
+  // Anchoring on the change alone made " OK" of "00, OK,00,00" wrong (0x4F and
+  // 0x4B both start 1,1); anchoring on the Go alone broke bytes that start at
+  // 7 cycles. Both cases are handled here.
+  writePinDATA(true);
+  timer_reset();
+  bool edged;
+  {
+    // Let the DATA release settle before the first pair is read. One microsecond
+    // after the Go the line can still be rising, and that edge was taken for
+    // pair 0's change, which anchored the grid up to 13us early and misread the
+    // byte. Pair 0 cannot start before 7us, so 3us is free.
+    timer_wait_until(JR_SETTLE_US);
+    uint8_t first = JR_PAIR();
+    uint8_t now = first;
+    uint8_t lim = JR_CUT_US;
+    while( now == first && timer_less_than(lim) )       // pair 0 start
+      now = JR_PAIR();
+    edged = (now != first);
+    if( !edged ) timer_wait_until(JR_GRID_US);          // pair 0 is 1,1
+    timer_reset();
+  }
 
-  timer_wait_until(41);                  // bits 4, 5
-  if( readPinCLK() )  data |= (1 << 4);
-  if( readPinDATA() ) data |= (1 << 5);
+  // cbmbus_doc timing table, receive direction, in cycles after the Go: pair 0
+  // at 14, pair 1 at 24, pair 2 at 34, pair 3 at 45, EOI at 55, and the
+  // controller's DATA change (R8) at 55-58. Measured on this drive: 13, 23,
+  // 34, 44 and 55. Every sample sits in the middle of its pair.
+  //
+  // The samples are 3us earlier than those centres on purpose: a byte that
+  // starts with two 1,1 pairs has no change to anchor on and uses the nominal
+  // 14, and this drive sometimes starts its grid at 7 instead (measured
+  // 2026-12-14 by misreading 'O'/'K' of "00, OK,00,00" a full pair late).
+  // Plain-read results on this drive, every sample set a full line with CRC
+  // CF1B17F9 unless noted:
+  //   5/15/26/37/45: 7 of 8, the miss was the 7us grid reading 'O'/'K' late
+  //   3/13/24/35/43: 8 of 8, then 7 of 8 with the samples on pair boundaries
+  //   2/12/22/33/44: 8 of 8, then 7 of 8 -- the miss was one extra leading byte,
+  //     which was our own early start, fixed by the "ready" check above; with
+  //     that check the same points gave 11 of 11.
+  uint16_t p = 0;   // 2-bit bus states, one per sample point
 
-  timer_wait_until(54);                  // bits 6, 7
-  if( readPinCLK() )  data |= (1 << 6);
-  if( readPinDATA() ) data |= (1 << 7);
+  timer_wait_until(JR_S1_US); p |= (uint16_t)JR_PAIR() << 8;
+  timer_wait_until(JR_S2_US); p |= (uint16_t)JR_PAIR() << 6;
+  timer_wait_until(JR_S3_US); p |= (uint16_t)JR_PAIR() << 4;
+  timer_wait_until(JR_S4_US); p |= (uint16_t)JR_PAIR() << 2;
+  timer_wait_until(JR_EOI_US); p |= (uint16_t)JR_PAIR() << 0;   // EOI flag (R7)
+#undef JR_PAIR
 
-  // CLK set after the last pair means EOI (same document); an all-high pair
-  // with no EOI is the talker's error state
-  timer_wait_until(67);
-  bool clk_high = readPinCLK();
-  bool dat_high = readPinDATA();
-  eoi = (clk_high && !dat_high);
+  data = jrDecode(p);
+  eoi = ((p & 2) != 0) && ((p & 1) == 0);
 
-  // acknowledge receipt
-  timer_wait_until(73);
+  // step R8: the controller pulls DATA LOW to say "busy, byte taken" and holds
+  // it until the next Go. A short pulse instead was measured on 2026-12-13 to
+  // leave the same 494us wait and to read 1 byte instead of 7 (/tmp/ml_p70.raw),
+  // so the width knob that used to sit here is gone.
+  timer_wait_until(JR_ACK_US);
   writePinDATA(false);
 
   interrupts();
 
-  return !(clk_high && dat_high);
+  iecJiffyTraceRecord(edged, p, data, eoi);
+
+  return (p & 3) != 3;
 }
 
 
@@ -579,10 +719,11 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
 //    50us after DATA low,
 //  - CLK LOW with DATA released ends the block; a talker with no more data
 //    keeps DATA high and pulses CLK instead of starting.
-// Not yet checked against a real JiffyDOS 1541: see the note on iecJiffyTest in
-// the console command. Not RAMFUNC: IRAM overflowed by 20 bytes with it, and a
-// loader with no per-bit handshake must run from SRAM once it is verified (see
-// the fast loader notes in AGENTS.md).
+// One hardware attempt on 2026-12-14 (a directory opened on channel 0, SA 0x61)
+// got one byte and then stopped, so this is not trusted yet and no command uses
+// it. Not RAMFUNC: IRAM overflowed by 20 bytes with it, and a loader with no
+// per-bit handshake must run from SRAM once it is verified (see the fast
+// loader notes in AGENTS.md).
 bool IECBusHandler::receiveJiffyBlockHost(uint8_t *buffer, uint8_t &numBytes, uint8_t maxBytes, bool &eoi)
 {
   numBytes = 0;

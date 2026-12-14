@@ -145,10 +145,21 @@ public:
     // reads the data phase with the Jiffy byte protocol ("iec jiffy").
     uint8_t readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forceJiffy = false);
 
-    // Read one JiffyDOS block from channel 2 of a device. Fills numBytes and
-    // returns false when the device does not start a block (or has no more
-    // data). Uses receiveJiffyBlockHost().
+    // True when the last readStatus() reached the drive's end-of-stream flag,
+    // so the whole line arrived. A read that stopped early leaves it false.
+    bool lastStatusComplete() const { return m_statusEoi; }
+
+    // Read one JiffyDOS block from the channel the device has open. SA 0x61 is
+    // the JiffyDOS block request, so a channel must be open first; without one
+    // the drive has nothing to send. Fills numBytes and returns false when the
+    // device does not start a block (or has no more data).
     bool readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint8_t& numBytes);
+
+    // Reset the command channel the way the C64 does before a status read:
+    // OPEN 15, CLOSE 15, then a 20 ms wait. Without it a status read after the
+    // line was already read comes back empty. Used by readStatus(forceJiffy)
+    // and by the console's reference read in "iec jiffy".
+    void resetStatusChannel(uint8_t devnr);
 
     // Open a channel on a device and write data to it.
     // channel: 2-14 for sequential files, 1 for save
@@ -172,7 +183,14 @@ public:
     // heap where there is no PSRAM) and the caller frees it with
     // heap_caps_free(). Returns nullptr when the stream did not end with EOI;
     // length holds the bytes that did arrive in either case.
-    uint8_t* readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& length);
+    // detectJiffy asks for the JiffyDOS detection answer on the TALK byte and
+    // reads with the Jiffy byte protocol when the drive answers it. A drive
+    // without JiffyDOS ignores the detection and the standard protocol runs.
+    uint8_t* readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& length,
+                             bool detectJiffy = false);
+
+    // True when the last readFileToPsram() used the Jiffy byte protocol.
+    bool lastReadUsedJiffy() const { return m_lastReadJiffy; }
 
     // Close a channel on a device.
     bool closeChannel(uint8_t devnr, uint8_t channel);
@@ -248,6 +266,8 @@ private:
     uint8_t                          m_dataTrace;      // see lastDataTrace()
     bool                             m_probeByTalk;    // see lastProbeByTalk()
     uint32_t                         m_turnUs;         // see lastTurnaroundUs()
+    bool                             m_statusEoi;      // see lastStatusComplete()
+    bool                             m_lastReadJiffy;  // see lastReadUsedJiffy()
 };
 
 #endif // IECHOST_H

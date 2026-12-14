@@ -20,4 +20,5 @@
 // https://a1bert.kapsi.fi/Dev/burst/
 // https://web.archive.org/web/20220125025330/https://sites.google.com/site/h2obsession/CBM/C128/fast-serial-for-uiec
 // https://github.com/GideonZ/1541ultimate/issues/60
+// https://github.com/mist64/cbmbus_doc/blob/cb021f3454b499c579c265859ce67ba99e85652b/6%20Fast%20Serial.md
 //

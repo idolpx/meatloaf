@@ -185,7 +185,13 @@ class IECBusHandler
   uint32_t handSlow()    const { return m_handSlow; }
 
   // Did the last transmitIECByteHost(detectJiffy=true) get the JiffyDOS answer?
+  // This one is cleared by beginATNSequenceHost(), so it only holds inside the
+  // transaction that asked. Use jiffyAnswered() to read the answer afterwards.
   bool jiffyDetected() const { return m_jiffyDetected; }
+
+  // The answer of the last JiffyDOS detection. It survives the ATN sequences
+  // that follow the TALK, so a console command can report it after a read.
+  bool jiffyAnswered() const { return m_jiffyAnswered; }
 
   IECDevice *m_currentDevice;
   IECDevice *m_devices[IEC_MAX_DEVICES];
@@ -289,6 +295,7 @@ class IECBusHandler
   uint32_t m_atnAckUs;
   uint32_t m_handLastUs, m_handDelayUs, m_handMaxUs, m_handCount, m_handSlow;
   volatile bool m_jiffyDetected;
+  volatile bool m_jiffyAnswered;
 
   // Dedicated enable/disable latch for end()/begin(), checked by task() before
   // touching anything else.
