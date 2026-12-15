@@ -530,9 +530,16 @@ IECDriveType IECHost::detectDrive(uint8_t devnr)
 {
     uint8_t fea4[2] = {0}, a6e8[2] = {0}, e5c5[2] = {0};
 
-    resetStatusChannel(devnr);
-    if (!openCommandChannel(devnr)) return IEC_DRV_UNKNOWN;
-    if (memoryRead(devnr, 0xFEA4, 2, fea4) != 2) memset(fea4, 0, 2);
+    // A drive still busy (a 1581 resetting after a UI holds the bus ~2.5 s,
+    // 2026-12-15) answers nothing: try the first probe again for ~5 s before
+    // calling the drive unknown.
+    bool answered = false;
+    for (uint8_t i = 0; i < 10 && !answered; i++) {
+        if (i > 0) vTaskDelay(pdMS_TO_TICKS(500));
+        resetStatusChannel(devnr);
+        answered = openCommandChannel(devnr) && memoryRead(devnr, 0xFEA4, 2, fea4) == 2;
+    }
+    if (!answered) return IEC_DRV_UNKNOWN;
     if (memoryRead(devnr, 0xA6E8, 2, a6e8) != 2) memset(a6e8, 0, 2);
     if (memoryRead(devnr, 0xE5C5, 2, e5c5) != 2) memset(e5c5, 0, 2);
 
@@ -542,7 +549,9 @@ IECDriveType IECHost::detectDrive(uint8_t devnr)
         char status[64] = { 0 };
         if (sendCommandReopen(devnr, "UI")) {
             vTaskDelay(pdMS_TO_TICKS(1000));
-            readStatus(devnr, status, sizeof(status));
+            // a 1581 is still resetting after a second (see identify())
+            for (uint8_t i = 0; i < 5 && readStatus(devnr, status, sizeof(status)) == 0; i++)
+                vTaskDelay(pdMS_TO_TICKS(250));
         }
         t = iecClassifyDrive(fea4, a6e8, e5c5, status);
     }
