@@ -1,3 +1,20 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
 // -----------------------------------------------------------------------------
 // IECHost.cpp — Commodore IEC serial bus master for Meatloaf
 //
@@ -471,7 +488,7 @@ bool IECHost::openCommandChannel(uint8_t devnr)
     return cmdOpen(devnr, IEC_CHANNEL_CMD, "", 0);
 }
 
-bool IECHost::sendCommandReopen(uint8_t devnr, const char* cmd)
+bool IECHost::sendCommandReopen(uint8_t devnr, const char* cmd, bool jiffy)
 {
     if (cmd == nullptr || cmd[0] == '\0') return false;
     // EOI on the last byte. Without it the drive acknowledged the bytes but
@@ -479,7 +496,7 @@ bool IECHost::sendCommandReopen(uint8_t devnr, const char* cmd)
     // came back as 1 byte with EOI while the status still said 00, OK), so
     // this drive executes the command at the EOI, not at UNLISTEN.
     return writeChannel(devnr, IEC_CHANNEL_CMD, (const uint8_t*) cmd,
-                        (uint16_t) strlen(cmd), true);
+                        (uint16_t) strlen(cmd), true, jiffy);
 }
 
 
@@ -885,7 +902,8 @@ bool IECHost::writeData(uint8_t devnr, uint8_t channel,
 }
 
 bool IECHost::writeChannel(uint8_t devnr, uint8_t channel,
-                           const uint8_t* data, uint16_t len, bool eoi)
+                           const uint8_t* data, uint16_t len, bool eoi,
+                           bool jiffy)
 {
     if (len == 0) return true;
 
@@ -898,9 +916,9 @@ bool IECHost::writeChannel(uint8_t devnr, uint8_t channel,
     // JiffyDOS does. The answer is valid for this session only, so every
     // session asks again instead of trusting a stored result.
     m_atnJiffy = false;
-    bool ok = atnByte(IEC_CMD_LISTEN | (devnr   & 0x1F), false, true, true);
+    bool ok = atnByte(IEC_CMD_LISTEN | (devnr   & 0x1F), false, jiffy, jiffy);
     if (ok) ok = atnByte(IEC_CMD_REOPEN | (channel & 0x0F));
-    bool jiffy = ok && m_atnJiffy;
+    jiffy = ok && m_atnJiffy;
 
     m_bus.endATNSequenceHost();
 

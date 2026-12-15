@@ -197,7 +197,10 @@ class IECBusHandler
   // rxAnchorMiss: a receive found the talker no longer "ready" at the Go, or
   // read the idle-bus pattern as the EOI flag. txNoAck: a send got no
   // acknowledge from the listener. Counted so failures are measured, not guessed.
-  struct JiffyStats { uint32_t rxBytes, txBytes, rxAnchorMiss, txNoAck; };
+  // rxLate/txLate: bytes during which the host itself ran late (a stall of a
+  // few us with interrupts off) at a point the other side samples without a
+  // handshake. Such a byte may be wrong; the block mover repeats the block.
+  struct JiffyStats { uint32_t rxBytes, txBytes, rxAnchorMiss, txNoAck, rxLate, txLate; };
   const JiffyStats &jiffyStats() const { return m_jiffyStats; }
 
   IECDevice *m_currentDevice;

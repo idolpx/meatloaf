@@ -789,9 +789,10 @@ static int iec(int argc, char **argv)
                       (unsigned long)IEC.handMaxUs(), (unsigned long)IEC.handSlow(),
                       (unsigned long)IEC.handCount());
         const auto &js = IEC.jiffyStats();
-        Serial.printf("jiffy[rx %lu, tx %lu, rx anchor miss %lu, tx no ack %lu]\r\n",
+        Serial.printf("jiffy[rx %lu, tx %lu, rx anchor miss %lu, tx no ack %lu, rx late %lu, tx late %lu]\r\n",
                       (unsigned long)js.rxBytes, (unsigned long)js.txBytes,
-                      (unsigned long)js.rxAnchorMiss, (unsigned long)js.txNoAck);
+                      (unsigned long)js.rxAnchorMiss, (unsigned long)js.txNoAck,
+                      (unsigned long)js.rxLate, (unsigned long)js.txLate);
         return EXIT_SUCCESS;
     }
     else if (strcmp(argv[1], "reset") == 0)

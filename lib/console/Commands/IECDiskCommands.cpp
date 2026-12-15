@@ -323,7 +323,7 @@ int iecDiskDump(int argc, char **argv)
                   (unsigned long) g.blocks,
                   (unsigned long) iecImageSize(g, tally.any() && fmt != IEC_IMG_DNP),
                   (unsigned long)((esp_timer_get_time() - t0) / 1000000),
-                  host.lastReadUsedJiffy() ? "JiffyDOS" : "standard");
+                  mover.dataUsedJiffy() ? "JiffyDOS" : "standard");
     if (tally.any())
     {
         Serial.printf("  %lu error blocks:", (unsigned long) tally.errors);
@@ -619,7 +619,7 @@ int iecDiskWrite(int argc, char **argv)
     }
     Serial.printf("PASS: %lu blocks written in %lu s, protocol %s\r\n", (unsigned long) g.blocks,
                   (unsigned long)((esp_timer_get_time() - t0) / 1000000),
-                  host.lastWriteUsedJiffy() ? "JiffyDOS" : "standard");
+                  mover.dataUsedJiffy() ? "JiffyDOS" : "standard");
     return EXIT_SUCCESS;
 }
 

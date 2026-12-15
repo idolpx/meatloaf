@@ -34,11 +34,18 @@ static uint8_t statusCode(const char* s)
     return (uint8_t)((s[0] - '0') * 10 + (s[1] - '0'));
 }
 
+// About a quarter of the blocks have one late JiffyDOS byte (see
+// transmitJiffyByteHost()), so a block may need several tries.
+#define IEC_MOVER_LATE_TRIES 10
+
 bool IECStandardMover::command(const char* cmd)
 {
     for (uint8_t i = 0; i < 3; i++)
     {
-        if (m_host.sendCommandReopen(m_devnr, cmd))
+        // Always the standard protocol: a JiffyDOS byte the host sent a few us
+        // late can arrive with wrong bits, and a U2 with a wrong track or
+        // sector digit writes the block to another place on the disk.
+        if (m_host.sendCommandReopen(m_devnr, cmd, false))
             return true;
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
@@ -160,8 +167,25 @@ IECBlockResult IECStandardMover::readBlock(uint16_t t, uint8_t s, uint8_t buf[25
             continue;
         }
 
-        bool eoi = false;
-        uint16_t n = m_host.readChannel(m_devnr, IEC_MOVER_CHANNEL, buf, IEC_MOVER_BLOCK, eoi);
+        // A JiffyDOS byte the host sampled late may be wrong (rxLate counts
+        // it): the sector is still in the drive's buffer, so read it again.
+        uint16_t n = 0;
+        for (uint8_t again = 0; again < IEC_MOVER_LATE_TRIES; again++)
+        {
+            if (again > 0)
+            {
+                vTaskDelay(pdMS_TO_TICKS(10));   // off the phase of the stall
+                if (!command("B-P 2 0")) { n = 0; break; }
+            }
+            uint32_t late = m_host.jiffyStats().rxLate;
+            bool eoi = false;
+            n = m_host.readChannel(m_devnr, IEC_MOVER_CHANNEL, buf, IEC_MOVER_BLOCK, eoi);
+            m_dataJiffy = m_host.lastReadUsedJiffy();
+            if (n != IEC_MOVER_BLOCK || m_host.jiffyStats().rxLate == late) break;
+            n = 0;
+            snprintf(m_error, sizeof(m_error), "block %u/%u read late %u times", (unsigned) t, (unsigned) s,
+                     (unsigned) IEC_MOVER_LATE_TRIES);
+        }
         if (n == IEC_MOVER_BLOCK) return IEC_BLK_OK;
 
         snprintf(m_error, sizeof(m_error), "block %u/%u short (%u bytes): %s",
@@ -174,20 +198,37 @@ IECBlockResult IECStandardMover::writeBlock(uint16_t t, uint8_t s, const uint8_t
 {
     *dosCode = 0;
 
-    // The data goes in at buffer position 0: OPEN "#" leaves the pointer at 1.
-    if (!command("B-P 2 0"))
+    // A JiffyDOS byte the host sent late may reach the buffer with wrong bits
+    // (txLate counts it; 5 bytes in a 683-block write before this check,
+    // 2026-12-15). Nothing is on the disk until the U2, so send the block
+    // again.
+    for (uint8_t attempt = 0; ; attempt++)
     {
-        snprintf(m_error, sizeof(m_error), "B-P %u/%u failed: %s",
-                 (unsigned) t, (unsigned) s, m_host.lastError());
-        return IEC_BLK_FATAL;
-    }
-    // No EOI: PRINT#2 does not flag one either, and the block is complete at
-    // 256 bytes.
-    if (!m_host.writeChannel(m_devnr, IEC_MOVER_CHANNEL, buf, IEC_MOVER_BLOCK, false))
-    {
-        snprintf(m_error, sizeof(m_error), "block write %u/%u failed: %s",
-                 (unsigned) t, (unsigned) s, m_host.lastError());
-        return IEC_BLK_FATAL;
+        // The data goes in at buffer position 0: OPEN "#" leaves the pointer at 1.
+        if (!command("B-P 2 0"))
+        {
+            snprintf(m_error, sizeof(m_error), "B-P %u/%u failed: %s",
+                     (unsigned) t, (unsigned) s, m_host.lastError());
+            return IEC_BLK_FATAL;
+        }
+        // No EOI: PRINT#2 does not flag one either, and the block is complete
+        // at 256 bytes.
+        uint32_t late = m_host.jiffyStats().txLate;
+        if (!m_host.writeChannel(m_devnr, IEC_MOVER_CHANNEL, buf, IEC_MOVER_BLOCK, false))
+        {
+            snprintf(m_error, sizeof(m_error), "block write %u/%u failed: %s",
+                     (unsigned) t, (unsigned) s, m_host.lastError());
+            return IEC_BLK_FATAL;
+        }
+        m_dataJiffy = m_host.lastWriteUsedJiffy();
+        if (m_host.jiffyStats().txLate == late) break;
+        if (attempt + 1 >= IEC_MOVER_LATE_TRIES)
+        {
+            snprintf(m_error, sizeof(m_error), "block %u/%u sent late %u times", (unsigned) t, (unsigned) s,
+                     (unsigned) IEC_MOVER_LATE_TRIES);
+            return IEC_BLK_FATAL;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));           // off the phase of the stall
     }
 
     char cmd[32];

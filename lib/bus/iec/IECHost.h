@@ -1,3 +1,20 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
 // -----------------------------------------------------------------------------
 // IECHost - Commodore IEC serial bus master implementation for Meatloaf
 //
@@ -182,7 +199,10 @@ public:
     // only after openCommandChannel(): a repeated OPEN 15 takes another 1541
     // buffer, and CLOSE 15 closes EVERY open file, so neither belongs in a
     // loop.
-    bool sendCommandReopen(uint8_t devnr, const char* cmd);
+    // jiffy = false sends the command with the standard protocol even while
+    // JiffyDOS is on: every bit is handshaked, so a stall of the host cannot
+    // change a byte (the block mover's U1/U2/B-P carry track and sector).
+    bool sendCommandReopen(uint8_t devnr, const char* cmd, bool jiffy = true);
 
     // The same with an explicit length, for binary commands such as M-R whose
     // address bytes may be 0x00.
@@ -214,8 +234,11 @@ public:
     // The LISTEN byte asks for the JiffyDOS answer while the switch is on. A
     // drive that answers gets the data bytes with the Jiffy byte protocol; any
     // other drive gets the standard protocol.
+    // jiffy = false: standard protocol for this session (no JiffyDOS answer
+    // is asked for).
     bool writeChannel(uint8_t devnr, uint8_t channel,
-                      const uint8_t* data, uint16_t len, bool eoi = true);
+                      const uint8_t* data, uint16_t len, bool eoi = true,
+                      bool jiffy = true);
 
     // True when the last write session (writeChannel, sendCommand or cmdOpen)
     // used the Jiffy byte protocol. Follows the answer the drive gave on the

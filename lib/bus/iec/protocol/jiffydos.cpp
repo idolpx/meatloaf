@@ -469,6 +469,7 @@ enum : uint8_t
   JS_EOI_US    = 61,   // EOI/!EOI on CLK, read at 64us
   JS_ACK_US    = 64,   // status sample is over
   JS_HOLD_US   = 80,   // EOI level held past the sample window (C64: 20us)
+  JS_LATE_US   = 2,    // a write later than its time + this counts the byte as late
 };
 
 bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
@@ -498,24 +499,44 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
 
   // Go: release CLK. The 1541 sees this within a few microseconds and starts
   // its own timer, then samples the four pairs and the EOI flag.
-  writePinCLK(true);
+  //
+  // Nothing tells the host whether the drive sampled a pair before or after it
+  // was written, and noInterrupts() does not stop everything: something still
+  // stalls this core for up to ~9us with interrupts off. Measured 2026-12-15
+  // over a 683-block write (about 1M timing points): 224 points late by 1-8us,
+  // evenly spread, none later. A 2 MHz capture showed pairs written 8us late
+  // (pair 0 at 19us, pair 3 at 56.5us) reaching the disk with the previous
+  // pair's bits, 5 bytes per disk; one 5us late was still read right. So the
+  // host checks its own clock after the Go and after each pair and counts the
+  // byte as late (txLate) from 2us on; the block mover then sends the block
+  // again before the U2.
   timer_reset();
+  writePinCLK(true);
+  bool late = !timer_less_than(JS_LATE_US);
 
   timer_wait_until(JS_P0_US);
   writePinCLK(((data >> 4) & 1)==0);
   writePinDATA(((data >> 5) & 1)==0);
+  late |= !timer_less_than(JS_P0_US + JS_LATE_US);
+
 
   timer_wait_until(JS_P1_US);
   writePinCLK(((data >> 6) & 1)==0);
   writePinDATA(((data >> 7) & 1)==0);
+  late |= !timer_less_than(JS_P1_US + JS_LATE_US);
+
 
   timer_wait_until(JS_P2_US);
   writePinCLK(((data >> 3) & 1)==0);
   writePinDATA(((data >> 1) & 1)==0);
+  late |= !timer_less_than(JS_P2_US + JS_LATE_US);
+
 
   timer_wait_until(JS_P3_US);
   writePinCLK(((data >> 2) & 1)==0);
   writePinDATA(((data >> 0) & 1)==0);
+  late |= !timer_less_than(JS_P3_US + JS_LATE_US);
+
 
   // EOI: CLK released (HIGH) and DATA pulled (LOW). No EOI: CLK pulled LOW
   // and DATA released. A released DATA with a released CLK is the timeout
@@ -525,6 +546,9 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
   timer_wait_until(JS_EOI_US);
   writePinCLK(eoi);
   writePinDATA(!eoi);
+  late |= !timer_less_than(JS_EOI_US + JS_LATE_US);
+
+  if( late ) m_jiffyStats.txLate++;
   timer_wait_until(eoi ? JS_HOLD_US : JS_ACK_US);
   if( eoi ) writePinDATA(true);
 
@@ -591,6 +615,7 @@ enum : uint8_t
   JR_EOI_US    = 44,
   JR_ACK_US    = 50,
   JR_CUT_US    = 12,
+  JR_LATE_US   = 2,    // a sample later than its time + this counts the byte as late
 };
 
 
@@ -733,11 +758,16 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
   //     that check the same points gave 11 of 11.
   uint16_t p = 0;   // 2-bit bus states, one per sample point
 
-  timer_wait_until(JR_S1_US); p |= (uint16_t)JR_PAIR() << 8;
-  timer_wait_until(JR_S2_US); p |= (uint16_t)JR_PAIR() << 6;
-  timer_wait_until(JR_S3_US); p |= (uint16_t)JR_PAIR() << 4;
-  timer_wait_until(JR_S4_US); p |= (uint16_t)JR_PAIR() << 2;
+  // A sample taken late may read the next pair (see transmitJiffyByteHost()):
+  // count the byte as late (rxLate) and let the block mover read it again.
+  bool late = false;
+  timer_wait_until(JR_S1_US); p |= (uint16_t)JR_PAIR() << 8; late |= !timer_less_than(JR_S1_US + JR_LATE_US);
+  timer_wait_until(JR_S2_US); p |= (uint16_t)JR_PAIR() << 6; late |= !timer_less_than(JR_S2_US + JR_LATE_US);
+  timer_wait_until(JR_S3_US); p |= (uint16_t)JR_PAIR() << 4; late |= !timer_less_than(JR_S3_US + JR_LATE_US);
+  timer_wait_until(JR_S4_US); p |= (uint16_t)JR_PAIR() << 2; late |= !timer_less_than(JR_S4_US + JR_LATE_US);
   timer_wait_until(JR_EOI_US); p |= (uint16_t)JR_PAIR() << 0;   // EOI flag (R7)
+  late |= !timer_less_than(JR_EOI_US + JR_LATE_US);
+  if( late ) m_jiffyStats.rxLate++;
 #undef JR_PAIR
 
   data = jrDecode(p);

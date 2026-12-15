@@ -63,6 +63,9 @@ public:
     // finish; the block channel is open again afterwards.
     bool formatDisk(const char* cmd);
 
+    // Whether the last block's data went over JiffyDOS (commands never do).
+    bool dataUsedJiffy() const { return m_dataJiffy; }
+
 private:
     bool command(const char* cmd);              // PRINT#15 with retries
     uint8_t status(char* buf, uint8_t size);    // read channel 15, returns the code
@@ -71,6 +74,7 @@ private:
     IECHost& m_host;
     uint8_t  m_devnr = 0;
     char     m_error[96] = { 0 };
+    bool     m_dataJiffy = false;
 };
 
 #endif // IEC_BLOCK_MOVER_H
