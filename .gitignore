@@ -46,3 +46,6 @@ include/version.h
 .superpowers/
 
 **/*.pyc
+
+# IEC logic-analyzer captures (raw, large)
+.captures/
