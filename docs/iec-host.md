@@ -71,17 +71,31 @@ host mode with a dead interrupt.
 
 An ATN sequence starts with `beginATNSequenceHost()`:
 
-1. Release CLK and DATA, wait 50 us.
+1. Release DATA, wait 50 us. **CLK is left as it is**: after a byte the host
+   sent, CLK is LOW and stays LOW until ATN, as the C64 KERNAL keeps it.
+   Releasing it first means "talker ready" to a listening 1541, which releases
+   DATA and starts its EOI timer; ATN then arrives in the middle of that and
+   the drive never answered the UNLISTEN after `OPEN 2,"#"` (capture
+   2026-12-14).
 2. Refuse if another master already holds ATN LOW.
-3. Pull ATN LOW, wait 10 us.
+3. Pull ATN LOW, wait 10 us. `writePinATN()` uses the fast register path; the
+   `pinMode()` it used before took 130 us per call, and the host missed the
+   1541's 80 us CLK pulse on a TALK turn-around.
 4. Pull CLK LOW ("data not valid").
 5. Wait up to 1 ms for some device to pull DATA LOW (the ATN acknowledge).
    Record the acknowledge time (`lastAtnAckUs()`).
+6. Keep CLK LOW until 1 ms after ATN fell (the KERNAL's `W1MS` in LIST1). A
+   listener that just acknowledged a byte still holds DATA, so step 5 returns
+   at once; without this the host released CLK 8 us after pulling it.
 
 Each command byte is then sent with `transmitIECByteHost(data, eoi, detectJiffy)`:
 
-1. Release CLK, poll up to 1 s for DATA HIGH (the listener ready).
-2. Interrupts off.
+1. Release CLK, poll up to 1 s for DATA HIGH (the listener ready). The poll
+   runs with interrupts off, in 1 ms slices, so that seeing DATA HIGH and
+   pulling CLK LOW happen in one critical section: a task switch in between
+   delayed CLK by 421 us in a capture, the drive read an EOI, and took
+   `U1 2 0 ` as a complete command.
+2. Interrupts stay off.
 3. EOI: wait for DATA LOW, then DATA HIGH (the listener's 80 us acknowledge).
    No EOI: wait 80 us between bytes.
 4. Hold CLK LOW, set DATA to the bit, wait 60 us, release CLK for 60 us, pull
@@ -414,23 +428,20 @@ Both commands are in `IECCommands.cpp`.
 - Channel order matters: reset channel 15 **before** opening channel 2. A CLOSE
   15 closes every open file, including the block channel.
 
-Measured on the physical JiffyDOS 5.0 1541 (2026-12-14):
+Measured on the physical JiffyDOS 5.0 1541 (2026-12-14), JiffyDOS off
+(`iec jiffy disable`):
 
-- `iec dir 8` passed with `protocol: JiffyDOS`, 384 bytes, and listed
-  IDOLPX, MLB, ML.1-3.SPR, T1, DEVICESONBUS, 85, 51, CASTMAS and FB64.
-- Before the `B-P` fix, `iec dump 8 test` stopped after 6-316 blocks with a
-  short block and a `00, OK` status. The last runs read 118, 294 and 296
-  blocks. The `B-P` transfer has not run yet: the 1541 is wedged from the C64
-  read test, and only a power cycle clears it.
-- After a failure the 1541 holds DATA LOW and does not answer until it is
-  power-cycled. A board reboot does not reset the drive.
-- `iec write` has not been run end to end on this drive. The disk is full
-  (2 blocks free) and holds the user's files; a full-image write would replace
-  them.
-- A standard-mode test (`iec jiffy disable`, then `iec dir`) failed the same
-  way, but it ran on an already wedged drive. It does not prove the clean
-  standard path fails. The drive's serial port, the cable or the disk may be
-  marginal.
+- Earlier dumps stopped after 6-316 blocks. Logic-analyzer captures found
+  three host causes, all in section 3: the slow `writePinATN()`, an accidental
+  EOI from a task switch during the DATA-high poll, and CLK released before
+  ATN. With all three fixed, three dumps in a row read 683 blocks
+  (174848 bytes) each, with identical md5 (`5c918a05...`).
+- `c1541 -list` of the dump lists the same files as `iec dir 8`.
+- `c1541 -validate` changes 3 bytes, but the floppy itself is the cause:
+  `ML.1.SPR` is one block (19/0, link 0/77) while its directory entry says 2,
+  and 19/4 is an unreferenced empty block (`00 FF`) still marked in use.
+- `iec write` has not been run end to end on this drive. The disk holds the
+  user's files; writes are tested on a scratch disk only.
 
 ## 9. The virtual drive conflict
 
@@ -491,8 +502,7 @@ parser has no handler for it.
 
 ### Open items
 
-4. **Dump/write reliability.** Neither has reached 683 blocks on this drive.
-   Test a power-cycled drive on a short, known cable before changing more
-   protocol timing.
+4. **Write reliability.** Standard dump reaches 683 blocks (section 8);
+   `iec write` is untested end to end.
 5. **`readJiffyBlock()`** is implemented and unused. Leave it until the console
    has a caller; do not delete it as part of another change.

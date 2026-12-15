@@ -311,6 +311,9 @@ class IECBusHandler
 
 #ifdef IOREG_TYPE
   volatile IOREG_TYPE *m_regCLKwrite, *m_regCLKmode, *m_regDATAwrite, *m_regDATAmode;
+  // ATN mode/output registers: host mode asserts ATN through these, as it
+  // does CLK and DATA. pinMode() costs ~130 us there (gpio_config()).
+  volatile IOREG_TYPE *m_regATNmode, *m_regATNwrite;
   volatile const IOREG_TYPE *m_regATNread, *m_regCLKread, *m_regDATAread, *m_regRESETread, *m_regSRQread;
   IOREG_TYPE m_bitATN, m_bitCLK, m_bitDATA, m_bitRESET, m_bitSRQ;
 #ifdef IEC_USE_LINE_DRIVERS

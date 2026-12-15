@@ -281,7 +281,7 @@ bool IECBusHandler::waitPinCLK(bool state, uint16_t timeout)
 // SRQ and RESET are optional on many boards (pin 0xFF).
 // -----------------------------------------------------------------------------
 
-void IECBusHandler::writePinATN(bool v)
+void RAMFUNC(IECBusHandler::writePinATN)(bool v)
 {
 #ifdef IEC_SPLIT_ATN
   if( m_pinATNout==0xFF ) return;
@@ -292,9 +292,24 @@ void IECBusHandler::writePinATN(bool v)
 #endif
 #else
   if( m_pinATN==0xFF ) return;
-  // open collector: released = INPUT, asserted = OUTPUT driving LOW
+  // open collector: released = INPUT, asserted = OUTPUT driving LOW.
+  // pinMode()/digitalWrite() here measured 130 us per call on lolin-d32-pro
+  // (gpio_config()). A 1541 pulls CLK low ~32 us after the host releases ATN
+  // on a TALK turn-around and lets go again ~80 us later, so the host missed
+  // the whole pulse, waited out its 1 s turn-around timeout and left the drive
+  // holding CLK (capture 2026-12-14, docs/iec-host.md section 8).
+#ifdef IOREG_TYPE
+  if( v )
+    pinModeFastExt(m_pinATN, m_regATNmode, m_bitATN, INPUT)
+  else
+    {
+      digitalWriteFastExt(m_pinATN, m_regATNwrite, m_bitATN, LOW);
+      pinModeFastExt(m_pinATN, m_regATNmode, m_bitATN, OUTPUT);
+    }
+#else
   digitalWrite(m_pinATN, v ? HIGH : LOW);
   if( v ) { pinMode(m_pinATN, INPUT); } else { pinMode(m_pinATN, OUTPUT); }
+#endif
 #endif
   // m_flags records whether ATN is ours. waitPin* compare it with the line to
   // tell a change on the bus from our own assertion.
@@ -391,9 +406,11 @@ bool IECBusHandler::beginATNSequenceHost()
 
   m_jiffyDetected = false;
 
-  // release our own lines first: a byte transfer leaves CLK LOW and the
-  // open collector line needs a moment to rise
-  writePinCLK(true);
+  // Release DATA, but leave CLK as it is: after a byte we sent, CLK is LOW and
+  // must stay LOW until ATN, as the C64 KERNAL keeps it. Releasing it first
+  // tells a listener "talker ready": a 1541 then releases DATA and starts its
+  // EOI timer, ATN arrives in the middle of that, and the drive never answered
+  // the UNLISTEN after OPEN 2,"#" (capture 2026-12-14).
   writePinDATA(true);
   delayMicrosecondsISafe(50);
 
@@ -432,6 +449,15 @@ bool IECBusHandler::beginATNSequenceHost()
       return false;
     }
   m_atnAckUs = (uint32_t)(micros()-t0);
+
+  // Hold CLK low for 1ms after ATN before the first byte, as the C64 KERNAL
+  // does (W1MS in LIST1). A listener that just acknowledged a byte still holds
+  // DATA, so the wait above returns at once; releasing CLK then (measured: 8us
+  // after pulling it) is shorter than the 1541's ATN interrupt latency, its ATN
+  // handler misses the CLK-low pulse and waits for one forever while holding
+  // DATA. Seen 2026-12-14 as the UNLISTEN after OPEN 2,"#" hanging for 1s.
+  uint32_t held = (uint32_t)(micros()-t0);
+  if( held<1000 ) delayMicrosecondsISafe(1000-held);
   return true;
 }
 
@@ -553,10 +579,22 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
   // After an OPEN the drive searches the whole disk first and holds DATA low
   // for that time, so poll in 5ms steps the way the KERNAL does with no
   // timeout at all: 200 steps is 1s, which only a dead device ever reaches.
+  //
+  // The poll runs with interrupts OFF, in 1ms slices, so that seeing DATA high
+  // and pulling CLK low (step 3/4) happen in one critical section. The
+  // listener starts its EOI timer the moment it releases DATA: a task switch
+  // between the poll and noInterrupts() delayed CLK by 421us in a dump capture
+  // (2026-12-14), the drive took "U1 2 0 " as a complete command ending in EOI
+  // and the block read that followed returned 1 byte. Interrupts are enabled
+  // for a moment between slices so the watchdog and the other core's IPIs run.
   writePinCLK(true);
   bool ready = false;
-  for( uint8_t i=0; i<200 && !ready; i++ )
-    ready = waitPinDATA(HIGH, 5000);
+  for( uint16_t i=0; i<1000 && !ready; i++ )
+    {
+      noInterrupts();
+      ready = waitPinDATA(HIGH, 1000);
+      if( !ready ) interrupts();
+    }
 
   if( !ready )
     {
@@ -564,10 +602,9 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
       return false;
     }
 
-  // from here on the byte is pure timing: an interrupt longer than the 60us bit
-  // window would be read as the previous bit. The device side runs its bit
-  // loops with interrupts off for the same reason.
-  noInterrupts();
+  // From here on the byte is pure timing, with interrupts still off: an
+  // interrupt longer than the 60us bit window would be read as the previous
+  // bit. The device side runs its bit loops with interrupts off too.
 
   if( eoi )
     {
@@ -640,10 +677,10 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
           writePinDATA(bitValue);
         }
 
-      std::string s_fail = "ATN changed during the byte";
-      if( !waitTimeout(60) ) { interrupts(); fail(s_fail.c_str()); return false; }
+      // (no std::string here: a heap allocation per bit with interrupts off)
+      if( !waitTimeout(60) ) { interrupts(); fail("ATN changed during the byte"); return false; }
       writePinCLK(true);             // CLK released = data valid
-      if( !waitTimeout(60) ) { interrupts(); fail(s_fail.c_str()); return false; }
+      if( !waitTimeout(60) ) { interrupts(); fail("ATN changed during the byte"); return false; }
       writePinCLK(false);            // CLK LOW = data not valid
     }
 
@@ -916,6 +953,8 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
   m_regSRQread   = portInputRegister(digitalPinToPort(pinSRQ));
   m_bitATN       = digitalPinToBitMask(pinATN);
   m_regATNread   = portInputRegister(digitalPinToPort(pinATN));
+  m_regATNmode   = portModeRegister(digitalPinToPort(pinATN));
+  m_regATNwrite  = portOutputRegister(digitalPinToPort(pinATN));
   m_bitCLK       = digitalPinToBitMask(pinCLK);
   m_regCLKread   = portInputRegister(digitalPinToPort(pinCLK));
   m_regCLKmode   = portModeRegister(digitalPinToPort(pinCLK));
