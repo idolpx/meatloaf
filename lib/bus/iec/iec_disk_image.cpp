@@ -192,3 +192,23 @@ uint8_t iecErrorByte(uint8_t dosCode)
     if (dosCode >= 20 && dosCode <= 29) return dosCode - 18;
     return 0;
 }
+
+void IECDumpTally::reset()
+{
+    errors = 0;
+    for (uint32_t i = 0; i < blocks; i++) errorBytes[i] = 0x01;
+}
+
+void IECDumpTally::record(uint32_t idx, uint8_t dosCode)
+{
+    if (idx >= blocks) return;
+    uint8_t b = iecErrorByte(dosCode);
+    if (b == 0) b = 0x01;            // not a disk error code: nothing to store
+    errorBytes[idx] = b;
+    if (b != 0x01) errors++;
+}
+
+bool iecDumpShouldAbort(uint8_t consecutiveFatal)
+{
+    return consecutiveFatal >= 1;
+}

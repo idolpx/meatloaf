@@ -86,4 +86,19 @@ bool           iecCanWrite(IECDriveType drive, IECImageFormat partitionFmt,
 // code - 18, anything else 0 (not a read error a disk can carry).
 uint8_t        iecErrorByte(uint8_t dosCode);
 
+// Error bookkeeping of a dump: one D64-style error byte per block (0x01 = OK).
+// errorBytes points at caller storage of `blocks` bytes.
+struct IECDumpTally {
+    uint32_t blocks;
+    uint32_t errors;
+    uint8_t* errorBytes;
+    void reset();                                  // all 0x01, errors 0
+    void record(uint32_t idx, uint8_t dosCode);    // a drive error marks the byte
+    bool any() const { return errors != 0; }
+};
+
+// Abort policy: a FATAL block result already includes the mover's retries,
+// so the first one ends the dump.
+bool iecDumpShouldAbort(uint8_t consecutiveFatal);
+
 #endif // IEC_DISK_IMAGE_H

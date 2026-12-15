@@ -1,0 +1,211 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
+#include "IECBlockMover.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+#define IEC_MOVER_CHANNEL 2
+#define IEC_MOVER_BLOCK   256
+
+// The DOS code at the start of a status line, 99 when there is none.
+static uint8_t statusCode(const char* s)
+{
+    if (s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9') return 99;
+    return (uint8_t)((s[0] - '0') * 10 + (s[1] - '0'));
+}
+
+bool IECStandardMover::command(const char* cmd)
+{
+    for (uint8_t i = 0; i < 3; i++)
+    {
+        if (m_host.sendCommandReopen(m_devnr, cmd))
+            return true;
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    return false;
+}
+
+uint8_t IECStandardMover::status(char* buf, uint8_t size)
+{
+    buf[0] = '\0';
+    if (m_host.readStatus(m_devnr, buf, size) == 0) return 99;
+    return statusCode(buf);
+}
+
+// Channel order matters: CLOSE 15 closes every open file on a 1541 (ROM
+// $DAD4), so channel 15 is reset BEFORE the block channel is opened, and then
+// opened once for the whole transfer. Every later command is PRINT#15.
+bool IECStandardMover::openChannels()
+{
+    m_host.resetStatusChannel(m_devnr);
+    if (!m_host.openForRead(m_devnr, IEC_MOVER_CHANNEL, "#") ||
+        !m_host.openCommandChannel(m_devnr))
+    {
+        snprintf(m_error, sizeof(m_error), "cannot open the block channel: %s",
+                 m_host.lastError());
+        return false;
+    }
+    // The drive can still be settling the new channel; a command that arrives
+    // in that window is not answered (measured 2026-12-14: "no status").
+    vTaskDelay(pdMS_TO_TICKS(500));
+    return true;
+}
+
+bool IECStandardMover::begin(uint8_t devnr, IECImageFormat fmt, uint8_t partition)
+{
+    m_devnr = devnr;
+    m_error[0] = '\0';
+
+    if (!openChannels()) return false;
+
+    char st[64];
+    if (fmt == IEC_IMG_D71)
+    {
+        // a 1571 in 1541 mode reads only side 1
+        if (!command("U0>M1") || status(st, sizeof(st)) != 0)
+        {
+            snprintf(m_error, sizeof(m_error), "U0>M1 failed: %s", st[0] ? st : m_host.lastError());
+            return false;
+        }
+    }
+    if (partition != 0)
+    {
+        char cmd[8];
+        snprintf(cmd, sizeof(cmd), "CP%u", (unsigned) partition);
+        uint8_t code = command(cmd) ? status(st, sizeof(st)) : 99;
+        if (code != 0 && code != 2)       // 02,PARTITION SELECTED
+        {
+            snprintf(m_error, sizeof(m_error), "%s failed: %s", cmd, st[0] ? st : m_host.lastError());
+            return false;
+        }
+    }
+    return true;
+}
+
+IECBlockResult IECStandardMover::readBlock(uint16_t t, uint8_t s, uint8_t buf[256], uint8_t* dosCode)
+{
+    *dosCode = 0;
+    char cmd[32];
+    snprintf(cmd, sizeof(cmd), "U1 %u 0 %u %u", (unsigned) IEC_MOVER_CHANNEL, (unsigned) t, (unsigned) s);
+
+    // A short block (the drive still busy with the U1, or channel 2 left
+    // without a talker) is retried with both channels reopened: up to 3 times,
+    // because a drive busy with a sector ignores a reset for several seconds.
+    for (uint8_t attempt = 0; attempt < 4; attempt++)
+    {
+        if (attempt > 0)
+        {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            if (!openChannels()) continue;
+        }
+
+        if (!command(cmd))
+        {
+            snprintf(m_error, sizeof(m_error), "U1 %u/%u failed: %s",
+                     (unsigned) t, (unsigned) s, m_host.lastError());
+            continue;
+        }
+
+        char st[64];
+        uint8_t code = status(st, sizeof(st));
+        if (code >= 20 && code <= 29)
+        {
+            *dosCode = code;
+            return IEC_BLK_DRIVE_ERROR;
+        }
+        if (code != 0)
+        {
+            snprintf(m_error, sizeof(m_error), "U1 %u/%u: %s",
+                     (unsigned) t, (unsigned) s, st[0] ? st : "no status");
+            // 30-34 is a garbled command (a bus fault) and "no status" a drive
+            // still busy: both are retried. Any other code is the drive's answer.
+            if (code != 99 && (code < 30 || code > 34)) return IEC_BLK_FATAL;
+            continue;
+        }
+
+        // U1 does not move the buffer pointer (1541 ROM $CD5F): without B-P
+        // the next read starts where the last one ended.
+        if (!command("B-P 2 0"))
+        {
+            snprintf(m_error, sizeof(m_error), "B-P %u/%u failed: %s",
+                     (unsigned) t, (unsigned) s, m_host.lastError());
+            continue;
+        }
+
+        bool eoi = false;
+        uint16_t n = m_host.readChannel(m_devnr, IEC_MOVER_CHANNEL, buf, IEC_MOVER_BLOCK, eoi);
+        if (n == IEC_MOVER_BLOCK) return IEC_BLK_OK;
+
+        snprintf(m_error, sizeof(m_error), "block %u/%u short (%u bytes): %s",
+                 (unsigned) t, (unsigned) s, (unsigned) n, m_host.lastError());
+    }
+    return IEC_BLK_FATAL;
+}
+
+IECBlockResult IECStandardMover::writeBlock(uint16_t t, uint8_t s, const uint8_t buf[256], uint8_t* dosCode)
+{
+    *dosCode = 0;
+
+    // The data goes in at buffer position 0: OPEN "#" leaves the pointer at 1.
+    if (!command("B-P 2 0"))
+    {
+        snprintf(m_error, sizeof(m_error), "B-P %u/%u failed: %s",
+                 (unsigned) t, (unsigned) s, m_host.lastError());
+        return IEC_BLK_FATAL;
+    }
+    // No EOI: PRINT#2 does not flag one either, and the block is complete at
+    // 256 bytes.
+    if (!m_host.writeChannel(m_devnr, IEC_MOVER_CHANNEL, buf, IEC_MOVER_BLOCK, false))
+    {
+        snprintf(m_error, sizeof(m_error), "block write %u/%u failed: %s",
+                 (unsigned) t, (unsigned) s, m_host.lastError());
+        return IEC_BLK_FATAL;
+    }
+
+    char cmd[32];
+    snprintf(cmd, sizeof(cmd), "U2 %u 0 %u %u", (unsigned) IEC_MOVER_CHANNEL, (unsigned) t, (unsigned) s);
+    if (!command(cmd))
+    {
+        snprintf(m_error, sizeof(m_error), "U2 %u/%u failed: %s",
+                 (unsigned) t, (unsigned) s, m_host.lastError());
+        return IEC_BLK_FATAL;
+    }
+
+    // A sector write takes about 20 ms; a status read during it gets no
+    // answer.
+    vTaskDelay(pdMS_TO_TICKS(100));
+    char st[64];
+    uint8_t code = status(st, sizeof(st));
+    if (code == 0) return IEC_BLK_OK;
+
+    *dosCode = code;
+    snprintf(m_error, sizeof(m_error), "U2 %u/%u: %s",
+             (unsigned) t, (unsigned) s, st[0] ? st : "no status");
+    return (code >= 20 && code <= 29) ? IEC_BLK_DRIVE_ERROR : IEC_BLK_FATAL;
+}
+
+void IECStandardMover::end()
+{
+    m_host.closeChannel(m_devnr, IEC_MOVER_CHANNEL);
+    m_host.closeChannel(m_devnr, IEC_CHANNEL_CMD);
+}

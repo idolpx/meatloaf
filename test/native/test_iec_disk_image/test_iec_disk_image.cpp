@@ -158,6 +158,30 @@ void test_error_byte(void)
     TEST_ASSERT_EQUAL_HEX8(0x00, iecErrorByte(66));
 }
 
+
+void test_dump_error_summary()
+{
+    uint8_t bytes[683];
+    IECDumpTally tally = { 683, 0, bytes };
+    tally.reset();
+    TEST_ASSERT_FALSE(tally.any());
+    tally.record(5, 23);
+    TEST_ASSERT_TRUE(tally.any());
+    TEST_ASSERT_EQUAL_UINT32(1, tally.errors);
+    TEST_ASSERT_EQUAL_HEX8(0x05, bytes[5]);
+    for (uint32_t i = 0; i < 683; i++)
+        if (i != 5) TEST_ASSERT_EQUAL_HEX8(0x01, bytes[i]);
+    tally.record(6, 0);                       // OK leaves the tally clean
+    TEST_ASSERT_EQUAL_UINT32(1, tally.errors);
+    TEST_ASSERT_EQUAL_HEX8(0x01, bytes[6]);
+}
+
+void test_dump_should_abort()
+{
+    TEST_ASSERT_FALSE(iecDumpShouldAbort(0));
+    TEST_ASSERT_TRUE(iecDumpShouldAbort(1));
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
@@ -173,5 +197,7 @@ int main(int, char**)
     RUN_TEST(test_choose_unknown_drive);
     RUN_TEST(test_write_refuses_mismatch);
     RUN_TEST(test_error_byte);
+    RUN_TEST(test_dump_error_summary);
+    RUN_TEST(test_dump_should_abort);
     return UNITY_END();
 }

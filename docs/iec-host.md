@@ -447,32 +447,34 @@ console.
 - `listener did not release DATA before the byte` means the drive holds DATA
   LOW at the start of a byte. Wait, or power-cycle the drive if it stays low.
 
-## 8. Disk access: `iec dump` and `iec write`
+## 8. Disk access: `iec dump`, `iec write` and `iec copy`
 
-Both commands are in `IECCommands.cpp`.
+The commands are in `IECDiskCommands.cpp`; the block transfer is an
+`IECBlockMover` (`lib/bus/iec/IECBlockMover.h`), so a faster transfer can replace
+the standard one without touching the commands.
 
-- A `.d64` image is 174848 bytes: 683 blocks of 256 bytes. That is
-  17x21 + 7x19 + 6x18 + 5x17 sectors. The 35-track format's 683 error bytes are
-  not in this file.
-- `iec dump <id> [file]` loops over the block order: track 1-17 all 21 sectors,
-  18-24 all 19, 25-30 all 18, 31-35 all 17. For each block it sends
-  `U1 2 0 <track> <sector>` on channel 15, reads the status, sends `B-P 2 0`
-  to reset the block buffer pointer, reads 256 bytes from channel 2 with EOI,
-  and writes the block to the file. This is OpenCBM's standard transfer
-  (`libd64copy/std.c`).
-- **U1 does not move the buffer pointer** (1541 ROM $CD5F, "block read without
-  changing buffer pointer"). Without `B-P 2 0` the next TALK starts where the
-  last read ended and returns 0 bytes; that is why earlier dumps stopped after
-  6-316 blocks with a short block and a `00, OK` status.
-- `iec write <id> [file]` writes the 256-byte block to channel 2, sends
-  `U2 2 0 <track> <sector>`, waits 100 ms, and reads the status. It resets
-  channel 15 before it opens channel 2, then opens 15 once for the U2 commands.
-- A short block is reported with the drive's status. The dump has a recovery
-  path: wait 1 s, reset status channel 15 (OPEN 15, CLOSE 15), reopen 15,
-  open channel 2 with `#`, wait 1 s, resend the `U1`, read the status, send
-  `B-P 2 0`, and read again.
+- `iec dump <id> [p<n>] <file>` detects the drive (`IECHost::detectDrive()`,
+  M-R `$FEA4`/`$A6E8`/`$E5C5`), picks the image format from the drive or, with
+  `p<n>`, from the partition's `G-P` type and size, and prints
+  `#8 1541 -> D64 (683 blocks)`. A file name with no extension gets the
+  format's. An extension names another format the drive can produce (`.d64` from
+  a 1571); one it cannot produce is refused before anything is read.
+- `IECStandardMover` is OpenCBM's standard transfer: reset channel 15, open
+  channel 2 with `#`, open 15 once; `U0>M1` for a D71 and `CP<n>` for a
+  partition; per block `U1 2 0 t s`, the status, `B-P 2 0`, then 256 bytes from
+  channel 2. **U1 does not move the buffer pointer** (1541 ROM $CD5F): without
+  `B-P 2 0` the next read starts where the last one ended and returns 0 bytes.
+- Status 20-29 is a disk error: the block is written as zeros, the error byte is
+  recorded and the image gets the error-info variant (D64/D71/D81). A short block
+  or a missing status is retried with both channels reopened, up to 3 times; a
+  failure after that ends the dump, removes the file and prints the bus levels.
+  ESC cancels and removes the file.
 - Channel order matters: reset channel 15 **before** opening channel 2. A CLOSE
   15 closes every open file, including the block channel.
+- **A whole CMD HD (`.dhd`) cannot be dumped over the bus.** Block commands
+  address the selected partition only, and the drive has no IEC command for raw
+  LBAs of the system area (HD-TOOLS does it with drive code). `iec dump <id>
+  x.dhd` says so; dump partitions with `p<n>`. Not hardware-tested (no CMD HD).
 
 Measured on the physical JiffyDOS 5.0 1541 (2026-12-14), JiffyDOS off
 (`iec jiffy disable`):
