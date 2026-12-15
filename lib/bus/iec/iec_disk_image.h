@@ -1,0 +1,89 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
+// The disk-image model of the IEC host's "iec dump/write/copy": image
+// formats and their geometry, the physical drive type, which image a drive
+// dumps to or can be written from, and D64-style error bytes. Pure data with
+// no device includes, so test/native/test_iec_disk_image compiles it directly.
+
+#ifndef IEC_DISK_IMAGE_H
+#define IEC_DISK_IMAGE_H
+
+#include <stdint.h>
+
+enum IECImageFormat : uint8_t {
+    IEC_IMG_D64,      // 1541: 35 tracks, 683 blocks
+    IEC_IMG_D71,      // 1571 double-sided: 70 tracks, 1366 blocks
+    IEC_IMG_D81,      // 1581: 80 tracks x 40, 3200 blocks
+    IEC_IMG_DNP,      // CMD native partition: N tracks x 256
+    IEC_IMG_DHD,      // a whole CMD HD
+    IEC_IMG_UNKNOWN
+};
+
+enum IECDriveType : uint8_t {
+    IEC_DRV_UNKNOWN,
+    IEC_DRV_1541,
+    IEC_DRV_1571,
+    IEC_DRV_1581,
+    IEC_DRV_CMD_HD,
+    IEC_DRV_CMD_FD,
+    IEC_DRV_CMD_RAMLINK,
+    IEC_DRV_CMD_RD
+};
+
+struct IECGeometry {
+    IECImageFormat fmt;
+    uint16_t       tracks;
+    uint32_t       blocks;  // 256-byte blocks; 0 when the size is not fixed (DHD)
+};
+
+// nativeTracks is the track count of a DNP (a CMD native partition); ignored
+// for every other format.
+IECGeometry    iecGeometry(IECImageFormat fmt, uint16_t nativeTracks = 0);
+// Sectors on a track, 0 for a track the format does not have. D71 side 2
+// (tracks 36-70) repeats the 1541 zones.
+uint16_t       iecSectorsPerTrack(IECImageFormat fmt, uint16_t track);
+// Image file size: 256 bytes per block, plus one error byte per block.
+uint32_t       iecImageSize(const IECGeometry& g, bool withErrors);
+// By the file extension, case-insensitive; UNKNOWN for anything else.
+IECImageFormat iecFormatFromName(const char* filename);
+// The type byte of a CMD G-P record: 1 native, 2 1541, 3 1571, 4 1581.
+IECImageFormat iecFormatFromPartitionType(uint8_t cmdType);
+
+// Classify a drive from its ROM bytes, as C64 OS does: M-R $FEA4 (CMD "HD",
+// "FD", "RL", "RD"), M-R $A6E8 ("58" = 1581), M-R $E5C5 ("57" = 1571, "54" =
+// 1541). The UI status text is the fallback. Any argument may be all zeros /
+// nullptr when that probe got no answer.
+IECDriveType   iecClassifyDrive(const uint8_t fea4[2], const uint8_t a6e8[2],
+                                const uint8_t e5c5[2], const char* uiStatus);
+const char*    iecDriveName(IECDriveType t);
+
+// The image format a whole-drive dump produces. requested is the format the
+// file name asks for (UNKNOWN = the drive's own). Returns UNKNOWN and sets
+// *why when the drive cannot produce it.
+IECImageFormat iecChooseDumpFormat(IECDriveType drive, IECImageFormat requested,
+                                   const char** why);
+// Whether an image may be written to a drive. partitionFmt is the format of
+// the selected CMD partition (UNKNOWN when no partition is used).
+bool           iecCanWrite(IECDriveType drive, IECImageFormat partitionFmt,
+                           IECImageFormat image, const char** why);
+
+// D64/D71/D81 error byte for a DOS status: 0/1 -> 0x01 (no error), 20..29 ->
+// code - 18, anything else 0 (not a read error a disk can carry).
+uint8_t        iecErrorByte(uint8_t dosCode);
+
+#endif // IEC_DISK_IMAGE_H
