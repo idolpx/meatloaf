@@ -351,12 +351,10 @@ bool RAMFUNC(GPIBusHandler::readPinATN)()
   return digitalReadFastExt(m_pinATN, m_regATNread, m_bitATN)!=0;
 }
 
-
 bool RAMFUNC(GPIBusHandler::readPinDAV)()
 {
   return digitalReadFastExt(m_pinDAV, m_regDAVread, m_bitDAV)!=0;
 }
-
 
 bool RAMFUNC(GPIBusHandler::readPinNRFD)()
 {
