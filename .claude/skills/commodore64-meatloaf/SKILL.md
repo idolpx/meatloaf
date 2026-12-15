@@ -368,10 +368,10 @@ Accepts relative paths (`cd dirname`, `cd..`), absolute paths
 | `cd:_` | Same, with `:` separator |
 | `cd..` | Go up one level (Unix-style) |
 | `cd:..` | Same, with `:` separator |
-| `cd^` | Go to root |
-| `cd/` | Go to root |
-| `cd/sd/` | Navigate to SD card root |
-| `cd//sd/games` | Navigate to SD card games folder |
+| `cd^` | Go to root of flash filesystem|
+| `cd//` | Go to root of current filesystem |
+| `cd^sd` | Navigate to SD card root |
+| `cd^sd/games` | Navigate to SD card games folder |
 | `cd http://server/path/` | Navigate to a URL |
 
 The directory listing is obtained by `load"$",8` (without changing the
@@ -382,16 +382,16 @@ current directory.
 ```basic
 open 15,8,15 : print#15,"cd games"  : rem go into GAMES directory
 open 15,8,15 : print#15,"cd.."      : rem go up one level
-open 15,8,15 : print#15,"cd/"       : rem go to root
-open 15,8,15 : print#15,"cd//sd"    : rem switch to SD card
+open 15,8,15 : print#15,"cd^"       : rem go to root of flash filesystem
+open 15,8,15 : print#15,"cd^sd"     : rem switch to SD card
 ```
 
 **Wedge:**
 ```
 @cd games
 @cd..
-@cd/
-@cd//sd
+@cd^
+@cd^sd
 ```
 
 ### Print Working Directory — `pwd`
@@ -796,7 +796,7 @@ run
 @ej+       ← enable JiffyDOS fast loader
 /cd games  ← navigate to games directory
 /$         ← list games
-/game      ← load and run a game
+^game      ← load and run a game
 ```
 
 ### Browse SD card
