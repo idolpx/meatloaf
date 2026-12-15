@@ -1,0 +1,498 @@
+# IECHost and the IEC bus
+
+Status: 2026-12-14. This document describes the code as it is, not as it is planned.
+
+- Host side: `lib/bus/iec/IECHost.h`, `lib/bus/iec/IECHost.cpp`
+- Bus and device side: `lib/bus/iec/IECBusHandler.h`, `.cpp`, `IECDevice.h`
+- JiffyDOS: `lib/bus/iec/protocol/jiffydos.cpp`
+- Console commands: `lib/console/Commands/IECCommands.cpp`
+
+The bus code began as David Hansle's IEC implementation for sd2iec-style
+devices. `IECHost` is the opposite role: Meatloaf is the bus master, the way a
+C64 is, and physical drives are the devices.
+
+## 1. Roles and architecture
+
+One `IECBusHandler` (`systemBus`, `IEC`) owns the three signal lines and can
+work in two roles:
+
+1. **Host (bus master).** `IECHost` wraps it. The host drives ATN and both
+   data lines, addresses devices with LISTEN/TALK, and owns the byte timing.
+2. **Device.** `IECDevice` subclasses sit on the same bus and answer their own
+   device numbers. `iecDrive` is a virtual 1541 driven by a 1541 ROM image
+   (`/sd/.rom/dos1541`). Printers and network devices are other subclasses.
+
+Both roles are mutually exclusive in time. `IECHost` calls
+`IECBusHandler::setHostMode(true)` for a transaction. `IECBusHandler::task()`
+returns at once while host mode is set, so the virtual devices stay silent for
+the whole transaction. This is why a host transaction must be short, and why a
+virtual drive on the same ID as a physical drive is a conflict (section 9).
+
+Host-mode work runs on the console executor task, not on the IEC bus task.
+`IECHost` is not a real-time task; its byte loops run with interrupts off and
+must be reviewed like any other IEC timing code.
+
+## 2. The bus
+
+Three open-collector lines, active LOW:
+
+- **ATN** - the master asserts it to start a command.
+- **CLK** - by the sender under ATN, by the talker in a data phase.
+- **DATA** - a data bit, an acknowledge, or a "busy" handshake, depending on
+  the phase.
+
+`writePinCLK(true)` and `writePinDATA(true)` **release** a line. `false` pulls
+it LOW. A device can hold a line LOW without the board driving it, which is the
+source of most stuck-bus failures: the host must wait for the device to release
+the line, not assume it has.
+
+The RESET line is input-only on the `lolin-d32-pro` build. The board **cannot
+reset a 1541**. Only the 1541's own power cycle clears a wedged drive. ATN can
+free a held line (`iec atn <ms>`, `resetBus()` uses a short pulse), but it does
+not reset the drive's DOS.
+
+### Host mode entry
+
+`enterHostMode()` does, in order:
+
+1. Wait up to 10 s for ATN, CLK and DATA to all read HIGH. A drive that is
+   reading or writing a sector holds DATA (and often CLK) LOW. Starting a
+   command in that window produces `listener did not release DATA before the
+   byte` and leaves the drive stuck.
+2. Start the transaction deadline (`setTimeout(ms)`, default 2000; the console
+   file commands raise it to 600000).
+3. Save and disable the ATN interrupt, then set `m_hostMode`.
+
+`exitHostMode()` releases both lines and restores the interrupt. Every failure
+path in `IECHost` must reach it; a missing call leaves the next transaction in
+host mode with a dead interrupt.
+
+## 3. Host side: ATN bytes
+
+An ATN sequence starts with `beginATNSequenceHost()`:
+
+1. Release CLK and DATA, wait 50 us.
+2. Refuse if another master already holds ATN LOW.
+3. Pull ATN LOW, wait 10 us.
+4. Pull CLK LOW ("data not valid").
+5. Wait up to 1 ms for some device to pull DATA LOW (the ATN acknowledge).
+   Record the acknowledge time (`lastAtnAckUs()`).
+
+Each command byte is then sent with `transmitIECByteHost(data, eoi, detectJiffy)`:
+
+1. Release CLK, poll up to 1 s for DATA HIGH (the listener ready).
+2. Interrupts off.
+3. EOI: wait for DATA LOW, then DATA HIGH (the listener's 80 us acknowledge).
+   No EOI: wait 80 us between bytes.
+4. Hold CLK LOW, set DATA to the bit, wait 60 us, release CLK for 60 us, pull
+   CLK LOW again. Eight bits, LSB first.
+5. Release DATA and wait up to 1 ms for the listener to pull it LOW. Wait
+   100 us of inter-byte gap. Interrupts on.
+
+The JiffyDOS detection marker is inserted **before bit 7** (`i == 7`): release
+DATA, wait 60 us, and wait up to 1 ms for the device to pull DATA LOW. If it
+does, the device answered. The answer is a ~96 us LOW pulse on a real 1541.
+The host waits for the pulse to end, then sends bit 7. The answer is stored in
+`m_jiffyDetected` (cleared by each ATN sequence) and `m_jiffyAnswered` (sticky).
+
+`IECHost::atnByte()` is the one place that decides whether a byte carries the
+marker:
+
+```cpp
+const bool d = wantJiffy(detect) && (address || m_atnJiffy);
+```
+
+- The **address byte** (LISTEN/TALK) always asks while the switch is on.
+- When the drive answers, `m_atnJiffy` is set and **every later byte in that
+  transaction** carries the marker: OPEN/CLOSE/REOPEN secondaries, UNLISTEN and
+  UNTALK.
+- A drive that does not answer (standard DOS) gets no marker on the later
+  bytes. The capture in section 7 shows why this matters: a standard drive
+  left holding DATA after a marked UNLISTEN could not start the next command.
+
+`m_atnJiffy` is reset at the start of each data transaction (`sendCommand`,
+`cmdOpen`, `writeChannel`, `readChannel`, `readFileToPsram`, `readJiffyBlock`).
+It is not a cached device property; the answer is valid for the session only.
+
+Two ATN exits exist:
+
+- `endATNSequenceHost()` releases ATN and both lines.
+- `endATNSequenceReceiveHost()` is the turn-around. It sets DATA LOW (receiver
+  ready) and CLK HIGH **while ATN is still LOW**, then releases ATN inside the
+  no-interrupt block. Doing it in the other order lets the drive release DATA
+  and pull CLK LOW first; the drive then holds CLK and the read stops with
+  `talker never released CLK`. The handover time is measured
+  (`handLastUs()`, `handMaxUs()`).
+
+## 4. Host side: standard data transfer
+
+`receiveIECByteHost()` is the standard receiver:
+
+1. Poll up to 1 s for the talker to release CLK ("ready to send").
+2. Release DATA ("ready for data").
+3. Wait 300 us for CLK LOW. If it does not come, this is EOI: pull DATA LOW
+   for 60 us as the acknowledge, then wait for CLK LOW. (The KERNAL uses
+   256 us; this drive read normal bytes as EOI at 256 us in about half the
+   scans, so the code uses 300 us.)
+4. Eight bits: wait CLK HIGH, sample DATA, wait CLK LOW.
+5. Pull DATA LOW ("busy, byte taken").
+
+`transmitIECByteHost()` sends the standard byte in the reverse direction. The
+listener acknowledges each byte with a DATA LOW pulse; EOI has its own
+DATA-low/DATA-high sequence.
+
+The first status byte can arrive with its bits one cell late: `'0'` (0x30) can
+read as 0x60. `readStatus()` corrects this only for the first byte, and only
+when the half of the value is a decimal digit. See the note in `IECHost.cpp`
+and captures `/tmp/ml_cap_stat5.raw`, `/tmp/ml_cap_stat7.raw`.
+
+## 5. Host side: the command layer
+
+Command constants (`IECHost.h`): `LISTEN = 0x20|id`, `TALK = 0x40|id`,
+`UNLISTEN = 0x3F`, `UNTALK = 0x5F`, `OPEN = 0xF0|ch`, `CLOSE = 0xE0|ch`,
+`REOPEN = 0x60|ch`.
+
+The high-level operations:
+
+| Function | Wire sequence |
+|---|---|
+| `sendCommand(id, cmd)` | LISTEN, OPEN 15, data (EOI), UNLISTEN |
+| `openCommandChannel(id)` | LISTEN, OPEN 15, UNLISTEN (no name) |
+| `sendCommandReopen(id, cmd)` | LISTEN, REOPEN 15, data (EOI), UNLISTEN |
+| `cmdOpen(id, ch, name)` | LISTEN, OPEN|ch, name (EOI), UNLISTEN |
+| `writeChannel(id, ch, data, eoi)` | LISTEN, REOPEN|ch, data (EOI), UNLISTEN |
+| `readChannel(id, ch, ...)` | TALK, REOPEN|ch, turn-around, data, UNTALK |
+| `readFileToPsram` | one TALK for the whole file, so no boundary byte is lost |
+| `readStatus(id, ...)` | TALK 15, REOPEN 15, status line, UNTALK |
+| `resetStatusChannel(id)` | LISTEN, OPEN 15, UNLISTEN, LISTEN, CLOSE 15, UNLISTEN, 20 ms |
+| `cmdClose(id, ch)` | LISTEN, CLOSE|ch, UNLISTEN |
+
+Rules learned from the 1541:
+
+- **Open channel 15 once.** Repeated OPEN 15 takes a new drive buffer. Send
+  later commands with REOPEN 15, the way `PRINT#15` does.
+- **CLOSE 15 closes every open file** (1541 DOS 2.6 branches to CLSALL). Never
+  put CLOSE 15 inside a block loop. `resetStatusChannel()` is only for a status
+  read that needs a fresh line.
+- **A leading CR breaks a JiffyDOS command.** `UI` sent with Jiffy returns
+  `73,JIFFYDOS 5.0 1541,00,00`; `\rUI` returns `31,SYNTAX ERROR`. The CR was
+  removed from every block command. In a standard session a leading CR is
+  accepted, which is why the old code had it.
+- **A TALK needs a secondary address.** The TALK address alone makes a 1541
+  enter its sender and go idle again; the channel comes from the secondary
+  byte. Every TALK sends REOPEN|channel.
+- **LISTEN does not keep DATA LOW on every drive.** A measured JiffyDOS 5.0
+  1541 does not use the "I am here" hold after LISTEN, so `probeDevice()` has a
+  TALK turn-around fallback.
+
+### Status reads
+
+`readStatus()` reads channel 15. A JiffyDOS drive answers a Jiffy status read
+with **one byte** (its own byte count says 1) unless channel 15 is reset first.
+With `resetStatusChannel()` (OPEN 15, CLOSE 15) the whole line comes. Both
+reads return the same `48 6F` prefix.
+
+The default status read therefore stays on the **standard** protocol, even
+when Jiffy is enabled. This is the one ATN path that `atnByte()` does not mark.
+`forceJiffy` (used by `iec jiffy`) resets the channel and reads with Jiffy.
+
+This is a deliberate exception. The real C64 capture marks the status TALK too
+(section 7), so a future change should unify it — but only with a working drive
+to test the one-byte behavior and the CLOSE 15 side effect. `readStatus()` is
+the one ATN path that does not go through `atnByte()`.
+
+### Class surface
+
+`IECDeviceInfo` (per device): `present`, `initialized`, `protocol`
+(`IEC_HOST_PROT_NONE`, `JIFFY`, `EPYX`, `FC3`, `AR6`, `DOLPHIN`, `SPEEDDOS`),
+`kind`, `status[256]`, `statusCode`.
+
+`scanBus(from, to)` probes a range and identifies each device. `probeDevice(id)`
+answers "is this ID present"; it sets `protocol = NONE` and does not negotiate.
+`identify(id)` sends `UI` and fills the status. The live protocol choice is the
+per-session `m_atnJiffy`, not `IECDeviceInfo::protocol`, so do not read that
+field as a negotiated result.
+
+Diagnostics: `lastError()`, `lastLevels()`, `lastAtnAckUs()`, `lastDataTrace()`,
+`lastTurnaroundUs()`, `handLastUs()`/`handMaxUs()`.
+
+### Deadlines and idle waits
+
+- Every transaction has `m_deadlineMs` (default 2000). `deadlineExpired()` is
+  checked in the read/write byte loops.
+- `waitListenerIdle(jiffy)` releases both lines and polls up to 5 s for the
+  drive to let go after a Jiffy send. A 1541 can hold the bus while it writes
+  the buffer it just received.
+- `sendCommand`/`cmdOpen`/`writeChannel` call it before the final UNLISTEN.
+- `readChannel` releases DATA and waits 200 us before UNTALK. A block read can
+  stop on the byte count instead of EOI, and the drive keeps the talker role
+  until it sees DATA HIGH.
+
+## 6. Device side
+
+The device role is an `IECDevice` on the same `IECBusHandler`. The bus handler
+answers ATN for every attached device; the subclass handles the command.
+
+### ATN interrupt and command decode
+
+- `atnRequest()` runs on the ATN falling edge. It pulls DATA LOW ("I am here")
+  so the master sees a device, releases CLK, and clears the Jiffy/SpeedDOS/
+  Dolphin detection flags for every device.
+- `handleATNSequence()` receives the primary address with
+  `receiveIECByteATN(primary, 1)`, then secondary addresses (byte number 2 and
+  later). It stops after a secondary address (`(data & 0x60) == 0x60`), except
+  CLOSE, which the 1541 processes immediately.
+- LISTEN calls `device->listen(secondary)`. TALK calls `device->talk(secondary)`
+  and then waits for the master's CLK HIGH role reversal. UNLISTEN/UNTALK call
+  `unlisten()`/`untalk()`.
+- With JiffyDOS enabled, TALK with secondary `0x61` switches the device into
+  **block transfer** mode (`S_JIFFY_BLOCK`), for `LOAD` of a whole file.
+
+### Device byte receive under ATN
+
+`receiveIECByteATN(data, bytenum)` is the device's mirror of the host sender:
+
+1. Wait CLK HIGH, release DATA, wait for DATA HIGH.
+2. Wait up to 200 us for CLK LOW. If it is late, the master is signalling EOI
+   under ATN: acknowledge with DATA LOW for 80 us, then continue.
+3. Eight bits: wait CLK HIGH, sample DATA, wait CLK LOW.
+4. Pull DATA LOW to acknowledge the byte.
+
+The Jiffy detection is checked at bit 7 of **byte 1**, the primary address:
+
+```cpp
+if( (i==7) && (bytenum==1) && !waitPinCLK(HIGH, 200) )
+```
+
+If the addressed device has Jiffy enabled, it pulls DATA LOW for 80 us. This is
+the device's "yes, I am JiffyDOS" answer. The host's marker on later bytes is
+not answered by this emulation; the real 1541 runs the detection on every byte
+and its answer is visible where the data bit lets it show (section 7). The
+real answer is 96 us; this implementation uses 80 us.
+
+### Device data phase
+
+- `receiveIECByte(canWriteOk)`: release DATA, wait for CLK LOW (200 us EOI
+  window), read 8 bits, pull DATA LOW to acknowledge, call
+  `m_currentDevice->write(data, eoi)`.
+- `transmitIECByte(numData)`: pull CLK LOW for 80 us per bit, set DATA, release
+  CLK for 70 us; EOI keeps CLK HIGH before the first bit and waits for the
+  DATA LOW/HIGH acknowledge. A verify-error case (receiver already ready) also
+  sends EOI.
+- The device side of the Jiffy data phase:
+  - `receiveJiffyByte()` samples the four inverted pairs 14, 27, 38 and 51 us
+    after CLK HIGH and EOI at 64 us, then pulls DATA LOW at 80 us.
+  - `transmitJiffyByte()` writes pairs at 16.5, 27.5, 39 and 50 us after DATA
+    HIGH, then EOI at 61 us; the receiver acknowledges by pulling DATA LOW.
+  - `transmitJiffyBlock()` sends a whole LOAD block: it pulls DATA LOW and
+    releases CLK to start, writes the pairs at 6, 17, 27 and 39 us after each
+    Go, and ends with CLK LOW and DATA HIGH.
+
+### What the device callbacks see
+
+`IECDevice` gives `talk(secondary)`, `listen(secondary)`, `untalk()`,
+`unlisten()`, `canWrite()`, `write(data, eoi)`, `canRead()`, `read()` and
+`peek()`. All of them must return within the bus timing; `canWrite()` and
+`canRead()` may ask for more time by returning a negative value, and the bus
+handler retries. `IECFileDevice`/`iecDrive` implement CBM-DOS on top of these.
+
+The virtual 1541 is a separate device from the host. If a virtual drive and a
+physical drive share an ID, both answer, and the host's transactions fail. See
+section 9.
+
+## 7. JiffyDOS
+
+### Detection principle
+
+The controller marks a byte by holding CLK LOW past bit 6. A JiffyDOS device
+checks DATA at a fixed point and answers by pulling DATA LOW for about 96 us.
+The marker is a controller action, so the device only answers when the
+controller provides it. `IECHost` asks on the address byte, then on all later
+ATN bytes of a Jiffy session.
+
+### Real C64 to 1541 capture
+
+The captures are from a C64 Ultimate running JiffyDOS, talking to the 1541.
+They are 1 us per sample, stored one byte per sample with bit 0 = ATN, bit 1 =
+CLK, bit 2 = DATA (1 = HIGH). Files: `/tmp/ml_c64u_status2.raw`,
+`/tmp/ml_c64u_load.raw`.
+
+Every ATN byte has the detection. The gap before the last bit is 488 to 531 us
+on each byte; a normal bit gap is 96 to 163 us.
+
+| Byte | Extra gap before the last bit |
+|---|---|
+| LISTEN 8 | 500 us |
+| SA 15 | 531 us |
+| UNLISTEN | 488 us |
+| TALK 8 | 499 us |
+| SA 15 | 531 us |
+| UNTALK | 531 us |
+
+The drive's answer is a 96 us DATA LOW pulse where the data bit lets it show.
+The status capture shows two pulses: one on the TALK, one on the SA. So the C64
+marks the status TALK as well.
+
+After the drive's answer the C64 waits about 115 us before the last bit. The
+host does the same: `transmitIECByteHost()` waits 115 us after the answer when
+the drive answered (added 2026-12-14).
+
+### Host send byte
+
+`transmitJiffyByteHost()` writes the four pairs at 11, 24, 35 and 48 us after
+the Go (release CLK). The 1541 samples at 14, 27, 38, 51 and 64 us. EOI is sent
+at 61 us as CLK HIGH and DATA LOW, held to 80 us. The drive acknowledges by
+pulling DATA LOW within 1 ms.
+
+This is an open-loop send: a late level-4/5 interrupt of ~4 us can delay a pair
+past the drive's sample. There is no way to detect a corrupted byte from the
+send itself. The block command code therefore keeps its retries and waits.
+
+### Host receive byte
+
+`receiveJiffyByteHost()` waits for the talker to release CLK, waits 36 us after
+"ready", releases DATA (the Go), and samples the four pairs at 2, 12, 22 and
+33 us after the Go, EOI at 44 us, then pulls DATA LOW at 50 us.
+
+The first pair has no change to anchor on when its bits are both 1. The code
+uses a 12 us window to find pair 0's change; if there is none, it uses the
+nominal 14 us grid. Anchoring only on the change made ` OK` of
+`00, OK,00,00` read a full pair late; anchoring only on the Go broke bytes that
+start at 7 us. Both cases are handled. The measured sample set is codified in
+the `JR_*` enum.
+
+### Block protocol
+
+`readJiffyBlock()` sends TALK + secondary `0x61`. `receiveJiffyBlockHost()` then
+reads one block in escape mode:
+
+- A block starts with DATA LOW and CLK HIGH.
+- The host pulls DATA LOW for a short Go (4 us) and reads the block-end flag
+  from CLK there.
+- The pairs are sampled at 15, 25, 36 and 47 us after the Go (the talker writes
+  at 6, 17, 27, 39 us).
+- After the block, the talker releases CLK. DATA LOW means another block;
+  otherwise a CLK LOW pulse ends the stream.
+
+The dump and write use the **command channel** for block access (`U1`/`U2`),
+not the LOAD block protocol. A 1541 with JiffyDOS 5.0/6.01 stayed on the byte
+protocol after TALK `0x61` (CLK low + DATA high for ~550 us, then a byte), so
+`readJiffyBlock()` has no working path on this drive and is unused by the
+console.
+
+### Session rules
+
+- The detection answer is valid for the session only. Do not cache it.
+- The status read and channel 15 rules are in section 5.
+- `listener did not release DATA before the byte` means the drive holds DATA
+  LOW at the start of a byte. Wait, or power-cycle the drive if it stays low.
+
+## 8. Disk access: `iec dump` and `iec write`
+
+Both commands are in `IECCommands.cpp`.
+
+- A `.d64` image is 174848 bytes: 683 blocks of 256 bytes. That is
+  17x21 + 7x19 + 6x18 + 5x17 sectors. The 35-track format's 683 error bytes are
+  not in this file.
+- `iec dump <id> [file]` loops over the block order: track 1-17 all 21 sectors,
+  18-24 all 19, 25-30 all 18, 31-35 all 17. For each block it sends
+  `U1 2 0 <track> <sector>` on channel 15, reads the status, sends `B-P 2 0`
+  to reset the block buffer pointer, reads 256 bytes from channel 2 with EOI,
+  and writes the block to the file. This is OpenCBM's standard transfer
+  (`libd64copy/std.c`).
+- **U1 does not move the buffer pointer** (1541 ROM $CD5F, "block read without
+  changing buffer pointer"). Without `B-P 2 0` the next TALK starts where the
+  last read ended and returns 0 bytes; that is why earlier dumps stopped after
+  6-316 blocks with a short block and a `00, OK` status.
+- `iec write <id> [file]` writes the 256-byte block to channel 2, sends
+  `U2 2 0 <track> <sector>`, waits 100 ms, and reads the status. It resets
+  channel 15 before it opens channel 2, then opens 15 once for the U2 commands.
+- A short block is reported with the drive's status. The dump has a recovery
+  path: wait 1 s, reset status channel 15 (OPEN 15, CLOSE 15), reopen 15,
+  open channel 2 with `#`, wait 1 s, resend the `U1`, read the status, send
+  `B-P 2 0`, and read again.
+- Channel order matters: reset channel 15 **before** opening channel 2. A CLOSE
+  15 closes every open file, including the block channel.
+
+Measured on the physical JiffyDOS 5.0 1541 (2026-12-14):
+
+- `iec dir 8` passed with `protocol: JiffyDOS`, 384 bytes, and listed
+  IDOLPX, MLB, ML.1-3.SPR, T1, DEVICESONBUS, 85, 51, CASTMAS and FB64.
+- Before the `B-P` fix, `iec dump 8 test` stopped after 6-316 blocks with a
+  short block and a `00, OK` status. The last runs read 118, 294 and 296
+  blocks. The `B-P` transfer has not run yet: the 1541 is wedged from the C64
+  read test, and only a power cycle clears it.
+- After a failure the 1541 holds DATA LOW and does not answer until it is
+  power-cycled. A board reboot does not reset the drive.
+- `iec write` has not been run end to end on this drive. The disk is full
+  (2 blocks free) and holds the user's files; a full-image write would replace
+  them.
+- A standard-mode test (`iec jiffy disable`, then `iec dir`) failed the same
+  way, but it ran on an already wedged drive. It does not prove the clean
+  standard path fails. The drive's serial port, the cable or the disk may be
+  marginal.
+
+## 9. The virtual drive conflict
+
+`devices.json` can attach a virtual 1541 at ID 8. The physical 1541 is also
+ID 8 by default. Both answer the bus, and every host transaction contends:
+`listener did not release DATA before the byte`, `detection answered no`, and
+`iec jiffy` reading a status from the wrong device.
+
+The fix used on 2026-12-14:
+
+- After `disable 8` (console), `/.sys/devices.json` showed
+  `devices.iec.8.enabled = 0`.
+- A board reboot is needed to detach a virtual drive that is already attached.
+- After the reboot, `iec dir 8` read the physical drive and the directory
+  passed.
+
+The board boot log names the conflict: `Attached drive device #8` alongside
+`JiffyDOS protocol supported`. Check the log and `devices.json` before trusting
+a failed transfer.
+
+## 10. Console reference
+
+| Command | Effect |
+|---|---|
+| `iec sleep` | disable the whole IEC bus (`IEC.end()`) |
+| `iec sleep <id>` | disable that virtual device until reset/reboot |
+| `iec wake` | enable the whole IEC bus (`IEC.begin()`) |
+| `iec wake <id>` | enable that virtual device |
+| `iec scan [start] [end]` | probe IDs and identify what answers |
+| `iec dir [id]` | read the directory |
+| `iec load [id] {file}` | load a file to PSRAM |
+| `iec save [id] {file}` | save a local file |
+| `iec dump [id] {file}` | read all 683 blocks |
+| `iec write [id] {file}` | write all 683 blocks |
+| `iec jiffy [id]` | status read forced through Jiffy and channel 15 reset |
+| `iec jiffy [id] t` | the same read with the receive trace on |
+| `iec jiffy enable\|disable` | the host-wide Jiffy switch |
+| `iec atn [ms]` | hold ATN and read the lines |
+| `iec state [reset]` | host stage, line levels, timeouts |
+| `iec reset` | pulse RESET when wired; on this board (input only) free a held bus |
+
+`iec state` prints `stage[...]`, `bytes`, live ATN/CLK/DATA, `last[...]` and the
+hand-over timing. Use it after a failure; it says which wait expired.
+
+The registered command help also names `exclusive [id]`, but this build's
+parser has no handler for it.
+
+## 11. Open items
+
+### Known differences from the C64
+
+1. **Status TALK detection.** The capture marks it; `readStatus()` does not.
+   Changing it needs a drive test for the one-byte Jiffy status line and the
+   CLOSE 15 side effect.
+2. **Device-side detection on later ATN bytes.** The emulation answers only the
+   primary address byte; the real 1541 runs the detection on every byte. This
+   matters only if a real C64 host expects an answer on a secondary.
+
+### Open items
+
+4. **Dump/write reliability.** Neither has reached 683 blocks on this drive.
+   Test a power-cycled drive on a short, known cable before changing more
+   protocol timing.
+5. **`readJiffyBlock()`** is implemented and unused. Leave it until the console
+   has a caller; do not delete it as part of another change.

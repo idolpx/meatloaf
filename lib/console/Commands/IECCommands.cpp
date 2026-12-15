@@ -278,6 +278,14 @@ static int iecJiffyTest(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
+    // The test below forces a Jiffy read, so it cannot run while the protocol
+    // is off. Say so instead of showing a PASS that the setting forbids.
+    if (!IECHost::jiffyEnabled())
+    {
+        Serial.printf("JiffyDOS protocol is disabled: \"iec jiffy enable\"\r\n");
+        return EXIT_FAILURE;
+    }
+
     uint8_t devnr = BUS_DEVICEID_SYSTEM;
     if (argc >= 3)
     {
@@ -621,6 +629,8 @@ static int iecSave(int argc, char **argv)
         Serial.printf("FAIL: OPEN failed: %s\r\n", host.lastError());
         return EXIT_FAILURE;
     }
+    Serial.printf("  protocol: %s\r\n",
+                  host.lastWriteUsedJiffy() ? "JiffyDOS" : "standard");
 
     // One chunk of look-ahead: only the last chunk of the file may carry EOI,
     // and a stream does not always report its size.
@@ -681,18 +691,17 @@ static int iecSave(int argc, char **argv)
 // "listener did not release DATA before the byte" and the status afterwards
 // was 00, OK. Waiting is the only thing that helps: the command byte cannot be
 // sent while the drive is inside that retry.
-// Every command starts with a CR. A write that stopped partway (the drive was
-// busy) leaves its bytes in the drive's command buffer, and the next command is
-// appended to them: measured 2026-12-14, one broken U1 made the drive answer
-// 31, SYNTAX ERROR to every command of every run after it. The leading CR ends
-// that leftover line first, so the command that follows is parsed on its own.
+// A drive that is still reading a marginal sector holds DATA low, and the
+// command byte cannot start until it lets go. Wait a moment and resend. Do NOT
+// put a CR in front of the command: the drive answers 31 SYNTAX ERROR to it in
+// a Jiffy session (it is accepted in a standard one).
 static bool iecSendBlockCommand(IECHost &host, uint8_t devnr, const char *cmd)
 {
     for (uint8_t i = 0; i < 3; i++)
     {
         if (host.sendCommandReopen(devnr, cmd))
             return true;
-        vTaskDelay(pdMS_TO_TICKS(2000));
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
     return false;
 }
@@ -719,11 +728,8 @@ static int iecDump(int argc, char **argv)
 
     // A command write that stopped partway (the drive was busy) leaves its
     // bytes in the drive's command buffer, and every later command is appended
-    // to them. Measured 2026-12-14: one broken U1 made the drive answer
-    // 31, SYNTAX ERROR to the UI command of every run after it, and a lone CR
-    // did not clear it. OPEN 15 then CLOSE 15 does: CLOSE 15 discards every
-    // open file, so it also drops the half-read command (nothing is open yet).
-    host.sendCommand(devnr, "\r");
+    // to them. OPEN 15 then CLOSE 15 clears that: CLOSE 15 discards every open
+    // file, so it also drops the half-read command (nothing is open yet).
     host.resetStatusChannel(devnr);
 
     // The status string names the drive model. The 1541 is the one whose
@@ -759,6 +765,9 @@ static int iecDump(int argc, char **argv)
         out->close();
         return EXIT_FAILURE;
     }
+    Serial.printf("  protocol: %s\r\n",
+                  host.lastWriteUsedJiffy() ? "JiffyDOS" : "standard");
+
     // Channel 15 is already open from the UI command and stays open for the
     // whole dump: every U1 below is sent as PRINT#15 (LISTEN + REOPEN 15),
     // which takes no new buffer on the drive. CLOSE 15 must never be sent
@@ -781,7 +790,7 @@ static int iecDump(int argc, char **argv)
         for (uint8_t sector = 0; sector < sectors; sector++)
         {
             char cmd[32];
-            snprintf(cmd, sizeof(cmd), "\rU1 %u 0 %u %u", (unsigned) IEC_BLOCK_CHANNEL,
+            snprintf(cmd, sizeof(cmd), "U1 %u 0 %u %u", (unsigned) IEC_BLOCK_CHANNEL,
                      (unsigned) track, (unsigned) sector);
 
             if (!iecSendBlockCommand(host, devnr, cmd))
@@ -791,39 +800,72 @@ static int iecDump(int argc, char **argv)
                 ok = false;
                 break;
             }
+            if (blocks == 0)
+                Serial.printf("  block command: %s\r\n",
+                              host.lastWriteUsedJiffy() ? "JiffyDOS" : "standard");
 
-            // A sector read takes about 20 ms, and the drive does not answer
-            // a TALK while it runs. Give it that time before the block read.
-            vTaskDelay(pdMS_TO_TICKS(250));
+            // OpenCBM's standard transfer reads the U1 status, then resets
+            // the block buffer pointer with B-P before the TALK read. U1 is
+            // "block read without changing buffer pointer" (1541 ROM $CD5F),
+            // so without B-P the next read starts where the last one ended
+            // and returns 0 bytes (measured 2026-12-14: dumps stopped after
+            // 6-316 blocks with a short block and a 00, OK status).
+            char blockStatus[64] = { 0 };
+            host.readStatus(devnr, blockStatus, sizeof(blockStatus));
+            if (blockStatus[0] && strncmp(blockStatus, "00", 2) != 0)
+                Serial.printf("  U1 %u/%u status: %s\r\n",
+                              (unsigned) track, (unsigned) sector, blockStatus);
+            if (!iecSendBlockCommand(host, devnr, "B-P 2 0"))
+            {
+                snprintf(reason, sizeof(reason), "B-P %u/%u failed: %s",
+                         (unsigned) track, (unsigned) sector, host.lastError());
+                ok = false;
+                break;
+            }
 
-            // The block read is what checks U1: a sector the drive could not
+            // The status above is the U1 result; a sector the drive could not
             // read leaves an error line on the channel instead of 256 bytes,
-            // so a short read names the problem and its status is read below.
-            //
-            // There is no status read per block. A TALK 15 that follows a
-            // JiffyDOS block read is refused now and then (measured
-            // 2026-12-14: the dump stopped after 6 good blocks with "no talker
-            // turn-around"), while the TALK 2 that reads the block never does.
-            // The drive sends the block with the Jiffy byte protocol when the
-            // TALK asks for its detection answer: a JiffyDOS talker shows
-            // "ready" by RELEASING CLK, so the standard read waits for a CLK
-            // low that never comes (measured 2026-12-14: "no talker
-            // turn-around after TALK", and 0 bytes on the channel).
-            // "iec load" reads its file the same way and works. A drive
-            // without JiffyDOS ignores the request and the standard protocol
-            // runs.
+            // so a short read below also names the problem. Do not read the
+            // status AFTER the block read: a TALK 15 that follows a JiffyDOS
+            // block read is refused now and then (measured 2026-12-14), while
+            // the TALK 2 that reads the block never is.
             bool eoi = false;
             uint16_t n = host.readChannel(devnr, IEC_BLOCK_CHANNEL, block,
                                           IEC_BLOCK_SIZE, eoi);
 
             // One more try of the whole block: the drive can still have been
-            // busy with the first U1, which leaves nothing to read.
+            // busy with the first U1, which leaves nothing to read. A short
+            // block also leaves channel 2 without a talker now and then
+            // (measured 2026-12-14 at block 294 and 295), so the recovery
+            // closes channel 15 (which closes every file) and opens both
+            // channels again before the U1 is repeated.
             if (n != IEC_BLOCK_SIZE)
             {
-                vTaskDelay(pdMS_TO_TICKS(500));
-                if (iecSendBlockCommand(host, devnr, cmd))
+                // The U1 status is above; do not TALK 15 right after the block
+                // read, which a JiffyDOS drive refuses now and then.
+                Serial.printf("\r\n  short %u/%u (%u bytes) status: %s\r\n",
+                              (unsigned) track, (unsigned) sector, (unsigned) n,
+                              blockStatus[0] ? blockStatus : "no status");
+
+                // Retry the whole recovery: the drive can stay busy with the
+                // sector it was reading for several seconds, and a reset that
+                // arrives in that window is ignored.
+                for (uint8_t attempt = 0; attempt < 3 && n != IEC_BLOCK_SIZE; attempt++)
                 {
-                    vTaskDelay(pdMS_TO_TICKS(250));
+                    vTaskDelay(pdMS_TO_TICKS(1000));
+                    host.resetStatusChannel(devnr);
+                    bool reopened = host.openCommandChannel(devnr) &&
+                                    host.openForRead(devnr, IEC_BLOCK_CHANNEL, "#");
+                    vTaskDelay(pdMS_TO_TICKS(1000));
+                    if (!reopened || !iecSendBlockCommand(host, devnr, cmd))
+                        continue;
+                    char recoveredStatus[64] = { 0 };
+                    host.readStatus(devnr, recoveredStatus, sizeof(recoveredStatus));
+                    if (recoveredStatus[0] && strncmp(recoveredStatus, "00", 2) != 0)
+                        Serial.printf("  U1 %u/%u status: %s\r\n",
+                                      (unsigned) track, (unsigned) sector, recoveredStatus);
+                    if (!iecSendBlockCommand(host, devnr, "B-P 2 0"))
+                        continue;
                     eoi = false;
                     n = host.readChannel(devnr, IEC_BLOCK_CHANNEL, block,
                                          IEC_BLOCK_SIZE, eoi);
@@ -939,15 +981,18 @@ static int iecWrite(int argc, char **argv)
     IECHost host(IEC);
     host.setTimeout(20000);
 
+    // Clear any partial command left by an earlier run; see iecDump(). This
+    // must come BEFORE the block channel is opened: CLOSE 15 closes every
+    // open file, so doing it after the OPEN of channel 2 would close that too.
+    host.resetStatusChannel(devnr);
+
     if (!host.openForWrite(devnr, IEC_BLOCK_CHANNEL, "#"))
     {
         Serial.printf("FAIL: cannot open the block channel: %s\r\n", host.lastError());
         return EXIT_FAILURE;
     }
-
-    // Clear any partial command left by an earlier run; see iecDump().
-    host.sendCommand(devnr, "\r");
-    host.resetStatusChannel(devnr);
+    Serial.printf("  protocol: %s\r\n",
+                  host.lastWriteUsedJiffy() ? "JiffyDOS" : "standard");
 
     // One OPEN of the command channel for the whole write; each U2 below is
     // PRINT#15 (LISTEN + REOPEN 15). See iecDump() for why 15 stays open.
@@ -985,7 +1030,7 @@ static int iecWrite(int argc, char **argv)
         }
 
         char cmd[32];
-        snprintf(cmd, sizeof(cmd), "\rU2 %u 0 %u %u", (unsigned) IEC_BLOCK_CHANNEL,
+        snprintf(cmd, sizeof(cmd), "U2 %u 0 %u %u", (unsigned) IEC_BLOCK_CHANNEL,
                  (unsigned) track, (unsigned) sector);
         if (!host.sendCommandReopen(devnr, cmd))
         {
@@ -1162,7 +1207,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump [id] {file}|write [id] {file}|jiffy [id]|atn [ms]|state [reset]|reset]\r\n");
+    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump [id] {file}|write [id] {file}|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -1703,7 +1748,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump [id] {file}|write [id] {file}|jiffy [id]|atn [ms]|state|reset]");
+            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump [id] {file}|write [id] {file}|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {

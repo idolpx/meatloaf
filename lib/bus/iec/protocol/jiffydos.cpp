@@ -452,56 +452,79 @@ bool RAMFUNC(IECBusHandler::transmitJiffyBlock)(uint8_t *buffer, uint8_t numByte
 
 // ---- host side: the bus master as master of the same protocol ----
 
-// JiffyDOS, host sends to a listening device. Mirrors receiveJiffyByte():
-//   device releases DATA = "ready for data", host releases CLK = "ready to
-//   send" (this starts the device timer), 2 bits per step at fixed times,
-//   EOI on CLK at ~64us, device acknowledges at ~83us by pulling DATA LOW
+// JiffyDOS, host sends to a listening device. The reference is the C64's own
+// send routine, the one receiveJiffyByte() above already cites: bits 4+5 are
+// set 11 cycles after CLK HIGH (FC51), 6+7 at 24 (FC5A), 3+1 at 35 (FC62),
+// 2+0 at 48 (FC6B) and the EOI status at 61 (FC76). The 1541's receive
+// routine samples at 14, 27, 38, 51 and 64us, 3us after each write, so those
+// are the host's write times. The receiver reads "line LOW = 1"; each level is
+// inverted here.
+enum : uint8_t
+{
+  JS_SETTLE_US = 4,    // DATA released -> Go: the 1541 needs 4us here
+  JS_P0_US     = 11,   // pair 0, bits 4+5
+  JS_P1_US     = 24,   // pair 1, bits 6+7
+  JS_P2_US     = 35,   // pair 2, bits 3+1
+  JS_P3_US     = 48,   // pair 3, bits 2+0
+  JS_EOI_US    = 61,   // EOI/!EOI on CLK, read at 64us
+  JS_ACK_US    = 64,   // status sample is over
+  JS_HOLD_US   = 80,   // EOI level held past the sample window (C64: 20us)
+};
+
 bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
 {
   timer_init();
+
+  // The device signals "ready for data" by releasing DATA. A 1541 can take
+  // its time here after a sector it just wrote, so poll in 5ms steps with
+  // interrupts on; 200 steps is 1s, like the other waits.
+  bool ready = false;
+  for( uint8_t i=0; i<200 && !ready; i++ )
+    ready = waitPinDATA(HIGH, 5000);
+  if( !ready )
+    return false;
+
   noInterrupts();
 
-  // wait for the device to release DATA ("ready for data")
-  {
-    uint32_t t0 = micros();
-    while( !readPinDATA() )
-      {
-        if( !readPinATN() ) { interrupts(); return false; }
-        if( (micros()-t0)>5000 ) { interrupts(); return false; }
-      }
-  }
+  // Let DATA settle before the Go; the 1541 needs 4us here.
+  timer_reset();
+  timer_wait_until(JS_SETTLE_US);
 
-  // release CLK ("ready to send"), this starts the device's timer
+  // Go: release CLK. The 1541 sees this within a few microseconds and starts
+  // its own timer, then samples the four pairs and the EOI flag.
   writePinCLK(true);
   timer_reset();
 
-  // the device reads pairs at 14, 27, 38 and 51us from CLK released. The bit
-  // ordering is the one the 1541 JiffyDOS ROM uses.
-  // The receiver reads "line LOW = 1" in this direction (receiveJiffyByte()
-  // does `if(!readPinCLK()) data |= bit(4)`), so each level is inverted here.
-  writePinCLK(((data >> 4) & 1)==0);     // bits 4, 5
+  timer_wait_until(JS_P0_US);
+  writePinCLK(((data >> 4) & 1)==0);
   writePinDATA(((data >> 5) & 1)==0);
-  timer_wait_until(14);
 
-  writePinCLK(((data >> 6) & 1)==0);     // bits 6, 7
+  timer_wait_until(JS_P1_US);
+  writePinCLK(((data >> 6) & 1)==0);
   writePinDATA(((data >> 7) & 1)==0);
-  timer_wait_until(27);
 
-  writePinCLK(((data >> 3) & 1)==0);     // bits 3, 1
+  timer_wait_until(JS_P2_US);
+  writePinCLK(((data >> 3) & 1)==0);
   writePinDATA(((data >> 1) & 1)==0);
-  timer_wait_until(38);
 
-  writePinCLK(((data >> 2) & 1)==0);     // bits 2, 0
+  timer_wait_until(JS_P3_US);
+  writePinCLK(((data >> 2) & 1)==0);
   writePinDATA(((data >> 0) & 1)==0);
-  timer_wait_until(51);
 
-  writePinCLK(eoi);                      // EOI on CLK at ~61us
-  writePinDATA(true);                    // release DATA
-  timer_wait_until(64);
+  // EOI: CLK released (HIGH) and DATA pulled (LOW). No EOI: CLK pulled LOW
+  // and DATA released. A released DATA with a released CLK is the timeout
+  // error pattern, so DATA must be pulled here. Hold the level past the
+  // sample window (the C64 holds it 20us) and only then release DATA, so the
+  // acknowledge of the receiver can be seen below.
+  timer_wait_until(JS_EOI_US);
+  writePinCLK(eoi);
+  writePinDATA(!eoi);
+  timer_wait_until(eoi ? JS_HOLD_US : JS_ACK_US);
+  if( eoi ) writePinDATA(true);
 
   interrupts();
 
-  // the device acknowledges by pulling DATA LOW
+  // The 1541 acknowledges 83us after the Go by pulling DATA LOW.
   return waitPinDATA(LOW, 1000);
 }
 

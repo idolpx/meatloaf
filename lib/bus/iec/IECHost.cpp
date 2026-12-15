@@ -40,7 +40,8 @@ bool IECHost::s_jiffyEnabled = true;
 
 IECHost::IECHost(IECBusHandler& bus)
     : m_bus(bus), m_wasATNEnabled(false), m_deadlineMs(2000), m_startedUs(0),
-      m_dataTrace(0), m_probeByTalk(false), m_statusEoi(false), m_lastReadJiffy(false)
+      m_dataTrace(0), m_probeByTalk(false), m_statusEoi(false), m_lastReadJiffy(false),
+      m_lastWriteJiffy(false)
 {
 }
 
@@ -50,6 +51,18 @@ IECHost::IECHost(IECBusHandler& bus)
 
 void IECHost::enterHostMode()
 {
+    // A drive that is still reading or writing a sector holds DATA (and often
+    // CLK) low. Its ATN acknowledge still arrives, so the command looks fine,
+    // but the data phase then fails with "listener did not release DATA".
+    // Wait for the drive to let go before the transaction starts: 5ms steps,
+    // 10s in all. This is the one place every host transaction passes through;
+    // a drive retrying a bad sector can hold the bus for seconds.
+    for (uint16_t i = 0; i < 2000; i++)
+    {
+        if (m_bus.readPinATN() && m_bus.readPinCLK() && m_bus.readPinDATA()) break;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+
     m_startedUs = micros();   // this transaction's deadline starts here
     m_wasATNEnabled = m_bus.isATNInterruptEnabled();
     m_bus.setATNInterruptEnabled(false);
@@ -140,7 +153,7 @@ bool IECHost::talkTurnaround(uint8_t devnr)
     // A failed byte leaves ATN LOW. Every later scan would then report
     // "another bus master holds ATN low" and hide the real reason, so release
     // ATN on this path too.
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false);
+    bool ok = atnByte(IEC_CMD_TALK | (devnr & 0x1F), false, true, true);
 
     // The TALK address alone is not enough. 1541 DOS 2.6 enters its sender at
     // $E909 and calls $D0EB ("open channel for read") at $E90A; when that open
@@ -148,7 +161,7 @@ bool IECHost::talkTurnaround(uint8_t devnr)
     // $E8FA, without ever pulling CLK. The channel comes from the secondary
     // address byte, so send the status channel with the TALK address.
     if (ok)
-        ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | IEC_CHANNEL_CMD, false);
+        ok = atnByte(IEC_CMD_REOPEN | IEC_CHANNEL_CMD);
 
     if (!ok) {
         m_bus.endATNSequenceHost();
@@ -165,7 +178,7 @@ bool IECHost::talkTurnaround(uint8_t devnr)
 
     // UNTALK, so the drive stops talking again
     if (m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
+        atnByte(IEC_CMD_UNTALK);
     m_bus.endATNSequenceHost();
     return turned;
 }
@@ -181,7 +194,7 @@ bool IECHost::probeDevice(uint8_t devnr)
     }
 
     // Address the specific device as a listener under ATN
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_LISTEN | (devnr & 0x1F), false);
+    bool ok = atnByte(IEC_CMD_LISTEN | (devnr & 0x1F), false, true, true);
 
     // With ATN HIGH, unaddressed devices release DATA and the one we just
     // addressed pulls it LOW ("I am here") until UNLISTEN. The drive's DOS is
@@ -215,7 +228,7 @@ bool IECHost::probeDevice(uint8_t devnr)
 
     // UNLISTEN — broadcast cleanup so the listener is released
     if (!m_probeByTalk && m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN, false);
+        atnByte(IEC_CMD_UNLISTEN);
     m_bus.endATNSequenceHost();
 
     exitHostMode();
@@ -415,17 +428,27 @@ bool IECHost::sendCommand(uint8_t devnr, const char* cmd, uint8_t len)
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_LISTEN | (devnr & 0x1F), false);
-    if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_OPEN | IEC_CHANNEL_CMD, false);
+    // Every ATN byte asks for the JiffyDOS answer when the switch is on: a
+    // Jiffy drive checks each one, so the OPEN byte needs the marker too.
+    m_atnJiffy = false;
+    bool ok = atnByte(IEC_CMD_LISTEN | (devnr & 0x1F), false, true, true);
+    if (ok) ok = atnByte(IEC_CMD_OPEN | IEC_CHANNEL_CMD);
+    bool jiffy = ok && m_atnJiffy;
 
     m_bus.endATNSequenceHost();
 
     for (uint8_t i = 0; i < len && ok; i++)
-        ok = m_bus.transmitIECByteHost((uint8_t)cmd[i], (i == len - 1));
+    {
+        bool isLast = (i == len - 1);
+        ok = jiffy ? m_bus.transmitJiffyByteHost((uint8_t)cmd[i], isLast)
+                   : m_bus.transmitIECByteHost((uint8_t)cmd[i], isLast);
+    }
+    m_lastWriteJiffy = jiffy;
+    waitListenerIdle(jiffy);
 
     // UNLISTEN
     if (m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN, false);
+        atnByte(IEC_CMD_UNLISTEN);
     m_bus.endATNSequenceHost();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
@@ -475,25 +498,25 @@ void IECHost::resetStatusChannel(uint8_t devnr)
 
     if (m_bus.beginATNSequenceHost())
     {
-        bool okOpen = m_bus.transmitIECByteHost(IEC_CMD_LISTEN | (devnr & 0x1F), false);
-        if (okOpen) m_bus.transmitIECByteHost(IEC_CMD_OPEN | IEC_CHANNEL_CMD, false);
+        bool okOpen = atnByte(IEC_CMD_LISTEN | (devnr & 0x1F), false, true, true);
+        if (okOpen) atnByte(IEC_CMD_OPEN | IEC_CHANNEL_CMD);
         m_bus.endATNSequenceHost();
     }
     if (m_bus.beginATNSequenceHost())
     {
-        m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN, false);
+        atnByte(IEC_CMD_UNLISTEN);
         m_bus.endATNSequenceHost();
     }
 
     if (m_bus.beginATNSequenceHost())
     {
-        bool okClose = m_bus.transmitIECByteHost(IEC_CMD_LISTEN | (devnr & 0x1F), false);
-        if (okClose) m_bus.transmitIECByteHost(IEC_CMD_CLOSE | IEC_CHANNEL_CMD, false);
+        bool okClose = atnByte(IEC_CMD_LISTEN | (devnr & 0x1F), false, true, true);
+        if (okClose) atnByte(IEC_CMD_CLOSE | IEC_CHANNEL_CMD);
         m_bus.endATNSequenceHost();
     }
     if (m_bus.beginATNSequenceHost())
     {
-        m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN, false);
+        atnByte(IEC_CMD_UNLISTEN);
         m_bus.endATNSequenceHost();
     }
 
@@ -531,13 +554,17 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return 0; }
 
-    // forceJiffy also asks for the JiffyDOS detection answer on the TALK byte
+    // forceJiffy also asks for the JiffyDOS detection answer on the TALK byte,
+    // and makes the UNTALK carry the marker like the rest of that session.
+    m_atnJiffy = forceJiffy;
     bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false, forceJiffy);
     if (!ok && !m_bus.hasLastError())
         m_bus.fail("the device refused TALK");
 
     if (ok) {
-        ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | IEC_CHANNEL_CMD, false);
+        // With forceJiffy the drive is in its Jiffy session, so the secondary
+        // address needs the marker too; the standard status read does not.
+        ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | IEC_CHANNEL_CMD, false, forceJiffy);
         if (!ok && !m_bus.hasLastError())
             m_bus.fail("the device refused the talk secondary address");
     }
@@ -647,7 +674,7 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
 
     // UNTALK
     if (m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
+        atnByte(IEC_CMD_UNTALK);
     m_bus.endATNSequenceHost();
 
     m_bus.writePinCLK(true);
@@ -670,11 +697,13 @@ bool IECHost::readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint16_t& numBytes)
     enterHostMode();
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK | (devnr & 0x1F), false, true);
-    if (ok) ok = m_bus.jiffyDetected();
+    // Follow the host-wide switch like every other read.
+    m_atnJiffy = false;
+    bool ok = atnByte(IEC_CMD_TALK | (devnr & 0x1F), false, true, true);
     // 0x61 is the secondary address the drive reads as channel 0 in block mode
     m_bus.m_jiffyBlockPending = false;
-    if (ok) ok = m_bus.transmitIECByteHost(0x61, false);
+    if (ok) ok = atnByte(0x61);
+    if (ok && !m_atnJiffy) { m_bus.fail("the device did not answer JiffyDOS"); ok = false; }
     if (!ok) {
         m_bus.endATNSequenceHost();
     } else {
@@ -685,13 +714,47 @@ bool IECHost::readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint16_t& numBytes)
     }
 
     if (m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
+        atnByte(IEC_CMD_UNTALK);
     m_bus.endATNSequenceHost();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
 
     exitHostMode();
     return ok;
+}
+
+// One byte under ATN. While the switch is on, every ATN byte carries the
+// JiffyDOS detection marker, not only LISTEN/TALK: a Jiffy drive checks every
+// ATN byte it receives, and a later byte without the marker leaves its
+// receiver one bit out of step (measured 2026-12-14: OPEN and REOPEN bytes
+// without it left the drive holding DATA low). The answer is remembered in
+// m_atnJiffy for the data phase of the transaction.
+bool IECHost::atnByte(uint8_t b, bool eoi, bool detect, bool address)
+{
+    // An address byte asks for the answer even when the session is not known
+    // yet; every other byte carries the marker only when the drive has already
+    // answered. A standard drive must not see the marker on its UNLISTEN or
+    // status UNTALK: measured 2026-12-14, it kept DATA low after one and the
+    // next command could not start.
+    const bool d = wantJiffy(detect) && (address || m_atnJiffy);
+    bool ok = m_bus.transmitIECByteHost(b, eoi, d);
+    if (ok && d && m_bus.jiffyDetected())
+        m_atnJiffy = true;
+    return ok;
+}
+
+// Release CLK and DATA. After a Jiffy send, also wait for the drive to let go
+// of the bus: it holds CLK or DATA while it writes the buffer it just got, and
+// the ATN handshake that follows needs both lines high. 5ms steps, 1s in all.
+void IECHost::waitListenerIdle(bool jiffy)
+{
+    m_bus.writePinCLK(true);
+    m_bus.writePinDATA(true);
+    for (uint16_t i = 0; jiffy && i < 1000; i++)
+    {
+        if (m_bus.readPinCLK() && m_bus.readPinDATA()) break;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -706,16 +769,26 @@ bool IECHost::cmdOpen(uint8_t devnr, uint8_t channel,
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_LISTEN | (devnr & 0x1F), false);
-    if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_OPEN | (channel & 0x0F), false);
+    // Every ATN byte asks for the JiffyDOS answer when the switch is on. A
+    // drive that answers reads the file name with the Jiffy byte protocol.
+    m_atnJiffy = false;
+    bool ok = atnByte(IEC_CMD_LISTEN | (devnr & 0x1F), false, true, true);
+    if (ok) ok = atnByte(IEC_CMD_OPEN | (channel & 0x0F));
+    bool jiffy = ok && m_atnJiffy;
 
     m_bus.endATNSequenceHost();
 
     for (uint8_t i = 0; i < nameLen && ok; i++)
-        ok = m_bus.transmitIECByteHost((uint8_t)filename[i], (i == nameLen - 1));
+    {
+        bool isLast = (i == nameLen - 1);
+        ok = jiffy ? m_bus.transmitJiffyByteHost((uint8_t)filename[i], isLast)
+                   : m_bus.transmitIECByteHost((uint8_t)filename[i], isLast);
+    }
+    m_lastWriteJiffy = jiffy;
+    waitListenerIdle(jiffy);
 
     if (m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN, false);
+        atnByte(IEC_CMD_UNLISTEN);
     m_bus.endATNSequenceHost();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
@@ -734,9 +807,9 @@ bool IECHost::cmdClose(uint8_t devnr, uint8_t channel)
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_LISTEN  | (devnr   & 0x1F), false);
-    if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_CLOSE  | (channel & 0x0F), false);
-    if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN,                   false);
+    bool ok = atnByte(IEC_CMD_LISTEN  | (devnr   & 0x1F), false, true, true);
+    if (ok) ok = atnByte(IEC_CMD_CLOSE  | (channel & 0x0F));
+    if (ok) ok = atnByte(IEC_CMD_UNLISTEN);
 
     m_bus.endATNSequenceHost();
     m_bus.writePinCLK(true);
@@ -766,33 +839,41 @@ bool IECHost::writeChannel(uint8_t devnr, uint8_t channel,
 {
     if (len == 0) return true;
 
+    m_lastWriteJiffy = false;
     enterHostMode();
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_LISTEN | (devnr   & 0x1F), false);
-    if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | (channel & 0x0F), false);
+    // Ask for the JiffyDOS answer on every ATN byte, the way a C64 with
+    // JiffyDOS does. The answer is valid for this session only, so every
+    // session asks again instead of trusting a stored result.
+    m_atnJiffy = false;
+    bool ok = atnByte(IEC_CMD_LISTEN | (devnr   & 0x1F), false, true, true);
+    if (ok) ok = atnByte(IEC_CMD_REOPEN | (channel & 0x0F));
+    bool jiffy = ok && m_atnJiffy;
 
     m_bus.endATNSequenceHost();
-
-    // Determine protocol
-    uint8_t prot = IEC_HOST_PROT_NONE;
-    {
-        auto it = m_devices.find(devnr);
-        if (it != m_devices.end()) prot = it->second.protocol;
-    }
 
     for (uint16_t i = 0; i < len && ok; i++) {
         if (deadlineExpired()) { m_bus.fail("write deadline"); ok = false; break; }
         bool isLast = eoi && (i == len - 1);
-        if (prot == IEC_HOST_PROT_JIFFY)
+        if (jiffy)
             ok = m_bus.transmitJiffyByteHost(data[i], isLast);
         else
             ok = m_bus.transmitIECByteHost(data[i], isLast);
     }
+    m_lastWriteJiffy = jiffy;
+
+    // A JiffyDOS send that never got its "ready" or its acknowledge sets no
+    // reason of its own, so name it here rather than report an old error.
+    if (!ok && !m_bus.hasLastError())
+        m_bus.fail(jiffy ? "JiffyDOS send was not acknowledged"
+                         : "the listener did not acknowledge the byte");
+
+    waitListenerIdle(jiffy);
 
     if (m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNLISTEN, false);
+        atnByte(IEC_CMD_UNLISTEN);
     m_bus.endATNSequenceHost();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
@@ -809,7 +890,9 @@ bool IECHost::openForRead(uint8_t devnr, uint8_t channel, const char* filename)
 uint8_t IECHost::readData(uint8_t devnr, uint8_t channel,
                            uint8_t* buf, uint8_t bufSize, bool& eoi)
 {
-    return (uint8_t)readChannel(devnr, channel, buf, bufSize, eoi, false);
+    // true = ask for the JiffyDOS answer; readChannel() drops it when the
+    // switch is off.
+    return (uint8_t)readChannel(devnr, channel, buf, bufSize, eoi, true);
 }
 
 uint16_t IECHost::readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf,
@@ -818,18 +901,16 @@ uint16_t IECHost::readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf,
     eoi = false;
     m_lastReadJiffy = false;
     if (want == 0 || buf == nullptr) return 0;
-    if (!jiffyEnabled()) detectJiffy = false;
+    detectJiffy = wantJiffy(detectJiffy);
 
     enterHostMode();
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return 0; }
 
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK   | (devnr   & 0x1F), false, detectJiffy);
-    if (ok && detectJiffy && m_bus.jiffyDetected())
-    {
-        m_lastReadJiffy = true;
-    }
-    if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | (channel & 0x0F), false);
+    m_atnJiffy = false;
+    bool ok = atnByte(IEC_CMD_TALK | (devnr & 0x1F), false, detectJiffy, true);
+    if (ok) ok = atnByte(IEC_CMD_REOPEN | (channel & 0x0F), false, detectJiffy);
+    if (ok && detectJiffy) m_lastReadJiffy = m_atnJiffy;
 
     if (!ok) {
         m_bus.endATNSequenceHost();
@@ -889,7 +970,7 @@ uint16_t IECHost::readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf,
 
     // UNTALK
     if (m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
+        atnByte(IEC_CMD_UNTALK);
     m_bus.endATNSequenceHost();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
@@ -936,7 +1017,7 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
 {
     length = 0;
     m_lastReadJiffy = false;
-    if (!jiffyEnabled()) detectJiffy = false;
+    detectJiffy = wantJiffy(detectJiffy);
 
     uint32_t capacity = IEC_READ_START_BYTES;
     uint8_t *buffer = iecAllocReadBuffer(capacity);
@@ -955,17 +1036,18 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
         return nullptr;
     }
 
-    // A JiffyDOS drive answers the detection delay on the TALK byte and then
+    // A JiffyDOS drive answers the detection marker on every ATN byte and then
     // sends the data with its own byte protocol. A drive without JiffyDOS
-    // ignores the delay, so the standard protocol runs below.
+    // ignores the marker, so the standard protocol runs below.
     uint8_t prot = IEC_HOST_PROT_NONE;
-    bool ok = m_bus.transmitIECByteHost(IEC_CMD_TALK   | (devnr   & 0x1F), false, detectJiffy);
-    if (ok && detectJiffy && m_bus.jiffyDetected())
+    m_atnJiffy = false;
+    bool ok = atnByte(IEC_CMD_TALK | (devnr & 0x1F), false, detectJiffy, true);
+    if (ok) ok = atnByte(IEC_CMD_REOPEN | (channel & 0x0F), false, detectJiffy);
+    if (ok && detectJiffy && m_atnJiffy)
     {
         prot = IEC_HOST_PROT_JIFFY;
         m_lastReadJiffy = true;
     }
-    if (ok) ok = m_bus.transmitIECByteHost(IEC_CMD_REOPEN | (channel & 0x0F), false);
 
     if (!ok)
     {
@@ -1042,7 +1124,7 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
     }
 
     if (m_bus.beginATNSequenceHost())
-        m_bus.transmitIECByteHost(IEC_CMD_UNTALK, false);
+        atnByte(IEC_CMD_UNTALK);
     m_bus.endATNSequenceHost();
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);

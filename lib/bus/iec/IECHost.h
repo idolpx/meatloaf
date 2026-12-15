@@ -147,6 +147,11 @@ public:
 
     // Read the status string from channel 15 of the given device.
     // Returns number of bytes placed in buf (NUL-terminated).
+    // This control read stays on standard IEC unless forceJiffy is set: a
+    // Jiffy status read needs CLOSE 15 first, and CLOSE 15 closes every open
+    // file on a 1541, so doing it by default would close an open block
+    // channel. Every DATA read follows the Jiffy switch; this is the one
+    // documented exception, and forceJiffy is how "iec jiffy" asks for it.
     // forceJiffy sends the JiffyDOS detection delay with the TALK byte and
     // reads the data phase with the Jiffy byte protocol ("iec jiffy").
     uint8_t readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forceJiffy = false);
@@ -190,22 +195,29 @@ public:
     // Write `len` bytes to an already-open channel in one listen session, with
     // EOI on the last byte when eoi is true. 16-bit so a whole 256-byte
     // direct-access block goes out in one session.
+    // The LISTEN byte asks for the JiffyDOS answer while the switch is on. A
+    // drive that answers gets the data bytes with the Jiffy byte protocol; any
+    // other drive gets the standard protocol.
     bool writeChannel(uint8_t devnr, uint8_t channel,
                       const uint8_t* data, uint16_t len, bool eoi = true);
+
+    // True when the last write session (writeChannel, sendCommand or cmdOpen)
+    // used the Jiffy byte protocol. Follows the answer the drive gave on the
+    // ATN bytes of the session.
+    bool lastWriteUsedJiffy() const { return m_lastWriteJiffy; }
 
     // Open a channel on a device for reading.
     bool openForRead(uint8_t devnr, uint8_t channel, const char* filename);
 
     // Read data from an already-open channel.
     // Returns number of bytes read, sets eoi=true on last byte.
+    // Follows IECHost::jiffyEnabled(), like every other read.
     uint8_t readData(uint8_t devnr, uint8_t channel,
                      uint8_t* buf, uint8_t bufSize, bool& eoi);
 
     // Read up to `want` bytes from an already-open channel, in one talk
     // session. Returns the byte count; eoi is set when the drive flagged its
     // last byte (the flag rides on that byte, so it is data too).
-    // detectJiffy asks for the JiffyDOS detection answer on the TALK byte and
-    // reads with the Jiffy byte protocol when the drive answers it.
     // detectJiffy asks for the JiffyDOS detection answer on the TALK byte and
     // reads with the Jiffy byte protocol when the drive answers it. It is on
     // by default and follows IECHost::jiffyEnabled().
@@ -282,6 +294,18 @@ private:
     // Releases the talker with UNTALK before it returns.
     bool talkTurnaround(uint8_t devnr);
 
+    // Send one byte under ATN. An address byte (LISTEN/TALK) asks for the
+    // JiffyDOS answer while the switch is on; when the drive answers, every
+    // later byte of that transaction carries the marker too, because a Jiffy
+    // drive checks each one. The answer is remembered in m_atnJiffy for the
+    // data phase.
+    bool atnByte(uint8_t b, bool eoi = false, bool detect = true, bool address = false);
+
+    // Release CLK and DATA. After a Jiffy send, also wait for the drive to let
+    // go of CLK: a drive that is still writing the buffer it just got holds
+    // the line, and the ATN handshake that follows needs it high.
+    void waitListenerIdle(bool jiffy);
+
     // Full open: LISTEN|devnr, OPEN|ch, [filename], UNLISTEN
     bool cmdOpen(uint8_t devnr, uint8_t channel,
                  const char* filename, uint8_t nameLen);
@@ -295,6 +319,10 @@ private:
     IECBusHandler&                   m_bus;
     std::map<uint8_t, IECDeviceInfo> m_devices;
     static bool                      s_jiffyEnabled;   // "iec jiffy enable/disable"
+
+    // The JiffyDOS byte protocol runs only when the caller asks for it and the
+    // switch is on. One gate for every read path.
+    static bool wantJiffy(bool asked) { return asked && s_jiffyEnabled; }
     bool                             m_wasATNEnabled;  // saved interrupt state
     uint32_t                         m_deadlineMs;     // per-transaction limit
     uint32_t                         m_startedUs;      // when host mode was entered
@@ -303,6 +331,8 @@ private:
     uint32_t                         m_turnUs;         // see lastTurnaroundUs()
     bool                             m_statusEoi;      // see lastStatusComplete()
     bool                             m_lastReadJiffy;  // see lastReadUsedJiffy()
+    bool                             m_lastWriteJiffy; // see lastWriteUsedJiffy()
+    bool                             m_atnJiffy = false; // see atnByte()
 };
 
 #endif // IECHOST_H

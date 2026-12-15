@@ -623,11 +623,18 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
               return false;
             }
 
-          // No CLK hold here: the reference holds CLK low 1186us after the
-          // answer (C64 Ultimate capture /tmp/ml_c64u_status2.raw), but adding
-          // it on 2026-12-14 gave 0 of 8 full status lines against 3 of 17
-          // without it. Both samples are small, so this is not settled; the
-          // hold is simply not in until it measures better.
+          // Hold CLK LOW about 115us after the answer, before bit 7. The
+          // C64 Ultimate capture /tmp/ml_c64u_status2.raw shows the drive's
+          // answer ending at 2537us and the last bit starting at 2652us. The
+          // older 1186us figure was the gap to the NEXT byte, not this one.
+          // Do it only when the drive answered; a standard drive has no
+          // answer to follow.
+          if( m_jiffyDetected && !waitTimeout(115) )
+            {
+              interrupts();
+              fail("ATN changed after the JiffyDOS answer");
+              return false;
+            }
 
           // bit 7 still goes out as a normal bit, after the detection
           writePinDATA(bitValue);
