@@ -28,6 +28,8 @@
 #include "../Console.h"
 
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -300,16 +302,359 @@ int iecDiskDump(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
-int iecDiskWrite(int argc, char **argv)
+// The partition's image format (and native track count) with G-P, or the
+// drive's own when part is 0 (partFmt UNKNOWN then). Prints its own error.
+static bool iecTarget(IECHost &host, uint8_t devnr, uint8_t part, IECDriveType *drive,
+                      IECImageFormat *partFmt, uint16_t *nativeTracks)
 {
-    Serial.printf("iec write: not implemented yet\r\n");
-    return EXIT_FAILURE;
+    *drive = host.detectDrive(devnr);
+    *partFmt = IEC_IMG_UNKNOWN;
+    *nativeTracks = 0;
+    if (part == 0) return true;
+
+    uint8_t type = 0;
+    uint32_t sizeLba = 0;
+    bool got = host.openCommandChannel(devnr) &&
+               iecGetPartition(host, devnr, part, &type, &sizeLba);
+    host.resetStatusChannel(devnr);
+    if (!got)
+    {
+        Serial.printf("FAIL: #%u has no partition %u (G-P: %s)\r\n",
+                      (unsigned) devnr, (unsigned) part, host.lastError());
+        return false;
+    }
+    *partFmt = iecFormatFromPartitionType(type);
+    if (*partFmt == IEC_IMG_UNKNOWN)
+    {
+        Serial.printf("FAIL: partition %u has type %u, which has no image format\r\n",
+                      (unsigned) part, (unsigned) type);
+        return false;
+    }
+    if (*partFmt == IEC_IMG_DNP) *nativeTracks = (uint16_t)(sizeLba / 128);
+    return true;
 }
 
+// The disk name and id from the header block, so the user sees what is about
+// to be overwritten. D64/D71: 18/0 ($90 name, $A2 id); D81: 40/0 and a native
+// partition 1/1 ($04 name, $16 id).
+static void iecPrintHeader(IECBlockMover &mover, uint8_t devnr, IECImageFormat fmt)
+{
+    uint16_t t = 18;
+    uint8_t s = 0, nameAt = 0x90, idAt = 0xA2;
+    if (fmt == IEC_IMG_D81) { t = 40; nameAt = 0x04; idAt = 0x16; }
+    if (fmt == IEC_IMG_DNP) { t = 1; s = 1; nameAt = 0x04; idAt = 0x16; }
+
+    uint8_t block[256];
+    uint8_t code = 0;
+    if (mover.readBlock(t, s, block, &code) != IEC_BLK_OK)
+    {
+        Serial.printf("  #%u header: unreadable (%s)\r\n", (unsigned) devnr,
+                      code ? "disk error" : mover.lastError());
+        return;
+    }
+    char name[17] = { 0 };
+    for (uint8_t i = 0; i < 16 && block[nameAt + i] != 0xA0; i++)
+    {
+        uint8_t c = block[nameAt + i];
+        name[i] = (c >= 0x20 && c < 0x7F) ? (char) c : '?';
+    }
+    char id[3] = { (char) block[idAt], (char) block[idAt + 1], 0 };
+    if (id[0] < 0x20 || id[0] > 0x7E) id[0] = '?';
+    if (id[1] < 0x20 || id[1] > 0x7E) id[1] = '?';
+    Serial.printf("  #%u header: \"%s\" %s\r\n", (unsigned) devnr, name, id);
+}
+
+// 5 seconds to press ESC before anything is written. True to go ahead.
+static bool iecCountdown()
+{
+    Serial.printf("  writing in 5 s, ESC to cancel:");
+    for (uint8_t i = 50; i > 0; i--)
+    {
+        if ((i % 10) == 0) Serial.printf(" %u", (unsigned)(i / 10));
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (ESP32Console::cancel_requested())
+        {
+            Serial.printf("\r\n  cancelled, nothing written\r\n");
+            return false;
+        }
+    }
+    Serial.printf("\r\n");
+    return true;
+}
+
+// "iec write <id> [p<n>] <file>": every block of an image to the disk (or to
+// partition n). The error-info bytes of an image are ignored.
+int iecDiskWrite(int argc, char **argv)
+{
+    uint8_t devnr = 0, part = 0;
+    int a = 2;
+    if (argc < 4 || !iecParseId(argv[a++], &devnr))
+    {
+        Serial.printf("Usage: iec write <id> [p<n>] <file>\r\n");
+        return EXIT_FAILURE;
+    }
+    if (iecParsePartition(argv[a], &part)) a++;
+    if (a >= argc)
+    {
+        Serial.printf("Usage: iec write <id> [p<n>] <file>\r\n");
+        return EXIT_FAILURE;
+    }
+    const char *filename = argv[a];
+
+    IECImageFormat fmt = iecFormatFromName(filename);
+    if (fmt == IEC_IMG_UNKNOWN || fmt == IEC_IMG_DHD)
+    {
+        Serial.printf("FAIL: '%s' is not a .d64, .d71, .d81 or .dnp image\r\n", filename);
+        return EXIT_FAILURE;
+    }
+
+    std::string url = iecLocalPath(filename);
+    std::unique_ptr<MFile> src(MFSOwner::File(url, true));
+    auto in = src ? src->getSourceStream(std::ios_base::in) : nullptr;
+    if (!in || !in->isOpen())
+    {
+        Serial.printf("FAIL: cannot open '%s'\r\n", url.c_str());
+        return EXIT_FAILURE;
+    }
+    uint32_t size = in->size();
+
+    uint16_t imageTracks = (fmt == IEC_IMG_DNP) ? (uint16_t)(size / 65536) : 0;
+    IECGeometry g = iecGeometry(fmt, imageTracks);
+    bool sizeOk = g.blocks != 0 &&
+                  (size == iecImageSize(g, false) ||
+                   (fmt != IEC_IMG_DNP && size == iecImageSize(g, true)));
+    if (!sizeOk)
+    {
+        if (fmt == IEC_IMG_DNP)
+            Serial.printf("FAIL: '%s' is %lu bytes; a .dnp is a whole number of 65536-byte tracks\r\n",
+                          filename, (unsigned long) size);
+        else
+            Serial.printf("FAIL: '%s' is %lu bytes; a %s is %lu or %lu (with error bytes)\r\n",
+                          filename, (unsigned long) size, iecFormatLabel(fmt),
+                          (unsigned long) iecImageSize(g, false), (unsigned long) iecImageSize(g, true));
+        return EXIT_FAILURE;
+    }
+
+    IECHost host(IEC);
+    host.setTimeout(20000);
+
+    IECDriveType drive;
+    IECImageFormat partFmt;
+    uint16_t partTracks;
+    if (!iecTarget(host, devnr, part, &drive, &partFmt, &partTracks)) return EXIT_FAILURE;
+
+    const char *why = nullptr;
+    if (!iecCanWrite(drive, partFmt, fmt, &why))
+    {
+        Serial.printf("FAIL: #%u (%s): %s\r\n", (unsigned) devnr, iecDriveName(drive), why);
+        return EXIT_FAILURE;
+    }
+    if (fmt == IEC_IMG_DNP && partTracks != imageTracks)
+    {
+        Serial.printf("FAIL: the image has %u tracks, partition %u has %u\r\n",
+                      (unsigned) imageTracks, (unsigned) part, (unsigned) partTracks);
+        return EXIT_FAILURE;
+    }
+
+    Serial.printf("\"%s\" (%s, %lu blocks) -> #%u %s%s\r\n", url.c_str(), iecFormatLabel(fmt),
+                  (unsigned long) g.blocks, (unsigned) devnr, iecDriveName(drive),
+                  part ? " partition" : "");
+
+    IECStandardMover mover(host);
+    if (!mover.begin(devnr, fmt, part))
+    {
+        Serial.printf("FAIL: %s\r\n", mover.lastError());
+        return EXIT_FAILURE;
+    }
+    iecPrintHeader(mover, devnr, fmt);
+    if (!iecCountdown())
+    {
+        mover.end();
+        return EXIT_FAILURE;
+    }
+
+    int64_t t0 = esp_timer_get_time();
+    uint8_t block[256];
+    uint32_t idx = 0;
+    bool ok = true;
+    char reason[128] = { 0 };
+    for (uint16_t t = 1; ok && t <= g.tracks; t++)
+    {
+        uint16_t spt = iecSectorsPerTrack(fmt, t);
+        for (uint16_t s = 0; ok && s < spt; s++, idx++)
+        {
+            if (in->read(block, sizeof(block)) != sizeof(block))
+            {
+                snprintf(reason, sizeof(reason), "file read failed at block %lu", (unsigned long) idx);
+                ok = false;
+                break;
+            }
+            uint8_t code = 0;
+            if (mover.writeBlock(t, (uint8_t) s, block, &code) != IEC_BLK_OK)
+            {
+                // a disk error (26 write protect, 25 verify) is fatal for a write
+                snprintf(reason, sizeof(reason), "%s", mover.lastError());
+                ok = false;
+                break;
+            }
+            if (((idx + 1) % 32) == 0)
+                Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
+            if (ESP32Console::cancel_requested())
+            {
+                snprintf(reason, sizeof(reason), "cancelled after %lu blocks", (unsigned long)(idx + 1));
+                ok = false;
+                break;
+            }
+        }
+    }
+    mover.end();
+    Serial.printf("\r\n");
+
+    if (!ok)
+    {
+        Serial.printf("FAIL: %s after %lu of %lu blocks\r\n", reason,
+                      (unsigned long) idx, (unsigned long) g.blocks);
+        iecPrintLevels(host);
+        return EXIT_FAILURE;
+    }
+    Serial.printf("PASS: %lu blocks written in %lu s, protocol %s\r\n", (unsigned long) g.blocks,
+                  (unsigned long)((esp_timer_get_time() - t0) / 1000000),
+                  host.lastWriteUsedJiffy() ? "JiffyDOS" : "standard");
+    return EXIT_SUCCESS;
+}
+
+// "iec copy <src> [p<n>] <dst> [p<n>]": every block from one drive to another.
+// Both must have the same image format; a source disk error writes zeros.
 int iecDiskCopy(int argc, char **argv)
 {
-    Serial.printf("iec copy: not implemented yet\r\n");
-    return EXIT_FAILURE;
+    uint8_t srcId = 0, dstId = 0, srcPart = 0, dstPart = 0;
+    int a = 2;
+    bool parsed = argc >= 4 && iecParseId(argv[a++], &srcId);
+    if (parsed && a < argc && iecParsePartition(argv[a], &srcPart)) a++;
+    parsed = parsed && a < argc && iecParseId(argv[a++], &dstId);
+    if (parsed && a < argc && iecParsePartition(argv[a], &dstPart)) a++;
+    if (!parsed || a != argc || srcId == dstId)
+    {
+        Serial.printf("Usage: iec copy <src> [p<n>] <dst> [p<n>]  (two different drives)\r\n");
+        return EXIT_FAILURE;
+    }
+
+    IECHost host(IEC);
+    host.setTimeout(20000);
+
+    IECDriveType srcDrive, dstDrive;
+    IECImageFormat srcPartFmt, dstPartFmt;
+    uint16_t srcTracks, dstTracks;
+    if (!iecTarget(host, srcId, srcPart, &srcDrive, &srcPartFmt, &srcTracks) ||
+        !iecTarget(host, dstId, dstPart, &dstDrive, &dstPartFmt, &dstTracks))
+        return EXIT_FAILURE;
+
+    const char *why = nullptr;
+    IECImageFormat fmt = srcPartFmt;
+    if (fmt == IEC_IMG_UNKNOWN)
+    {
+        // a 1571 copied to a 1541 is copied as a D64
+        IECImageFormat want = (srcDrive == IEC_DRV_1571 && dstDrive == IEC_DRV_1541)
+                              ? IEC_IMG_D64 : IEC_IMG_UNKNOWN;
+        fmt = iecChooseDumpFormat(srcDrive, want, &why);
+    }
+    if (fmt == IEC_IMG_UNKNOWN || fmt == IEC_IMG_DHD)
+    {
+        Serial.printf("FAIL: #%u (%s): %s\r\n", (unsigned) srcId, iecDriveName(srcDrive),
+                      why ? why : "a whole CMD HD cannot be copied; name partitions");
+        return EXIT_FAILURE;
+    }
+    if (!iecCanWrite(dstDrive, dstPartFmt, fmt, &why))
+    {
+        Serial.printf("FAIL: #%u (%s) cannot take %s: %s\r\n", (unsigned) dstId,
+                      iecDriveName(dstDrive), iecFormatLabel(fmt), why);
+        return EXIT_FAILURE;
+    }
+    if (fmt == IEC_IMG_DNP && srcTracks != dstTracks)
+    {
+        Serial.printf("FAIL: the partitions have %u and %u tracks\r\n",
+                      (unsigned) srcTracks, (unsigned) dstTracks);
+        return EXIT_FAILURE;
+    }
+
+    IECGeometry g = iecGeometry(fmt, srcTracks);
+    Serial.printf("#%u %s -> #%u %s as %s (%lu blocks)\r\n", (unsigned) srcId, iecDriveName(srcDrive),
+                  (unsigned) dstId, iecDriveName(dstDrive), iecFormatLabel(fmt), (unsigned long) g.blocks);
+
+    // Two movers on one host: the transactions alternate and each keeps its
+    // own drive's channels open.
+    IECStandardMover src(host), dst(host);
+    if (!src.begin(srcId, fmt, srcPart) || !dst.begin(dstId, fmt, dstPart))
+    {
+        Serial.printf("FAIL: %s\r\n", src.lastError()[0] ? src.lastError() : dst.lastError());
+        src.end();
+        dst.end();
+        return EXIT_FAILURE;
+    }
+    iecPrintHeader(src, srcId, fmt);
+    iecPrintHeader(dst, dstId, fmt);
+    if (!iecCountdown())
+    {
+        src.end();
+        dst.end();
+        return EXIT_FAILURE;
+    }
+
+    int64_t t0 = esp_timer_get_time();
+    uint8_t block[256];
+    uint32_t idx = 0, errors = 0;
+    bool ok = true;
+    char reason[128] = { 0 };
+    for (uint16_t t = 1; ok && t <= g.tracks; t++)
+    {
+        uint16_t spt = iecSectorsPerTrack(fmt, t);
+        for (uint16_t s = 0; ok && s < spt; s++, idx++)
+        {
+            uint8_t code = 0;
+            IECBlockResult r = src.readBlock(t, (uint8_t) s, block, &code);
+            if (r == IEC_BLK_DRIVE_ERROR)
+            {
+                memset(block, 0, sizeof(block));
+                errors++;
+                Serial.printf("\r\n  %u/%u: source disk error %u, zeros written\r\n",
+                              (unsigned) t, (unsigned) s, (unsigned) code);
+            }
+            else if (r == IEC_BLK_FATAL)
+            {
+                snprintf(reason, sizeof(reason), "#%u: %s", (unsigned) srcId, src.lastError());
+                ok = false;
+                break;
+            }
+            if (dst.writeBlock(t, (uint8_t) s, block, &code) != IEC_BLK_OK)
+            {
+                snprintf(reason, sizeof(reason), "#%u: %s", (unsigned) dstId, dst.lastError());
+                ok = false;
+                break;
+            }
+            if (((idx + 1) % 32) == 0)
+                Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
+            if (ESP32Console::cancel_requested())
+            {
+                snprintf(reason, sizeof(reason), "cancelled after %lu blocks", (unsigned long)(idx + 1));
+                ok = false;
+                break;
+            }
+        }
+    }
+    src.end();
+    dst.end();
+    Serial.printf("\r\n");
+
+    if (!ok)
+    {
+        Serial.printf("FAIL: %s after %lu of %lu blocks\r\n", reason,
+                      (unsigned long) idx, (unsigned long) g.blocks);
+        iecPrintLevels(host);
+        return EXIT_FAILURE;
+    }
+    Serial.printf("PASS: %lu blocks copied in %lu s, %lu source disk errors\r\n", (unsigned long) g.blocks,
+                  (unsigned long)((esp_timer_get_time() - t0) / 1000000), (unsigned long) errors);
+    return EXIT_SUCCESS;
 }
 
 #endif // BUILD_IEC
