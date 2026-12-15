@@ -165,6 +165,10 @@ static int iecScan(int argc, char **argv)
                           (host.lastLevels() & 2) ? "[0]" : "[1]",
                           (host.lastLevels() & 4) ? "[0]" : "[1]");
 
+        // After the error report above: detection runs its own transactions.
+        if (device.kind == IEC_KIND_DRIVE)
+            Serial.printf("          type[%s]\r\n", iecDriveName(host.detectDrive(devnr)));
+
         // Only disable a virtual device if a physical device with the same ID
         // actually responded on the wire.
         IECDevice *virt = IEC.findDevice(devnr);

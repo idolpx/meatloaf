@@ -22,6 +22,7 @@
 #include "IECBusHandler.h"
 #include "IECConfig.h"
 #include "iec_device_identity.h"
+#include "iec_disk_image.h"
 
 #include <stdint.h>
 #include <string>
@@ -182,6 +183,21 @@ public:
     // buffer, and CLOSE 15 closes EVERY open file, so neither belongs in a
     // loop.
     bool sendCommandReopen(uint8_t devnr, const char* cmd);
+
+    // The same with an explicit length, for binary commands such as M-R whose
+    // address bytes may be 0x00.
+    bool sendCommandReopen(uint8_t devnr, const uint8_t* cmd, uint8_t len);
+
+    // M-R: read len bytes (1-255) of drive memory at addr into buf. Needs the
+    // command channel open (openCommandChannel()). Returns the bytes read, 0 on
+    // failure.
+    uint8_t memoryRead(uint8_t devnr, uint16_t addr, uint8_t len, uint8_t* buf);
+
+    // Identify the drive model: M-R $FEA4, $A6E8 and $E5C5 (see
+    // iecClassifyDrive()), then the UI status text if the ROM bytes do not
+    // tell. Opens channel 15 and resets it at the end, which closes every
+    // file the drive has open.
+    IECDriveType detectDrive(uint8_t devnr);
 
     // Open a channel on a device and write data to it.
     // channel: 2-14 for sequential files, 1 for save

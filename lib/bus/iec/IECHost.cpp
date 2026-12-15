@@ -484,6 +484,47 @@ bool IECHost::sendCommandReopen(uint8_t devnr, const char* cmd)
 }
 
 
+bool IECHost::sendCommandReopen(uint8_t devnr, const uint8_t* cmd, uint8_t len)
+{
+    if (cmd == nullptr || len == 0) return false;
+    return writeChannel(devnr, IEC_CHANNEL_CMD, cmd, len, true);
+}
+
+uint8_t IECHost::memoryRead(uint8_t devnr, uint16_t addr, uint8_t len, uint8_t* buf)
+{
+    if (len == 0 || buf == nullptr) return 0;
+    const uint8_t cmd[6] = { 'M', '-', 'R', (uint8_t)(addr & 0xFF), (uint8_t)(addr >> 8), len };
+    if (!sendCommandReopen(devnr, cmd, sizeof(cmd))) return 0;
+    bool eoi = false;
+    return (uint8_t)readChannel(devnr, IEC_CHANNEL_CMD, buf, len, eoi, true);
+}
+
+
+IECDriveType IECHost::detectDrive(uint8_t devnr)
+{
+    uint8_t fea4[2] = {0}, a6e8[2] = {0}, e5c5[2] = {0};
+
+    resetStatusChannel(devnr);
+    if (!openCommandChannel(devnr)) return IEC_DRV_UNKNOWN;
+    if (memoryRead(devnr, 0xFEA4, 2, fea4) != 2) memset(fea4, 0, 2);
+    if (memoryRead(devnr, 0xA6E8, 2, a6e8) != 2) memset(a6e8, 0, 2);
+    if (memoryRead(devnr, 0xE5C5, 2, e5c5) != 2) memset(e5c5, 0, 2);
+
+    IECDriveType t = iecClassifyDrive(fea4, a6e8, e5c5, nullptr);
+    if (t == IEC_DRV_UNKNOWN) {
+        // UI resets the drive; its status line names the DOS.
+        char status[64] = { 0 };
+        if (sendCommandReopen(devnr, "UI")) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            readStatus(devnr, status, sizeof(status));
+        }
+        t = iecClassifyDrive(fea4, a6e8, e5c5, status);
+    }
+    resetStatusChannel(devnr);
+    return t;
+}
+
+
 // ---------------------------------------------------------------------------
 // readStatus — read status string from channel 15.
 // Uses the device's negotiated protocol for the data phase.
