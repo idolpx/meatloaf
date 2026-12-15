@@ -297,6 +297,10 @@ public:
     // transfers are.
     const char* lastError() const { return m_bus.lastError(); }
     uint8_t lastLevels() const { return m_bus.lastLevels(); }
+    // The lines as they are now, same bits as lastLevels() (bit set = LOW).
+    uint8_t currentLevels() { return (uint8_t)((m_bus.readPinATN() ? 0 : 1) |
+                                               (m_bus.readPinCLK() ? 0 : 2) |
+                                               (m_bus.readPinDATA() ? 0 : 4)); }
 
     // Time from ATN low to the first DATA low from a device, in microseconds.
     uint32_t lastAtnAckUs() const { return m_bus.lastAtnAckUs(); }

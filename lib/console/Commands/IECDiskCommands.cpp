@@ -99,8 +99,12 @@ static bool iecGetPartition(IECHost &host, uint8_t devnr, uint8_t part,
 // The bus lines as the last failure left them, for the abort message.
 static void iecPrintLevels(IECHost &host)
 {
-    uint8_t l = host.lastLevels();
-    Serial.printf("  lines: ATN%s CLK%s DATA%s\r\n",
+    // At the failure the host still holds ATN from the transaction that
+    // failed; the cleanup releases it. Both are shown: the first says where
+    // it stopped, the second whether a device is left holding a line.
+    uint8_t f = host.lastLevels(), l = host.currentLevels();
+    Serial.printf("  lines at the failure: ATN%s CLK%s DATA%s, now: ATN%s CLK%s DATA%s\r\n",
+                  (f & 1) ? "[0]" : "[1]", (f & 2) ? "[0]" : "[1]", (f & 4) ? "[0]" : "[1]",
                   (l & 1) ? "[0]" : "[1]", (l & 2) ? "[0]" : "[1]", (l & 4) ? "[0]" : "[1]");
     if (l & 4)
         Serial.printf("  power-cycle the drive if DATA stays low\r\n");
