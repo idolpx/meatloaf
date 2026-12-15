@@ -282,6 +282,12 @@ bool IECStandardMover::formatDisk(const char* cmd)
     return openChannels();
 }
 
+void IECStandardMover::reinitialize()
+{
+    char st[64];
+    if (command("I0")) status(st, sizeof(st));
+}
+
 void IECStandardMover::end()
 {
     m_host.closeChannel(m_devnr, IEC_MOVER_CHANNEL);

@@ -127,6 +127,18 @@ static bool iecDiskDoubleSided(IECHost &host, uint8_t devnr)
     return ds;
 }
 
+// A D64 written to a double-sided disk in a 1571 carries a 1541 BAM, which
+// marks the disk single-sided: after the next initialize the drive no longer
+// reaches the back side, and nothing in the BAM or directory points there.
+// Said before the countdown so it can be cancelled.
+static void iecWarnBackSideLost(IECHost &host, uint8_t devnr, IECDriveType drive,
+                                uint8_t part, IECImageFormat fmt)
+{
+    if (drive == IEC_DRV_1571 && part == 0 && fmt == IEC_IMG_D64 && iecDiskDoubleSided(host, devnr))
+        Serial.printf("  #%u disk is formatted double-sided: a D64 makes it single-sided,\r\n"
+                      "  and what is on its back side is lost\r\n", (unsigned) devnr);
+}
+
 // "iec dump <id> [p<n>] <file>": every block of the disk (or of partition n)
 // into an image whose format follows the drive (or the partition), unless the
 // file extension names another one the drive can produce.
@@ -554,6 +566,7 @@ int iecDiskWrite(int argc, char **argv)
     Serial.printf("\"%s\" (%s, %lu blocks) -> #%u %s%s\r\n", url.c_str(), iecFormatLabel(fmt),
                   (unsigned long) g.blocks, (unsigned) devnr, iecDriveName(drive),
                   part ? " partition" : "");
+    iecWarnBackSideLost(host, devnr, drive, part, fmt);
 
     IECStandardMover mover(host);
     if (!mover.begin(devnr, fmt, part))
@@ -607,6 +620,7 @@ int iecDiskWrite(int argc, char **argv)
             }
         }
     }
+    mover.reinitialize();   // the drive's view of the disk follows the new BAM
     mover.end();
     Serial.printf("\r\n");
 
@@ -692,6 +706,8 @@ int iecDiskCopy(int argc, char **argv)
 
     // Two movers on one host: the transactions alternate and each keeps its
     // own drive's channels open.
+    iecWarnBackSideLost(host, dstId, dstDrive, dstPart, fmt);
+
     IECStandardMover src(host), dst(host);
     if (!src.begin(srcId, fmt, srcPart) || !dst.begin(dstId, fmt, dstPart))
     {
@@ -751,6 +767,7 @@ int iecDiskCopy(int argc, char **argv)
             }
         }
     }
+    dst.reinitialize();      // the drive's view of the disk follows the new BAM
     src.end();
     dst.end();
     Serial.printf("\r\n");

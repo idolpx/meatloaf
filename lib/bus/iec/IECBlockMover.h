@@ -63,6 +63,10 @@ public:
     // finish; the block channel is open again afterwards.
     bool formatDisk(const char* cmd);
 
+    // I0: the drive reads the BAM again. After writing a disk, so the drive
+    // sees what is on it now (a 1571 keeps "double-sided" until then).
+    void reinitialize();
+
     // Whether the last block's data went over JiffyDOS (commands never do).
     bool dataUsedJiffy() const { return m_dataJiffy; }
 
