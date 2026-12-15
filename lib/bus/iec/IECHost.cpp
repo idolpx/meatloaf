@@ -302,6 +302,16 @@ bool IECHost::identify(uint8_t devnr)
     char buf[sizeof(info.status)];
     uint8_t len = readStatus(devnr, buf, (uint8_t)(sizeof(buf) - 1));
 
+    // UI resets the drive, and a 1581 is still doing that when the first read
+    // gives up: it holds DATA under ATN for over a second (capture
+    // 2026-12-15). Ask again for up to ~5 s; a drive that answered at once
+    // never gets here.
+    for (uint8_t i = 0; len == 0 && i < 4; i++) {
+        vTaskDelay(pdMS_TO_TICKS(250));
+        m_bus.clearLastError();
+        len = readStatus(devnr, buf, (uint8_t)(sizeof(buf) - 1));
+    }
+
     // Keep what came back even when it is no use: a scan that fails then shows
     // the bytes the drive sent instead of an empty status.
     memcpy(info.status, buf, sizeof(info.status));
