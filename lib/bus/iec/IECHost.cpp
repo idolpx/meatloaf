@@ -170,9 +170,8 @@ bool IECHost::talkTurnaround(uint8_t devnr)
 
     // Bus turn-around: DATA is released and CLK goes back to the talker;
     // the new talker answers by pulling CLK. Nothing else on the bus does that.
-    m_bus.endATNSequenceReceiveHost();
     uint32_t t0 = micros();
-    bool turned = m_bus.waitPinCLK(false, 5000);
+    bool turned = m_bus.endATNSequenceReceiveHost(true) || m_bus.waitPinCLK(false, 5000);
     m_turnUs = micros() - t0;
     m_bus.writePinDATA(true);
 
@@ -620,7 +619,10 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
 
     // Turn-around: release ATN, hold DATA low (receiver ready) and give CLK
     // back, all in one step.
-    m_bus.endATNSequenceReceiveHost();
+    // The first 1 ms of the wait for the talker's CLK-low turn-around runs
+    // inside the ATN release with interrupts off: the pulse can be as short as
+    // 80 us (see endATNSequenceReceiveHost()).
+    bool turnedFast = m_bus.endATNSequenceReceiveHost(!forceJiffy);
 
     // Wait for the device to pull CLK LOW (talker turn-around, ≤80 µs).
     // After an OPEN the drive searches the whole disk before it can talk and
@@ -633,7 +635,7 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
     // the skip. receiveJiffyByteHost() waits for the talker's own "ready" (CLK
     // HIGH) anyway, so the turn-around is covered there.
     uint32_t t0 = micros();
-    bool turned = forceJiffy;
+    bool turned = forceJiffy || turnedFast;
     for (uint8_t i = 0; !turned && i < 200; i++)
         turned = m_bus.waitPinCLK(false, 5000);
     m_turnUs = micros() - t0;
@@ -971,14 +973,14 @@ uint16_t IECHost::readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf,
     // Role reversal: DATA low says the receiver is ready, CLK is given back,
     // and the drive answers by pulling CLK low. Both lines must be set while
     // ATN is still low: see the capture note in readFileToPsram().
-    m_bus.endATNSequenceReceiveHost();
+    bool turnedFast = m_bus.endATNSequenceReceiveHost(!m_lastReadJiffy);
 
     // 5ms steps: between two chunks of a file the drive may still be busy with
     // the sectors it just sent, and one missed turn-around loses the rest of
     // the file (measured 2026-12-12: a read stopped after 3000 bytes).
     // A JiffyDOS talker does not pull CLK low: it shows "ready" by releasing
     // CLK, and receiveJiffyByteHost() waits for that itself.
-    bool turned = m_lastReadJiffy;
+    bool turned = m_lastReadJiffy || turnedFast;
     for (uint8_t i = 0; !turned && i < 200; i++)
         turned = m_bus.waitPinCLK(false, 5000);
 
@@ -1121,12 +1123,12 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
     // to trigger it, which is why it happened now and then. Setting the lines
     // first and releasing ATN last (inside the no-interrupt block) removes the
     // window: the drive always sees the receiver ready at once.
-    m_bus.endATNSequenceReceiveHost();
+    bool turnedFast = m_bus.endATNSequenceReceiveHost(prot != IEC_HOST_PROT_JIFFY);
 
     // A JiffyDOS talker does not pull CLK low for the turn-around: it shows
     // "ready to send" by releasing CLK, and receiveJiffyByteHost() waits for
     // that itself (readStatus() skips the wait for the same reason).
-    bool turned = (prot == IEC_HOST_PROT_JIFFY);
+    bool turned = (prot == IEC_HOST_PROT_JIFFY) || turnedFast;
     for (uint8_t i = 0; !turned && i < 200; i++)
         turned = m_bus.waitPinCLK(false, 5000);
 

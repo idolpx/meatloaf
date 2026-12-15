@@ -268,7 +268,10 @@ class IECBusHandler
   // one short ATN pulse. Does nothing when another master holds ATN low.
   void clearBusHold();
   void endATNSequenceHost();
-  void endATNSequenceReceiveHost();
+  // Release ATN with this side as listener. waitTalker: also wait (up to 1 ms,
+  // interrupts off) for the talker's CLK-low turn-around and report whether it
+  // came; false without waitTalker.
+  bool endATNSequenceReceiveHost(bool waitTalker = false);
   // detectJiffy: add the JiffyDOS detection delay to the last bit of this byte
   // (only the first command byte of a transaction needs it) and report the
   // answer through jiffyDetected().

@@ -533,7 +533,7 @@ void IECBusHandler::endATNSequenceHost()
 //    every later scan failed with "bus is not idle (CLK held low)".
 // So both lines are set while ATN is still low, where the drive ignores them
 // ($E87B reads ATN and CLK only), and only ATN moves inside the timed part.
-void IECBusHandler::endATNSequenceReceiveHost()
+bool IECBusHandler::endATNSequenceReceiveHost(bool waitTalker)
 {
   writePinDATA(false);          // receiver ready
   writePinCLK(true);            // give CLK back, before ATN goes high
@@ -550,6 +550,13 @@ void IECBusHandler::endATNSequenceReceiveHost()
   writePinATN(true);
   uint32_t c1 = micros();
 #endif
+  // A standard talker answers by pulling CLK low ~39 us after ATN goes high,
+  // and when it has data ready it lets go again 80 us later. Waiting for that
+  // with interrupts on missed the pulse whenever a task switch or Wi-Fi
+  // interrupt landed in it: the host then waited out its 1 s timeout and the
+  // status read after a U2 was lost (capture 2026-12-15, block 591 of an
+  // `iec write`). So the first 1 ms of the wait stays in this critical section.
+  bool turned = waitTalker && waitPinCLK(LOW, 1000);
   interrupts();
 
 #ifdef ESP_PLATFORM
@@ -563,6 +570,7 @@ void IECBusHandler::endATNSequenceReceiveHost()
   if( m_handLastUs > m_handMaxUs ) m_handMaxUs = m_handLastUs;
   m_handCount++;
   if( m_handLastUs > 60 ) m_handSlow++;
+  return turned;
 }
 
 
@@ -589,14 +597,29 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
   // listener starts its EOI timer the moment it releases DATA: a task switch
   // between the poll and noInterrupts() delayed CLK by 421us in a dump capture
   // (2026-12-14), the drive took "U1 2 0 " as a complete command ending in EOI
-  // and the block read that followed returned 1 byte. Interrupts are enabled
-  // for a moment between slices so the watchdog and the other core's IPIs run.
+  // and the block read that followed returned 1 byte.
+  //
+  // The slices are 500ms, not 1ms. After a U1/U2 the drive holds DATA for
+  // 425-436ms (measured 2026-12-15) and with 1ms slices the moment it let go
+  // could land in one of the ~430 interrupt-enabled gaps: one gap in a few
+  // hundred thousand was stretched to ~800us (by a cross-core call or a cache
+  // stall), the host pulled CLK 790us after DATA rose, the drive had timed out
+  // to EOI, and the TALK of the status read after a U2 went out garbled. The
+  // C64 waits here with SEI for the same reason. A slice stays 100ms clear of
+  // the interrupt watchdog (500ms with the usual 800ms, 200ms on the boards
+  // set to 300ms); interrupts run between slices, 1s in all.
+#if defined(CONFIG_ESP_INT_WDT_TIMEOUT_MS) && CONFIG_ESP_INT_WDT_TIMEOUT_MS < 600
+  const uint16_t sliceMs = CONFIG_ESP_INT_WDT_TIMEOUT_MS > 200 ? CONFIG_ESP_INT_WDT_TIMEOUT_MS - 100 : 100;
+#else
+  const uint16_t sliceMs = 500;
+#endif
   writePinCLK(true);
   bool ready = false;
-  for( uint16_t i=0; i<1000 && !ready; i++ )
+  for( uint16_t done=0; done<1000 && !ready; done+=sliceMs )
     {
       noInterrupts();
-      ready = waitPinDATA(HIGH, 1000);
+      for( uint16_t i=0; i<sliceMs && !ready; i++ )
+        ready = waitPinDATA(HIGH, 1000);
       if( !ready ) interrupts();
     }
 
