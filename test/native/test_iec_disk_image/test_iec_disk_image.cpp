@@ -182,6 +182,26 @@ void test_dump_should_abort()
     TEST_ASSERT_TRUE(iecDumpShouldAbort(1));
 }
 
+void test_format_command_keeps_the_image_id()
+{
+    char cmd[16];
+    iecFormatCommand(cmd, sizeof(cmd), 'X', 'X');
+    TEST_ASSERT_EQUAL_STRING("N0:D71,XX", cmd);
+    iecFormatCommand(cmd, sizeof(cmd), '2', 'A');
+    TEST_ASSERT_EQUAL_STRING("N0:D71,2A", cmd);
+}
+
+void test_format_command_replaces_an_unsafe_id()
+{
+    char cmd[16];
+    iecFormatCommand(cmd, sizeof(cmd), ',', 'A');   // splits the command
+    TEST_ASSERT_EQUAL_STRING("N0:D71,71", cmd);
+    iecFormatCommand(cmd, sizeof(cmd), 0xA0, 0xA0); // shifted space, unset id
+    TEST_ASSERT_EQUAL_STRING("N0:D71,71", cmd);
+    iecFormatCommand(cmd, sizeof(cmd), '*', '1');
+    TEST_ASSERT_EQUAL_STRING("N0:D71,71", cmd);
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
@@ -199,5 +219,7 @@ int main(int, char**)
     RUN_TEST(test_error_byte);
     RUN_TEST(test_dump_error_summary);
     RUN_TEST(test_dump_should_abort);
+    RUN_TEST(test_format_command_keeps_the_image_id);
+    RUN_TEST(test_format_command_replaces_an_unsafe_id);
     return UNITY_END();
 }

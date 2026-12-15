@@ -605,11 +605,11 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
   // hundred thousand was stretched to ~800us (by a cross-core call or a cache
   // stall), the host pulled CLK 790us after DATA rose, the drive had timed out
   // to EOI, and the TALK of the status read after a U2 went out garbled. The
-  // C64 waits here with SEI for the same reason. A slice stays 100ms clear of
-  // the interrupt watchdog (500ms with the usual 800ms, 200ms on the boards
-  // set to 300ms); interrupts run between slices, 1s in all.
-#if defined(CONFIG_ESP_INT_WDT_TIMEOUT_MS) && CONFIG_ESP_INT_WDT_TIMEOUT_MS < 600
-  const uint16_t sliceMs = CONFIG_ESP_INT_WDT_TIMEOUT_MS > 200 ? CONFIG_ESP_INT_WDT_TIMEOUT_MS - 100 : 100;
+  // C64 waits here with SEI for the same reason. A slice is the interrupt
+  // watchdog feed time (500ms with the usual 800ms watchdog); interrupts run
+  // between slices, 1s in all.
+#ifdef IWDT_FEED_TIME
+  const uint16_t sliceMs = (uint16_t)(IWDT_FEED_TIME / 1000);
 #else
   const uint16_t sliceMs = 500;
 #endif

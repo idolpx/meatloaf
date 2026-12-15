@@ -190,7 +190,11 @@ IEC_GLOBAL DRAM_ATTR esp_cpu_cycle_count_t timer_start_cycles, timer_cycles_per_
     while( (esp_cpu_get_cycle_count()-timer_start_cycles) < to ); }
 
 // interval in which we need to feed the interrupt WDT to stop it from re-booting the system
-#define IWDT_FEED_TIME ((CONFIG_ESP_INT_WDT_TIMEOUT_MS-50)*1000)
+#if defined(CONFIG_ESP_INT_WDT_TIMEOUT_MS) && CONFIG_ESP_INT_WDT_TIMEOUT_MS < 600
+  #define IWDT_FEED_TIME ((CONFIG_ESP_INT_WDT_TIMEOUT_MS-50)*1000)
+#else
+  #define IWDT_FEED_TIME (500*1000) // Default to 500ms maximum interrupt-disabled interval
+#endif
 
 // keep track whether interrupts are enabled or not (see comments in waitPinDATA/waitPinCLK)
 #ifdef IEC_BUSHANDLER_DEFINE_GLOBALS

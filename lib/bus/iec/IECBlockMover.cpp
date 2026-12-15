@@ -87,6 +87,14 @@ bool IECStandardMover::begin(uint8_t devnr, IECImageFormat fmt, uint8_t partitio
             snprintf(m_error, sizeof(m_error), "U0>M1 failed: %s", st[0] ? st : m_host.lastError());
             return false;
         }
+        // A 1571 takes "double-sided" from the BAM of the disk when it
+        // initializes it; without this a disk it last saw in 1541 mode stays
+        // single-sided and track 36 answers 66 (2026-12-15). The status is not
+        // checked: a disk error here shows up again, per block, in the transfer.
+        if (command("I0")) status(st, sizeof(st));
+        // The mode switch drops the "#" buffer: the U1 that followed answered
+        // 70,NO CHANNEL on a 1571 (2026-12-15). Open both channels again.
+        if (!openChannels()) return false;
     }
     if (partition != 0)
     {
@@ -139,7 +147,7 @@ IECBlockResult IECStandardMover::readBlock(uint16_t t, uint8_t s, uint8_t buf[25
                      (unsigned) t, (unsigned) s, st[0] ? st : "no status");
             // 30-34 is a garbled command (a bus fault) and "no status" a drive
             // still busy: both are retried. Any other code is the drive's answer.
-            if (code != 99 && (code < 30 || code > 34)) return IEC_BLK_FATAL;
+            if (code != 99 && (code < 30 || code > 34)) { *dosCode = code; return IEC_BLK_FATAL; }
             continue;
         }
 
@@ -202,6 +210,35 @@ IECBlockResult IECStandardMover::writeBlock(uint16_t t, uint8_t s, const uint8_t
     snprintf(m_error, sizeof(m_error), "U2 %u/%u: %s",
              (unsigned) t, (unsigned) s, st[0] ? st : "no status");
     return (code >= 20 && code <= 29) ? IEC_BLK_DRIVE_ERROR : IEC_BLK_FATAL;
+}
+
+bool IECStandardMover::formatDisk(const char* cmd)
+{
+    // N needs the drive's buffers: give back the one "#" holds
+    m_host.closeChannel(m_devnr, IEC_MOVER_CHANNEL);
+    if (!command(cmd))
+    {
+        snprintf(m_error, sizeof(m_error), "%s failed: %s", cmd, m_host.lastError());
+        return false;
+    }
+    // The drive answers nothing until the format is done (a double-sided 1571
+    // format takes over a minute): every status read in that time fails after
+    // 1 s, so keep asking, for up to 4 minutes.
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    char st[64];
+    st[0] = '\0';
+    uint8_t code = 99;
+    for (uint16_t i = 0; i < 240 && code == 99; i++)
+    {
+        code = status(st, sizeof(st));
+        if (code == 99) vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    if (code != 0)
+    {
+        snprintf(m_error, sizeof(m_error), "%s: %s", cmd, st[0] ? st : "no answer from the drive");
+        return false;
+    }
+    return openChannels();
 }
 
 void IECStandardMover::end()

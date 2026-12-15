@@ -23,6 +23,7 @@
 #ifndef IEC_DISK_IMAGE_H
 #define IEC_DISK_IMAGE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 enum IECImageFormat : uint8_t {
@@ -100,5 +101,12 @@ struct IECDumpTally {
 // Abort policy: a FATAL block result already includes the mover's retries,
 // so the first one ends the dump.
 bool iecDumpShouldAbort(uint8_t consecutiveFatal);
+
+// The N0 command that formats a 1571 disk double-sided before a D71 is written
+// to it: "N0:D71,<id>" with the image's own disk id, so the sector headers
+// match its BAM. An id the command would misparse (a comma, colon, wildcard,
+// '=' or a byte outside $20-$7E) becomes "71". The name does not matter: the
+// image's 18/0 is written over it.
+void iecFormatCommand(char* out, size_t size, uint8_t id0, uint8_t id1);
 
 #endif // IEC_DISK_IMAGE_H

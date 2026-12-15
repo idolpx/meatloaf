@@ -59,6 +59,10 @@ public:
     void end() override;
     const char* lastError() const override { return m_error; }
 
+    // Format the disk with cmd (e.g. "N0:D71,XX") and wait for the drive to
+    // finish; the block channel is open again afterwards.
+    bool formatDisk(const char* cmd);
+
 private:
     bool command(const char* cmd);              // PRINT#15 with retries
     uint8_t status(char* buf, uint8_t size);    // read channel 15, returns the code

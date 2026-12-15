@@ -17,6 +17,7 @@
 
 #include "iec_disk_image.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
@@ -211,4 +212,15 @@ void IECDumpTally::record(uint32_t idx, uint8_t dosCode)
 bool iecDumpShouldAbort(uint8_t consecutiveFatal)
 {
     return consecutiveFatal >= 1;
+}
+
+static bool iecIdByteSafe(uint8_t c)
+{
+    return c >= 0x20 && c <= 0x7E && c != ',' && c != ':' && c != '*' && c != '?' && c != '=';
+}
+
+void iecFormatCommand(char* out, size_t size, uint8_t id0, uint8_t id1)
+{
+    if (!iecIdByteSafe(id0) || !iecIdByteSafe(id1)) { id0 = '7'; id1 = '1'; }
+    snprintf(out, size, "N0:D71,%c%c", (char) id0, (char) id1);
 }

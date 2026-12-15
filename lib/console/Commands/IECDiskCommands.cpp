@@ -106,6 +106,27 @@ static void iecPrintLevels(IECHost &host)
         Serial.printf("  power-cycle the drive if DATA stays low\r\n");
 }
 
+// Whether a 1571 can reach the back side of the disk in it. The drive decides
+// that from the disk itself, not from the BAM's double-sided flag: a disk
+// formatted single-sided answered 66,ILLEGAL TRACK OR SECTOR for 36/0 with
+// $80 in BAM byte 3 (2026-12-15). mover must have begun in D71 mode.
+static bool iecBackSideReachable(IECBlockMover &mover)
+{
+    uint8_t block[256];
+    uint8_t code = 0;
+    IECBlockResult r = mover.readBlock(36, 0, block, &code);
+    return !(r == IEC_BLK_FATAL && code == 66);
+}
+
+// The same question for a drive the caller has not begun a mover on.
+static bool iecDiskDoubleSided(IECHost &host, uint8_t devnr)
+{
+    IECStandardMover mover(host);
+    bool ds = mover.begin(devnr, IEC_IMG_D71, 0) && iecBackSideReachable(mover);
+    mover.end();
+    return ds;
+}
+
 // "iec dump <id> [p<n>] <file>": every block of the disk (or of partition n)
 // into an image whose format follows the drive (or the partition), unless the
 // file extension names another one the drive can produce.
@@ -183,6 +204,18 @@ int iecDiskDump(int argc, char **argv)
         if (drive == IEC_DRV_UNKNOWN)
             Serial.printf("  warning: unknown drive; dumping as %s because the file asks for it\r\n",
                           iecFormatLabel(fmt));
+        if (fmt == IEC_IMG_D71 && !iecDiskDoubleSided(host, devnr))
+        {
+            if (requested == IEC_IMG_D71)
+            {
+                Serial.printf("FAIL: #%u disk is formatted single-sided; dump it as .d64\r\n",
+                              (unsigned) devnr);
+                return EXIT_FAILURE;
+            }
+            Serial.printf("  #%u disk is formatted single-sided: dumping the current side as D64\r\n",
+                          (unsigned) devnr);
+            fmt = IEC_IMG_D64;
+        }
     }
 
     IECGeometry g = iecGeometry(fmt, nativeTracks);
@@ -257,7 +290,7 @@ int iecDiskDump(int argc, char **argv)
 
             if (ESP32Console::cancel_requested())
             {
-                snprintf(reason, sizeof(reason), "cancelled after %lu blocks", (unsigned long)(idx + 1));
+                snprintf(reason, sizeof(reason), "cancelled");
                 ok = false;
                 break;
             }
@@ -339,9 +372,14 @@ static bool iecTarget(IECHost &host, uint8_t devnr, uint8_t part, IECDriveType *
 
 // The disk name and id from the header block, so the user sees what is about
 // to be overwritten. D64/D71: 18/0 ($90 name, $A2 id); D81: 40/0 and a native
-// partition 1/1 ($04 name, $16 id).
-static void iecPrintHeader(IECBlockMover &mover, uint8_t devnr, IECImageFormat fmt)
+// partition 1/1 ($04 name, $16 id). A D71 transfer on a disk whose back side
+// the drive cannot reach (iecBackSideReachable()) needs a double-sided format
+// first: with needFormat that is reported there, without it the transfer is
+// refused (false).
+static bool iecPrintHeader(IECBlockMover &mover, uint8_t devnr, IECImageFormat fmt,
+                           bool *needFormat = nullptr)
 {
+    if (needFormat) *needFormat = false;
     uint16_t t = 18;
     uint8_t s = 0, nameAt = 0x90, idAt = 0xA2;
     if (fmt == IEC_IMG_D81) { t = 40; nameAt = 0x04; idAt = 0x16; }
@@ -353,7 +391,7 @@ static void iecPrintHeader(IECBlockMover &mover, uint8_t devnr, IECImageFormat f
     {
         Serial.printf("  #%u header: unreadable (%s)\r\n", (unsigned) devnr,
                       code ? "disk error" : mover.lastError());
-        return;
+        return true;
     }
     char name[17] = { 0 };
     for (uint8_t i = 0; i < 16 && block[nameAt + i] != 0xA0; i++)
@@ -365,6 +403,57 @@ static void iecPrintHeader(IECBlockMover &mover, uint8_t devnr, IECImageFormat f
     if (id[0] < 0x20 || id[0] > 0x7E) id[0] = '?';
     if (id[1] < 0x20 || id[1] > 0x7E) id[1] = '?';
     Serial.printf("  #%u header: \"%s\" %s\r\n", (unsigned) devnr, name, id);
+    if (fmt == IEC_IMG_D71 && !iecBackSideReachable(mover))
+    {
+        if (needFormat)
+        {
+            Serial.printf("  #%u disk is formatted single-sided: it is formatted double-sided first\r\n"
+                          "  and BOTH sides are overwritten\r\n", (unsigned) devnr);
+            *needFormat = true;
+            return true;
+        }
+        Serial.printf("FAIL: #%u disk is formatted single-sided; a D71 needs a disk formatted\r\n"
+                      "      double-sided in a 1571 (or use a .d64)\r\n", (unsigned) devnr);
+        return false;
+    }
+    return true;
+}
+
+// Format the target double-sided with the disk id of the D71 about to be
+// written, so the sector headers match the BAM that is written next.
+static bool iecFormatWithId(IECStandardMover &dst, uint8_t id0, uint8_t id1)
+{
+    char cmd[16];
+    iecFormatCommand(cmd, sizeof(cmd), id0, id1);
+    Serial.printf("  formatting double-sided (%s), about 1-2 minutes\r\n", cmd);
+    if (!dst.formatDisk(cmd))
+    {
+        Serial.printf("FAIL: %s\r\n", dst.lastError());
+        return false;
+    }
+    return true;
+}
+
+// ...the id taken from the image file (18/0, $A2)
+static bool iecFormatForD71(IECStandardMover &dst, MStream &image)
+{
+    uint8_t id[2] = { 0, 0 };
+    const uint32_t at = 357u * 256u + 0xA2;      // 18/0: 17 tracks x 21 sectors before it
+    if (!image.seek(at) || image.read(id, 2) != 2 || !image.seek(0))
+    {
+        Serial.printf("FAIL: cannot read the disk id from the image\r\n");
+        return false;
+    }
+    return iecFormatWithId(dst, id[0], id[1]);
+}
+
+// ...the id taken from the source disk (18/0, $A2)
+static bool iecFormatForD71(IECStandardMover &dst, IECStandardMover &src)
+{
+    uint8_t bam[256];
+    uint8_t code = 0;
+    if (src.readBlock(18, 0, bam, &code) != IEC_BLK_OK) bam[0xA2] = bam[0xA3] = 0;
+    return iecFormatWithId(dst, bam[0xA2], bam[0xA3]);
 }
 
 // 5 seconds to press ESC before anything is written. True to go ahead.
@@ -472,8 +561,13 @@ int iecDiskWrite(int argc, char **argv)
         Serial.printf("FAIL: %s\r\n", mover.lastError());
         return EXIT_FAILURE;
     }
-    iecPrintHeader(mover, devnr, fmt);
-    if (!iecCountdown())
+    bool needFormat = false;
+    if (!iecPrintHeader(mover, devnr, fmt, &needFormat) || !iecCountdown())
+    {
+        mover.end();
+        return EXIT_FAILURE;
+    }
+    if (needFormat && !iecFormatForD71(mover, *in))
     {
         mover.end();
         return EXIT_FAILURE;
@@ -507,7 +601,7 @@ int iecDiskWrite(int argc, char **argv)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
             if (ESP32Console::cancel_requested())
             {
-                snprintf(reason, sizeof(reason), "cancelled after %lu blocks", (unsigned long)(idx + 1));
+                snprintf(reason, sizeof(reason), "cancelled");
                 ok = false;
                 break;
             }
@@ -566,6 +660,12 @@ int iecDiskCopy(int argc, char **argv)
         IECImageFormat want = (srcDrive == IEC_DRV_1571 && dstDrive == IEC_DRV_1541)
                               ? IEC_IMG_D64 : IEC_IMG_UNKNOWN;
         fmt = iecChooseDumpFormat(srcDrive, want, &why);
+        if (fmt == IEC_IMG_D71 && !iecDiskDoubleSided(host, srcId))
+        {
+            Serial.printf("  #%u disk is formatted single-sided: copying the current side as D64\r\n",
+                          (unsigned) srcId);
+            fmt = IEC_IMG_D64;
+        }
     }
     if (fmt == IEC_IMG_UNKNOWN || fmt == IEC_IMG_DHD)
     {
@@ -600,9 +700,10 @@ int iecDiskCopy(int argc, char **argv)
         dst.end();
         return EXIT_FAILURE;
     }
-    iecPrintHeader(src, srcId, fmt);
-    iecPrintHeader(dst, dstId, fmt);
-    if (!iecCountdown())
+    bool needFormat = false;
+    bool srcOk = iecPrintHeader(src, srcId, fmt);
+    bool dstOk = iecPrintHeader(dst, dstId, fmt, &needFormat);
+    if (!srcOk || !dstOk || !iecCountdown() || (needFormat && !iecFormatForD71(dst, src)))
     {
         src.end();
         dst.end();
@@ -644,7 +745,7 @@ int iecDiskCopy(int argc, char **argv)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
             if (ESP32Console::cancel_requested())
             {
-                snprintf(reason, sizeof(reason), "cancelled after %lu blocks", (unsigned long)(idx + 1));
+                snprintf(reason, sizeof(reason), "cancelled");
                 ok = false;
                 break;
             }
