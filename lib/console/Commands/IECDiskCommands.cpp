@@ -111,6 +111,9 @@ static void iecPrintLevels(IECHost &host)
 // file extension names another one the drive can produce.
 int iecDiskDump(int argc, char **argv)
 {
+    // The ESC flag is sticky until reset: a key from an earlier command would
+    // cancel this one at once.
+    ESP32Console::cancel_begin();
     uint8_t devnr = 0, part = 0;
     int a = 2;
     if (argc < 4 || !iecParseId(argv[a++], &devnr))
@@ -386,6 +389,9 @@ static bool iecCountdown()
 // partition n). The error-info bytes of an image are ignored.
 int iecDiskWrite(int argc, char **argv)
 {
+    // The ESC flag is sticky until reset: a key from an earlier command would
+    // cancel this one at once.
+    ESP32Console::cancel_begin();
     uint8_t devnr = 0, part = 0;
     int a = 2;
     if (argc < 4 || !iecParseId(argv[a++], &devnr))
@@ -527,6 +533,9 @@ int iecDiskWrite(int argc, char **argv)
 // Both must have the same image format; a source disk error writes zeros.
 int iecDiskCopy(int argc, char **argv)
 {
+    // The ESC flag is sticky until reset: a key from an earlier command would
+    // cancel this one at once.
+    ESP32Console::cancel_begin();
     uint8_t srcId = 0, dstId = 0, srcPart = 0, dstPart = 0;
     int a = 2;
     bool parsed = argc >= 4 && iecParseId(argv[a++], &srcId);

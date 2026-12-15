@@ -572,6 +572,7 @@ static int iecLoad(int argc, char **argv)
 // SAVE it to the drive: OPEN 1,<name>, then the bytes, EOI on the last one.
 static int iecSave(int argc, char **argv)
 {
+    ESP32Console::cancel_begin();
     uint8_t devnr = 0;
     if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
 
