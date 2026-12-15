@@ -193,6 +193,13 @@ class IECBusHandler
   // that follow the TALK, so a console command can report it after a read.
   bool jiffyAnswered() const { return m_jiffyAnswered; }
 
+  // JiffyDOS host byte counters, zeroed by debugReset() ("iec state reset").
+  // rxAnchorMiss: a receive found the talker no longer "ready" at the Go, or
+  // read the idle-bus pattern as the EOI flag. txNoAck: a send got no
+  // acknowledge from the listener. Counted so failures are measured, not guessed.
+  struct JiffyStats { uint32_t rxBytes, txBytes, rxAnchorMiss, txNoAck; };
+  const JiffyStats &jiffyStats() const { return m_jiffyStats; }
+
   IECDevice *m_currentDevice;
   IECDevice *m_devices[IEC_MAX_DEVICES];
 
@@ -296,6 +303,7 @@ class IECBusHandler
   uint32_t m_handLastUs, m_handDelayUs, m_handMaxUs, m_handCount, m_handSlow;
   volatile bool m_jiffyDetected;
   volatile bool m_jiffyAnswered;
+  JiffyStats m_jiffyStats;
 
   // A JiffyDOS LOAD block already showed its "next block ready" signal, so
   // the next receiveJiffyBlockHost() must not wait for it again. Set by

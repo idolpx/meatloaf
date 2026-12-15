@@ -354,18 +354,52 @@ the drive answered (added 2026-12-14).
 ### Host send byte
 
 `transmitJiffyByteHost()` writes the four pairs at 11, 24, 35 and 48 us after
-the Go (release CLK). The 1541 samples at 14, 27, 38, 51 and 64 us. EOI is sent
-at 61 us as CLK HIGH and DATA LOW, held to 80 us. The drive acknowledges by
-pulling DATA LOW within 1 ms.
+the Go (release CLK). EOI is sent at 61 us as CLK HIGH and DATA LOW, held to
+80 us. The drive acknowledges by pulling DATA LOW about 75 us after the Go and
+holds it about 270 us. The acknowledge wait runs with interrupts still off: with
+them on, a task switch longer than those 270 us hid the whole acknowledge, the
+1 ms wait ran out on a released DATA, and the command was abandoned part way
+(`B-` then UNLISTEN; the drive answered 30,SYNTAX ERROR).
 
-This is an open-loop send: a late level-4/5 interrupt of ~4 us can delay a pair
-past the drive's sample. There is no way to detect a corrupted byte from the
-send itself. The block command code therefore keeps its retries and waits.
+A real C64 (JiffyDOS, captured 2026-12-14) writes the pairs at the same times:
+11, 24-25, 35-36 and 48-49 us at 1 MHz resolution, against 11-12, 24-25, 35-36
+and 48-49 us from Meatloaf. The C64 waits 31-39 us (or longer) after the drive
+releases DATA before its Go; Meatloaf waits 4-5 us. Both are taken by the drive
+(the acknowledge then comes 69-77 us after the Go for the C64, 74-76 us for
+Meatloaf).
+
+After the last byte the host keeps CLK LOW until the UNLISTEN. For an EOI
+byte `transmitJiffyByteHost()` pulls CLK LOW itself, after the acknowledge and
+with interrupts still off; doing it later in `waitListenerIdle()` left CLK
+released for 9.7 ms once when the task was preempted. The drive runs the command at the EOI and then releases
+DATA to ask for the next byte; with CLK already released that is a Go, the
+drive clocked in a phantom byte, and the next `U1` answered 30 or 32,SYNTAX
+ERROR about once in 100 blocks. The C64 sends the UNLISTEN at once instead.
+
+The DATA-high poll before the Go also runs with interrupts off, in 1 ms
+slices, so seeing "ready" and the Go are one critical section.
+
+`waitTimeout()`, `waitPinDATA()` and `waitPinCLK()` are `RAMFUNC`. Every byte
+routine calls them inside its timed window with interrupts off; from flash, a
+cache stall held the host 263 us after a listener's "ready", past the 200 us
+EOI timeout, and a TALK byte went out as `0x40` with EOI. Check with
+`xtensa-esp32-elf-nm` that they stay at `0x4008…`.
+
+Measured 2026-12-15 on the JiffyDOS 5.0 1541 with all of the above: three
+consecutive Jiffy dumps of 683 blocks, the first under repeated HTTP fetches of
+a 170 KB file, each with md5 `5c918a05…` (the standard-mode image), 174848
+bytes received, 12441 sent (no retried command), 0 anchor misses and 0 missing
+acks.
+
+This is an open-loop send: a level-4/5 interrupt of ~4 us can still delay a
+pair past the drive's sample, and the send itself cannot detect that. None was
+seen in the measurements below.
 
 ### Host receive byte
 
 `receiveJiffyByteHost()` waits for the talker to release CLK, waits 36 us after
-"ready", releases DATA (the Go), and samples the four pairs at 2, 12, 22 and
+"ready", checks that CLK is still released (and if not, waits for "ready" and
+the 36 us again), releases DATA (the Go), and samples the four pairs at 2, 12, 22 and
 33 us after the Go, EOI at 44 us, then pulls DATA LOW at 50 us.
 
 The first pair has no change to anchor on when its bits are both 1. The code
@@ -374,6 +408,18 @@ nominal 14 us grid. Anchoring only on the change made ` OK` of
 `00, OK,00,00` read a full pair late; anchoring only on the Go broke bytes that
 start at 7 us. Both cases are handled. The measured sample set is codified in
 the `JR_*` enum.
+
+The re-check after the gap matters at the TALK turn-around: CLK is released
+there because the host just let go of it, and the 1541 pulls it LOW only ~36 us
+later. Taking that as "ready" put the Go 1 us after the drive's real "ready",
+the drive started 63 us late, and the host sampled an idle bus: block 15/0
+(which starts with `0F`, so its first two pairs carry no edge) read 0 bytes on
+every retry.
+
+Counters: `iec state` prints `jiffy[rx, tx, rx anchor miss, tx no ack]`, zeroed
+by `iec state reset`. An anchor miss is a receive that found the talker not
+ready at the Go or read the idle-bus pattern; a missing ack is a send the
+listener never acknowledged.
 
 ### Block protocol
 

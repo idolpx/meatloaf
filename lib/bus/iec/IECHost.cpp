@@ -746,13 +746,20 @@ bool IECHost::atnByte(uint8_t b, bool eoi, bool detect, bool address)
 // Release CLK and DATA. After a Jiffy send, also wait for the drive to let go
 // of the bus: it holds CLK or DATA while it writes the buffer it just got, and
 // the ATN handshake that follows needs both lines high. 5ms steps, 1s in all.
+// CLK stays LOW ("not ready") until the UNLISTEN, as the C64 keeps it. A
+// JiffyDOS 1541 runs a command at its EOI and, when done, releases DATA to ask
+// for the next byte: with CLK already released that is a Go, and the drive
+// clocked in a phantom byte that ended up in its command buffer, so the next
+// U1 answered 30 or 32,SYNTAX ERROR about once in 100 blocks (capture
+// 2026-12-14). In the standard protocol a released CLK means "talker ready",
+// the same signal section 3 of docs/iec-host.md removes before ATN.
 void IECHost::waitListenerIdle(bool jiffy)
 {
-    m_bus.writePinCLK(true);
+    m_bus.writePinCLK(false);
     m_bus.writePinDATA(true);
     for (uint16_t i = 0; jiffy && i < 1000; i++)
     {
-        if (m_bus.readPinCLK() && m_bus.readPinDATA()) break;
+        if (m_bus.readPinDATA()) break;
         vTaskDelay(pdMS_TO_TICKS(5));
     }
 }

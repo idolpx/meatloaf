@@ -476,15 +476,21 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
   timer_init();
 
   // The device signals "ready for data" by releasing DATA. A 1541 can take
-  // its time here after a sector it just wrote, so poll in 5ms steps with
-  // interrupts on; 200 steps is 1s, like the other waits.
+  // its time here after a sector it just wrote, so poll for up to 1s, in 1ms
+  // slices with interrupts OFF so that seeing "ready" and the Go below happen
+  // in one critical section (interrupts are on for a moment between slices for
+  // the watchdog). With the poll's interrupts on, a task switch under WiFi load
+  // put milliseconds between "ready" and the Go, and the drive misread the
+  // command now and then (30,SYNTAX ERROR during an HTTP transfer, 2026-12-14).
   bool ready = false;
-  for( uint8_t i=0; i<200 && !ready; i++ )
-    ready = waitPinDATA(HIGH, 5000);
+  for( uint16_t i=0; i<1000 && !ready; i++ )
+    {
+      noInterrupts();
+      ready = waitPinDATA(HIGH, 1000);
+      if( !ready ) interrupts();
+    }
   if( !ready )
     return false;
-
-  noInterrupts();
 
   // Let DATA settle before the Go; the 1541 needs 4us here.
   timer_reset();
@@ -522,10 +528,25 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
   timer_wait_until(eoi ? JS_HOLD_US : JS_ACK_US);
   if( eoi ) writePinDATA(true);
 
-  interrupts();
+  // The 1541 acknowledges ~80us after the Go by pulling DATA LOW, and holds it
+  // only ~270us before it releases DATA again to ask for the next byte. Wait
+  // with interrupts still off: with them on, a task switch longer than that
+  // hid the whole acknowledge, the wait then ran out its 1ms on a released
+  // DATA, and the command was abandoned part way ("B-" then UNLISTEN, capture
+  // 2026-12-14; the drive answered 30,SYNTAX ERROR).
+  m_jiffyStats.txBytes++;
+  bool ack = waitPinDATA(LOW, 1000);
 
-  // The 1541 acknowledges 83us after the Go by pulling DATA LOW.
-  return waitPinDATA(LOW, 1000);
+  // After an EOI byte CLK is still released. Pull it LOW ("not ready") here,
+  // with interrupts still off: the drive releases DATA ~270us after its
+  // acknowledge to ask for the next byte, and a released CLK then is a Go. The
+  // CLK LOW in waitListenerIdle() came too late when the task was preempted:
+  // CLK stayed released 9.7ms, the drive clocked phantom bytes into its command
+  // buffer and the U1 answered 30,SYNTAX ERROR (2 MHz capture 2026-12-15).
+  if( eoi ) writePinCLK(false);
+  interrupts();
+  if( !ack ) m_jiffyStats.txNoAck++;
+  return ack;
 }
 
 
@@ -638,27 +659,30 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
   // jumps back to this wait while the drive loads the next block), so poll in
   // 5ms steps with interrupts on, the way receiveIECByteHost() does. 200 steps
   // is 1s, which only a dead device reaches.
-  interrupts();
-  bool clkHigh = false;
-  for( uint8_t i=0; i<200 && !clkHigh; i++ )
-    clkHigh = waitPinCLK(HIGH, 5000);
-  if( !clkHigh || !readPinATN() )
-    return false;
-
-  noInterrupts();
-
+  //
   // Leave a gap before the Go (JR_GAP_US). A C64 with JiffyDOS waits
   // 36us between the talker releasing CLK ("ready to send") and releasing DATA
   // (capture /tmp/ml_c64u.raw); with 1us the drive answered 42us late instead
   // of 13us (probe capture /tmp/ml_probe.raw).
-  timer_reset();
-  timer_wait_until(JR_GAP_US);
-
-  // The "ready" seen above may have been a short CLK pulse: this drive releases
-  // CLK while it loads, and a Go on that pulse sampled an idle bus as a byte
-  // (trace p[1,1,1,1] b[AA], 2026-12-14, one leading 0xAA before a good line in
-  // 1 of 8 reads). At the Go the drive must still be showing "ready".
-  if( !waitPinCLK(HIGH, 5000) ) { interrupts(); return false; }
+  //
+  // The "ready" may not be the talker's: right after the TALK turn-around CLK
+  // is HIGH because the host just released it, and the 1541 pulls it LOW only
+  // ~36us later; inside a file this drive also releases CLK in short pulses
+  // while it loads. So CLK must still be HIGH after the gap, and if it is not,
+  // wait for "ready" again and take the whole gap again. Waiting only for CLK
+  // HIGH instead gave a Go 1us after the drive's real "ready", the drive started
+  // 63us late, and block 15/0 read 0 bytes on every retry (capture 2026-12-14).
+  bool clkHigh = false;
+  for( uint8_t i=0; i<200 && !clkHigh; i++ )
+    {
+      interrupts();
+      if( !waitPinCLK(HIGH, 5000) ) continue;
+      noInterrupts();
+      timer_reset();
+      timer_wait_until(JR_GAP_US);
+      clkHigh = readPinCLK();
+    }
+  if( !clkHigh || !readPinATN() ) { interrupts(); m_jiffyStats.rxAnchorMiss++; return false; }
 
   // In this direction the talker drives "line HIGH = 1" (transmitJiffyByte()
   // does `writePinCLK(data & bit(0))`), the opposite of the send direction.
@@ -730,7 +754,9 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
 
   iecJiffyTraceRecord(edged, p, data, eoi);
 
-  return (p & 3) != 3;
+  m_jiffyStats.rxBytes++;
+  if( (p & 3) == 3 ) { m_jiffyStats.rxAnchorMiss++; return false; }
+  return true;
 }
 
 

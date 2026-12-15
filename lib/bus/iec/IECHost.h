@@ -237,6 +237,7 @@ public:
 
     // True when the last readFileToPsram() used the Jiffy byte protocol.
     bool lastReadUsedJiffy() const { return m_lastReadJiffy; }
+    const IECBusHandler::JiffyStats &jiffyStats() const { return m_bus.jiffyStats(); }
 
     // Close a channel on a device.
     bool closeChannel(uint8_t devnr, uint8_t channel);

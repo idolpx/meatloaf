@@ -82,7 +82,11 @@ void RAMFUNC(IECBusHandler::writePinCTRL)(bool v)
 
 
 
-bool IECBusHandler::waitTimeout(uint16_t timeout, uint8_t cond)
+// RAMFUNC, with waitPinDATA/waitPinCLK: the byte routines call these inside
+// their timed windows with interrupts off. From flash, a cache stall held the
+// host 263us after a listener's "ready", past the 200us EOI timeout, and the
+// TALK byte went out as 0x40 with EOI (2 MHz capture 2026-12-15).
+bool RAMFUNC(IECBusHandler::waitTimeout)(uint16_t timeout, uint8_t cond)
 {
   // This function may be called in code where interrupts are disabled.
   // Calling micros() when interrupts are disabled does not work on all
@@ -187,7 +191,7 @@ void IECBusHandler::waitPinATN(bool state)
 }
 
 
-bool IECBusHandler::waitPinDATA(bool state, uint16_t timeout)
+bool RAMFUNC(IECBusHandler::waitPinDATA)(bool state, uint16_t timeout)
 {
   // (if timeout is not given it defaults to 1000us)
   // if ATN changes (i.e. our internal ATN state no longer matches the ATN signal line)
@@ -234,7 +238,7 @@ bool IECBusHandler::waitPinDATA(bool state, uint16_t timeout)
 }
 
 
-bool IECBusHandler::waitPinCLK(bool state, uint16_t timeout)
+bool RAMFUNC(IECBusHandler::waitPinCLK)(bool state, uint16_t timeout)
 {
   // (if timeout is not given it defaults to 1000us)
   // if ATN changes (i.e. our internal ATN state no longer matches the ATN signal line)
@@ -909,6 +913,7 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
   m_atnAckUs   = 0;
   m_jiffyDetected = false;
   m_jiffyAnswered = false;
+  m_jiffyStats = {};
   m_jiffyBlockPending = false;
   clearHandProbe();
   m_flags      = 0xFF; // 0xFF means: begin() has not yet been called
@@ -2611,6 +2616,7 @@ void IECBusHandler::debugReset()
   m_dbgLastWaitWanted = 0;
   m_dbgLastWaitCond = 0;
   clearHandProbe();
+  m_jiffyStats = {};
 
   writePinCLK(HIGH);
   writePinDATA(HIGH);
