@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
+// https://ist.uwaterloo.ca/~schepers/F64.html
 // https://ist.uwaterloo.ca/~schepers/formats/F64.TXT
 // https://petlibrary.tripod.com/F64.HTM
 // https://petlibrary.tripod.com/formats.htm
