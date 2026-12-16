@@ -95,6 +95,9 @@ struct IECDeviceInfo {
     uint8_t  kind;              // what it is (IEC_KIND_*, see iec_device_identity.h)
     char     status[256];       // last status string from channel 15
     uint8_t  statusCode;        // numeric part of status (e.g. 00, 73, ...)
+    bool     byTalk;            // scanBus: found by the talker turn-around
+    char     error[96];         // scanBus: why identifying it failed, else ""
+    uint8_t  errorLevels;       // scanBus: lines at that failure (lastLevels() bits)
 };
 
 
@@ -308,10 +311,6 @@ public:
     // A set bit means DATA was LOW.
     uint8_t lastDataTrace() const { return m_dataTrace; }
 
-    // True when the last probeDevice() found its device through the talker
-    // turn-around instead of the DATA hold after LISTEN.
-    bool lastProbeByTalk() const { return m_probeByTalk; }
-
     // How long the talker took to pull CLK for the role reversal in the last
     // readStatus() or probeDevice(). Near zero means CLK was already low, so
     // the turn-around was not seen at all.
@@ -370,7 +369,7 @@ private:
     uint32_t                         m_startedUs;      // when host mode was entered
     bool                             m_busHeld = false; // the last idle wait expired with a line low
     uint8_t                          m_dataTrace;      // see lastDataTrace()
-    bool                             m_probeByTalk;    // see lastProbeByTalk()
+    bool                             m_probeByTalk;    // the last probeDevice() found its device by the talker turn-around
     uint32_t                         m_turnUs;         // see lastTurnaroundUs()
     bool                             m_statusEoi;      // see lastStatusComplete()
     bool                             m_lastReadJiffy;  // see lastReadUsedJiffy()

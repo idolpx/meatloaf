@@ -153,18 +153,18 @@ static int iecScan(int argc, char **argv)
         uint8_t devnr = entry.first;
         const auto &device = entry.second;
         Serial.printf(" #%-2d:  %-8s %s\r\n", devnr, deviceKindLabel(device.kind), device.status);
-        if (host.lastProbeByTalk())
+        // The device's own failure, recorded by scanBus(). host.lastError()
+        // would be the last ID probed, usually an empty one. How it was found
+        // only matters next to a failure: many drives (a JiffyDOS 1541, a
+        // 1571) never hold DATA after LISTEN and are found by TALK as normal.
+        if (device.error[0] != '\0' && device.byTalk)
             Serial.printf("          found by the talker turn-around; it did not keep DATA low after LISTEN\r\n");
-        // lastError() belongs to the last ID probed, not to this one, so only
-        // show it when this device sent no status to print above.
-        // "none" is what clearLastError() leaves behind: nothing to report.
-        if (device.status[0] == '\0' ||
-            (host.lastError()[0] != '\0' && strcmp(host.lastError(), "none") != 0))
+        if (device.error[0] != '\0')
             Serial.printf("          %s. Lines at the failure: ATN%s CLK%s DATA%s\r\n",
-                          host.lastError(),
-                          (host.lastLevels() & 1) ? "[0]" : "[1]",
-                          (host.lastLevels() & 2) ? "[0]" : "[1]",
-                          (host.lastLevels() & 4) ? "[0]" : "[1]");
+                          device.error,
+                          (device.errorLevels & 1) ? "[0]" : "[1]",
+                          (device.errorLevels & 2) ? "[0]" : "[1]",
+                          (device.errorLevels & 4) ? "[0]" : "[1]");
 
         // After the error report above: detection runs its own transactions.
         if (device.kind == IEC_KIND_DRIVE)

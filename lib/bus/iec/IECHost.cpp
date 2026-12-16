@@ -419,8 +419,16 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
         m_devices[d] = info;
 
         if (probeDevice(d)) {
-            m_devices[d].present = true;
-            identify(d);
+            IECDeviceInfo& entry = m_devices[d];
+            entry.present = true;
+            entry.byTalk  = m_probeByTalk;
+            // lastError()/lastLevels() describe the LAST transaction on the
+            // bus, which by the end of the scan is another ID's probe. Keep
+            // this device's own failure with its entry.
+            if (!identify(d) && m_bus.hasLastError()) {
+                strncpy(entry.error, m_bus.lastError(), sizeof(entry.error) - 1);
+                entry.errorLevels = m_bus.lastLevels();
+            }
             found++;
         }
     }
