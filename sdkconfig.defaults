@@ -45,6 +45,9 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y
+# libc time functions stay in flash: nothing calls them with the cache off,
+# and their ~8 KB of IRAM is needed for the inlined IEC pin accessors.
+# CONFIG_SPIRAM_CACHE_LIBTIME_IN_IRAM is not set
 # end of ESP PSRAM
 
 # WiFi driver buffer tuning — esp_wifi_init() is the single largest internal-RAM

@@ -24,6 +24,7 @@
 // -----------------------------------------------------------------------------
 
 #include "IECHost.h"
+#include "IECBusHandlerInternal.h"   // inline pin accessors
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -533,6 +534,13 @@ bool IECHost::sendCommandReopen(uint8_t devnr, const uint8_t* cmd, uint8_t len)
 {
     if (cmd == nullptr || len == 0) return false;
     return writeChannel(devnr, IEC_CHANNEL_CMD, cmd, len, true);
+}
+
+uint8_t IECHost::currentLevels()
+{
+  return (uint8_t)((m_bus.readPinATN() ? 0 : 1) |
+                   (m_bus.readPinCLK() ? 0 : 2) |
+                   (m_bus.readPinDATA() ? 0 : 4));
 }
 
 uint8_t IECHost::memoryRead(uint8_t devnr, uint16_t addr, uint8_t len, uint8_t* buf)

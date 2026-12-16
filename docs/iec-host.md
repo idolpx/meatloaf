@@ -669,8 +669,8 @@ parser has no handler for it.
    was not captured and has not come back.
 5. **Why the 1571 side check met a busy drive** after boot is not captured; the
    check retries and warns either way (section 8).
-6. **IRAM on lolin-d32-pro is nearly full**: `.iram0.text` + vectors are
-   130,735 of 131,072 bytes (337 free) on this branch. The next `RAMFUNC` will
-   not link.
+6. **IRAM on lolin-d32-pro is tight**: `.iram0.text` + vectors are 129,615 of
+   131,072 bytes (1,457 free), with the pin accessors inlined and libc's time
+   functions in flash (`CONFIG_SPIRAM_CACHE_LIBTIME_IN_IRAM` off).
 7. **`readJiffyBlock()`** is implemented and unused. Leave it until the console
    has a caller; do not delete it as part of another change.

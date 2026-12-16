@@ -149,9 +149,8 @@ class IECBusHandler
   bool inTransaction();
 
   // True if the RESET pin currently reads idle (not asserted), or if this
-  // board has no RESET pin wired at all. NOT declared inline (unlike the
-  // private readPin* helpers) so it reliably links when called from other
-  // translation units, e.g. IECHost.
+  // board has no RESET pin wired at all. Defined inline in
+  // IECBusHandlerInternal.h, which every caller must include.
   bool isResetPinIdle();
   void sendSRQ();
   void setATNInterruptEnabled(bool enable);
