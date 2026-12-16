@@ -533,6 +533,10 @@ void IECBusHandler::endATNSequenceHost()
 //    every later scan failed with "bus is not idle (CLK held low)".
 // So both lines are set while ATN is still low, where the drive ignores them
 // ($E87B reads ATN and CLK only), and only ATN moves inside the timed part.
+// The first standard byte after a turn-around waits until this long after the
+// ATN release (see receiveIECByteHost()).
+#define IEC_HOST_FIRST_BYTE_US 700
+
 bool IECBusHandler::endATNSequenceReceiveHost(uint16_t waitTalkerUs)
 {
   writePinDATA(false);          // receiver ready
@@ -558,6 +562,8 @@ bool IECBusHandler::endATNSequenceReceiveHost(uint16_t waitTalkerUs)
   // `iec write`). So the first 1 ms of the wait stays in this critical section.
   bool turned = waitTalkerUs != 0 && waitPinCLK(LOW, waitTalkerUs);
   interrupts();
+  m_atnReleaseStamp = (uint32_t)c1;
+  m_atnReleaseGuard = true;
 
 #ifdef ESP_PLATFORM
   uint32_t ticks = esp_rom_get_cpu_ticks_per_us();
@@ -758,6 +764,23 @@ bool RAMFUNC(IECBusHandler::receiveIECByteHost)(uint8_t &data, bool &eoi)
     {
       fail("talker never released CLK");
       return false;
+    }
+
+  // A stock 1571 that is NOT addressed pulls DATA low for ~59 us at a fixed
+  // ~495 us after ATN is released (capture 2026-12-15, every TALK). If the
+  // talker is already sending then, it forces a 0 into whatever bit is on the
+  // bus: the 1581's status "73" read as "53", and "26"/"66" would read as
+  // "24"/"46". The talker waits for DATA with no timeout, so the first byte
+  // after a turn-around is not accepted before the pulse is over.
+  if( m_atnReleaseGuard )
+    {
+      m_atnReleaseGuard = false;
+#ifdef ESP_PLATFORM
+      uint32_t ticks = esp_rom_get_cpu_ticks_per_us();
+      while( ticks && (uint32_t)(esp_cpu_get_cycle_count() - m_atnReleaseStamp) / ticks < IEC_HOST_FIRST_BYTE_US ) {}
+#else
+      while( micros() - m_atnReleaseStamp < IEC_HOST_FIRST_BYTE_US ) {}
+#endif
     }
 
   // from here on the byte is pure timing: the talker holds a bit for 60us only

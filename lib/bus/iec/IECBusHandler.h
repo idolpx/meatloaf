@@ -307,6 +307,10 @@ class IECBusHandler
   uint8_t m_lastLevels;
   uint32_t m_atnAckUs;
   uint32_t m_handLastUs, m_handDelayUs, m_handMaxUs, m_handCount, m_handSlow;
+  // When ATN was released by endATNSequenceReceiveHost(); the first standard
+  // byte after it is not accepted before IEC_HOST_FIRST_BYTE_US (see there).
+  uint32_t m_atnReleaseStamp = 0;
+  bool m_atnReleaseGuard = false;
   volatile bool m_jiffyDetected;
   volatile bool m_jiffyAnswered;
   JiffyStats m_jiffyStats;
