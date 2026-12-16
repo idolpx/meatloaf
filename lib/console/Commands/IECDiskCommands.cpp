@@ -31,7 +31,6 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
-#include <freertos/task.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -260,12 +259,13 @@ static int iecDiskDumpBody(int argc, char **argv)
     }
     else
     {
-        if (requested == IEC_IMG_DHD)
+        fmt = iecChooseDumpFormat(drive, requested, &why);
+        // a CMD HD picks DHD by itself when the file names no format
+        if (requested == IEC_IMG_DHD || fmt == IEC_IMG_DHD)
         {
             Serial.printf("FAIL: whole-drive .dhd dump is not possible over the bus; dump partitions with p<n>\r\n");
             return EXIT_FAILURE;
         }
-        fmt = iecChooseDumpFormat(drive, requested, &why);
         if (fmt == IEC_IMG_UNKNOWN)
         {
             Serial.printf("FAIL: #%u (%s): %s\r\n", (unsigned) devnr, iecDriveName(drive),
@@ -312,11 +312,14 @@ static int iecDiskDumpBody(int argc, char **argv)
     IECDumpTally tally = { g.blocks, 0, errorBytes };
     tally.reset();
 
-    std::unique_ptr<MFile> dst(MFSOwner::File(url, true));
+    // The image is written to "<name>.part" and renamed when it is complete,
+    // so a failed or cancelled dump leaves a file of that name untouched.
+    std::string partUrl = url + ".part";
+    std::unique_ptr<MFile> dst(MFSOwner::File(partUrl, true));
     auto out = dst ? dst->getSourceStream(std::ios_base::out) : nullptr;
     if (!out || !out->isOpen())
     {
-        Serial.printf("FAIL: cannot create '%s'\r\n", url.c_str());
+        Serial.printf("FAIL: cannot create '%s'\r\n", partUrl.c_str());
         free(errorBytes);
         return EXIT_FAILURE;
     }
@@ -365,6 +368,7 @@ static int iecDiskDumpBody(int argc, char **argv)
             {
                 snprintf(reason, sizeof(reason), "cancelled");
                 ok = false;
+                idx++;              // this block is done; the count says so
                 break;
             }
         }
@@ -385,9 +389,21 @@ static int iecDiskDumpBody(int argc, char **argv)
     if (!ok)
     {
         dst->remove();
-        Serial.printf("FAIL: %s after %lu of %lu blocks; \"%s\" removed\r\n", reason,
+        Serial.printf("FAIL: %s after %lu of %lu blocks; nothing written to \"%s\"\r\n", reason,
                       (unsigned long) idx, (unsigned long) g.blocks, url.c_str());
         iecPrintLevels(host);
+        free(errorBytes);
+        return EXIT_FAILURE;
+    }
+
+    // FAT will not rename onto an existing name: the old file goes first.
+    std::unique_ptr<MFile> old(MFSOwner::File(url, true));
+    if (old && old->exists()) old->remove();
+    std::string finalName = url.substr(url.rfind('/') + 1);
+    if (!dst->rename(finalName))
+    {
+        Serial.printf("FAIL: the image is complete in \"%s\" but could not be renamed to \"%s\"\r\n",
+                      partUrl.c_str(), finalName.c_str());
         free(errorBytes);
         return EXIT_FAILURE;
     }
@@ -465,6 +481,14 @@ static bool iecPrintHeader(IECBlockMover &mover, uint8_t devnr, IECImageFormat f
     {
         Serial.printf("  #%u header: unreadable (%s)\r\n", (unsigned) devnr,
                       code ? "disk error" : mover.lastError());
+        // An unformatted disk (2x at 18/0) takes a D71 only after a format,
+        // which the D71 write does anyway when it is asked to.
+        if (fmt == IEC_IMG_D71 && needFormat && code >= 20 && code <= 29)
+        {
+            Serial.printf("  #%u disk is unreadable (error %u): it is formatted double-sided first\r\n",
+                          (unsigned) devnr, (unsigned) code);
+            *needFormat = true;
+        }
         return true;
     }
     char name[17] = { 0 };
@@ -503,6 +527,21 @@ static bool iecFormatWithId(IECStandardMover &dst, uint8_t id0, uint8_t id1)
     if (!dst.formatDisk(cmd))
     {
         Serial.printf("FAIL: %s\r\n", dst.lastError());
+        return false;
+    }
+    // A byte that went late could cut the id off the command ("N0:D71,A"):
+    // the sector headers would then not match the BAM written next. Check it.
+    const char *want = strrchr(cmd, ',') + 1;
+    uint8_t bam[256];
+    uint8_t code = 0;
+    if (dst.readBlock(18, 0, bam, &code) != IEC_BLK_OK)
+    {
+        Serial.printf("FAIL: cannot read 18/0 after the format: %s\r\n", dst.lastError());
+        return false;
+    }
+    if (bam[0xA2] != (uint8_t) want[0] || bam[0xA3] != (uint8_t) want[1])
+    {
+        Serial.printf("FAIL: the format gave the disk id %c%c, not %s\r\n", bam[0xA2], bam[0xA3], want);
         return false;
     }
     return true;
@@ -698,6 +737,7 @@ static int iecDiskWriteBody(int argc, char **argv)
             {
                 snprintf(reason, sizeof(reason), "cancelled");
                 ok = false;
+                idx++;              // this block is done; the count says so
                 break;
             }
         }
@@ -866,6 +906,7 @@ static int iecDiskCopyBody(int argc, char **argv)
             {
                 snprintf(reason, sizeof(reason), "cancelled");
                 ok = false;
+                idx++;              // this block is done; the count says so
                 break;
             }
         }

@@ -670,7 +670,7 @@ parser has no handler for it.
 5. **Why the 1571 side check met a busy drive** after boot is not captured; the
    check retries and warns either way (section 8).
 6. **IRAM on lolin-d32-pro is nearly full**: `.iram0.text` + vectors are
-   130,567 of 131,072 bytes (505 free) on this branch. The next `RAMFUNC` will
+   130,735 of 131,072 bytes (337 free) on this branch. The next `RAMFUNC` will
    not link.
 7. **`readJiffyBlock()`** is implemented and unused. Leave it until the console
    has a caller; do not delete it as part of another change.

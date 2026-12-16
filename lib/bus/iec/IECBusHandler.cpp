@@ -537,7 +537,7 @@ void IECBusHandler::endATNSequenceHost()
 // ATN release (see receiveIECByteHost()).
 #define IEC_HOST_FIRST_BYTE_US 700
 
-bool IECBusHandler::endATNSequenceReceiveHost(uint16_t waitTalkerUs)
+bool RAMFUNC(IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
 {
   writePinDATA(false);          // receiver ready
   writePinCLK(true);            // give CLK back, before ATN goes high
@@ -687,8 +687,9 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
   uint32_t startGap = (IEC_HOST_NOW() - lastLow) / (tpu ? tpu : 1);
   writePinCLK(false);
 #undef IEC_HOST_NOW
-  // 80us is the normal gap; a listener reads 200us as EOI.
-  if( !eoi && startGap > IEC_HOST_STD_LATE_US ) m_jiffyStats.stdTxLate++;
+  // 80us is the normal gap; a listener reads 200us as EOI. Bytes under ATN
+  // are not counted: a listener never takes those as EOI.
+  if( !eoi && startGap > IEC_HOST_STD_LATE_US && readPinATN() ) m_jiffyStats.stdTxLate++;
   if( !waitTimeout(60) ) { interrupts(); fail("ATN changed before the first bit"); return false; }
 
   for(uint8_t i=0; i<8; i++)

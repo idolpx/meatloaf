@@ -325,12 +325,15 @@ void RAMFUNC(delayMicrosecondsISafe)(uint16_t t);
 #define TC_RESET_HIGH 8
 
 // -----------------------------------------------------------------------------
-// pin accessors -- inline so a loader's bit loop pays no call per edge
+// pin accessors -- defined here so every unit sees them, but NOT inlined
 //
 // weak, because at -Og a plain inline function also gets an out-of-line copy
 // in every unit that calls it, and those copies land in IRAM: the same 57
 // bytes a dozen times over, out of the 128 KB budget. With weak linkage the
-// linker keeps one copy and drops the rest.
+// linker keeps one copy and drops the rest. A weak function is never inlined,
+// so every pin access is a call (a few hundred ns). always_inline instead was
+// measured on lolin-d32-pro (2026-12-16): iram0_0_seg overflowed by 7424
+// bytes.
 // -----------------------------------------------------------------------------
 
 #define IEC_PIN_INLINE __attribute__((weak))
