@@ -728,12 +728,13 @@ the drive answers. The full reference, every rule below and the measured table a
   419 s and dump 280 s; 1571 D71 write 1113 s and dump 894 s, including a single-sided disk formatted double-sided
   first; `iec copy 8 9` 1541 -> 1571 785 s; 1581 JiffyDOS 6.0 D81 write 853 s and dump 534 s; ESC; a drive switched
   off mid-dump. **Not hardware-tested**: CMD HD/FD partitions, DNP, a `U2` cut short. A whole `.dhd` is refused.
-- **The transfer runs on core 1** (`iec_host` task, 16 KB, priority 18, above the never-blocking bus task's 17),
+- **The transfer runs on core 1** (`iec_host` task, 8 KB (peak 3,920 B measured), priority 18, above the never-blocking bus task's 17),
   not in the console task on core 0 with Wi-Fi: the same JiffyDOS write had 345 late bytes on core 0, 1 on core 1.
 - **`noInterrupts()` does not stop every stall**: a 244 us one ended a 1571 write. Late bytes are detected on the
   host's own clock (`jiffyStats().txLate/rxLate/stdTxLate`), the block or command is sent again, and a `U2` that
-  failed or was late gets the one block a truncated copy could have hit, (track, sector/10), written again
-  (`iecU2StrayTarget()`).
+  failed or was late gets every block a truncated copy could have hit written again (`iecU2StrayTargets()`:
+  sector/10, and sector/100 on a DNP; queued in the mover, drained after each block). A 256-byte read must end in
+  EOI or it is read again. A Meatloaf virtual device at the same ID is refused.
 - **An unaddressed stock 1571 pulls DATA ~59 us at ~495 us after every ATN release**: the first standard byte after
   a turn-around waits until 700 us. Without it a 1581's `73` read as `53`.
 - **A 1571 knows its sides from the disk, not the BAM flag** (`U1` 36/0 answers 66 on a single-sided disk). A D64

@@ -38,6 +38,13 @@ static uint8_t statusCode(const char* s)
 // transmitJiffyByteHost()), so a block may need several tries.
 #define IEC_MOVER_LATE_TRIES 10
 
+bool IECStandardMover::cancelled()
+{
+    if (m_cancelled == nullptr || !m_cancelled()) return false;
+    snprintf(m_error, sizeof(m_error), "cancelled");
+    return true;
+}
+
 bool IECStandardMover::command(const char* cmd, bool repeatLate, bool* suspect)
 {
     if (suspect) *suspect = false;
@@ -60,7 +67,7 @@ bool IECStandardMover::command(const char* cmd, bool repeatLate, bool* suspect)
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
-        if (++failures >= 3) break;
+        if (++failures >= 3 || cancelled()) break;
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
     return false;
@@ -68,13 +75,12 @@ bool IECStandardMover::command(const char* cmd, bool repeatLate, bool* suspect)
 
 bool IECStandardMover::takeStrayBlock(uint16_t* t, uint8_t* s)
 {
-    if (!m_hasStray) return false;
-    m_hasStray = false;
-    *t = m_strayT;
-    *s = m_strayS;
+    if (m_strayCount == 0) return false;
+    m_strayCount--;
+    *t = m_strayT[m_strayCount];
+    *s = m_strayS[m_strayCount];
     return true;
 }
-
 uint8_t IECStandardMover::status(char* buf, uint8_t size)
 {
     buf[0] = '\0';
@@ -99,7 +105,7 @@ bool IECStandardMover::openChannels()
             break;
         snprintf(m_error, sizeof(m_error), "cannot open the block channel: %s",
                  m_host.lastError());
-        if (i + 1 >= 3) return false;
+        if (i + 1 >= 3 || cancelled()) return false;
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
     // The drive can still be settling the new channel; a command that arrives
@@ -108,7 +114,7 @@ bool IECStandardMover::openChannels()
     return true;
 }
 
-bool IECStandardMover::begin(uint8_t devnr, IECImageFormat fmt, uint8_t partition)
+bool IECStandardMover::begin(uint8_t devnr, IECImageFormat fmt, uint8_t partition, IECDriveType drive)
 {
     m_devnr = devnr;
     m_error[0] = '\0';
@@ -116,7 +122,9 @@ bool IECStandardMover::begin(uint8_t devnr, IECImageFormat fmt, uint8_t partitio
     if (!openChannels()) return false;
 
     char st[64];
-    if (fmt == IEC_IMG_D71)
+    // A drive of unknown type gets no U0>M1: its DOS may not know it, and a D71
+    // from it was asked for by the file name (the dump says so).
+    if (fmt == IEC_IMG_D71 && drive == IEC_DRV_1571)
     {
         // a 1571 in 1541 mode reads only side 1
         if (!command("U0>M1") || status(st, sizeof(st)) != 0)
@@ -160,6 +168,7 @@ IECBlockResult IECStandardMover::readBlock(uint16_t t, uint8_t s, uint8_t buf[25
     {
         if (attempt > 0)
         {
+            if (cancelled()) return IEC_BLK_FATAL;
             vTaskDelay(pdMS_TO_TICKS(1000));
             if (!openChannels()) continue;
         }
@@ -211,6 +220,15 @@ IECBlockResult IECStandardMover::readBlock(uint16_t t, uint8_t s, uint8_t buf[25
             bool eoi = false;
             n = m_host.readChannel(m_devnr, IEC_MOVER_CHANNEL, buf, IEC_MOVER_BLOCK, eoi);
             m_dataJiffy = m_host.lastReadUsedJiffy();
+            // The drive flags EOI on the last byte of the buffer. 256 bytes
+            // without it means a byte was gained (a stray first byte, as the
+            // 1581 gave before the turn-around wait) and the block is shifted.
+            if (n == IEC_MOVER_BLOCK && !eoi)
+            {
+                n = 0;
+                snprintf(m_error, sizeof(m_error), "block %u/%u: no EOI on byte 256", (unsigned) t, (unsigned) s);
+                continue;
+            }
             if (n != IEC_MOVER_BLOCK || m_host.jiffyStats().rxLate == late) break;
             n = 0;
             snprintf(m_error, sizeof(m_error), "block %u/%u read late %u times", (unsigned) t, (unsigned) s,
@@ -255,7 +273,7 @@ IECBlockResult IECStandardMover::writeBlock(uint16_t t, uint8_t s, const uint8_t
         else
             snprintf(m_error, sizeof(m_error), "block write %u/%u failed: %s",
                      (unsigned) t, (unsigned) s, m_host.lastError());
-        if (attempt + 1 >= IEC_MOVER_LATE_TRIES) return IEC_BLK_FATAL;
+        if (attempt + 1 >= IEC_MOVER_LATE_TRIES || cancelled()) return IEC_BLK_FATAL;
         if (sent)
             vTaskDelay(pdMS_TO_TICKS(10));       // off the phase of the stall
         else
@@ -272,7 +290,21 @@ IECBlockResult IECStandardMover::writeBlock(uint16_t t, uint8_t s, const uint8_t
     bool sent = command(cmd, true, &suspect);
     // A try that failed or was late may have run as a shorter U2 that wrote
     // this block to another sector: the caller writes that one again.
-    if (suspect && iecU2StrayTarget(t, s, &m_strayT, &m_strayS)) m_hasStray = true;
+    if (suspect)
+    {
+        uint8_t targets[2];
+        uint8_t n = iecU2StrayTargets(s, targets);
+        for (uint8_t i = 0; i < n; i++)
+        {
+            if (m_strayCount >= IEC_MOVER_STRAY_MAX)
+            {
+                snprintf(m_error, sizeof(m_error), "U2 %u/%u: too many blocks to repair", (unsigned) t, (unsigned) s);
+                return IEC_BLK_FATAL;
+            }
+            m_strayT[m_strayCount] = t;
+            m_strayS[m_strayCount++] = targets[i];
+        }
+    }
     if (!sent)
     {
         snprintf(m_error, sizeof(m_error), "U2 %u/%u failed: %s",

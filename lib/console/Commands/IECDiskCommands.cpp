@@ -112,6 +112,18 @@ static void iecPrintLevels(IECHost &host)
         Serial.printf("  power-cycle the drive if DATA stays low\r\n");
 }
 
+// A Meatloaf virtual drive answering the same ID contends for every
+// transaction and can answer a status for the real drive: a U2 the drive never
+// took could then read as 00. Refuse rather than guess (docs/iec-host.md §9).
+static bool iecVirtualClash(uint8_t devnr)
+{
+    IECDevice *virt = IEC.findDevice(devnr);
+    if (virt == nullptr || !virt->isActive()) return false;
+    Serial.printf("FAIL: #%u is also a Meatloaf virtual device; `iec sleep %u` (or `iec scan`) first\r\n",
+                  (unsigned) devnr, (unsigned) devnr);
+    return true;
+}
+
 // Whether a 1571 can reach the back side of the disk in it. The drive decides
 // that from the disk itself, not from the BAM's double-sided flag: a disk
 // formatted single-sided answered 66,ILLEGAL TRACK OR SECTOR for 36/0 with
@@ -134,7 +146,7 @@ static IecSides iecDiskSidesOnce(IECHost &host, uint8_t devnr, char *why, size_t
     why[0] = '\0';
     IECStandardMover mover(host);
     IecSides r = IEC_SIDES_UNKNOWN;
-    if (!mover.begin(devnr, IEC_IMG_D71, 0))
+    if (!mover.begin(devnr, IEC_IMG_D71, 0, IEC_DRV_1571))
         snprintf(why, whySize, "%s", mover.lastError());
     else
     {
@@ -152,8 +164,14 @@ static IecSides iecDiskSidesOnce(IECHost &host, uint8_t devnr, char *why, size_t
 
 // A drive still starting up (just reset) does not take the check's first
 // command: try once more after it has had time.
-static IecSides iecDiskSides(IECHost &host, uint8_t devnr, char *why, size_t whySize)
+static IecSides iecDiskSides(IECHost &host, uint8_t devnr, IECDriveType drive, char *why, size_t whySize)
 {
+    // only a 1571 has sides to ask about (and takes the U0>M1 the check needs)
+    if (drive != IEC_DRV_1571)
+    {
+        snprintf(why, whySize, "not a 1571");
+        return IEC_SIDES_UNKNOWN;
+    }
     IecSides r = iecDiskSidesOnce(host, devnr, why, whySize);
     if (r != IEC_SIDES_UNKNOWN) return r;
     vTaskDelay(pdMS_TO_TICKS(2000));
@@ -169,7 +187,7 @@ static void iecWarnBackSideLost(IECHost &host, uint8_t devnr, IECDriveType drive
 {
     if (drive != IEC_DRV_1571 || part != 0 || fmt != IEC_IMG_D64) return;
     char why[96];
-    IecSides sides = iecDiskSides(host, devnr, why, sizeof(why));
+    IecSides sides = iecDiskSides(host, devnr, drive, why, sizeof(why));
     if (sides == IEC_SIDES_DOUBLE)
         Serial.printf("  #%u disk is formatted double-sided: a D64 makes it single-sided,\r\n"
                       "  and what is on its back side is lost\r\n", (unsigned) devnr);
@@ -206,6 +224,7 @@ static int iecDiskDumpBody(int argc, char **argv)
     IECHost host(IEC);
     host.setTimeout(10000);
 
+    if (iecVirtualClash(devnr)) return EXIT_FAILURE;
     IECDriveType drive = host.detectDrive(devnr);
 
     IECImageFormat fmt;
@@ -257,7 +276,7 @@ static int iecDiskDumpBody(int argc, char **argv)
             Serial.printf("  warning: unknown drive; dumping as %s because the file asks for it\r\n",
                           iecFormatLabel(fmt));
         char whySides[96];
-        if (fmt == IEC_IMG_D71 && iecDiskSides(host, devnr, whySides, sizeof(whySides)) == IEC_SIDES_SINGLE)
+        if (fmt == IEC_IMG_D71 && iecDiskSides(host, devnr, drive, whySides, sizeof(whySides)) == IEC_SIDES_SINGLE)
         {
             if (requested == IEC_IMG_D71)
             {
@@ -303,8 +322,9 @@ static int iecDiskDumpBody(int argc, char **argv)
     }
 
     IECStandardMover mover(host);
+    mover.setCancelCheck(ESP32Console::cancel_requested);
     int64_t t0 = esp_timer_get_time();
-    bool ok = mover.begin(devnr, fmt, part);
+    bool ok = mover.begin(devnr, fmt, part, drive);
     char reason[128] = { 0 };
     if (!ok) snprintf(reason, sizeof(reason), "%s", mover.lastError());
 
@@ -396,6 +416,7 @@ static int iecDiskDumpBody(int argc, char **argv)
 static bool iecTarget(IECHost &host, uint8_t devnr, uint8_t part, IECDriveType *drive,
                       IECImageFormat *partFmt, uint16_t *nativeTracks)
 {
+    if (iecVirtualClash(devnr)) return false;
     *drive = host.detectDrive(devnr);
     *partFmt = IEC_IMG_UNKNOWN;
     *nativeTracks = 0;
@@ -610,7 +631,8 @@ static int iecDiskWriteBody(int argc, char **argv)
     iecWarnBackSideLost(host, devnr, drive, part, fmt);
 
     IECStandardMover mover(host);
-    if (!mover.begin(devnr, fmt, part))
+    mover.setCancelCheck(ESP32Console::cancel_requested);
+    if (!mover.begin(devnr, fmt, part, drive))
     {
         Serial.printf("FAIL: %s\r\n", mover.lastError());
         return EXIT_FAILURE;
@@ -652,24 +674,24 @@ static int iecDiskWriteBody(int argc, char **argv)
                 break;
             }
             // A U2 cut short may have put this block on an earlier sector of
-            // the track: write that one again from the image.
+            // the track: write that one again from the image (a repair can
+            // queue another one, so drain them all).
             uint16_t st; uint8_t ss;
-            if (mover.takeStrayBlock(&st, &ss))
+            bool repaired = true;
+            while (repaired && mover.takeStrayBlock(&st, &ss))
             {
                 uint8_t fix[256];
                 uint32_t here = in->position();
-                uint32_t fixIdx = idx - (uint32_t)(s - ss);
-                if (!in->seek(fixIdx * 256UL) || in->read(fix, sizeof(fix)) != sizeof(fix) || !in->seek(here)
-                    || mover.writeBlock(st, ss, fix, &code) != IEC_BLK_OK)
-                {
+                repaired = in->seek(iecBlockIndex(fmt, st, ss) * 256UL) && in->read(fix, sizeof(fix)) == sizeof(fix)
+                           && in->seek(here) && mover.writeBlock(st, ss, fix, &code) == IEC_BLK_OK;
+                if (repaired)
+                    Serial.printf("\r\n  %u/%u written again (a U2 cut short may have reached it)\r\n",
+                                  (unsigned) st, (unsigned) ss);
+                else
                     snprintf(reason, sizeof(reason), "rewriting %u/%u failed: %s", (unsigned) st, (unsigned) ss,
                              mover.lastError());
-                    ok = false;
-                    break;
-                }
-                Serial.printf("\r\n  %u/%u written again (the U2 for %u/%u may have reached it)\r\n",
-                              (unsigned) st, (unsigned) ss, (unsigned) t, (unsigned) s);
             }
+            if (!repaired) { ok = false; break; }
             if (((idx + 1) % 32) == 0)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
             if (ESP32Console::cancel_requested())
@@ -735,7 +757,7 @@ static int iecDiskCopyBody(int argc, char **argv)
                               ? IEC_IMG_D64 : IEC_IMG_UNKNOWN;
         fmt = iecChooseDumpFormat(srcDrive, want, &why);
         char whySides[96];
-        if (fmt == IEC_IMG_D71 && iecDiskSides(host, srcId, whySides, sizeof(whySides)) == IEC_SIDES_SINGLE)
+        if (fmt == IEC_IMG_D71 && iecDiskSides(host, srcId, srcDrive, whySides, sizeof(whySides)) == IEC_SIDES_SINGLE)
         {
             Serial.printf("  #%u disk is formatted single-sided: copying the current side as D64\r\n",
                           (unsigned) srcId);
@@ -770,7 +792,9 @@ static int iecDiskCopyBody(int argc, char **argv)
     iecWarnBackSideLost(host, dstId, dstDrive, dstPart, fmt);
 
     IECStandardMover src(host), dst(host);
-    if (!src.begin(srcId, fmt, srcPart) || !dst.begin(dstId, fmt, dstPart))
+    src.setCancelCheck(ESP32Console::cancel_requested);
+    dst.setCancelCheck(ESP32Console::cancel_requested);
+    if (!src.begin(srcId, fmt, srcPart, srcDrive) || !dst.begin(dstId, fmt, dstPart, dstDrive))
     {
         Serial.printf("FAIL: %s\r\n", src.lastError()[0] ? src.lastError() : dst.lastError());
         src.end();
@@ -819,23 +843,23 @@ static int iecDiskCopyBody(int argc, char **argv)
                 break;
             }
             // A U2 cut short may have put this block on an earlier sector of
-            // the track: copy that one again.
+            // the track: copy that one again (a repair can queue another one).
             uint16_t st; uint8_t ss;
-            if (dst.takeStrayBlock(&st, &ss))
+            bool repaired = true;
+            while (repaired && dst.takeStrayBlock(&st, &ss))
             {
                 uint8_t fix[256];
                 IECBlockResult fr = src.readBlock(st, ss, fix, &code);
                 if (fr == IEC_BLK_DRIVE_ERROR) memset(fix, 0, sizeof(fix));
-                if (fr == IEC_BLK_FATAL || dst.writeBlock(st, ss, fix, &code) != IEC_BLK_OK)
-                {
+                repaired = fr != IEC_BLK_FATAL && dst.writeBlock(st, ss, fix, &code) == IEC_BLK_OK;
+                if (repaired)
+                    Serial.printf("\r\n  %u/%u copied again (a U2 cut short may have reached it)\r\n",
+                                  (unsigned) st, (unsigned) ss);
+                else
                     snprintf(reason, sizeof(reason), "copying %u/%u again failed: %s", (unsigned) st,
                              (unsigned) ss, fr == IEC_BLK_FATAL ? src.lastError() : dst.lastError());
-                    ok = false;
-                    break;
-                }
-                Serial.printf("\r\n  %u/%u copied again (the U2 for %u/%u may have reached it)\r\n",
-                              (unsigned) st, (unsigned) ss, (unsigned) t, (unsigned) s);
             }
+            if (!repaired) { ok = false; break; }
             if (((idx + 1) % 32) == 0)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
             if (ESP32Console::cancel_requested())
@@ -874,7 +898,9 @@ static int iecDiskCopyBody(int argc, char **argv)
 // the transfer sleeps between commands. If the task cannot be created the
 // command runs here, on core 0, as before.
 // ---------------------------------------------------------------------------
-#define IEC_HOST_TASK_STACK 16384
+// Measured 2026-12-16: dumps of a 1541, 1571 and 1581 used at most 3920 bytes.
+// 8 KB is twice that, and leaves more room for the task to be created.
+#define IEC_HOST_TASK_STACK 8192
 #define IEC_HOST_TASK_PRIO  18
 #define IEC_HOST_TASK_CORE  1
 
@@ -890,6 +916,8 @@ static void iecHostTask(void* arg)
 {
     IecHostJob* job = (IecHostJob*) arg;
     job->rc = job->fn(job->argc, job->argv);
+    Debug_printv("iec_host stack: %u of %u bytes never used", (unsigned) uxTaskGetStackHighWaterMark(NULL),
+                 (unsigned) IEC_HOST_TASK_STACK);
     xSemaphoreGive(job->done);
     vTaskDelete(NULL);
 }

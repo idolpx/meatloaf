@@ -37,16 +37,19 @@ class IECBlockMover
 {
 public:
     virtual ~IECBlockMover() = default;
-    // partition 0 = none (the drive's current one)
-    virtual bool begin(uint8_t devnr, IECImageFormat fmt, uint8_t partition) = 0;
+    // partition 0 = none (the drive's current one). drive is what
+    // IECHost::detectDrive() found: mode commands go only to a drive known to
+    // take them.
+    virtual bool begin(uint8_t devnr, IECImageFormat fmt, uint8_t partition, IECDriveType drive) = 0;
     virtual IECBlockResult readBlock(uint16_t t, uint8_t s, uint8_t buf[256], uint8_t* dosCode) = 0;
     virtual IECBlockResult writeBlock(uint16_t t, uint8_t s, const uint8_t buf[256], uint8_t* dosCode) = 0;
     virtual void end() = 0;
     virtual const char* lastError() const = 0;
 
     // After a writeBlock(): a block the drive may have overwritten by mistake
-    // (a U2 cut short by the bus, see iecU2StrayTarget()). The caller writes
-    // that block again from its source. Cleared by the call.
+    // (a U2 cut short by the bus, see iecU2StrayTargets()). The caller writes
+    // it again from its source and calls this until it returns false: a
+    // repair write can queue another one.
     virtual bool takeStrayBlock(uint16_t* t, uint8_t* s) { (void) t; (void) s; return false; }
 };
 
@@ -58,7 +61,7 @@ class IECStandardMover : public IECBlockMover
 public:
     explicit IECStandardMover(IECHost& host) : m_host(host) {}
 
-    bool begin(uint8_t devnr, IECImageFormat fmt, uint8_t partition) override;
+    bool begin(uint8_t devnr, IECImageFormat fmt, uint8_t partition, IECDriveType drive) override;
     IECBlockResult readBlock(uint16_t t, uint8_t s, uint8_t buf[256], uint8_t* dosCode) override;
     IECBlockResult writeBlock(uint16_t t, uint8_t s, const uint8_t buf[256], uint8_t* dosCode) override;
     void end() override;
@@ -73,6 +76,8 @@ public:
     // sees what is on it now (a 1571 keeps "double-sided" until then).
     void reinitialize();
 
+    // Checked between retries: a true answer ends the block with "cancelled".
+    void setCancelCheck(bool (*cancelled)()) { m_cancelled = cancelled; }
     // Whether the last block's data went over JiffyDOS (commands never do).
     bool dataUsedJiffy() const { return m_dataJiffy; }
 
@@ -88,9 +93,13 @@ private:
     uint8_t  m_devnr = 0;
     char     m_error[96] = { 0 };
     bool     m_dataJiffy = false;
-    bool     m_hasStray = false;
-    uint16_t m_strayT = 0;
-    uint8_t  m_strayS = 0;
+    bool cancelled();
+    bool     (*m_cancelled)() = nullptr;
+    // blocks a cut-short U2 may have hit, waiting for takeStrayBlock()
+    static const uint8_t IEC_MOVER_STRAY_MAX = 8;
+    uint8_t  m_strayCount = 0;
+    uint16_t m_strayT[IEC_MOVER_STRAY_MAX] = { 0 };
+    uint8_t  m_strayS[IEC_MOVER_STRAY_MAX] = { 0 };
 };
 
 #endif // IEC_BLOCK_MOVER_H

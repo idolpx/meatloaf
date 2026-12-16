@@ -74,11 +74,18 @@ void IECHost::enterHostMode()
     // Wait for the drive to let go before the transaction starts: 5ms steps,
     // 10s in all. This is the one place every host transaction passes through;
     // a drive retrying a bad sector can hold the bus for seconds.
-    for (uint16_t i = 0; i < 2000; i++)
+    // Once a wait has expired with a line still low, the next transactions
+    // wait only briefly until the bus is idle again: a wedged drive would
+    // otherwise cost 10 s per transaction, and a dump's retries minutes, before
+    // the abort (final review, 2026-12-16).
+    uint16_t steps = m_busHeld ? 20 : 2000;
+    bool idle = false;
+    for (uint16_t i = 0; i < steps && !idle; i++)
     {
-        if (m_bus.readPinATN() && m_bus.readPinCLK() && m_bus.readPinDATA()) break;
-        vTaskDelay(pdMS_TO_TICKS(5));
+        idle = m_bus.readPinATN() && m_bus.readPinCLK() && m_bus.readPinDATA();
+        if (!idle) vTaskDelay(pdMS_TO_TICKS(5));
     }
+    m_busHeld = !idle;
 
     m_startedUs = micros();   // this transaction's deadline starts here
     m_wasATNEnabled = m_bus.isATNInterruptEnabled();

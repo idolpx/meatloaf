@@ -203,24 +203,42 @@ void test_format_command_replaces_an_unsafe_id()
 }
 
 // A U2 cut short by a late byte runs with the prefix the drive received:
-// "U2 2 0 46 17" can become "U2 2 0 46 1", a write to the wrong sector. A cut
-// in the track, or before the sector, leaves a parameter missing and is refused.
-void test_u2_stray_target_is_the_first_sector_digit()
+// "U2 2 0 46 17" can become "U2 2 0 46 1", a write to the wrong sector. Every
+// cut inside the sector number that leaves digits is a complete command, so a
+// three-digit sector (DNP) has two such targets. A cut in the track, or before
+// the sector, leaves a parameter missing and is refused.
+void test_u2_stray_targets_are_every_sector_prefix()
 {
-    uint16_t t = 0; uint8_t s = 0;
-    TEST_ASSERT_TRUE(iecU2StrayTarget(46, 17, &t, &s));
-    TEST_ASSERT_EQUAL_UINT16(46, t);
-    TEST_ASSERT_EQUAL_UINT8(1, s);
-    TEST_ASSERT_TRUE(iecU2StrayTarget(35, 20, &t, &s));
-    TEST_ASSERT_EQUAL_UINT16(35, t);
-    TEST_ASSERT_EQUAL_UINT8(2, s);
+    uint8_t out[2] = { 0, 0 };
+    TEST_ASSERT_EQUAL_UINT8(1, iecU2StrayTargets(17, out));
+    TEST_ASSERT_EQUAL_UINT8(1, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, iecU2StrayTargets(20, out));
+    TEST_ASSERT_EQUAL_UINT8(2, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(2, iecU2StrayTargets(255, out));
+    TEST_ASSERT_EQUAL_UINT8(25, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(2, out[1]);
+    TEST_ASSERT_EQUAL_UINT8(2, iecU2StrayTargets(100, out));
+    TEST_ASSERT_EQUAL_UINT8(10, out[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, out[1]);
 }
 
 void test_u2_with_a_one_digit_sector_has_no_stray_target()
 {
-    uint16_t t = 0; uint8_t s = 0;
-    TEST_ASSERT_FALSE(iecU2StrayTarget(18, 9, &t, &s));
-    TEST_ASSERT_FALSE(iecU2StrayTarget(1, 0, &t, &s));
+    uint8_t out[2] = { 0, 0 };
+    TEST_ASSERT_EQUAL_UINT8(0, iecU2StrayTargets(9, out));
+    TEST_ASSERT_EQUAL_UINT8(0, iecU2StrayTargets(0, out));
+}
+
+// The image block of t/s, counted from 1/0, so a repair reads the right block
+// whatever track the loop is on.
+void test_block_index_follows_the_geometry()
+{
+    TEST_ASSERT_EQUAL_UINT32(0, iecBlockIndex(IEC_IMG_D64, 1, 0));
+    TEST_ASSERT_EQUAL_UINT32(21, iecBlockIndex(IEC_IMG_D64, 2, 0));
+    TEST_ASSERT_EQUAL_UINT32(357, iecBlockIndex(IEC_IMG_D64, 18, 0));
+    TEST_ASSERT_EQUAL_UINT32(683 + 357, iecBlockIndex(IEC_IMG_D71, 53, 0));
+    TEST_ASSERT_EQUAL_UINT32(40 * 39 + 3, iecBlockIndex(IEC_IMG_D81, 40, 3));
+    TEST_ASSERT_EQUAL_UINT32(256 * 2 + 25, iecBlockIndex(IEC_IMG_DNP, 3, 25));
 }
 
 int main(int, char**)
@@ -242,7 +260,8 @@ int main(int, char**)
     RUN_TEST(test_dump_should_abort);
     RUN_TEST(test_format_command_keeps_the_image_id);
     RUN_TEST(test_format_command_replaces_an_unsafe_id);
-    RUN_TEST(test_u2_stray_target_is_the_first_sector_digit);
+    RUN_TEST(test_u2_stray_targets_are_every_sector_prefix);
     RUN_TEST(test_u2_with_a_one_digit_sector_has_no_stray_target);
+    RUN_TEST(test_block_index_follows_the_geometry);
     return UNITY_END();
 }

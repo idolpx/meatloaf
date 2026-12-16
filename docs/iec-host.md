@@ -543,17 +543,30 @@ channel 2 (and the reverse with `U2` for a write).
   again (the drive may have run it cut short).
 - **A `U2` cut short.** The drive runs whatever command it holds when the host
   gives up: `U2 2 0 46 17` cut after `1` writes the block to 46/1. Only a cut
-  inside a two-digit sector leaves a complete command
-  (`iecU2StrayTarget()`), so after a `U2` that failed or was late, write and
-  copy write (track, sector/10) again from the image or the source. Not seen on
-  hardware yet; the rule is unit-tested.
+  that leaves at least one sector digit is a complete command
+  (`iecU2StrayTargets()`: sector/10, and sector/100 for a three-digit DNP
+  sector). After a `U2` that failed or was late those blocks are queued, and
+  write and copy write each again from the image (at `iecBlockIndex()`) or the
+  source, until the queue is empty: a repair can queue another. Not seen on
+  hardware yet; the rule is unit-tested. That a cut inside the track number is
+  refused is not verified on a real ROM.
 - A short block or a missing status on a read is retried with both channels
-  reopened, up to 3 times.
+  reopened, up to 3 times. **A read of 256 bytes must end in EOI**: 256 bytes
+  without it means a byte was gained at the front and the block is shifted,
+  so it is read again.
+- A drive at an ID that a Meatloaf virtual device also answers is refused
+  (`iec sleep <id>` or `iec scan` first, section 9): the virtual device could
+  answer the status of a `U2` the real drive never took.
+- `U0>M1` goes only to a drive detected as a 1571. A `.d71` asked of an unknown
+  drive is read without it.
+- **A wedged drive** (a line held low): once a 10 s wait for an idle bus
+  expires, later transactions wait only 100 ms until the bus is idle again, so
+  the retries end in seconds, not minutes. ESC is checked inside the retries.
 
 ### Where it runs
 
-`iec dump`, `iec write` and `iec copy` run in their own task (`iec_host`, 16 KB,
-priority 18) on **core 1**, beside the IEC bus task, not in the console task on
+`iec dump`, `iec write` and `iec copy` run in their own task (`iec_host`, 8 KB,
+measured peak 3,920 bytes; priority 18) on **core 1**, beside the IEC bus task, not in the console task on
 core 0 with Wi-Fi and lwIP. The priority is above the bus task's 17 because
 that task never blocks; it runs whenever the transfer sleeps. If the task cannot
 be created the command runs on core 0 as before and says so. The output goes to

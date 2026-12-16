@@ -370,6 +370,7 @@ private:
     bool                             m_wasATNEnabled;  // saved interrupt state
     uint32_t                         m_deadlineMs;     // per-transaction limit
     uint32_t                         m_startedUs;      // when host mode was entered
+    bool                             m_busHeld = false; // the last idle wait expired with a line low
     uint8_t                          m_dataTrace;      // see lastDataTrace()
     bool                             m_probeByTalk;    // see lastProbeByTalk()
     uint32_t                         m_turnUs;         // see lastTurnaroundUs()

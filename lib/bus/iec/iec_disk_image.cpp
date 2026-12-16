@@ -225,10 +225,17 @@ void iecFormatCommand(char* out, size_t size, uint8_t id0, uint8_t id1)
     snprintf(out, size, "N0:D71,%c%c", (char) id0, (char) id1);
 }
 
-bool iecU2StrayTarget(uint16_t t, uint8_t s, uint16_t* strayT, uint8_t* strayS)
+uint8_t iecU2StrayTargets(uint8_t s, uint8_t out[2])
 {
-    if (s < 10) return false;
-    *strayT = t;
-    *strayS = (uint8_t)(s / 10);
-    return true;
+    uint8_t n = 0;
+    if (s >= 10) out[n++] = (uint8_t)(s / 10);
+    if (s >= 100) out[n++] = (uint8_t)(s / 100);
+    return n;
+}
+
+uint32_t iecBlockIndex(IECImageFormat fmt, uint16_t t, uint8_t s)
+{
+    uint32_t idx = 0;
+    for (uint16_t tr = 1; tr < t; tr++) idx += iecSectorsPerTrack(fmt, tr);
+    return idx + s;
 }
