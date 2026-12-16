@@ -124,13 +124,40 @@ static bool iecBackSideReachable(IECBlockMover &mover)
     return !(r == IEC_BLK_FATAL && code == 66);
 }
 
-// The same question for a drive the caller has not begun a mover on.
-static bool iecDiskDoubleSided(IECHost &host, uint8_t devnr)
+// The same question for a drive the caller has not begun a mover on. UNKNOWN
+// when the check itself failed (why says how): a failed check must not read
+// as "single-sided", or the warning below is skipped without a word.
+enum IecSides : uint8_t { IEC_SIDES_SINGLE, IEC_SIDES_DOUBLE, IEC_SIDES_UNKNOWN };
+
+static IecSides iecDiskSidesOnce(IECHost &host, uint8_t devnr, char *why, size_t whySize)
 {
+    why[0] = '\0';
     IECStandardMover mover(host);
-    bool ds = mover.begin(devnr, IEC_IMG_D71, 0) && iecBackSideReachable(mover);
+    IecSides r = IEC_SIDES_UNKNOWN;
+    if (!mover.begin(devnr, IEC_IMG_D71, 0))
+        snprintf(why, whySize, "%s", mover.lastError());
+    else
+    {
+        uint8_t block[256];
+        uint8_t code = 0;
+        IECBlockResult br = mover.readBlock(36, 0, block, &code);
+        if (br == IEC_BLK_FATAL && code == 66) r = IEC_SIDES_SINGLE;
+        else if (br == IEC_BLK_OK) r = IEC_SIDES_DOUBLE;
+        else if (br == IEC_BLK_DRIVE_ERROR) snprintf(why, whySize, "disk error %u at 36/0", (unsigned) code);
+        else snprintf(why, whySize, "%s", mover.lastError());
+    }
     mover.end();
-    return ds;
+    return r;
+}
+
+// A drive still starting up (just reset) does not take the check's first
+// command: try once more after it has had time.
+static IecSides iecDiskSides(IECHost &host, uint8_t devnr, char *why, size_t whySize)
+{
+    IecSides r = iecDiskSidesOnce(host, devnr, why, whySize);
+    if (r != IEC_SIDES_UNKNOWN) return r;
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    return iecDiskSidesOnce(host, devnr, why, whySize);
 }
 
 // A D64 written to a double-sided disk in a 1571 carries a 1541 BAM, which
@@ -140,9 +167,16 @@ static bool iecDiskDoubleSided(IECHost &host, uint8_t devnr)
 static void iecWarnBackSideLost(IECHost &host, uint8_t devnr, IECDriveType drive,
                                 uint8_t part, IECImageFormat fmt)
 {
-    if (drive == IEC_DRV_1571 && part == 0 && fmt == IEC_IMG_D64 && iecDiskDoubleSided(host, devnr))
+    if (drive != IEC_DRV_1571 || part != 0 || fmt != IEC_IMG_D64) return;
+    char why[96];
+    IecSides sides = iecDiskSides(host, devnr, why, sizeof(why));
+    if (sides == IEC_SIDES_DOUBLE)
         Serial.printf("  #%u disk is formatted double-sided: a D64 makes it single-sided,\r\n"
                       "  and what is on its back side is lost\r\n", (unsigned) devnr);
+    else if (sides == IEC_SIDES_UNKNOWN)
+        Serial.printf("  #%u: could not check whether the disk is double-sided (%s);\r\n"
+                      "  if it is, a D64 makes it single-sided and its back side is lost\r\n",
+                      (unsigned) devnr, why);
 }
 
 // "iec dump <id> [p<n>] <file>": every block of the disk (or of partition n)
@@ -222,7 +256,8 @@ static int iecDiskDumpBody(int argc, char **argv)
         if (drive == IEC_DRV_UNKNOWN)
             Serial.printf("  warning: unknown drive; dumping as %s because the file asks for it\r\n",
                           iecFormatLabel(fmt));
-        if (fmt == IEC_IMG_D71 && !iecDiskDoubleSided(host, devnr))
+        char whySides[96];
+        if (fmt == IEC_IMG_D71 && iecDiskSides(host, devnr, whySides, sizeof(whySides)) == IEC_SIDES_SINGLE)
         {
             if (requested == IEC_IMG_D71)
             {
@@ -699,7 +734,8 @@ static int iecDiskCopyBody(int argc, char **argv)
         IECImageFormat want = (srcDrive == IEC_DRV_1571 && dstDrive == IEC_DRV_1541)
                               ? IEC_IMG_D64 : IEC_IMG_UNKNOWN;
         fmt = iecChooseDumpFormat(srcDrive, want, &why);
-        if (fmt == IEC_IMG_D71 && !iecDiskDoubleSided(host, srcId))
+        char whySides[96];
+        if (fmt == IEC_IMG_D71 && iecDiskSides(host, srcId, whySides, sizeof(whySides)) == IEC_SIDES_SINGLE)
         {
             Serial.printf("  #%u disk is formatted single-sided: copying the current side as D64\r\n",
                           (unsigned) srcId);

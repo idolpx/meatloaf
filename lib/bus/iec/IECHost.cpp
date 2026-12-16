@@ -552,8 +552,16 @@ IECDriveType IECHost::detectDrive(uint8_t devnr)
         answered = openCommandChannel(devnr) && memoryRead(devnr, 0xFEA4, 2, fea4) == 2;
     }
     if (!answered) return IEC_DRV_UNKNOWN;
-    if (memoryRead(devnr, 0xA6E8, 2, a6e8) != 2) memset(a6e8, 0, 2);
-    if (memoryRead(devnr, 0xE5C5, 2, e5c5) != 2) memset(e5c5, 0, 2);
+    // A probe that fails falls through to the UI below, which resets the
+    // drive; whatever is sent next then meets a drive that holds DATA while it
+    // starts up (the side check before a 1571 copy failed that way,
+    // 2026-12-16). So each read is tried 3 times first.
+    bool got = false;
+    for (uint8_t i = 0; i < 3 && !got; i++) got = memoryRead(devnr, 0xA6E8, 2, a6e8) == 2;
+    if (!got) memset(a6e8, 0, 2);
+    got = false;
+    for (uint8_t i = 0; i < 3 && !got; i++) got = memoryRead(devnr, 0xE5C5, 2, e5c5) == 2;
+    if (!got) memset(e5c5, 0, 2);
 
     IECDriveType t = iecClassifyDrive(fea4, a6e8, e5c5, nullptr);
     if (t == IEC_DRV_UNKNOWN) {
