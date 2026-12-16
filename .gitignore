@@ -44,5 +44,7 @@ sdkconfig.*
 version.txt
 include/version.h
 .superpowers/
+.codegraph/
+graphify-out/*
 
 **/*.pyc
