@@ -33,6 +33,7 @@ explained by the Meatloaf log, before changing any timing.
 | `iec_cap <seconds> <out.raw> [rate]` | capture raw samples; default 2 MHz; `kill -INT` ends early and keeps the data |
 | `iec_cap --load-fw <fx2lafw-saleae-logic.fw>` | load firmware after a replug |
 | `iec_decode.py <raw> [--rate HZ] [--from S] [--to S] [--vcd out.vcd] [--stuck-ms MS]` | decode to annotated events (stdlib Python 3) |
+| `iec_edges.py <raw> <from_s> <to_s> [MHz]` | every ATN/CLK/DATA edge in a window, with the gap in µs since the previous one |
 | `test_iec_decode.py` | decoder unit tests: `python3 scripts/test_iec_decode.py` |
 
 Captures go in `<repo>/.captures/` (gitignored). Never commit raw captures.
@@ -57,10 +58,17 @@ sleep 2                                                       # capture ends
 python3 .claude/skills/iec-logic-analyzer/scripts/iec_decode.py .captures/scan.raw
 ```
 
-For a long operation (a whole dump), start a longer capture in the background
-(`run_in_background`, e.g. `iec_cap 900 .captures/dump.raw`). Run the
-command, then `pkill -INT iec_cap` once the failure is seen. Decode only the
-window that matters with `--from/--to` (seconds from capture start).
+For a long operation (a whole dump or write), start a longer capture in the
+background (`run_in_background`, e.g. `iec_cap 1000 .captures/w.raw 1000000`:
+1 MHz keeps a 15-minute standard write under 1 GB). Run the command, then
+`pkill -INT iec_cap` once the failure is seen. To find the failure in a long
+capture, scan backwards from the end for the last edge (the cleanup after the
+failure comes last), then decode from a few seconds earlier.
+
+**Decode from before the transaction.** With `--from` inside a transaction the
+decoder starts with no state and mislabels bytes (a `TALK 9` read as
+`LISTEN 4`); start at a quiet point a second or more earlier. Then use
+`iec_edges.py` for the exact timing around the byte that matters.
 
 To capture the **real C64** as a reference, drive the C64U through
 commodore64-debugging (type/inject BASIC) instead of the board console.
@@ -93,6 +101,22 @@ CLK low for 3.8 s.
 
 For waveform detail, export `--vcd` and open it in PulseView or GTKWave.
 
+### Patterns found so far
+
+- **A late byte read as EOI.** Listener releases DATA ("ready for data"); the
+  talker must pull CLK within 200 µs or the listener takes the byte as the
+  last one. Measure that gap with `iec_edges.py`. The host normally does it in
+  ~80 µs; a 324 µs gap (a 244 µs stall with interrupts off) ended a 1571 write
+  with `listener did not acknowledge the byte`.
+- **A pulse from a drive nobody addressed.** A stock 1571 pulls DATA low for
+  ~59 µs at ~495 µs after every ATN release, whoever was addressed. A talker
+  already sending then loses a bit: a 1581 status `73` read as `53`. Find it by
+  timing the DATA-low edges after an ATN rise: the talker's own bits start
+  ~47 µs after a CLK fall; a foreign one does not follow the CLK cells.
+  Switching drives off one at a time names the culprit.
+- **A drive busy after a command.** A 1571 holds DATA low for ~600 ms after
+  ATN while it writes a sector; that is a busy listener, not a fault.
+
 ## Sample rate
 
 - 1 MHz is enough for standard IEC (bit cells are 60 µs or more).
@@ -117,3 +141,6 @@ For waveform detail, export `--vcd` and open it in PulseView or GTKWave.
   "fixes" a failure means timing is marginal.
 - A wedged 1541 (DATA low with nobody talking) is cleared only by the
   drive's own power cycle. Ask the user; the board cannot reset it.
+- **Waiting on the serial log for a result**: match only lines after the
+  command's own echo. A loop that greps the log tail for `PASS|FAIL` matches
+  the previous run's result and reports it as this one's.

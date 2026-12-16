@@ -714,6 +714,33 @@ gitignored.
 - **WebDAV refuses names containing `#` or `?` with 403** (`Server::uriToPath()`). MFile parsing reads them as a fragment and a query and stored `a#b.txt` as `a`; a refused copy is better than a silently renamed one. `+` in a path is a literal plus (`urlDecode(uri, false)`) - Finder sends it unencoded and it used to be stored as a space.
 - **`mstr::sha1()` built its hex string from the digest as a C string**, so a `0x00` byte truncated it (4 of 34 ETags in an `/sd` listing; empty when the first byte was 0). It now uses all 20 bytes. ETags changed once for every file.
 
+## Recent Changes (December 16, 2026)
+
+### IEC host: dump, write and copy physical disks
+
+Branch `build-iechost` (spec `docs/superpowers/specs/2026-12-14-iec-host-disk-images-design.md`, plan
+`docs/superpowers/plans/2026-12-14-iec-host-disk-images.md`). `iec dump`, `iec write` and `iec copy` move whole
+disks between images and real drives, OpenCBM-style (`U1`/`U2` + `B-P` on a `#` channel), with JiffyDOS bytes when
+the drive answers. The full reference, every rule below and the measured table are in `docs/iec-host.md` sections
+4, 7 and 8; the capture workflow is the `iec-logic-analyzer` skill.
+
+- **Hardware-verified** (lolin-d32-pro, every result compared by MD5 with the source): 1541 JiffyDOS 5.0 write
+  419 s and dump 280 s; 1571 D71 write 1113 s and dump 894 s, including a single-sided disk formatted double-sided
+  first; `iec copy 8 9` 1541 -> 1571 785 s; 1581 JiffyDOS 6.0 D81 write 853 s and dump 534 s; ESC; a drive switched
+  off mid-dump. **Not hardware-tested**: CMD HD/FD partitions, DNP, a `U2` cut short. A whole `.dhd` is refused.
+- **The transfer runs on core 1** (`iec_host` task, 16 KB, priority 18, above the never-blocking bus task's 17),
+  not in the console task on core 0 with Wi-Fi: the same JiffyDOS write had 345 late bytes on core 0, 1 on core 1.
+- **`noInterrupts()` does not stop every stall**: a 244 us one ended a 1571 write. Late bytes are detected on the
+  host's own clock (`jiffyStats().txLate/rxLate/stdTxLate`), the block or command is sent again, and a `U2` that
+  failed or was late gets the one block a truncated copy could have hit, (track, sector/10), written again
+  (`iecU2StrayTarget()`).
+- **An unaddressed stock 1571 pulls DATA ~59 us at ~495 us after every ATN release**: the first standard byte after
+  a turn-around waits until 700 us. Without it a 1581's `73` read as `53`.
+- **A 1571 knows its sides from the disk, not the BAM flag** (`U1` 36/0 answers 66 on a single-sided disk). A D64
+  onto a double-sided disk warns that the back side is lost; a failed check warns too, with the reason.
+- **lolin-d32-pro IRAM is at 130,567 of 131,072 bytes (505 free)** after this work; `.flash.text` 2,794,425.
+- Open: one `no device pulled DATA low after ATN` failure (1571 write, block 29/12) was never captured.
+
 ## Recent Changes (November 30, 2026, late)
 
 ### IDE64 CFS: REL files, links, partition admin

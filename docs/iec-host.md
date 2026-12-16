@@ -1,11 +1,12 @@
 # IECHost and the IEC bus
 
-Status: 2026-12-14. This document describes the code as it is, not as it is planned.
+Status: 2026-12-16. This document describes the code as it is, not as it is planned.
 
 - Host side: `lib/bus/iec/IECHost.h`, `lib/bus/iec/IECHost.cpp`
 - Bus and device side: `lib/bus/iec/IECBusHandler.h`, `.cpp`, `IECDevice.h`
 - JiffyDOS: `lib/bus/iec/protocol/jiffydos.cpp`
-- Console commands: `lib/console/Commands/IECCommands.cpp`
+- Console commands: `lib/console/Commands/IECCommands.cpp`, `IECDiskCommands.cpp`
+- Disk transfer: `lib/bus/iec/IECBlockMover.h`, `.cpp`, `iec_disk_image.h`, `.cpp`
 
 The bus code began as David Hansle's IEC implementation for sd2iec-style
 devices. `IECHost` is the opposite role: Meatloaf is the bus master, the way a
@@ -154,6 +155,26 @@ Two ATN exits exist:
 `transmitIECByteHost()` sends the standard byte in the reverse direction. The
 listener acknowledges each byte with a DATA LOW pulse; EOI has its own
 DATA-low/DATA-high sequence.
+
+Three timing rules come from captures (2026-12-15):
+
+- **The wait for "ready for data" runs with interrupts off, in watchdog-length
+  slices** (`IWDT_FEED_TIME`, 500 ms with the 800 ms watchdog). A listener starts
+  its EOI timer the moment it releases DATA; a gap between seeing that and
+  pulling CLK reads as EOI. 1 ms slices left ~430 interrupt-enabled gaps per
+  U2 wait and one of them was stretched to ~800 us.
+- **Even with interrupts off the host can stall.** `noInterrupts()` masks only
+  level 1-3; a 244 us gap was captured on a 1571 write (block 46/17) and the
+  drive took the byte as EOI. The poll remembers the last time it saw DATA low;
+  a byte whose CLK goes low more than 150 us after that is counted
+  (`stdTxLate`), and the block mover sends the block or command again
+  (section 8).
+- **The first standard byte after a turn-around waits until 700 us after ATN
+  was released.** An unaddressed stock 1571 pulls DATA low for ~59 us at
+  ~495 us after every ATN release. A talker already sending then gets a bit
+  forced to 0: the 1581's status `73` read as `53`, and `26`/`66` would read
+  as `24`/`46`. The talker waits for DATA with no timeout, so holding DATA
+  until the pulse is over costs nothing.
 
 The first status byte can arrive with its bits one cell late: `'0'` (0x30) can
 read as 0x60. `readStatus()` corrects this only for the first byte, and only
@@ -416,10 +437,18 @@ the drive started 63 us late, and the host sampled an idle bus: block 15/0
 (which starts with `0F`, so its first two pairs carry no edge) read 0 bytes on
 every retry.
 
-Counters: `iec state` prints `jiffy[rx, tx, rx anchor miss, tx no ack]`, zeroed
-by `iec state reset`. An anchor miss is a receive that found the talker not
-ready at the Go or read the idle-bus pattern; a missing ack is a send the
-listener never acknowledged.
+Counters: `iec state` prints `jiffy[rx, tx, rx anchor miss, tx no ack, rx late,
+tx late] standard tx late`, zeroed by `iec state reset`. An anchor miss is a
+receive that found the talker not ready at the Go or read the idle-bus pattern;
+a missing ack is a send the listener never acknowledged. A late Jiffy byte is
+one where the host's own clock shows a pair sampled or written more than 2 us
+off its slot (a stall the drive cannot see; the bits may be wrong); a late
+standard byte is one that started more than 150 us after the listener was
+ready (section 4).
+
+A JiffyDOS read also waits up to 150 us for the talker's CLK-low turn-around
+before the ready check: a 1581 turns at 40 us, after the 36 us check, and byte
+0 of 84 of 3200 blocks read as `$AA` until it did.
 
 ### Block protocol
 
@@ -453,43 +482,114 @@ The commands are in `IECDiskCommands.cpp`; the block transfer is an
 `IECBlockMover` (`lib/bus/iec/IECBlockMover.h`), so a faster transfer can replace
 the standard one without touching the commands.
 
+### Commands
+
 - `iec dump <id> [p<n>] <file>` detects the drive (`IECHost::detectDrive()`,
-  M-R `$FEA4`/`$A6E8`/`$E5C5`), picks the image format from the drive or, with
-  `p<n>`, from the partition's `G-P` type and size, and prints
+  M-R `$FEA4`/`$A6E8`/`$E5C5`, each read tried 3 times before the `UI`
+  fallback, which resets the drive), picks the image format from the drive or,
+  with `p<n>`, from the partition's `G-P` type and size, and prints
   `#8 1541 -> D64 (683 blocks)`. A file name with no extension gets the
   format's. An extension names another format the drive can produce (`.d64` from
   a 1571); one it cannot produce is refused before anything is read.
-- `IECStandardMover` is OpenCBM's standard transfer: reset channel 15, open
-  channel 2 with `#`, open 15 once; `U0>M1` for a D71 and `CP<n>` for a
-  partition; per block `U1 2 0 t s`, the status, `B-P 2 0`, then 256 bytes from
-  channel 2. **U1 does not move the buffer pointer** (1541 ROM $CD5F): without
-  `B-P 2 0` the next read starts where the last one ended and returns 0 bytes.
-- Status 20-29 is a disk error: the block is written as zeros, the error byte is
-  recorded and the image gets the error-info variant (D64/D71/D81). A short block
-  or a missing status is retried with both channels reopened, up to 3 times; a
-  failure after that ends the dump, removes the file and prints the bus levels.
-  ESC cancels and removes the file.
-- Channel order matters: reset channel 15 **before** opening channel 2. A CLOSE
-  15 closes every open file, including the block channel.
+- `iec write <id> [p<n>] <file>` checks the image against the drive, prints the
+  disk's header, counts down 5 s (ESC cancels, nothing is written), writes every
+  block and sends `I0` so the drive reads the new BAM.
+- `iec copy <src> [p<n>] <dst> [p<n>]` does both, block by block, between two
+  drives. A disk error on the source writes zeros and is counted.
+- Status 20-29 on a dump is a disk error: the block is written as zeros, the
+  error byte is recorded and the image gets the error-info variant
+  (D64/D71/D81). On a write it ends the transfer.
+- ESC ends any of them; a dump removes its partial file. A failure prints the
+  bus levels at the failure and after the cleanup.
 - **A whole CMD HD (`.dhd`) cannot be dumped over the bus.** Block commands
   address the selected partition only, and the drive has no IEC command for raw
   LBAs of the system area (HD-TOOLS does it with drive code). `iec dump <id>
   x.dhd` says so; dump partitions with `p<n>`. Not hardware-tested (no CMD HD).
 
-Measured on the physical JiffyDOS 5.0 1541 (2026-12-14), JiffyDOS off
-(`iec jiffy disable`):
+### The 1571's sides
 
-- Earlier dumps stopped after 6-316 blocks. Logic-analyzer captures found
-  three host causes, all in section 3: the slow `writePinATN()`, an accidental
-  EOI from a task switch during the DATA-high poll, and CLK released before
-  ATN. With all three fixed, three dumps in a row read 683 blocks
-  (174848 bytes) each, with identical md5 (`5c918a05...`).
-- `c1541 -list` of the dump lists the same files as `iec dir 8`.
-- `c1541 -validate` changes 3 bytes, but the floppy itself is the cause:
-  `ML.1.SPR` is one block (19/0, link 0/77) while its directory entry says 2,
-  and 19/4 is an unreferenced empty block (`00 FF`) still marked in use.
-- `iec write` has not been run end to end on this drive. The disk holds the
-  user's files; writes are tested on a scratch disk only.
+- A 1571 decides single- or double-sided **from the disk**, not from the BAM's
+  flag: a single-sided disk with `$80` in BAM byte 3 still answers
+  `66,ILLEGAL TRACK OR SECTOR` at 36/0. The check is `U1` of 36/0 in 1571 mode.
+- A dump of a single-sided disk dumps the current side as D64; an explicit
+  `.d71` is refused.
+- A D71 written to a single-sided disk formats it double-sided first
+  (`N0:D71,<image id>`, 1-2 minutes); both sides are overwritten.
+- A D64 written or copied to a double-sided disk carries a 1541 BAM, which
+  makes the disk single-sided; the back side is lost. Both commands warn before
+  the countdown. When the check itself fails, the warning says so and gives the
+  reason instead of staying silent.
+- `U0>M1` drops the `#` buffer (the next `U1` answered `70,NO CHANNEL`): the
+  mover reopens both channels after it, with `I0`.
+
+### The standard mover
+
+`IECStandardMover` is OpenCBM's standard transfer: reset channel 15, open
+channel 2 with `#` (tried 3 times, 1 s apart: a drive reset by a scan just
+before still holds DATA), open 15 once; `U0>M1` for a D71 and `CP<n>` for a
+partition; per block `U1 2 0 t s`, the status, `B-P 2 0`, then 256 bytes from
+channel 2 (and the reverse with `U2` for a write).
+
+- **U1 does not move the buffer pointer** (1541 ROM $CD5F): without `B-P 2 0`
+  the next read starts where the last one ended and returns 0 bytes.
+- Reset channel 15 **before** opening channel 2. A CLOSE 15 closes every open
+  file, including the block channel.
+- Commands always go with the standard protocol: a late JiffyDOS byte can carry
+  wrong bits, and a `U2` with a wrong digit writes another block.
+- **Resends.** Nothing is on the disk until the `U2`. A block whose data had a
+  late JiffyDOS byte (`txLate`/`rxLate`) or a late standard byte (`stdTxLate`)
+  is sent or read again, up to 10 times; a data send the drive stopped
+  acknowledging reopens the channels first. A command with a late byte is sent
+  again (the drive may have run it cut short).
+- **A `U2` cut short.** The drive runs whatever command it holds when the host
+  gives up: `U2 2 0 46 17` cut after `1` writes the block to 46/1. Only a cut
+  inside a two-digit sector leaves a complete command
+  (`iecU2StrayTarget()`), so after a `U2` that failed or was late, write and
+  copy write (track, sector/10) again from the image or the source. Not seen on
+  hardware yet; the rule is unit-tested.
+- A short block or a missing status on a read is retried with both channels
+  reopened, up to 3 times.
+
+### Where it runs
+
+`iec dump`, `iec write` and `iec copy` run in their own task (`iec_host`, 16 KB,
+priority 18) on **core 1**, beside the IEC bus task, not in the console task on
+core 0 with Wi-Fi and lwIP. The priority is above the bus task's 17 because
+that task never blocks; it runs whenever the transfer sleeps. If the task cannot
+be created the command runs on core 0 as before and says so. The output goes to
+the serial console; a TCP console session does not get it (not checked).
+
+The same 1541 JiffyDOS write of `castlewolf.d64` had 345 late bytes on core 0
+and 1 on core 1.
+
+### Measured (2026-12-14 to 2026-12-16)
+
+Board lolin-d32-pro; every dump was compared byte for byte (MD5) with the source
+image:
+
+| Drive | Operation | Protocol | Time | Result |
+|---|---|---|---|---|
+| 1541 (JiffyDOS 5.0) | write `castlewolf.d64` | JiffyDOS, core 1 | 419 s | 1 late byte resent; dump identical (`429bb32d`) |
+| 1541 | write `castlewolf.d64` | JiffyDOS, core 0 | 473 s | 345 late bytes resent; dump identical |
+| 1541 | write `gngarcade.d64` | JiffyDOS, core 0 | 474 s | dump identical (`1003df3f`) |
+| 1541 | dump | JiffyDOS | 280 s | |
+| 1541 | write scratch disk | standard | 690 s | dump identical |
+| 1571 (CBM DOS 3.0) | write `10_years_hvsc.d71` | standard | 1113-1114 s | dump identical (`77417e86`) |
+| 1571 | dump D71 | standard | 894 s (core 1), 1096 s (core 0) | |
+| 1571 | write `1570_test1.d71` to a single-sided disk | standard | 1113 s incl. format | dump identical (`c667455d`) |
+| 1541 -> 1571 | `iec copy 8 9` | JiffyDOS / standard | 785 s (core 1), 798 s (core 0) | 1571 dump identical to the source |
+| 1581 (JiffyDOS 6.0) | write `mars saga.d81` | JiffyDOS | 853 s | dump (534 s) identical (`648227fa`) |
+
+- Drive switched off mid-dump (blocks 50 and 501): the dump fails, the partial
+  file is removed, all lines are released 1.6 ms after the last CLOSE.
+- ESC in the countdown: the capture shows only detection and the header read,
+  no `U2`.
+- Earlier, a dump of the user's own 1541 disk read 683 blocks three times with
+  identical md5 (`5c918a05...`); `c1541 -validate` changes 3 bytes of it
+  because the floppy itself is inconsistent (`ML.1.SPR` is one block, its
+  directory entry says 2).
+- Not hardware-tested: CMD HD/FD partitions, DNP, a 1571 in a disk-error
+  case, a `U2` cut short.
 
 ## 9. The virtual drive conflict
 
@@ -522,8 +622,9 @@ a failed transfer.
 | `iec dir [id]` | read the directory |
 | `iec load [id] {file}` | load a file to PSRAM |
 | `iec save [id] {file}` | save a local file |
-| `iec dump [id] {file}` | read all 683 blocks |
-| `iec write [id] {file}` | write all 683 blocks |
+| `iec dump <id> [p<n>] <file>` | dump the disk (or partition n) to an image |
+| `iec write <id> [p<n>] <file>` | write an image to the disk (or partition n) |
+| `iec copy <src> [p<n>] <dst> [p<n>]` | copy a disk between two drives |
 | `iec jiffy [id]` | status read forced through Jiffy and channel 15 reset |
 | `iec jiffy [id] t` | the same read with the receive trace on |
 | `iec jiffy enable\|disable` | the host-wide Jiffy switch |
@@ -550,7 +651,13 @@ parser has no handler for it.
 
 ### Open items
 
-4. **Write reliability.** Standard dump reaches 683 blocks (section 8);
-   `iec write` is untested end to end.
-5. **`readJiffyBlock()`** is implemented and unused. Leave it until the console
+4. **No device acknowledged ATN.** One 1571 write failed at block 29/12 with
+   `no device pulled DATA low after ATN` while three drives were on the bus. It
+   was not captured and has not come back.
+5. **Why the 1571 side check met a busy drive** after boot is not captured; the
+   check retries and warns either way (section 8).
+6. **IRAM on lolin-d32-pro is nearly full**: `.iram0.text` + vectors are
+   130,567 of 131,072 bytes (505 free) on this branch. The next `RAMFUNC` will
+   not link.
+7. **`readJiffyBlock()`** is implemented and unused. Leave it until the console
    has a caller; do not delete it as part of another change.
