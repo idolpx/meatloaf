@@ -198,7 +198,11 @@ class IECBusHandler
   // pin control, wait, and timing methods.
   friend class IECHost;
 
+ protected:
+  virtual void currentDeviceSelected(IECDevice *) {}
+
  private:
+  void selectCurrentDevice(IECDevice *dev);
   bool readPinATN();
   bool readPinCLK();
   bool readPinDATA();

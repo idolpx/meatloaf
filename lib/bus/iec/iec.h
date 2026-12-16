@@ -56,6 +56,8 @@
 #define BUS_DEVICEID_OTHER      20  // 20-29
 #define BUS_DEVICEID_SYSTEM     30
 
+class iecDrive;
+
 
 /**
  * @brief The command frame
@@ -118,7 +120,9 @@ public:
 
  private:
 #ifdef IEC_ROOT_BUTTON
+    void currentDeviceSelected(IECDevice *device) override;
     std::atomic<bool> driveRootPending{false};
+    iecDrive *m_lastUsedLocalDrive = nullptr;
 #endif
 #ifdef MEATLOAF_CARD_DETECT_HOTPLUG
     std::atomic<bool> sdMediaCleanupPending{false};

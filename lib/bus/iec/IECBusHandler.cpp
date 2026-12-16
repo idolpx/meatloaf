@@ -693,6 +693,13 @@ IECDevice *IECBusHandler::findDevice(uint8_t devnr, bool includeInactive)
 }
 
 
+void IECBusHandler::selectCurrentDevice(IECDevice *dev)
+{
+  m_currentDevice = dev;
+  if( dev!=NULL ) currentDeviceSelected(dev);
+}
+
+
 void RAMFUNC(IECBusHandler::atnInterruptFcn)(INTERRUPT_FCN_ARG)
 { 
   if( s_bushandler!=NULL && !s_bushandler->m_inTask && ((s_bushandler->m_flags & P_ATN)==0) )
@@ -821,7 +828,7 @@ bool IECBusHandler::enableFastLoader(IECDevice *dev, uint8_t loader, bool enable
 
 void IECBusHandler::fastLoadRequest(IECDevice *dev, uint8_t protocol, uint8_t request)
 {
-  m_currentDevice = dev;
+  selectCurrentDevice(dev);
 
   switch( protocol )
     {
@@ -1372,7 +1379,7 @@ void RAMFUNC(IECBusHandler::handleATNSequence)()
             {
               // we were told to listen - note that for CLOSE
               // (secondary=0xEx) the listen() call was aready made above
-              m_currentDevice = dev;
+              selectCurrentDevice(dev);
               if( (m_secondary & 0xF0)!=0xE0 ) m_currentDevice->listen(m_secondary);
               m_flags &= ~P_TALKING;
               m_flags |= P_LISTENING;
@@ -1390,7 +1397,7 @@ void RAMFUNC(IECBusHandler::handleATNSequence)()
           if( dev!=NULL  )
             {
               // we were told to talk
-              m_currentDevice = dev;
+              selectCurrentDevice(dev);
 #ifdef IEC_FP_JIFFY
               if( (m_currentDevice->m_flFlags & S_JIFFY_DETECTED)!=0 && m_secondary==0x61 )
                 {
