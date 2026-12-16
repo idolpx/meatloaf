@@ -533,7 +533,7 @@ void IECBusHandler::endATNSequenceHost()
 //    every later scan failed with "bus is not idle (CLK held low)".
 // So both lines are set while ATN is still low, where the drive ignores them
 // ($E87B reads ATN and CLK only), and only ATN moves inside the timed part.
-bool IECBusHandler::endATNSequenceReceiveHost(bool waitTalker)
+bool IECBusHandler::endATNSequenceReceiveHost(uint16_t waitTalkerUs)
 {
   writePinDATA(false);          // receiver ready
   writePinCLK(true);            // give CLK back, before ATN goes high
@@ -556,7 +556,7 @@ bool IECBusHandler::endATNSequenceReceiveHost(bool waitTalker)
   // interrupt landed in it: the host then waited out its 1 s timeout and the
   // status read after a U2 was lost (capture 2026-12-15, block 591 of an
   // `iec write`). So the first 1 ms of the wait stays in this critical section.
-  bool turned = waitTalker && waitPinCLK(LOW, 1000);
+  bool turned = waitTalkerUs != 0 && waitPinCLK(LOW, waitTalkerUs);
   interrupts();
 
 #ifdef ESP_PLATFORM

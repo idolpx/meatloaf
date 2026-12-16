@@ -163,6 +163,18 @@ bool IECHost::deadlineExpired() const
 //   6. Broadcast UNLISTEN (and UNTALK) under ATN to release the device.
 // ---------------------------------------------------------------------------
 
+// How long the ATN release waits for the talker's CLK-low turn-around, with
+// interrupts off (see endATNSequenceReceiveHost()).
+//  - standard: 1 ms, then the 1 s fallback poll; the pulse can be only 80 us.
+//  - JiffyDOS: 150 us, and its absence is no error. A JiffyDOS talker pulls
+//    CLK low too, 36 us after ATN on a 1541 and 40 us on a 1581, and the
+//    receive takes CLK high as "ready" after a 36 us check: with the 1581 the
+//    host now and then took its own released CLK for "ready", sent the Go into
+//    the turn-around and read $AA as the first byte of the block (84 of 3200
+//    blocks of a D81 dump, capture 2026-12-15).
+#define IEC_TURN_STD_US   1000
+#define IEC_TURN_JIFFY_US 150
+
 bool IECHost::talkTurnaround(uint8_t devnr)
 {
     if (!m_bus.beginATNSequenceHost()) return false;
@@ -188,7 +200,7 @@ bool IECHost::talkTurnaround(uint8_t devnr)
     // Bus turn-around: DATA is released and CLK goes back to the talker;
     // the new talker answers by pulling CLK. Nothing else on the bus does that.
     uint32_t t0 = micros();
-    bool turned = m_bus.endATNSequenceReceiveHost(true) || m_bus.waitPinCLK(false, 5000);
+    bool turned = m_bus.endATNSequenceReceiveHost(IEC_TURN_STD_US) || m_bus.waitPinCLK(false, 5000);
     m_turnUs = micros() - t0;
     m_bus.writePinDATA(true);
 
@@ -658,7 +670,7 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
     // The first 1 ms of the wait for the talker's CLK-low turn-around runs
     // inside the ATN release with interrupts off: the pulse can be as short as
     // 80 us (see endATNSequenceReceiveHost()).
-    bool turnedFast = m_bus.endATNSequenceReceiveHost(!forceJiffy);
+    bool turnedFast = m_bus.endATNSequenceReceiveHost(forceJiffy ? IEC_TURN_JIFFY_US : IEC_TURN_STD_US);
 
     // Wait for the device to pull CLK LOW (talker turn-around, ≤80 µs).
     // After an OPEN the drive searches the whole disk before it can talk and
@@ -1010,7 +1022,7 @@ uint16_t IECHost::readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf,
     // Role reversal: DATA low says the receiver is ready, CLK is given back,
     // and the drive answers by pulling CLK low. Both lines must be set while
     // ATN is still low: see the capture note in readFileToPsram().
-    bool turnedFast = m_bus.endATNSequenceReceiveHost(!m_lastReadJiffy);
+    bool turnedFast = m_bus.endATNSequenceReceiveHost(m_lastReadJiffy ? IEC_TURN_JIFFY_US : IEC_TURN_STD_US);
 
     // 5ms steps: between two chunks of a file the drive may still be busy with
     // the sectors it just sent, and one missed turn-around loses the rest of
@@ -1160,7 +1172,7 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
     // to trigger it, which is why it happened now and then. Setting the lines
     // first and releasing ATN last (inside the no-interrupt block) removes the
     // window: the drive always sees the receiver ready at once.
-    bool turnedFast = m_bus.endATNSequenceReceiveHost(prot != IEC_HOST_PROT_JIFFY);
+    bool turnedFast = m_bus.endATNSequenceReceiveHost(prot == IEC_HOST_PROT_JIFFY ? IEC_TURN_JIFFY_US : IEC_TURN_STD_US);
 
     // A JiffyDOS talker does not pull CLK low for the turn-around: it shows
     // "ready to send" by releasing CLK, and receiveJiffyByteHost() waits for
