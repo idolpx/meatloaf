@@ -43,6 +43,11 @@ public:
     virtual IECBlockResult writeBlock(uint16_t t, uint8_t s, const uint8_t buf[256], uint8_t* dosCode) = 0;
     virtual void end() = 0;
     virtual const char* lastError() const = 0;
+
+    // After a writeBlock(): a block the drive may have overwritten by mistake
+    // (a U2 cut short by the bus, see iecU2StrayTarget()). The caller writes
+    // that block again from its source. Cleared by the call.
+    virtual bool takeStrayBlock(uint16_t* t, uint8_t* s) { (void) t; (void) s; return false; }
 };
 
 // OpenCBM's standard transfer: U1/U2 on channel 15 and the block buffer on
@@ -58,6 +63,7 @@ public:
     IECBlockResult writeBlock(uint16_t t, uint8_t s, const uint8_t buf[256], uint8_t* dosCode) override;
     void end() override;
     const char* lastError() const override { return m_error; }
+    bool takeStrayBlock(uint16_t* t, uint8_t* s) override;
 
     // Format the disk with cmd (e.g. "N0:D71,XX") and wait for the drive to
     // finish; the block channel is open again afterwards.
@@ -71,7 +77,10 @@ public:
     bool dataUsedJiffy() const { return m_dataJiffy; }
 
 private:
-    bool command(const char* cmd);              // PRINT#15 with retries
+    // PRINT#15 with retries. With repeatLate a command that had a late byte
+    // (which the drive may have run cut short) is sent again; *suspect says
+    // whether any try failed or was late.
+    bool command(const char* cmd, bool repeatLate = false, bool* suspect = nullptr);
     uint8_t status(char* buf, uint8_t size);    // read channel 15, returns the code
     bool openChannels();                        // reset 15, open 2 "#", open 15
 
@@ -79,6 +88,9 @@ private:
     uint8_t  m_devnr = 0;
     char     m_error[96] = { 0 };
     bool     m_dataJiffy = false;
+    bool     m_hasStray = false;
+    uint16_t m_strayT = 0;
+    uint8_t  m_strayS = 0;
 };
 
 #endif // IEC_BLOCK_MOVER_H

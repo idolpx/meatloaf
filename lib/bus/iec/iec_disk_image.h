@@ -109,4 +109,10 @@ bool iecDumpShouldAbort(uint8_t consecutiveFatal);
 // image's 18/0 is written over it.
 void iecFormatCommand(char* out, size_t size, uint8_t id0, uint8_t id1);
 
+// The block a cut-short "U2 2 0 <t> <s>" can write instead of t/s: the drive
+// runs the prefix it received when the host gives up on the command, and only
+// a cut inside a two-digit sector leaves a complete command (t, s/10). False
+// when no prefix is a valid U2.
+bool iecU2StrayTarget(uint16_t t, uint8_t s, uint16_t* strayT, uint8_t* strayS);
+
 #endif // IEC_DISK_IMAGE_H

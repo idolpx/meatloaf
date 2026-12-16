@@ -614,6 +614,25 @@ int iecDiskWrite(int argc, char **argv)
                 ok = false;
                 break;
             }
+            // A U2 cut short may have put this block on an earlier sector of
+            // the track: write that one again from the image.
+            uint16_t st; uint8_t ss;
+            if (mover.takeStrayBlock(&st, &ss))
+            {
+                uint8_t fix[256];
+                uint32_t here = in->position();
+                uint32_t fixIdx = idx - (uint32_t)(s - ss);
+                if (!in->seek(fixIdx * 256UL) || in->read(fix, sizeof(fix)) != sizeof(fix) || !in->seek(here)
+                    || mover.writeBlock(st, ss, fix, &code) != IEC_BLK_OK)
+                {
+                    snprintf(reason, sizeof(reason), "rewriting %u/%u failed: %s", (unsigned) st, (unsigned) ss,
+                             mover.lastError());
+                    ok = false;
+                    break;
+                }
+                Serial.printf("\r\n  %u/%u written again (the U2 for %u/%u may have reached it)\r\n",
+                              (unsigned) st, (unsigned) ss, (unsigned) t, (unsigned) s);
+            }
             if (((idx + 1) % 32) == 0)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
             if (ESP32Console::cancel_requested())
@@ -761,6 +780,24 @@ int iecDiskCopy(int argc, char **argv)
                 ok = false;
                 break;
             }
+            // A U2 cut short may have put this block on an earlier sector of
+            // the track: copy that one again.
+            uint16_t st; uint8_t ss;
+            if (dst.takeStrayBlock(&st, &ss))
+            {
+                uint8_t fix[256];
+                IECBlockResult fr = src.readBlock(st, ss, fix, &code);
+                if (fr == IEC_BLK_DRIVE_ERROR) memset(fix, 0, sizeof(fix));
+                if (fr == IEC_BLK_FATAL || dst.writeBlock(st, ss, fix, &code) != IEC_BLK_OK)
+                {
+                    snprintf(reason, sizeof(reason), "copying %u/%u again failed: %s", (unsigned) st,
+                             (unsigned) ss, fr == IEC_BLK_FATAL ? src.lastError() : dst.lastError());
+                    ok = false;
+                    break;
+                }
+                Serial.printf("\r\n  %u/%u copied again (the U2 for %u/%u may have reached it)\r\n",
+                              (unsigned) st, (unsigned) ss, (unsigned) t, (unsigned) s);
+            }
             if (((idx + 1) % 32) == 0)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
             if (ESP32Console::cancel_requested())
@@ -789,3 +826,4 @@ int iecDiskCopy(int argc, char **argv)
 }
 
 #endif // BUILD_IEC
+

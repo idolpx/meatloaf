@@ -224,3 +224,11 @@ void iecFormatCommand(char* out, size_t size, uint8_t id0, uint8_t id1)
     if (!iecIdByteSafe(id0) || !iecIdByteSafe(id1)) { id0 = '7'; id1 = '1'; }
     snprintf(out, size, "N0:D71,%c%c", (char) id0, (char) id1);
 }
+
+bool iecU2StrayTarget(uint16_t t, uint8_t s, uint16_t* strayT, uint8_t* strayS)
+{
+    if (s < 10) return false;
+    *strayT = t;
+    *strayS = (uint8_t)(s / 10);
+    return true;
+}

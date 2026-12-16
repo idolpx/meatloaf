@@ -590,6 +590,10 @@ bool IECBusHandler::endATNSequenceReceiveHost(uint16_t waitTalkerUs)
 //   4. pull CLK = "data not valid", then 8 bits LSB first: the bit is placed
 //      while CLK is LOW and released CLK makes it valid
 //   5. release DATA; the listeners pull DATA LOW to say the byte was taken
+// A standard byte whose CLK goes low later than this after the listener
+// released DATA may have been read as EOI (see transmitIECByteHost()).
+#define IEC_HOST_STD_LATE_US 150
+
 bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool detectJiffy)
 {
   // step 1: a receiver may hold DATA up to 1ms after the previous byte, and a
@@ -619,13 +623,35 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
 #else
   const uint16_t sliceMs = 500;
 #endif
+  //
+  // Even with interrupts off the host can stall: a 244us gap between the
+  // listener releasing DATA and CLK going low was captured on 2026-12-15
+  // (`iec write` to a 1571, block 46/17), and the drive took the byte as EOI.
+  // noInterrupts() does not mask the level 4/5 interrupts behind that. The
+  // poll remembers the last time it saw DATA low, so a byte that starts too
+  // late is counted (stdTxLate) and the caller can send it again.
+#ifdef ESP_PLATFORM
+  const uint32_t tpu = esp_rom_get_cpu_ticks_per_us();
+#define IEC_HOST_NOW() ((uint32_t)esp_cpu_get_cycle_count())
+#else
+  const uint32_t tpu = 1;
+#define IEC_HOST_NOW() ((uint32_t)micros())
+#endif
+  const uint32_t sliceTicks = (uint32_t)sliceMs * 1000UL * tpu;
   writePinCLK(true);
   bool ready = false;
+  uint32_t lastLow = IEC_HOST_NOW();
   for( uint16_t done=0; done<1000 && !ready; done+=sliceMs )
     {
       noInterrupts();
-      for( uint16_t i=0; i<sliceMs && !ready; i++ )
-        ready = waitPinDATA(HIGH, 1000);
+      uint32_t start = IEC_HOST_NOW();
+      for(;;)
+        {
+          uint32_t now = IEC_HOST_NOW();
+          if( readPinDATA() ) { ready = true; break; }
+          lastLow = now;
+          if( (now - start) >= sliceTicks ) break;
+        }
       if( !ready ) interrupts();
     }
 
@@ -658,7 +684,11 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
     }
 
   // step 4
+  uint32_t startGap = (IEC_HOST_NOW() - lastLow) / (tpu ? tpu : 1);
   writePinCLK(false);
+#undef IEC_HOST_NOW
+  // 80us is the normal gap; a listener reads 200us as EOI.
+  if( !eoi && startGap > IEC_HOST_STD_LATE_US ) m_jiffyStats.stdTxLate++;
   if( !waitTimeout(60) ) { interrupts(); fail("ATN changed before the first bit"); return false; }
 
   for(uint8_t i=0; i<8; i++)

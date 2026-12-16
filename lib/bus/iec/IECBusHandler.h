@@ -200,7 +200,7 @@ class IECBusHandler
   // rxLate/txLate: bytes during which the host itself ran late (a stall of a
   // few us with interrupts off) at a point the other side samples without a
   // handshake. Such a byte may be wrong; the block mover repeats the block.
-  struct JiffyStats { uint32_t rxBytes, txBytes, rxAnchorMiss, txNoAck, rxLate, txLate; };
+  struct JiffyStats { uint32_t rxBytes, txBytes, rxAnchorMiss, txNoAck, rxLate, txLate, stdTxLate; };
   const JiffyStats &jiffyStats() const { return m_jiffyStats; }
 
   IECDevice *m_currentDevice;

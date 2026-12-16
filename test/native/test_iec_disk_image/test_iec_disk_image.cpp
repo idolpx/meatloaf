@@ -202,6 +202,27 @@ void test_format_command_replaces_an_unsafe_id()
     TEST_ASSERT_EQUAL_STRING("N0:D71,71", cmd);
 }
 
+// A U2 cut short by a late byte runs with the prefix the drive received:
+// "U2 2 0 46 17" can become "U2 2 0 46 1", a write to the wrong sector. A cut
+// in the track, or before the sector, leaves a parameter missing and is refused.
+void test_u2_stray_target_is_the_first_sector_digit()
+{
+    uint16_t t = 0; uint8_t s = 0;
+    TEST_ASSERT_TRUE(iecU2StrayTarget(46, 17, &t, &s));
+    TEST_ASSERT_EQUAL_UINT16(46, t);
+    TEST_ASSERT_EQUAL_UINT8(1, s);
+    TEST_ASSERT_TRUE(iecU2StrayTarget(35, 20, &t, &s));
+    TEST_ASSERT_EQUAL_UINT16(35, t);
+    TEST_ASSERT_EQUAL_UINT8(2, s);
+}
+
+void test_u2_with_a_one_digit_sector_has_no_stray_target()
+{
+    uint16_t t = 0; uint8_t s = 0;
+    TEST_ASSERT_FALSE(iecU2StrayTarget(18, 9, &t, &s));
+    TEST_ASSERT_FALSE(iecU2StrayTarget(1, 0, &t, &s));
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
@@ -221,5 +242,7 @@ int main(int, char**)
     RUN_TEST(test_dump_should_abort);
     RUN_TEST(test_format_command_keeps_the_image_id);
     RUN_TEST(test_format_command_replaces_an_unsafe_id);
+    RUN_TEST(test_u2_stray_target_is_the_first_sector_digit);
+    RUN_TEST(test_u2_with_a_one_digit_sector_has_no_stray_target);
     return UNITY_END();
 }
