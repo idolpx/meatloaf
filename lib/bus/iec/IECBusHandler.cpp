@@ -22,6 +22,7 @@
 
 #define IEC_BUSHANDLER_DEFINE_GLOBALS
 #include "IECBusHandlerInternal.h"
+#include "IECSrqTx.h"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -329,11 +330,14 @@ void IECBusHandler::writePinSRQ(bool v)
   const uint8_t pin = m_pinSRQ;
 #endif
   if( pin==0xFF ) return;
-#if defined(IEC_USE_INVERTED_LINE_DRIVERS)
+#if !defined(IEC_USE_SRQ_LINE_DRIVER)
+  // open collector: drive LOW, or let the line float
+  digitalWrite(pin, LOW);
+  if( v ) { pinMode(pin, INPUT); } else { pinMode(pin, OUTPUT); }
+#elif defined(IEC_USE_INVERTED_LINE_DRIVERS)
   digitalWrite(pin, v ? LOW : HIGH);
 #else
   digitalWrite(pin, v ? HIGH : LOW);
-  if( v ) { pinMode(pin, INPUT); } else { pinMode(pin, OUTPUT); }
 #endif
 }
 
@@ -873,6 +877,17 @@ bool RAMFUNC(IECBusHandler::receiveIECByteHost)(uint8_t &data, bool &eoi)
   writePinDATA(false);
   interrupts();
   return true;
+}
+
+
+bool IECBusHandler::sendSRQByte(uint8_t data)
+{
+#ifdef IEC_SPLIT_SRQ
+  if( m_pinSRQout==0xFF ) return false;
+#else
+  if( m_pinSRQ==0xFF ) return false;
+#endif
+  return IECSrqTx::send(this, data);
 }
 
 
@@ -2746,8 +2761,8 @@ static const char *debugCondName(uint8_t cond)
 void IECBusHandler::debugState(char *buf, int len)
 {
   uint8_t stage = m_dbgStage;   // read once: it can change under us
-  snprintf(buf, len, "stage[%u %s] bytes[%lu] ATN[%d] CLK[%d] DATA[%d] flags[%02X] timeouts[%lu] last[%u us waiting for %s]",
+  snprintf(buf, len, "stage[%u %s] bytes[%lu] ATN[%d] CLK[%d] DATA[%d] SRQ[%d] flags[%02X] timeouts[%lu] last[%u us waiting for %s]",
            stage, debugStageName(stage), (unsigned long)m_dbgBytes,
-           readPinATN() ? 1 : 0, readPinCLK() ? 1 : 0, readPinDATA() ? 1 : 0, m_flags,
+           readPinATN() ? 1 : 0, readPinCLK() ? 1 : 0, readPinDATA() ? 1 : 0, readPinSRQ() ? 1 : 0, m_flags,
            (unsigned long)m_dbgTimeouts, m_dbgLastWaitWanted, debugCondName(m_dbgLastWaitCond));
 }

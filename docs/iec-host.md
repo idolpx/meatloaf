@@ -604,6 +604,77 @@ image:
 - Not hardware-tested: CMD HD/FD partitions, DNP, a 1571 in a disk-error
   case, a `U2` cut short.
 
+### Progress over SRQ
+
+While a dump, write or copy runs, the board sends how far it has got to the
+computer on the SRQ line: `IEC_SRQ_PROGRESS` ($01), then the percentage
+(0-100), each time the percentage changes. `iec send {text|0xXX}` sends any
+bytes the same way (text PETSCII-encoded as `exec` does; type it lowercase).
+`apps/srq/srqrecv.s` is a C64 receiver: it prints text, shows control bytes
+as `$hh`, and puts the progress at the top right as `nnn%`.
+
+The waveform (`lib/bus/iec/IECSrqTx.h`): a C64 sees SRQ only through CIA1's
+FLAG input, which latches falling edges, so each bit is the time between two
+falling edges - 200 us for a 0, 400 us for a 1 - after a start pulse, bit 0
+first, 8 us pulses, then at least 1000 us released. Measured choices:
+
+- **The unit is set by the receiver.** A C64 IRQ through the KERNAL's $0314
+  vector costs ~160 cycles per edge, plus up to ~43 when a bad line delays
+  it; FLAG holds one edge, so a second one during the handler is lost. At
+  60 us units only 4 of 60 bytes arrived, all $FF.
+- **`sendSRQByte()` blocks in the caller** (2-4 ms a byte). The disk
+  commands call it from the `iec_host` task on core 1 between blocks, so
+  no pulse falls inside a transaction: 0 of 2618 edges had ATN low in a
+  1571 dump. The first version sent from its own task on core 0 whenever a
+  byte was queued - every edge of a 1541 dump fell while the host held ATN,
+  and a 1571 dump hung at block 35 with the drive holding DATA. Interrupts
+  are off only around each pulse (`portDISABLE_INTERRUPTS()`, not
+  `noInterrupts()`, whose `haveInterrupts` flag the bus task reads). On core
+  0 Wi-Fi and lwIP preempted the sender between pulses, edges up to ~240 us
+  late; an edge more than 25 us late is not sent, the byte is abandoned (the
+  receiver drops the partial byte at the next start) and sent again.
+- `writePinSRQ()` runs from flash: the first call after a quiet period was
+  ~15 us late from the cache miss, so each pulse first releases the line
+  (a no-op) to load it.
+
+**A 1571 answers SRQ bytes.** SRQ clocks its CIA shift register (C128 fast
+serial), so our pulses leave a byte in it; at the next ATN addressed to the
+1571 it takes that as a fast host and, 50 us after ATN is released, sends
+one fast-serial byte on SRQ (8 edges 7 us apart). Meatloaf's host ignores
+it and the transfer is unaffected (the flag clears at the following ATN),
+but a receiver sees stray edges. The receiver restarts its timer at every
+edge in one-shot mode, so an edge after more than 65535 cycles is always a
+start and the burst cannot spoil the next byte; with a free-running timer
+it did (4 of 202 bytes). The 1581 shows no such burst problem in its runs
+below: dumps and a write all passed with the progress intact.
+
+Measured 2026-12-16 (lolin-d32-pro, drives 8 1541, 9 1571, 10 1581, C64
+Ultimate running the receiver). 22 bytes sent while idle left all three
+answering a scan.
+
+| Operation | Sender | Result | Time | Progress on the C64 |
+|---|---|---|---|---|
+| `iec dump 8` (1541, JiffyDOS) | own task | PASS, md5 `429bb32d` as before | 286 s (280 s before) | 100 of 101 bytes |
+| `iec write 8` | own task | PASS | 468 s (419 s before) | 101 of 101 |
+| `iec copy 8 9` | own task | PASS, 0 source errors | 849 s (785 s before) | not read |
+| `iec dump 9` (1571) | own task | FAIL at block 35, drive holding DATA | | |
+| `iec dump 9` | blocking | PASS, md5 `429bb32d` | 467 s | wire 202 of 202; 4 lost to the burst |
+| `iec dump 9` | blocking, one-shot receiver | PASS, md5 `429bb32d` | 469 s | `100%`, nothing stray |
+| `iec dump 8` (1541) | blocking | PASS, md5 `429bb32d` | 280 s (280 s before) | `100%` |
+| `iec write 8` | blocking | PASS | 419 s (419 s before) | `100%` |
+| `iec dump 10` (1581, JiffyDOS) | blocking | PASS, md5 `648227fa` | 510 s (534 s before) | `100%` |
+| `iec write 10` (that image back) | blocking | PASS | 843 s (853 s before) | `100%` |
+| `iec dump 10` again | blocking | PASS, md5 `648227fa` (unchanged) | 510 s | `100%` |
+
+With the blocking sender the operations take the same time as without
+progress; the slower times of the first version came from it. Bytes are
+advisory: the encoding has no checksum. `iec progress off` stops
+dump/write/copy from sending.
+
+The receiver must release the C64's serial outputs: after a reset the
+KERNAL holds CLK low until its first serial operation, which makes every
+host command fail as if a drive were wedged.
+
 ## 9. The virtual drive conflict
 
 `devices.json` can attach a virtual 1541 at ID 8. The physical 1541 is also
@@ -643,6 +714,8 @@ a failed transfer.
 | `iec jiffy enable\|disable` | the host-wide Jiffy switch |
 | `iec atn [ms]` | hold ATN and read the lines |
 | `iec state [reset]` | host stage, line levels, timeouts |
+| `iec send {text\|0xXX}` | send bytes to the computer as SRQ pulses (§8, "Progress over SRQ") |
+| `iec progress [on\|off]` | whether dump/write/copy send their progress over SRQ |
 | `iec reset` | pulse RESET when wired; on this board (input only) free a held bus |
 
 `iec state` prints `stage[...]`, `bytes`, live ATN/CLK/DATA, `last[...]` and the

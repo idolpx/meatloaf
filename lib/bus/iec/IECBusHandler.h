@@ -153,6 +153,10 @@ class IECBusHandler
   // IECBusHandlerInternal.h, which every caller must include.
   bool isResetPinIdle();
   void sendSRQ();
+  // Send one byte to the computer as SRQ pulses (IECSrqTx.h). Blocks for
+  // 2-4 ms; false when the board has no SRQ output or the byte could not be
+  // sent on time.
+  bool sendSRQByte(uint8_t data);
   void setATNInterruptEnabled(bool enable);
   bool isATNInterruptEnabled() const { return m_atnInterruptEnabled; }
   void setHostMode(bool enable) { m_hostMode = enable; }
@@ -224,6 +228,9 @@ class IECBusHandler
   // IECHost acts as bus master and needs direct access to the low-level
   // pin control, wait, and timing methods.
   friend class IECHost;
+
+  // The SRQ byte sender (IECSrqTx.h) drives SRQ through writePinSRQ().
+  friend class IECSrqTx;
 
  private:
   bool readPinATN();

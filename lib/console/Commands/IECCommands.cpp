@@ -677,6 +677,8 @@ static int iecSave(int argc, char **argv)
 
 
 
+static std::string joinArgs(int argc, char **argv, int from);
+
 static int iec(int argc, char **argv)
 {
     if (argc < 2)
@@ -796,6 +798,35 @@ static int iec(int argc, char **argv)
                       (unsigned long)js.stdTxLate);
         return EXIT_SUCCESS;
     }
+    else if (strcmp(argv[1], "progress") == 0)
+    {
+        if (argc >= 3)
+            iecSetSrqProgress(strcmp(argv[2], "on") == 0);
+        Serial.printf("dump/write/copy progress over SRQ: %s\r\n", iecSrqProgressOn() ? "on" : "off");
+        return EXIT_SUCCESS;
+    }
+    else if (strcmp(argv[1], "send") == 0)
+    {
+        // Send bytes to the computer as SRQ pulses (IECSrqTx.h). Text is
+        // PETSCII-encoded as "exec" does (type it lowercase); 0x.. runs are
+        // raw bytes.
+        if (argc < 3)
+        {
+            Serial.printf("Usage: iec send {text or 0xXX bytes}\r\n");
+            return EXIT_FAILURE;
+        }
+        std::string data = ESP32Console::encodeDosCommand(joinArgs(argc, argv, 2));
+        for (size_t i = 0; i < data.size(); i++)
+        {
+            if (!IEC.sendSRQByte((uint8_t) data[i]))
+            {
+                Serial.printf("FAIL: could not queue byte %u (no SRQ output, or queue full)\r\n", (unsigned) i);
+                return EXIT_FAILURE;
+            }
+        }
+        Serial.printf("queued %u byte(s)\r\n", (unsigned) data.size());
+        return EXIT_SUCCESS;
+    }
     else if (strcmp(argv[1], "reset") == 0)
     {
         // Reset the drives with the RESET line. On a board where that line is
@@ -808,7 +839,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|reset]\r\n");
+    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|send {text|0xXX}|progress [on|off]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -1349,7 +1380,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state|reset]");
+            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state|send {text|0xXX}|progress [on|off]|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {

@@ -21,6 +21,7 @@
 
 #include "../../bus/iec/IECBlockMover.h"
 #include "../../bus/iec/IECHost.h"
+#include "../../bus/iec/IECSrqTx.h"
 #include "../../bus/iec/iec.h"
 #include "../../bus/iec/iec_disk_image.h"
 #include "../../meatloaf/meatloaf.h"
@@ -109,6 +110,26 @@ static void iecPrintLevels(IECHost &host)
                   (l & 1) ? "[0]" : "[1]", (l & 2) ? "[0]" : "[1]", (l & 4) ? "[0]" : "[1]");
     if (l & 4)
         Serial.printf("  power-cycle the drive if DATA stays low\r\n");
+}
+
+// Report how far a dump, write or copy has got over SRQ (IECSrqTx.h), each
+// time the percentage changes, so a program on the computer can show it:
+// IEC_SRQ_PROGRESS then the percentage, 0-100. The marker byte is what tells
+// a receiver the next byte is not text. A drop below the last value is a new
+// operation.
+static bool s_srqProgress = true;
+void iecSetSrqProgress(bool on) { s_srqProgress = on; }
+bool iecSrqProgressOn() { return s_srqProgress; }
+
+static void iecSrqProgress(uint32_t done, uint32_t total)
+{
+    if (!s_srqProgress) return;
+    static int last = -1;
+    int pct = total ? (int)((done * 100) / total) : 100;
+    if (pct == last) return;
+    last = pct;
+    if (IEC.sendSRQByte(IEC_SRQ_PROGRESS))
+        IEC.sendSRQByte((uint8_t) pct);
 }
 
 // A Meatloaf virtual drive answering the same ID contends for every
@@ -361,6 +382,7 @@ static int iecDiskDumpBody(int argc, char **argv)
                 ok = false;
                 break;
             }
+            iecSrqProgress(idx + 1, g.blocks);
             if (((idx + 1) % 32) == 0)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
 
@@ -731,6 +753,7 @@ static int iecDiskWriteBody(int argc, char **argv)
                              mover.lastError());
             }
             if (!repaired) { ok = false; break; }
+            iecSrqProgress(idx + 1, g.blocks);
             if (((idx + 1) % 32) == 0)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
             if (ESP32Console::cancel_requested())
@@ -900,6 +923,7 @@ static int iecDiskCopyBody(int argc, char **argv)
                              (unsigned) ss, fr == IEC_BLK_FATAL ? src.lastError() : dst.lastError());
             }
             if (!repaired) { ok = false; break; }
+            iecSrqProgress(idx + 1, g.blocks);
             if (((idx + 1) % 32) == 0)
                 Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
             if (ESP32Console::cancel_requested())

@@ -33,7 +33,7 @@ explained by the Meatloaf log, before changing any timing.
 | `iec_cap <seconds> <out.raw> [rate]` | capture raw samples; default 2 MHz; `kill -INT` ends early and keeps the data |
 | `iec_cap --load-fw <fx2lafw-saleae-logic.fw>` | load firmware after a replug |
 | `iec_decode.py <raw> [--rate HZ] [--from S] [--to S] [--vcd out.vcd] [--stuck-ms MS]` | decode to annotated events (stdlib Python 3) |
-| `iec_edges.py <raw> <from_s> <to_s> [MHz]` | every ATN/CLK/DATA edge in a window, with the gap in µs since the previous one |
+| `iec_edges.py <raw> <from_s> <to_s> [MHz]` | every ATN/CLK/DATA/SRQ/RESET edge in a window, with the gap in µs since the previous one |
 | `test_iec_decode.py` | decoder unit tests: `python3 scripts/test_iec_decode.py` |
 
 Captures go in `<repo>/.captures/` (gitignored). Never commit raw captures.
