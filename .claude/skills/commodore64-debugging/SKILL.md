@@ -377,21 +377,47 @@ on macOS - the lines change one after the other, the circuit pulls EN - and
 the transfer then ran during boot, with the Wi-Fi services' `...Started!`
 lines in the data; if the script still sees a boot banner it waits for the
 board to settle. (A native-USB board is the opposite case: see the modem
-notes in AGENTS.md.) It waits for a real `]# ` prompt before sending the command (the REPL can
-swallow the first byte after the port changes hands, and a garbled `rx`
-line sends the data to the REPL as commands), checks the CRC and retries
-(`--retries`, default 3). Measured: a 174848-byte D64 in 45 s (5.8 KB/s);
-the board polls for each ack every 10 ms, which is the limit.
+notes in AGENTS.md.) It waits for a real `]# ` prompt before the first
+command (the REPL can swallow the first byte after the port changes hands,
+and a garbled `rx` line sends the data to the REPL as commands).
+
+A file moves in segments (`--segment`, default 32 KB), each with its own
+CRC; only a damaged segment is sent again (`--retries` per segment, default
+5). **The link drops bytes**, which is why: on this Mac the board is on a
+CH340 under Apple's driver (`/dev/cu.usbserial-*`), and at 2 Mbps it loses
+runs of bytes whenever the board sends 8 or more back to back - a single
+2 KB burst lost 40-100 bytes with the host sending nothing. Bursts of 4 never
+did, so for `get` the board sends 4 bytes at a time at most `--rate`
+bytes/s (default 98304; `0` = line rate). Measured at 2 Mbps (2026-12-16,
+lolin-d32-pro, 800 KB random file): **put 79-90 KB/s**, clean; **get 41-55
+KB/s**, about one short segment per 800 KB, re-sent automatically. A
+segment that comes up short is noticed in 0.5 s; the board, on any error,
+discards input until the line is quiet for 100 ms, so leftover data never
+reaches the shell as command lines. Before 2026-12-16 the same transfers ran
+at ~6 KB/s.
 
 Protocol, for doing it by hand or from another tool:
 
-- **`tx <file>`** (board -> host): the board prints `<size> <crc32 %8x>\r\n`
-  (the hex is space-padded), then the raw bytes. After every 64 bytes and at
-  the end it waits for `+` from the host (`3 Error: Ack Timeout` if none).
-  Then `\r\n`, then it reads a line and expects it to start `0 OK`.
-- **`rx <file>`** (host -> board): send `<size> <crc32 lowercase hex>\n`,
-  then the bytes; the board answers `+` after every 64 and at the end, then
-  `0 OK` or `<n> Error: ...` (`2` checksum or open failure, `3` timeout).
+- **`tx <file> [offset [length [rate]]]`** (board -> host): the board prints
+  `<size>\r\n` for that range, then the raw bytes, keeping at most 4096
+  unacknowledged: the host sends `+` per 64 bytes and one for a final partial
+  chunk (`3 Error: Ack Timeout` after 2 s without). Once every ack is in,
+  `\r\n<crc32 %08x>\r\n`, then it reads a line and expects `0 OK`. With
+  `rate` it sends 4 bytes at a time, no faster than `rate` bytes/s.
+- **`rx <file> [offset]`** (host -> board): send `<size> <crc32 hex>\n`,
+  then the bytes; the board answers `+` per 64 (and the final partial chunk)
+  as it takes them out of its UART RX ring - 4 KB on a PSRAM board, 256
+  bytes without, so keep fewer in flight (`--window`, default 3072; use 192
+  without PSRAM) - then `0 OK` or `<n> Error: ...` (`2` checksum or open
+  failure, `3` timeout). Offset 0 creates or truncates; any other offset
+  writes into the existing file.
+- On a UART console both read and write the driver directly
+  (`uart_read_bytes`/`uart_write_bytes`); through stdio every byte was its
+  own VFS and driver call, which held transfers to ~40 KB/s whatever the baud.
+- The console UART's RX FIFO threshold is 64 (`console_settings.c`), not the
+  driver's 120: with 8 bytes of slack an upload lost data whenever the ISR
+  ran late, reliably while `rx` opened its file on the SD card (which is now
+  done before the header is read).
 - The CRC is `esp_rom_crc32_le` from 0, i.e. zlib/Python `zlib.crc32`.
 - Both run in raw mode (`ConsoleRawIOGuard`), so CR/LF in the data survive.
 - Paths go through the local VFS: flash and `/sd` only - not network URLs,

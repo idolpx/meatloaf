@@ -60,8 +60,21 @@ void initialize_console_peripheral(int baud)
             .source_clk = UART_SCLK_DEFAULT,
     };
     /* Install UART driver for interrupt-driven reads and writes */
-    ESP_ERROR_CHECK( uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 256, 0, 0, NULL, 0) );
+    /* The RX ring bounds how far a file upload (rx) may run ahead of the
+     * board writing it to SD. With PSRAM it is 4 KB and lands in PSRAM
+     * (allocations over CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL do, unless
+     * CONFIG_UART_ISR_IN_IRAM asks for internal RAM); without, 256 bytes. */
+#if CONFIG_SPIRAM
+    const int rx_ring = 4096;
+#else
+    const int rx_ring = 256;
+#endif
+    ESP_ERROR_CHECK( uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, rx_ring, 0, 0, NULL, 0) );
     ESP_ERROR_CHECK( uart_param_config(CONFIG_ESP_CONSOLE_UART_NUM, &uart_config) );
+    /* The driver's default RX FIFO threshold (120 of 128) leaves the ISR
+     * 8 bytes of slack - 40 us at 2 Mbps - and a file upload (rx) lost data
+     * whenever it ran late. Empty the FIFO at half full instead. */
+    uart_set_rx_full_threshold(CONFIG_ESP_CONSOLE_UART_NUM, 64);
 
     /* Tell VFS to use UART driver */
     uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
