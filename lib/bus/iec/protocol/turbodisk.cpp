@@ -232,7 +232,7 @@ bool IECBusHandler::startTurbodiskLoad(const uint8_t *cmd, uint8_t cmdLen)
 
 bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param, uint8_t rxtx, const uint8_t *cmd, uint8_t cmdLen, const uint8_t *captured)
 {
-  m_currentDevice = dev;
+  selectCurrentDevice(dev);
   (void) param;
   (void) rxtx;
   (void) captured;
