@@ -87,13 +87,20 @@ uint8_t IECStandardMover::status(char* buf, uint8_t size)
 // opened once for the whole transfer. Every later command is PRINT#15.
 bool IECStandardMover::openChannels()
 {
-    m_host.resetStatusChannel(m_devnr);
-    if (!m_host.openForRead(m_devnr, IEC_MOVER_CHANNEL, "#") ||
-        !m_host.openCommandChannel(m_devnr))
+    // A drive that was just reset (the UI of an `iec scan`) holds DATA low
+    // for a while after it first lets go: a write started right after a scan
+    // failed here with "listener did not release DATA" (2026-12-15). So try
+    // a few times, 1 s apart.
+    for (uint8_t i = 0; ; i++)
     {
+        m_host.resetStatusChannel(m_devnr);
+        if (m_host.openForRead(m_devnr, IEC_MOVER_CHANNEL, "#") &&
+            m_host.openCommandChannel(m_devnr))
+            break;
         snprintf(m_error, sizeof(m_error), "cannot open the block channel: %s",
                  m_host.lastError());
-        return false;
+        if (i + 1 >= 3) return false;
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
     // The drive can still be settling the new channel; a command that arrives
     // in that window is not answered (measured 2026-12-14: "no status").

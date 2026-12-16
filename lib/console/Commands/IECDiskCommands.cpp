@@ -29,6 +29,8 @@
 
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 #include <freertos/task.h>
 
 #include <cstdlib>
@@ -146,7 +148,7 @@ static void iecWarnBackSideLost(IECHost &host, uint8_t devnr, IECDriveType drive
 // "iec dump <id> [p<n>] <file>": every block of the disk (or of partition n)
 // into an image whose format follows the drive (or the partition), unless the
 // file extension names another one the drive can produce.
-int iecDiskDump(int argc, char **argv)
+static int iecDiskDumpBody(int argc, char **argv)
 {
     // The ESC flag is sticky until reset: a key from an earlier command would
     // cancel this one at once.
@@ -492,7 +494,7 @@ static bool iecCountdown()
 
 // "iec write <id> [p<n>] <file>": every block of an image to the disk (or to
 // partition n). The error-info bytes of an image are ignored.
-int iecDiskWrite(int argc, char **argv)
+static int iecDiskWriteBody(int argc, char **argv)
 {
     // The ESC flag is sticky until reset: a key from an earlier command would
     // cancel this one at once.
@@ -662,7 +664,7 @@ int iecDiskWrite(int argc, char **argv)
 
 // "iec copy <src> [p<n>] <dst> [p<n>]": every block from one drive to another.
 // Both must have the same image format; a source disk error writes zeros.
-int iecDiskCopy(int argc, char **argv)
+static int iecDiskCopyBody(int argc, char **argv)
 {
     // The ESC flag is sticky until reset: a key from an earlier command would
     // cancel this one at once.
@@ -827,3 +829,51 @@ int iecDiskCopy(int argc, char **argv)
 
 #endif // BUILD_IEC
 
+// ---------------------------------------------------------------------------
+// The transfer runs on core 1, beside the IEC bus task, instead of on the
+// console's core 0 with Wi-Fi and lwIP. With interrupts off the host still
+// stalled for 244 us there (a 1571 write, 2026-12-15) and the drive read the
+// late byte as EOI. The task's priority is above the bus task's (17), which
+// never blocks, so the transfer is not starved; the bus task runs whenever
+// the transfer sleeps between commands. If the task cannot be created the
+// command runs here, on core 0, as before.
+// ---------------------------------------------------------------------------
+#define IEC_HOST_TASK_STACK 16384
+#define IEC_HOST_TASK_PRIO  18
+#define IEC_HOST_TASK_CORE  1
+
+struct IecHostJob {
+    int (*fn)(int, char**);
+    int argc;
+    char** argv;
+    int rc;
+    SemaphoreHandle_t done;
+};
+
+static void iecHostTask(void* arg)
+{
+    IecHostJob* job = (IecHostJob*) arg;
+    job->rc = job->fn(job->argc, job->argv);
+    xSemaphoreGive(job->done);
+    vTaskDelete(NULL);
+}
+
+static int iecRunOnHostCore(int (*fn)(int, char**), int argc, char** argv)
+{
+    IecHostJob job = { fn, argc, argv, EXIT_FAILURE, xSemaphoreCreateBinary() };
+    if (job.done && xTaskCreatePinnedToCore(iecHostTask, "iec_host", IEC_HOST_TASK_STACK, &job,
+                                            IEC_HOST_TASK_PRIO, NULL, IEC_HOST_TASK_CORE) == pdPASS)
+    {
+        xSemaphoreTake(job.done, portMAX_DELAY);
+        vSemaphoreDelete(job.done);
+        return job.rc;
+    }
+    if (job.done) vSemaphoreDelete(job.done);
+    Serial.printf("  (no memory for the core-%u transfer task, running on core %u)\r\n",
+                  (unsigned) IEC_HOST_TASK_CORE, (unsigned) xPortGetCoreID());
+    return fn(argc, argv);
+}
+
+int iecDiskDump(int argc, char **argv)  { return iecRunOnHostCore(iecDiskDumpBody, argc, argv); }
+int iecDiskWrite(int argc, char **argv) { return iecRunOnHostCore(iecDiskWriteBody, argc, argv); }
+int iecDiskCopy(int argc, char **argv)  { return iecRunOnHostCore(iecDiskCopyBody, argc, argv); }
