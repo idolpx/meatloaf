@@ -396,6 +396,40 @@ LOAD with a fixed `sleep` and one screen read afterwards passed 8 of 8 with
 JiffyDOS on and off. It reads exactly like a drive-side protocol bug and is
 not one. **Wait a fixed time, then read the screen once.**
 
+### After a C64 reset the KERNAL holds CLK low
+
+A C64 reset (the `reset` command, the U64 menu, or power-on) leaves CIA#2's
+CLK OUT asserted: **CLK stays low until the KERNAL's first serial
+operation.** A C64 at `READY.` after a reset therefore holds the bus, and
+nothing on the C64 side looks wrong. It only matters when something else
+wants to be the bus master, i.e. Meatloaf's host commands (`iec scan`,
+`iec dump/write/copy`, `iec dir/load/save`), which fail in ways that look
+exactly like a wedged drive:
+
+- `iec state` shows `ATN[1] CLK[0] DATA[1]` with nothing addressed
+- `iec scan`: `No physical IEC devices discovered.` /
+  `the bus is not idle (CLK is held low)`
+- `iec dump`: `cannot open the block channel: listener did not release DATA`,
+  `unknown drive`, and the hint to power-cycle the drive
+
+Power-cycling the drives does **not** fix it, and `iec sleep` (which floats
+Meatloaf's own lines) leaves CLK low, which is how to tell it is the C64.
+Measured 2026-12-16 (lolin-d32-pro, C64 Ultimate): CLK low with no edge
+across a whole 8 s capture spanning a reset; the drives came back from the
+1.5 ms RESET pulse normally.
+
+**Resolve it from the C64 side**, before the host command:
+
+- do any IEC operation, which ends with CLK released: e.g. type
+  `open15,8,15:close15` (or `LOAD"$",8`), or
+- release ATN/CLK/DATA OUT directly:
+  `POKE56576,PEEK(56576)AND199` (`$DD00` bits 3-5; a 1 there pulls the line
+  low). A program that runs while the host works should do this itself at
+  start - `apps/srq/srqrecv.s` does, and with it the bus read idle
+  (`ATN[1] CLK[1] DATA[1]`) and `iec dump` ran with the C64 listening.
+
+Check with `iec state` before blaming a drive.
+
 ### Known limitations
 
 - **Blocking I/O blocks the IRQ** — if the C64 is stuck in KERNAL IEC
