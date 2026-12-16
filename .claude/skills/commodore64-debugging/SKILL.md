@@ -167,7 +167,8 @@ commodore64debugging/
 ├── scripts/
 │   ├── meatloaf_debug.py               ← Python automation + CLI
 │   ├── pio_config.py                   ← Reads build settings from platformio.ini
-│   └── serial_capture.py               ← Robust serial capture daemon
+│   ├── serial_capture.py               ← Robust serial capture daemon
+│   └── serial_xfer.py                  ← File transfer over the console (tx/rx)
 └── evals/
     └── evals.json                      ← Test cases
 
@@ -354,6 +355,58 @@ cat /tmp/meatloaf_serial.log
 ```
 
 ---
+
+## File Transfer over the Serial Console (`tx` / `rx`)
+
+The console's `tx <file>` and `rx <file>` commands
+(`lib/console/Commands/XFERCommands.cpp`) move a file between the board's
+flash or SD card and the host over the same serial port as the console. Use
+them when HTTP/WebDAV cannot: Wi-Fi down, or GETs stalling (seen 2026-12-16:
+every GET of a 175 KB image stopped at ~64 KB and timed out while RSSI read
+-53 dBm), or when a file must come off the board byte-exact for an md5.
+
+```bash
+X=.claude/skills/commodore64-debugging/scripts/serial_xfer.py
+python3 $X get /sd/dump.d64 ./dump.d64      # board -> host
+python3 $X put ./image.d64 /sd/image.d64    # host -> board
+```
+
+The script needs the port to itself: it stops the serial capture if it is
+running and starts it again afterwards. It opens the port exactly as the
+capture daemon does, DTR and RTS left at pyserial's defaults: that open does
+not reset a board with a USB-UART bridge and auto-reset circuit
+(lolin-d32-pro). Setting `dtr=False, rts=False` before `open()` DID reset it
+on macOS - the lines change one after the other, the circuit pulls EN - and
+the transfer then ran during boot, with the Wi-Fi services' `...Started!`
+lines in the data; if the script still sees a boot banner it waits for the
+board to settle. (A native-USB board is the opposite case: see the modem
+notes in AGENTS.md.) It waits for a real `]# ` prompt before sending the command (the REPL can
+swallow the first byte after the port changes hands, and a garbled `rx`
+line sends the data to the REPL as commands), checks the CRC and retries
+(`--retries`, default 3). Measured: a 174848-byte D64 in 45 s (5.8 KB/s);
+the board polls for each ack every 10 ms, which is the limit.
+
+Protocol, for doing it by hand or from another tool:
+
+- **`tx <file>`** (board -> host): the board prints `<size> <crc32 %8x>\r\n`
+  (the hex is space-padded), then the raw bytes. After every 64 bytes and at
+  the end it waits for `+` from the host (`3 Error: Ack Timeout` if none).
+  Then `\r\n`, then it reads a line and expects it to start `0 OK`.
+- **`rx <file>`** (host -> board): send `<size> <crc32 lowercase hex>\n`,
+  then the bytes; the board answers `+` after every 64 and at the end, then
+  `0 OK` or `<n> Error: ...` (`2` checksum or open failure, `3` timeout).
+- The CRC is `esp_rom_crc32_le` from 0, i.e. zlib/Python `zlib.crc32`.
+- Both run in raw mode (`ConsoleRawIOGuard`), so CR/LF in the data survive.
+- Paths go through the local VFS: flash and `/sd` only - not network URLs,
+  not paths inside disk images.
+- While `tx`/`rx` run, the console is quiet (`Console::setQuiet()`):
+  `Debug_printv`/`Serial.printf` from every task and `ESP_LOG` output are
+  dropped, and the commands write their protocol straight to stdout. A bare
+  `printf()` from another task still lands in the data - every task shares
+  the console FILE - so runtime messages must use `Serial.printf`. The CRC
+  catches anything that gets through and the script retries.
+- Do not drive them through the capture daemon's `send`: it strips the CR
+  and cannot carry binary.
 
 ## Keystroke Injection (Keyboard Buffer)
 

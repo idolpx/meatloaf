@@ -403,7 +403,7 @@ bool CSIPMStream::open(std::ios_base::openmode mode) {
         _size = buffer[0] + buffer[1]*256; // put len here
         _position = 0;
         // if everything was ok
-        printf("CSIP: file open, size: %lu\r\n", _size);
+        Serial.printf("CSIP: file open, size: %lu\r\n", _size);
         _is_open = true;
     }
 

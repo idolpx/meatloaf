@@ -1,6 +1,7 @@
 #include "XFERCommands.h"
 
 #include <cstring>
+#include <cstdarg>
 #include <cerrno>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,36 @@ static inline void *psram_malloc(size_t sz) {
 #define ChunkAckChar          '+'   //char sent to ack chunk
 
 #include "../console_rawio.h"
+#include <esp_log.h>
+
+// Protocol and error lines go straight to stdout: while a transfer runs the
+// console object is quiet and drops everything sent through it.
+static void xout(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stdout, fmt, ap);
+    va_end(ap);
+}
+
+static int drop_log(const char *, va_list) { return 0; }
+
+// No log line may land in the data: Debug_printv/Serial.printf from any task
+// (through the console object) and ESP_LOG output are dropped while a
+// transfer runs.
+class ConsoleQuietGuard
+{
+public:
+    ConsoleQuietGuard() : prev_(esp_log_set_vprintf(drop_log)) { console.setQuiet(true); }
+    ~ConsoleQuietGuard()
+    {
+        fflush(stdout);
+        console.setQuiet(false);
+        esp_log_set_vprintf(prev_);
+    }
+private:
+    vprintf_like_t prev_;
+};
 
 // Reads a single byte from the console's stdin, regardless of the underlying
 // transport (UART, USB-Serial-JTAG, USB-CDC) - unlike driver-specific calls
@@ -73,7 +104,7 @@ std::string read_until(char delimiter)
     {
         if (!console_read_byte(&byte, pdTICKS_TO_MS(MAX_READ_WAIT_TICKS)))
         {
-            Serial.printf("3 Error: Response Timeout\r\n");
+            xout("3 Error: Response Timeout\r\n");
             return "";
         }
 
@@ -92,11 +123,12 @@ int rx(int argc, char **argv)
     // rx {filename}
     if (argc != 2)
     {
-        Serial.printf("rx {filename}\r\n");
+        xout("rx {filename}\r\n");
         return EXIT_SUCCESS;
     }
 
     ConsoleRawIOGuard raw_io;
+    ConsoleQuietGuard quiet;
 
     char filename[PATH_MAX];
     ESP32Console::console_realpath(argv[1], filename);
@@ -107,12 +139,12 @@ int rx(int argc, char **argv)
     std::string src_checksum = read_until('\n');
     mstr::trim(src_checksum);
 
-    //Serial.printf("[%d][%s]\r\n", size, src_checksum.c_str());
+    //xout("[%d][%s]\r\n", size, src_checksum.c_str());
 
     FILE *file = fopen(filename, "w");
     if (file == nullptr)
     {
-        Serial.printf("2 Error: Can't open file!\r\n");
+        xout("2 Error: Can't open file!\r\n");
         return 2;
     }
 
@@ -124,7 +156,7 @@ int rx(int argc, char **argv)
     {
         if (!console_read_byte(&byte, pdTICKS_TO_MS(MAX_READ_WAIT_TICKS)))
         {
-            Serial.printf("3 Error: Receive Timeout at %lu bytes\r\n", count);
+            xout("3 Error: Receive Timeout at %lu bytes\r\n", count);
             fclose(file);
             return 3;
         }
@@ -134,7 +166,7 @@ int rx(int argc, char **argv)
         // Calculate checksum
         dest_checksum = esp_rom_crc32_le(dest_checksum, &byte, 1);
         count++;
-        if (count % ChunkSize == 0 || count == size) Serial.printf("%c", ChunkAckChar); // send ack character after every chunk
+        if (count % ChunkSize == 0 || count == size) fputc(ChunkAckChar, stdout); // send ack character after every chunk
     }
     fclose(file);
 
@@ -144,11 +176,11 @@ int rx(int argc, char **argv)
     std::string dest_checksum_str = ss.str();
     if ( !mstr::equals(src_checksum, dest_checksum_str ) )
     {
-        Serial.printf("2 Error: Checksum mismatch! src[%s][%d] != dest[%s][%d]\r\n", src_checksum.c_str(), src_checksum.length(), dest_checksum_str.c_str(), dest_checksum_str.length());
+        xout("2 Error: Checksum mismatch! src[%s][%d] != dest[%s][%d]\r\n", src_checksum.c_str(), src_checksum.length(), dest_checksum_str.c_str(), dest_checksum_str.length());
         return 2;
     }
 
-    Serial.printf("0 OK\r\n");
+    xout("0 OK\r\n");
     return EXIT_SUCCESS;
 }
 
@@ -157,11 +189,12 @@ int tx(int argc, char **argv)
     // tx {filename}
     if (argc != 2)
     {
-        Serial.printf("tx {filename}\r\n");
+        xout("tx {filename}\r\n");
         return EXIT_SUCCESS;
     }
 
     ConsoleRawIOGuard raw_io;
+    ConsoleQuietGuard quiet;
 
     // Get file size
     char filename[PATH_MAX];
@@ -180,7 +213,7 @@ int tx(int argc, char **argv)
     if (file == nullptr)
     {
         free(buffer);
-        Serial.printf("2 Error: Can't open file!\r\n");
+        xout("2 Error: Can't open file!\r\n");
         return 2;
     }
     else
@@ -194,7 +227,7 @@ int tx(int argc, char **argv)
     }
 
     // Send size and checksum
-    Serial.printf("%d %8x\r\n", size, src_checksum);
+    xout("%d %8x\r\n", size, src_checksum);
 
     // Send file 256 bytes at a time, waiting for the receiver's chunk ack
     // (the '+' rx() sends back every ChunkSize bytes) before continuing -
@@ -204,14 +237,14 @@ int tx(int argc, char **argv)
     {
         // print buffer bytes
         for (int i = 0; i < bytesRead; i++) {
-            Serial.printf("%c", buffer[i]);
+            fputc(buffer[i], stdout);
             count++;
             if (count % ChunkSize == 0 || count == size)
             {
                 uint8_t ack = 0;
                 if (!console_read_byte(&ack, pdTICKS_TO_MS(MAX_READ_WAIT_TICKS)) || ack != ChunkAckChar)
                 {
-                    Serial.printf("\r\n3 Error: Ack Timeout at %d bytes\r\n", count);
+                    xout("\r\n3 Error: Ack Timeout at %d bytes\r\n", count);
                     fclose(file);
                     free(buffer);
                     return 3;
@@ -223,14 +256,14 @@ int tx(int argc, char **argv)
     free(buffer);
 
     // End file data with CRLF
-    Serial.printf("\r\n");
+    xout("\r\n");
 
     // Read response
     std::string response = read_until('\n');
 
     if (!mstr::startsWith(response, "0 OK"))
     {
-        Serial.printf("2 Error: %s\r\n", response.c_str());
+        xout("2 Error: %s\r\n", response.c_str());
         return 2;
     }
 

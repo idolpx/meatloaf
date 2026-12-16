@@ -286,12 +286,12 @@ httpd_handle_t HttpServer::start_server(serverstate &state)
         httpd_register_uri_handler(state.hServer, &uri_post);
 
         s_server = state.hServer;
-        printf(ANSI_GREEN_BOLD "WWW/WS/WebDAV Server Started!" ANSI_RESET "\r\n");
+        Serial.printf(ANSI_GREEN_BOLD "WWW/WS/WebDAV Server Started!" ANSI_RESET "\r\n");
     }
     else
     {
         state.hServer = NULL;
-        printf(ANSI_RED_BOLD "WWW/WS/WebDAV Server FAILED to start!" ANSI_RESET
+        Serial.printf(ANSI_RED_BOLD "WWW/WS/WebDAV Server FAILED to start!" ANSI_RESET
                " err=%s free_internal=%u largest_internal_block=%u\r\n",
                esp_err_to_name(start_err),
                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -801,7 +801,7 @@ void HttpServer::startOnDemand()
 
     if (xTaskCreatePinnedToCore(lazy_task, "www_lazy", 6144, this, 5, &_lazy_task, 0) == pdTRUE)
     {
-        printf(ANSI_GREEN_BOLD "WWW/WS/WebDAV Server on standby (starts on first request)" ANSI_RESET "\r\n");
+        Serial.printf(ANSI_GREEN_BOLD "WWW/WS/WebDAV Server on standby (starts on first request)" ANSI_RESET "\r\n");
     }
     else
     {
