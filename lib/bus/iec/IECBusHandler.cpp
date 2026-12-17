@@ -327,29 +327,29 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
 #else // !IEC_SUPPORT_PARALLEL_XRA1405
 #if defined(ESP_PLATFORM)
   // ESP32
-: m_pinParallelHandshakeTransmit(4),
-  m_pinParallelHandshakeReceive(36),
-  m_pinParallel{13,14,15,16,17,25,26,27}
+: m_pinParallel{13,14,15,16,17,25,26,27},
+  m_pinParallelHandshakeTransmit(4),
+  m_pinParallelHandshakeReceive(36)
 #elif defined(ARDUINO_ARCH_RP2040)
   // Raspberry Pi Pico
-: m_pinParallelHandshakeTransmit(6),
-  m_pinParallelHandshakeReceive(15),
-  m_pinParallel{7,8,9,10,11,12,13,14}
+: m_pinParallel{7,8,9,10,11,12,13,14},
+  m_pinParallelHandshakeTransmit(6),
+  m_pinParallelHandshakeReceive(15)
 #elif defined(__SAM3X8E__)
   // Arduino Due
-: m_pinParallelHandshakeTransmit(52),
-  m_pinParallelHandshakeReceive(53),
-  m_pinParallel{51,50,49,48,47,46,45,44}
+: m_pinParallel{51,50,49,48,47,46,45,44},
+  m_pinParallelHandshakeTransmit(52),
+  m_pinParallelHandshakeReceive(53)
 #elif defined(__AVR_ATmega328P__) || defined(ARDUINO_UNOR4)
   // Arduino UNO, Pro Mini, Nano
-: m_pinParallelHandshakeTransmit(7),
-  m_pinParallelHandshakeReceive(2),
-  m_pinParallel{A0,A1,A2,A3,A4,A5,8,9}
+: m_pinParallel{A0,A1,A2,A3,A4,A5,8,9},
+  m_pinParallelHandshakeTransmit(7),
+  m_pinParallelHandshakeReceive(2)
 #elif defined(__AVR_ATmega2560__)
   // Arduino Mega 2560
-: m_pinParallelHandshakeTransmit(30),
-  m_pinParallelHandshakeReceive(2),
-  m_pinParallel{22,23,24,25,26,27,28,29}
+: m_pinParallel{22,23,24,25,26,27,28,29},
+  m_pinParallelHandshakeTransmit(30),
+  m_pinParallelHandshakeReceive(2)
 #else
 #error "Parallel cable not supported on this platform"
 #endif
