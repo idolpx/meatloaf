@@ -159,6 +159,64 @@ To target a different board or port for one run without editing
 
 ---
 
+## TeensyROM bench: Meatloaf on the TR's USB host port
+
+When the work is in the TeensyROM repo, the Meatloaf is wired through the
+TeensyROM, and most of this skill's serial tooling cannot reach it:
+
+```
+C64 Ultimate ── cartridge port ── TeensyROM ── USB host port ── Meatloaf (ESP32)
+     │ REST (u64_ip_address)          │ USB serial                  │ Wi-Fi
+     ▼                                ▼                             ▼
+                          this computer
+```
+
+- **The Meatloaf's serial port is not on this computer.** It is connected to the
+  TR's USB host port, and the TR opens it at 2,000,000 baud for `<Shift-M>`
+  (`Source/Teensy/MeatloafComm.ino` in the TeensyROM repo). The commands
+  `capture`, `send`, `serial_xfer.py` and `build --flash` all need that port, so
+  none of them work on this bench. The only USB serial port on this computer is
+  the TR's own (`/dev/cu.usbmodem*`).
+- **Control the Meatloaf through its TCP console instead:** host
+  `meatloaf.local`, port 23 (`TCP_SERVER_PORT`, `lib/server/tcpsvr.h`).
+  - It takes one client at a time.
+  - It shows the same commands, prompt (`hh:mm:ssa meatloaf[/path]# `) and
+    `Debug_printv` lines as the serial console.
+  - The TeensyROM repo's **teensyrom-bench** skill includes
+    `scripts/mlconsole.py`, which runs commands and prints each answer up to the
+    next prompt:
+
+    ```bash
+    MEATLOAF_HOST=meatloaf.local python3 .claude/skills/teensyrom-bench/scripts/mlconsole.py 'cd /sd' 'ls'
+    ```
+
+  - `nc meatloaf.local 23` works for poking around by hand.
+- **No byte-exact check is possible from here.**
+  - The console has no checksum command.
+  - An HTTP GET of `http://meatloaf.local/sd/<file>` returned 115,200 of 174,848
+    bytes (2026-12-16; see the GET stalls under "File Transfer").
+  - The TR's `rx` sends a CRC32, and the Meatloaf checks it before answering
+    `0 OK`. So after a transfer the TR reports as complete, all that is left to
+    check is the size, with `ls`.
+- **The C64 is a C64 Ultimate.** `diag` shows the product as `C64 Ultimate`.
+  - Its address is `[meatloaf] u64_ip_address` in the Meatloaf checkout's
+    `platformio.ini`.
+  - The TeensyROM repo has no `platformio.ini`, so `config` cannot find one.
+    Run `meatloaf_debug.py` from there with `MEATLOAF_DIR` set to the Meatloaf
+    checkout.
+- **The C64 runs the TR's menu.**
+  - On a TR (Fab 0.2/0.3) the TR has no DMA, so this skill's `screen`, `type`
+    and `write-mem 0277` / `write-mem 00C6` are the way to read and drive it.
+  - On a TR+, the TeensyROM repo's `tools/bench/` can do the same over the TR's
+    own serial link.
+  - The menu's key codes are in the teensyrom-bench skill: F3 for the SD card,
+    CRSR, RETURN, and `CD` for Shift-M.
+- **Make a fresh venv in the session's scratch folder.** A `/tmp/c64dbg` left
+  from an earlier session had a `python` but no `pip`. Create it with
+  `python3 -m venv <dir> && <dir>/bin/pip install requests pyserial`.
+
+---
+
 ## Skill Components
 
 ```
