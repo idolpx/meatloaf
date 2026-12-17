@@ -421,7 +421,10 @@ protected:
   // B-P (within_block: relative to the selected block) and F-P (absolute).
   bool positionChannel(uint32_t chan, uint32_t pos, bool within_block);
 
-  void set_cwd(std::string path, bool verified = false);
+  // fromRoot: path names its target outright (mount, a persisted url), so it
+  // is resolved from "/" rather than from m_cwd. From inside a network image
+  // MFile::cd() joins a single leading '/' onto the image's url.
+  void set_cwd(std::string path, bool verified = false, bool fromRoot = false);
 #ifdef MEATLOAF_CARD_DETECT_HOTPLUG
   // Returns true after discarding an SD-backed CWD/VDrive/channels because
   // Card Detect announced a different physical medium.

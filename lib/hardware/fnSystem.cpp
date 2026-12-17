@@ -135,7 +135,7 @@ static void card_detect_intr_task(void *arg)
             int level = gpio_get_level(gpio_num);
 #endif
             if (card_detect_status == level) {
-                printf("SD Card detect ignored (debounce)\r\n");
+                Serial.printf("SD Card detect ignored (debounce)\r\n");
             }
             else if (level == 1) {
 #if defined(MEATLOAF_CARD_DETECT_HOTPLUG) && defined(BUILD_IEC)
@@ -144,12 +144,12 @@ static void card_detect_intr_task(void *arg)
                 if (!fnSDFAT.stop())
                     Debug_println("SD card unmount failed");
 #else
-                printf("SD Card Ejected, REBOOT!\r\n");
+                Serial.printf("SD Card Ejected, REBOOT!\r\n");
                 fnSystem.reboot();
 #endif
             }
             else {
-                printf("SD Card Inserted\r\n");
+                Serial.printf("SD Card Inserted\r\n");
                 fnSDFAT.start();
             }
             card_detect_status = level;

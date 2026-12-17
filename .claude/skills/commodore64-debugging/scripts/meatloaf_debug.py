@@ -46,6 +46,10 @@ MEATLOAF_DIR = Path(os.environ.get("MEATLOAF_DIR") or PIO["project_root"] or "."
 U64_IP_ADDRESS = (os.environ.get("U64_IP_ADDRESS")
                   or PIO["u64_ip_address"] or "192.168.1.176")
 U64_PASSWORD = os.environ.get("U64_PASSWORD", "")
+# Only needed for Wake-on-LAN (`power on`); when unset it is looked up in
+# the host's ARP cache, which works once the U64 has been reached while on.
+U64_MAC_ADDRESS = (os.environ.get("U64_MAC_ADDRESS")
+                   or PIO.get("u64_mac_address", ""))
 UPLOAD_PORT = os.environ.get("MEATLOAF_UPLOAD_PORT") or PIO["upload_port"]
 SERIAL_PORT = (os.environ.get("MEATLOAF_UPLOAD_PORT")
                or PIO["monitor_port"] or PIO["upload_port"])
@@ -175,6 +179,7 @@ class U64Remote:
         self.base = base_url.rstrip("/")
         self.api = f"{self.base}/v1"
         self._headers = {}
+        self.last_info: dict = {}   # last /v1/info reply, set by is_powered()
         if password:
             self._headers["X-Password"] = password
         if not requests:
@@ -415,6 +420,122 @@ class U64Remote:
         """Hardware reset. Wait for C64 to boot."""
         self._put("machine:reset", {})
         time.sleep(3)
+
+    # ── Power (Wake-on-LAN on, REST off) ─────────────────────────────
+
+    def is_powered(self, timeout: float = 2.0) -> bool:
+        """True when the REST API answers. A powered-off U64 does not."""
+        try:
+            r = requests.get(f"{self.api}/info", headers=self._headers,
+                             timeout=timeout)
+            if r.ok:
+                try:
+                    self.last_info = r.json()
+                except ValueError:
+                    pass
+            return r.ok
+        except (requests.ConnectionError, requests.Timeout):
+            return False
+
+    def ethernet_address(self) -> str:
+        """An IP at which the U64's Ethernet port answers right now, or ''.
+
+        Candidates: the address we talk to, every ARP entry carrying
+        /v1/info's ethernet_mac, and the static IP in "Ethernet Settings".
+        One counts when it answers a ping AND its ARP entry is ethernet_mac.
+        Only meaningful while the machine is on. A DHCP Ethernet address
+        this host has never exchanged packets with stays invisible.
+        """
+        if not (self.last_info or self.is_powered()):
+            return ""
+        try:
+            eth = normalize_mac(self.last_info.get("ethernet_mac", ""))
+        except ValueError:
+            return ""
+        candidates = [self._host()]
+        try:
+            out = subprocess.run(["arp", "-an"], capture_output=True,
+                                 text=True, timeout=5).stdout
+            for m in re.finditer(r"\((\d+\.\d+\.\d+\.\d+)\) at "
+                                 r"((?:[0-9A-Fa-f]{1,2}:){5}[0-9A-Fa-f]{1,2})",
+                                 out):
+                if normalize_mac(m.group(2)) == eth:
+                    candidates.append(m.group(1))
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        # A static Ethernet address the host may never have talked to.
+        try:
+            r = requests.get(f"{self.api}/configs/Ethernet%20Settings",
+                             headers=self._headers, timeout=3)
+            cfg = r.json().get("Ethernet Settings", {}) if r.ok else {}
+            if (str(cfg.get("Use DHCP", "")).lower() == "disabled"
+                    and cfg.get("Static IP")):
+                candidates.append(cfg["Static IP"])
+        except (requests.RequestException, ValueError, AttributeError):
+            pass
+        for ip in dict.fromkeys(candidates):
+            # Ping first: it is what puts the address in the ARP cache.
+            answered = subprocess.run(
+                ["ping", "-c", "1", "-t" if sys.platform == "darwin" else "-W",
+                 "1", ip], capture_output=True).returncode == 0
+            if answered and arp_lookup(ip) == eth:
+                return ip
+        return ""
+
+    def power_off(self, *, wait: float = 20.0) -> bool:
+        """PUT /v1/machine:poweroff, then wait for the API to go quiet.
+
+        The machine may cut power before the HTTP response is complete, so a
+        dropped connection after sending is treated as success; the poll that
+        follows is the real check. Returns True once the API stops answering.
+        """
+        try:
+            r = requests.put(f"{self.api}/machine:poweroff",
+                             headers=self._headers, timeout=5)
+            if r.status_code == 403:
+                raise RuntimeError("U64 refused poweroff (403): set U64_PASSWORD")
+            r.raise_for_status()
+        except (requests.ConnectionError, requests.Timeout):
+            pass
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            if not self.is_powered(timeout=1.0):
+                return True
+            time.sleep(1.0)
+        return False
+
+    def power_on(self, mac: str = "", *, broadcast: str = "",
+                 wait: float = 60.0) -> bool:
+        """Send a Wake-on-LAN magic packet, then wait for the REST API.
+
+        Returns True once /v1/info answers (False on timeout, which can also
+        mean WoL is disabled in the U64's network settings). Returns True
+        immediately, without sending anything, if it is already on.
+        """
+        host = self._host()
+        if self.is_powered():
+            remember_mac(host, self.last_info)
+            return True
+        # The remembered MAC comes from /v1/info (wifi_mac), so it beats ARP,
+        # which only knows the Ethernet MAC a C64 Ultimate does not wake on.
+        mac = (mac or U64_MAC_ADDRESS or remembered_mac(host)
+               or arp_lookup(host))
+        if not mac:
+            raise RuntimeError(
+                "No MAC address for Wake-on-LAN. Pass --mac, set "
+                "U64_MAC_ADDRESS or [meatloaf] u64_mac_address, or run "
+                f"`power status` once while the U64 is on so {MAC_CACHE} "
+                f"learns it (the ARP cache has no entry for {host}).")
+        send_magic_packet(mac, self._host(), broadcast=broadcast)
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            if self.is_powered(timeout=2.0):
+                return True
+            time.sleep(1.0)
+        return False
+
+    def _host(self) -> str:
+        return re.sub(r"^https?://", "", self.base).split("/")[0].split(":")[0]
 
     def press_stop(self) -> None:
         """Send STOP (RUN/STOP key) to halt BASIC execution."""
@@ -1023,6 +1144,105 @@ def wait_for_serial_data(timeout: float = 15.0, poll: float = 0.5) -> bool:
 
 
 # ═══════════════════════════════════════════════════════════════════════
+# Wake-on-LAN
+# ═══════════════════════════════════════════════════════════════════════
+
+def normalize_mac(mac: str) -> str:
+    """'aa-bb-cc-dd-ee-ff' / 'aabb.ccdd.eeff' / 'a:b:c:d:e:f' -> 'aa:bb:...'."""
+    parts = re.split(r"[:\-]", mac.strip())
+    if len(parts) == 6:
+        hexstr = "".join(p.zfill(2) for p in parts)
+    else:
+        hexstr = re.sub(r"[^0-9A-Fa-f]", "", mac)
+    if not re.fullmatch(r"[0-9A-Fa-f]{12}", hexstr):
+        raise ValueError(f"not a MAC address: {mac!r}")
+    hexstr = hexstr.lower()
+    return ":".join(hexstr[i:i + 2] for i in range(0, 12, 2))
+
+
+def arp_lookup(ip: str) -> str:
+    """MAC for ip from the host's ARP cache ('' if absent). macOS and
+    Linux `arp -n` drop leading zeros ('0:1e:...'), normalize_mac fixes it."""
+    try:
+        out = subprocess.run(["arp", "-n", ip], capture_output=True,
+                             text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    m = re.search(r"((?:[0-9A-Fa-f]{1,2}[:\-]){5}[0-9A-Fa-f]{1,2})", out)
+    return normalize_mac(m.group(1)) if m else ""
+
+
+MAC_CACHE = Path.home() / ".cache" / "meatloaf-debug" / "u64_mac.json"
+
+
+def remember_mac(ip: str, info: Optional[dict] = None) -> str:
+    """Record ip's MAC so a later `power on` can wake it with nothing
+    configured. Call while the U64 is on.
+
+    The C64 Ultimate wakes on WiFi, not on Ethernet: only a magic packet
+    carrying /v1/info's wifi_mac wakes it (verified on firmware 1.2.1; the
+    ethernet_mac, which is what ARP shows for u64_ip_address, does nothing).
+    So wifi_mac wins, then ethernet_mac, then ARP for a machine that reports
+    neither."""
+    mac = ""
+    for key in ("wifi_mac", "ethernet_mac"):
+        if info and info.get(key):
+            try:
+                mac = normalize_mac(info[key])
+                break
+            except ValueError:
+                pass
+    mac = mac or arp_lookup(ip)
+    if mac:
+        try:
+            data = json.loads(MAC_CACHE.read_text()) if MAC_CACHE.exists() else {}
+            if data.get(ip) != mac:
+                data[ip] = mac
+                MAC_CACHE.parent.mkdir(parents=True, exist_ok=True)
+                MAC_CACHE.write_text(json.dumps(data, indent=2))
+        except (OSError, ValueError):
+            pass
+    return mac
+
+
+def remembered_mac(ip: str) -> str:
+    try:
+        return json.loads(MAC_CACHE.read_text()).get(ip, "")
+    except (OSError, ValueError):
+        return ""
+
+
+def send_magic_packet(mac: str, ip: str = "", *, broadcast: str = "") -> str:
+    """Send the WoL magic packet (6 x FF + 16 x MAC) to UDP 9 and 7.
+
+    Goes to 255.255.255.255 and, when ip is known, to its /24 directed
+    broadcast too - some hosts send a limited broadcast out the wrong
+    interface. Returns the normalized MAC.
+    """
+    mac = normalize_mac(mac)
+    payload = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+    targets = [broadcast] if broadcast else ["255.255.255.255"]
+    if not broadcast and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", ip or ""):
+        # Directed /24 broadcast, then unicast: the host still has the ARP
+        # entry for a while after power-off, and some NICs only wake on that.
+        targets += [".".join(ip.split(".")[:3] + ["255"]), ip]
+    sent = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for addr in targets:
+            for port in (9, 7):
+                try:
+                    s.sendto(payload, (addr, port))
+                    sent += 1
+                except OSError as e:
+                    print(f"[wol] send to {addr}:{port} failed: {e}",
+                          file=sys.stderr)
+    if not sent:
+        raise RuntimeError("no Wake-on-LAN packet could be sent")
+    return mac
+
+
+# ═══════════════════════════════════════════════════════════════════════
 # Meatloaf Build / Flash
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -1038,6 +1258,7 @@ def build_config() -> dict:
         "flash_size": PIO["flash_size"],
         "build_platform": PIO["build_platform"],
         "u64_ip_address": U64_IP_ADDRESS,
+        "u64_mac_address": U64_MAC_ADDRESS,
         "upload_port": UPLOAD_PORT,
         "serial_port": SERIAL_PORT,
         "monitor_speed": MONITOR_SPEED,
@@ -1045,7 +1266,8 @@ def build_config() -> dict:
         "defines": sorted(PIO["defines"]),
         # U64_PASSWORD is deliberately not reported.
         "overrides": {k: v for k, v in os.environ.items()
-                      if k.startswith("MEATLOAF_") or k == "U64_IP_ADDRESS"},
+                      if k.startswith("MEATLOAF_")
+                      or k in ("U64_IP_ADDRESS", "U64_MAC_ADDRESS")},
     }
 
 
@@ -1290,6 +1512,20 @@ def main():
     p.add_argument("--port", type=int, default=0,
                    help="UDP port to receive on (0 = any free port)")
     p.add_argument("--url", default="")
+    p = sub.add_parser("power",
+                       help="Power the U64 on (Wake-on-LAN) or off (REST)")
+    p.add_argument("action", choices=["on", "off", "status"])
+    p.add_argument("--mac", default="",
+                   help="MAC for the magic packet (default: U64_MAC_ADDRESS, "
+                        "u64_mac_address, the remembered wifi_mac, then ARP)")
+    p.add_argument("--broadcast", default="",
+                   help="Broadcast address for the magic packet")
+    p.add_argument("--wait", type=float, default=0,
+                   help="Seconds to wait for the state change "
+                        "(default 60 on, 20 off)")
+    p.add_argument("--force", action="store_true",
+                   help="power off even though the Ethernet is connected")
+    p.add_argument("--url", default="")
     p = sub.add_parser("reset", help="Hardware reset C64")
     p.add_argument("--url", default="")
     p = sub.add_parser("stop", help="Press STOP key")
@@ -1429,6 +1665,46 @@ def main():
                 "states": [{"count": v["count"], **v["state"]}
                            for v in seen.values()],
             }, indent=2))
+
+    elif args.command == "power":
+        u64 = cycle.u64
+        if args.action == "status":
+            on = u64.is_powered()
+            mac = remember_mac(u64._host(), u64.last_info) if on else ""
+            print(("on" + (f" (mac {mac})" if mac else "")) if on
+                  else "off (or unreachable)")
+            sys.exit(0 if on else 1)
+        elif args.action == "on":
+            try:
+                ok = u64.power_on(args.mac, broadcast=args.broadcast,
+                                  wait=args.wait or 60.0)
+            except (RuntimeError, ValueError) as e:
+                print(f"Error: {e}")
+                sys.exit(2)
+            print("U64 is on." if ok else
+                  "No answer after the magic packet. A C64 Ultimate wakes on "
+                  "its WIFI MAC only (wifi_mac in /v1/info), and the packet "
+                  "does not cross a router.")
+            sys.exit(0 if ok else 1)
+        else:
+            # C64 Ultimate fw 1.2.1: a poweroff with Ethernet connected
+            # sometimes hangs the machine - no Wake-on-WiFi, and the power
+            # switch does nothing either; only unplugging its power supply
+            # recovers it. Refuse unless told otherwise.
+            if not args.force:
+                eth = u64.ethernet_address()
+                if eth:
+                    print(f"Refusing: the U64's Ethernet is connected (answers "
+                          f"at {eth}). A poweroff with Ethernet connected can "
+                          f"hang a C64 Ultimate until its power supply is "
+                          f"unplugged. Unplug the Ethernet cable (and use the "
+                          f"WiFi address), or pass --force.")
+                    sys.exit(3)
+            ok = u64.power_off(wait=args.wait or 20.0)
+            print("U64 is off." if ok else
+                  "U64 still answers after poweroff (firmware without "
+                  "machine:poweroff?).")
+            sys.exit(0 if ok else 1)
 
     elif args.command == "reset":
         cycle.u64.reset()

@@ -54,6 +54,7 @@ description = The internet is a massive floppy drive for your C64 with Meatloaf!
 ;environment = esp32-s3-makemagazin         ; Make Magazin Germany ESP32-S3-DevKitC-1     (ESP32-S3, 8M Flash, 8M PSRAM)
 ;environment = clauss-v1_1-n8r8             ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 8M Flash, 8M PSRAM)
 ;environment = clauss-v1_1-n16r8            ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 16M Flash, 8M PSRAM)
+;environment = clauss-v1_1-n32r16v          ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 32M Flash, 16M PSRAM)
 
 ; EXPERIMENTAL
 ; ESP32-C3
@@ -86,6 +87,9 @@ wifi_pass = "meatloaf"
 ; tooling in .claude/skills/commodore64-debugging. Not compiled into the
 ; firmware. The U64_IP_ADDRESS environment variable overrides it.
 u64_ip_address = 192.168.1.64
+; Its WiFi MAC (wifi_mac in /v1/info), for `meatloaf_debug.py power on`. Optional: the tooling
+; also learns it while the U64 is on. U64_MAC_ADDRESS overrides it.
+;u64_mac_address = 00:00:00:00:00:00
 
 ; Required flags, leave as is
 build_platform = BUILD_IEC
@@ -553,6 +557,22 @@ extra_scripts = ${esp32_s3_carrier_clauss_v1_1.extra_scripts}
 build_flags =
     ${esp32_s3_carrier_clauss_v1_1.build_flags}
     -D FLASH_SIZE=16
+
+[env:clauss-v1_1-n32r16v]
+extends = esp32_base
+board = esp32-s3-wroom-2-n32r16v
+board_build.esp-idf.sdkconfig_path = sdkconfig.esp32-s3-carrier-clauss-v1_1-n32r16v
+custom_firmware_description = MeatLoaf Carrier Board ClausS V1.1 (N32R16V)
+custom_hardware_id = clauss-v1_1-n32r16v
+custom_data_flash_size = 16m
+monitor_speed = ${esp32_s3_carrier_clauss_v1_1.monitor_speed}
+build_unflags = ${esp32_s3_carrier_clauss_v1_1.build_unflags}
+platform_packages = ${esp32_s3_carrier_clauss_v1_1.platform_packages}
+extra_scripts = ${esp32_s3_carrier_clauss_v1_1.extra_scripts}
+build_flags =
+    ${esp32_s3_carrier_clauss_v1_1.build_flags}
+    -D FLASH_SIZE=32
+    -D PSRAM_SIZE=16
 
 [env:lolin-s3-pro]
 extends = esp32_base

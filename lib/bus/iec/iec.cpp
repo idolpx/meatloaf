@@ -182,6 +182,21 @@ void systemBus::releaseSdMediaContexts()
 }
 #endif
 
+#ifdef IEC_ROOT_BUTTON
+void systemBus::currentDeviceSelected(IECDevice *device)
+{
+  for( int i = 0; i < MAX_DISK_DEVICES; ++i )
+    {
+      auto *drive = &Meatloaf.get_disks(i)->disk_dev;
+      if( static_cast<IECDevice *>(drive)==device )
+        {
+          m_lastUsedLocalDrive = drive;
+          return;
+        }
+    }
+}
+#endif
+
 void systemBus::service()
 {
 #ifdef MEATLOAF_CARD_DETECT_HOTPLUG
@@ -198,17 +213,13 @@ void systemBus::service()
   // Run DOS commands on the IEC task, outside an active bus transaction.
   if( !inTransaction() && driveRootPending.exchange(false) )
     {
-      for( int i = 0; i < MAX_DISK_DEVICES; ++i )
+      iecDrive *drive = m_lastUsedLocalDrive;
+      if( drive!=nullptr && drive->isActive() )
         {
-          auto &drive = Meatloaf.get_disks(i)->disk_dev;
-          if( drive.id() != 8 || !drive.isActive() )
-            continue;
-
           bool failed = false;
-          drive.consoleExecDos("CD:^", &failed);
+          drive->consoleExecDos("CD:^", &failed);
           if( !failed )
             mlConfig.save();
-          break;
         }
     }
 #endif

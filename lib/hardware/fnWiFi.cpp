@@ -782,13 +782,13 @@ void WiFiManager::_wifi_event_handler(void *arg, esp_event_base_t event_base,
             mdns_init();
             mdns_hostname_set(Config.get_general_devicename().c_str());
             add_mdns_services();
-            printf( ANSI_GREEN_BOLD "mDNS Service Started!" ANSI_RESET "\r\n");
+            Serial.printf( ANSI_GREEN_BOLD "mDNS Service Started!" ANSI_RESET "\r\n");
 #endif
 
 #ifdef ENABLE_SSDP
             // Start SSDP Service
             SSDPDevice.start();
-            printf( ANSI_GREEN_BOLD "SSDP Service Started!" ANSI_RESET "\r\n");
+            Serial.printf( ANSI_GREEN_BOLD "SSDP Service Started!" ANSI_RESET "\r\n");
 #endif
 
 #ifdef ENABLE_CONSOLE_TCP

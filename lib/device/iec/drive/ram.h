@@ -71,7 +71,7 @@ public:
             auto locked = it->second.lock();
             if (locked) {
                 rom = locked;
-                printf("Drive ROM shared: %s (%zu bytes)\r\n", filename.c_str(), rom->size);
+                Serial.printf("Drive ROM shared: %s (%zu bytes)\r\n", filename.c_str(), rom->size);
                 return true;
             }
         }
@@ -105,7 +105,7 @@ public:
             romData;  // weak ref so cache entry auto-clears when unused
         rom = romData;
 
-        printf("Drive ROM Loaded file[%s] size[%zu]\r\n", rom_file->url.c_str(), rom->size);
+        Serial.printf("Drive ROM Loaded file[%s] size[%zu]\r\n", rom_file->url.c_str(), rom->size);
         return true;
     }
 

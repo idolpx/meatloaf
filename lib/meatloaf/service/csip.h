@@ -67,7 +67,7 @@ public:
             return true;
 
         int rc = m_wifi.open(server_host.c_str(), server_port);
-        printf("csstreambuf: connect to %s:%d returned: %d\r\n",
+        Serial.printf("csstreambuf: connect to %s:%d returned: %d\r\n",
                server_host.c_str(), server_port, rc);
 
         if(rc == 1) {
@@ -83,7 +83,7 @@ public:
     }
 
     void close() {
-        printf("csstreambuf: closing\r\n");
+        Serial.printf("csstreambuf: closing\r\n");
         if(m_wifi.isOpen()) {
             m_wifi.close();
         }

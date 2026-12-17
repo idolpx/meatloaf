@@ -225,7 +225,7 @@ void TCPServer::task(void *pvParameters)
             continue;
         }
         //Debug_printv("TCP console listening on port %d", TCP_SERVER_PORT);
-        printf( ANSI_GREEN_BOLD "TCP Console Started! (PORT %d)" ANSI_RESET "\r\n", TCP_SERVER_PORT);
+        Serial.printf( ANSI_GREEN_BOLD "TCP Console Started! (PORT %d)" ANSI_RESET "\r\n", TCP_SERVER_PORT);
 
         while (!_shutdown)
         {
