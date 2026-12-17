@@ -2801,9 +2801,10 @@ MFile *iecDrive::dosCwd() { return m_cwd.get(); }
 // Inside a container image a single leading '/' is CMD DOS's "descend from
 // the current directory" (CD/OS/, CD/OS/SETTINGS/, $/DIR/:* - C64 OS does this
 // on every boot); only '//' is the image root and "/" alone is "here".
-// MFile::cd() reads a single '/' on a local URL as an absolute host path, which
-// every non-DOS caller of set_cwd() (mount, reloadConfig, the console) depends
-// on, so the CBM meaning is applied at the DOS boundary only. A leading ':' or
+// MFile::cd() reads a single '/' on a local URL as an absolute host path, and
+// mount and reloadConfig resolve from "/" (set_cwd()'s fromRoot) so they get
+// that reading wherever the drive is; the CBM meaning is applied at the DOS
+// boundary only. A leading ':' or
 // space (CD:/OS/) is dropped first, as set_cwd() would.
 bool iecDrive::cwdInContainer() const
 {
@@ -2890,7 +2891,7 @@ void iecDrive::dosWakeDevice(uint8_t devnr)
 bool iecDrive::dosUseVDrive() { return Meatloaf.use_vdrive; }
 bool iecDrive::dosCreateDiskImage(const std::string &url, const std::string &diskname) { return VDrive::createDiskImage(url.c_str(), NULL, diskname.c_str(), false); }
 
-void iecDrive::set_cwd(std::string path, bool verified)
+void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
 {
 #ifdef MEATLOAF_CARD_DETECT_HOTPLUG
     synchronizeSdMedia();
@@ -2947,7 +2948,9 @@ void iecDrive::set_cwd(std::string path, bool verified)
         return;
     }
 
-    MFile *n = m_cwd ? m_cwd->cd( path ) : nullptr;
+    std::unique_ptr<MFile> root(fromRoot ? MFSOwner::File("/", true) : nullptr);
+    MFile *from = fromRoot ? root.get() : m_cwd.get();
+    MFile *n = from ? from->cd( path ) : nullptr;
     if( n != nullptr )
     {
         // bug in HTTPMFile: must call isDirectory() before getSourceStream(), otherwise
@@ -3111,7 +3114,7 @@ mediatype_t iecDrive::mount(fnFile *f, const char *filename, uint32_t disksize, 
     //this->open( 0, url.c_str() );
     Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "Reset directory to [%s]", url.c_str());
     //m_cwd.reset(m_cwd->cd(url));
-    set_cwd(url);
+    set_cwd(url, false, true);
 
     return MediaType::discover_mediatype(filename); // MEDIATYPE_UNKNOWN
 }
@@ -3184,7 +3187,7 @@ bool iecDrive::reloadConfig()
         // reloadConfig() once WiFi actually connects.
         if (mstr::contains(url, "://") && !fnWiFi.connected())
             return true;
-        set_cwd(url);
+        set_cwd(url, false, true);
     }
     return false;
 }
