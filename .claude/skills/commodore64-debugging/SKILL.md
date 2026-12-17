@@ -389,12 +389,25 @@ runs of bytes whenever the board sends 8 or more back to back - a single
 2 KB burst lost 40-100 bytes with the host sending nothing. Bursts of 4 never
 did, so for `get` the board sends 4 bytes at a time at most `--rate`
 bytes/s (default 98304; `0` = line rate). Measured at 2 Mbps (2026-12-16,
-lolin-d32-pro, 800 KB random file): **put 79-90 KB/s**, clean; **get 41-55
+lolin-d32-pro, 800 KB random file): **put 79-90 KB/s**, clean; **get 35-55
 KB/s**, about one short segment per 800 KB, re-sent automatically. A
-segment that comes up short is noticed in 0.5 s; the board, on any error,
+segment that comes up short is noticed in 1.5 s (longer than one 16 KB SD
+write, which took 0.8 s on the freenove S3's card); the board, on any error,
 discards input until the line is quiet for 100 ms, so leftover data never
 reaches the shell as command lines. Before 2026-12-16 the same transfers ran
 at ~6 KB/s.
+
+On a native-USB board (USB-Serial/JTAG, e.g. freenove-esp32-s3-wroom-1 on
+`/dev/cu.usbmodem*`, pass `--port`) the board ignores `--rate`: USB has its
+own flow control on send, and `tx`/`rx` use `usb_serial_jtag_read_bytes()`/
+`write_bytes()` directly (through stdio it was 60-70 KB/s). Measured there
+(2026-12-16, no retries): **get 141-149 KB/s from SD, 286 KB/s from flash;
+put 18-19 KB/s to SD, 48-83 KB/s to flash** - uploads are bound by the
+storage (that SD card takes ~0.8 s per 16 KB write; reads run 135+ KB/s).
+Making the files unbuffered did not speed SD writes and broke SD reads into
+the PSRAM buffer, so do not retry it. Its RX path drops what does not fit in the driver's ring (the ISR
+copies each USB packet in, with no hold-off), so the ring is 4 KB on PSRAM
+boards, as on a UART console (`CONSOLE_RING`, `console_settings.c`).
 
 Protocol, for doing it by hand or from another tool:
 
@@ -406,7 +419,7 @@ Protocol, for doing it by hand or from another tool:
   `rate` it sends 4 bytes at a time, no faster than `rate` bytes/s.
 - **`rx <file> [offset]`** (host -> board): send `<size> <crc32 hex>\n`,
   then the bytes; the board answers `+` per 64 (and the final partial chunk)
-  as it takes them out of its UART RX ring - 4 KB on a PSRAM board, 256
+  as it takes them out of its console RX ring - 4 KB on a PSRAM board, 256
   bytes without, so keep fewer in flight (`--window`, default 3072; use 192
   without PSRAM) - then `0 OK` or `<n> Error: ...` (`2` checksum or open
   failure, `3` timeout). Offset 0 creates or truncates; any other offset
