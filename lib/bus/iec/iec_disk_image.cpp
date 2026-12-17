@@ -100,6 +100,7 @@ IECDriveType iecClassifyDrive(const uint8_t fea4[2], const uint8_t a6e8[2],
         if (strstr(uiStatus, "1581")) return IEC_DRV_1581;
         if (strstr(uiStatus, "1571")) return IEC_DRV_1571;
         if (strstr(uiStatus, "1541")) return IEC_DRV_1541;
+        if (strstr(uiStatus, "SD2IEC")) return IEC_DRV_SD2IEC;
     }
     return IEC_DRV_UNKNOWN;
 }
@@ -114,6 +115,7 @@ const char* iecDriveName(IECDriveType t)
     case IEC_DRV_CMD_FD:      return "CMD FD";
     case IEC_DRV_CMD_RAMLINK: return "CMD RAMLink";
     case IEC_DRV_CMD_RD:      return "CMD RAMDrive";
+    case IEC_DRV_SD2IEC:      return "SD2IEC";
     default:                  return "unknown";
     }
 }

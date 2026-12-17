@@ -95,7 +95,9 @@ void test_classify(void)
     TEST_ASSERT_EQUAL_UINT8(IEC_DRV_1541, iecClassifyDrive(Z, Z, r1541, nullptr));
     TEST_ASSERT_EQUAL_UINT8(IEC_DRV_1541, iecClassifyDrive(Z, Z, Z, "73,CBM DOS V2.6 1541,00,00"));
     TEST_ASSERT_EQUAL_UINT8(IEC_DRV_1571, iecClassifyDrive(Z, Z, Z, "73,CBM DOS V3.0 1571,00,00"));
-    TEST_ASSERT_EQUAL_UINT8(IEC_DRV_UNKNOWN, iecClassifyDrive(Z, Z, Z, "73,SD2IEC V1.0,00,00"));
+    TEST_ASSERT_EQUAL_UINT8(IEC_DRV_SD2IEC, iecClassifyDrive(Z, Z, Z, "73,SD2IEC V1.0.0atentdead0,00,00"));
+    TEST_ASSERT_EQUAL_STRING("SD2IEC", iecDriveName(IEC_DRV_SD2IEC));
+    TEST_ASSERT_EQUAL_UINT8(IEC_DRV_UNKNOWN, iecClassifyDrive(Z, Z, Z, "73,SOMETHING ELSE,00,00"));
     TEST_ASSERT_EQUAL_UINT8(IEC_DRV_UNKNOWN, iecClassifyDrive(Z, Z, Z, nullptr));
     // A JiffyDOS 1541 answers UI with its own banner; the ROM bytes still say 54.
     TEST_ASSERT_EQUAL_UINT8(IEC_DRV_1541, iecClassifyDrive(Z, Z, r1541, "73,JIFFYDOS 5.0 1541,00,00"));

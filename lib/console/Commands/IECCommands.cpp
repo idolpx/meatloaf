@@ -60,42 +60,76 @@ static void recordVirtualDisabled(uint8_t devnr)
     entry["enabled"] = 0;
 }
 
-// Physical devices the last "iec scan" found, by ID. The bus cannot be probed
-// for a status listing (the computer may be using it), so "iec" reports what
-// the scan saw. kind == nullptr: nothing found there, or that ID not scanned.
-struct PhysicalDevice
+// Physical devices the last "iec scan" found are kept in devices.json, on
+// that ID's entry: devices.iec.<id>.physical = true, .type = the device kind
+// ("drive", "printer") and .model = the drive model ("1571", "SD2IEC"); .name
+// is the user's and is left alone. So the
+// list survives a reboot. The bus cannot be probed for a status listing (the
+// computer may be using it), so "iec" reports what the scan saw.
+static const psram_json *iecEntry(uint8_t devnr)
 {
-    const char *kind;
-    const char *type;   // drive model for a drive, else ""
-};
-static PhysicalDevice s_physical[31] = {};
+    const psram_json &root = mlConfig.data();
+    if (!root.is_object() || !root.contains("devices")) return nullptr;
+    const psram_json &devices = root.at("devices");
+    if (!devices.is_object() || !devices.contains("iec")) return nullptr;
+    const psram_json &iec = devices.at("iec");
+    std::string id = std::to_string(devnr);
+    if (!iec.is_object() || !iec.contains(id)) return nullptr;
+    const psram_json &entry = iec.at(id);
+    return entry.is_object() ? &entry : nullptr;
+}
 
-// One device ID: the virtual device (active or inactive) and/or the physical
-// device the last scan found there. Returns false when there is neither.
-static bool printDeviceLines(uint8_t devnr)
+static bool isPhysical(uint8_t devnr)
 {
-    bool any = false;
-    IECDevice *dev = IEC.findDevice(devnr, true);
-    if (dev != nullptr)
-    {
-        Serial.printf(" #%-2u: %-8s  %s\r\n", devnr, deviceTypeLabel(devnr),
-                      dev->isActive() ? "active" : "inactive");
-        any = true;
-    }
-    if (devnr < 31 && s_physical[devnr].kind != nullptr)
-    {
-        Serial.printf(" #%-2u: %-8s  physical  %s\r\n", devnr,
-                      s_physical[devnr].kind, s_physical[devnr].type);
-        any = true;
-    }
-    return any;
+    const psram_json *entry = iecEntry(devnr);
+    return entry != nullptr && json_int(*entry, "physical", 0) != 0;
+}
+
+static void recordPhysical(uint8_t devnr, const char *kind, const char *model)
+{
+    auto &iec = json_object_at(json_object_at(mlConfig.data(), "devices"), "iec");
+    auto &entry = json_object_at(iec, std::to_string(devnr).c_str());
+    entry["physical"] = true;
+    entry["type"] = kind;
+    entry["model"] = model;    // "" when the model is not known (a printer)
+}
+
+// Nothing answered at this ID: keep the entry, mark it virtual (no model).
+static void forgetPhysical(uint8_t devnr)
+{
+    if (!isPhysical(devnr)) return;
+    auto &iec = json_object_at(json_object_at(mlConfig.data(), "devices"), "iec");
+    auto &entry = json_object_at(iec, std::to_string(devnr).c_str());
+    entry["physical"] = false;
+    entry.erase("model");
 }
 
 static bool anyPhysical()
 {
-    for (const auto &p : s_physical)
-        if (p.kind != nullptr) return true;
+    for (uint8_t devnr = 0; devnr <= 30; devnr++)
+        if (isPhysical(devnr)) return true;
     return false;
+}
+
+// One device ID: the physical device the last scan found there, else the
+// virtual device (active or inactive). A physical device owns its ID, so the
+// virtual one behind it is not listed. Returns false when there is neither.
+static bool printDeviceLines(uint8_t devnr)
+{
+    if (isPhysical(devnr))
+    {
+        const psram_json *entry = iecEntry(devnr);
+        Serial.printf(" #%-2u: %-8s  physical  %s\r\n", devnr,
+                      json_str(*entry, "type", "unknown").c_str(),
+                      json_str(*entry, "model").c_str());
+        return true;
+    }
+    IECDevice *dev = IEC.findDevice(devnr, true);
+    if (dev == nullptr)
+        return false;
+    Serial.printf(" #%-2u: %-8s  %s\r\n", devnr, deviceTypeLabel(devnr),
+                  dev->isActive() ? "active" : "inactive");
+    return true;
 }
 
 static void iecStatus()
@@ -127,7 +161,7 @@ static int iecDeviceStatus(const char *arg)
     }
     uint8_t devnr = static_cast<uint8_t>(value);
 
-    if (IEC.findDevice(devnr, true) == nullptr && s_physical[devnr].kind == nullptr)
+    if (IEC.findDevice(devnr, true) == nullptr && !isPhysical(devnr))
     {
         Serial.printf("No device #%u attached%s.\r\n", devnr,
                       anyPhysical() ? "" : " (physical devices are known after \"iec scan\")");
@@ -138,7 +172,7 @@ static int iecDeviceStatus(const char *arg)
         Serial.printf("IEC bus: disabled\r\n");
     printDeviceLines(devnr);
 
-    iecDrive *drive = findDrive(devnr);
+    iecDrive *drive = isPhysical(devnr) ? nullptr : findDrive(devnr);
     if (drive != nullptr)
     {
         Serial.printf("  directory: %s\r\n", drive->getCWD().c_str());
@@ -193,8 +227,8 @@ static int iecScan(int argc, char **argv)
     }
 
     // Forget what an earlier scan found in this range; record what this one finds.
-    for (uint8_t devnr = first; devnr <= last && devnr < 31; devnr++)
-        s_physical[devnr] = {};
+    for (uint8_t devnr = first; devnr <= last && devnr <= 30; devnr++)
+        forgetPhysical(devnr);
 
     if (found == 0 && !truncated)
     {
@@ -206,6 +240,7 @@ static int iecScan(int argc, char **argv)
                       (host.lastLevels() & 4) ? "[0]" : "[1]");
         Serial.printf("ATN ack %lu us. DATA trace 0x%02X (bit 0 = 300 us after ATN, then every 150 us; 1 = DATA low).\r\n",
                       (unsigned long)host.lastAtnAckUs(), host.lastDataTrace());
+        mlConfig.save();    // drops devices an earlier scan found here
         return EXIT_SUCCESS;
     }
 
@@ -243,8 +278,8 @@ static int iecScan(int argc, char **argv)
             type = iecDriveName(host.detectDrive(devnr));
             Serial.printf("          type[%s]\r\n", type);
         }
-        if (devnr < 31)
-            s_physical[devnr] = { deviceKindLabel(device.kind), type };
+        if (devnr <= 30)
+            recordPhysical(devnr, deviceKindLabel(device.kind), type);
 
         // Only disable a virtual device if a physical device with the same ID
         // actually responded on the wire.
@@ -259,14 +294,13 @@ static int iecScan(int argc, char **argv)
         }
     }
 
+    // The physical devices found, and any virtual device disabled for them:
+    // restoreActiveFromConfig() reads devices.iec.<id>.enabled back on every
+    // bus RESET, so a disable that is not saved lasts only until the C64
+    // resets. save() writes only when something changed.
+    mlConfig.save();
     if (disabledAny)
-    {
-        // restoreActiveFromConfig() reads devices.iec.<id>.enabled back on every
-        // bus RESET, so a disable that is not saved lasts only until the C64
-        // resets.
-        mlConfig.save();
         Serial.printf("Conflict fix saved to devices.json.\r\n");
-    }
 
     if (truncated)
     {
@@ -1460,7 +1494,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state|send {text|0xXX}|progress [on|off]|reset]");
+            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|send {text|0xXX}|progress [on|off]|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {

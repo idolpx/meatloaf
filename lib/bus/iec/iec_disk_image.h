@@ -43,7 +43,8 @@ enum IECDriveType : uint8_t {
     IEC_DRV_CMD_HD,
     IEC_DRV_CMD_FD,
     IEC_DRV_CMD_RAMLINK,
-    IEC_DRV_CMD_RD
+    IEC_DRV_CMD_RD,
+    IEC_DRV_SD2IEC      // named by its UI reply; serves image files, not a fixed disk
 };
 
 struct IECGeometry {
