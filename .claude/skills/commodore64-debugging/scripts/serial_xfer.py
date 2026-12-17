@@ -17,7 +17,8 @@ runs of bytes whenever the board sends 8 or more back to back, even with
 nothing sent the other way, so for "get" the board sends 4 bytes at a time
 at most --rate bytes/s. A file also moves in segments, each with its own
 CRC, and only a damaged segment is sent again; a segment that comes up short
-is noticed within STALL seconds and abandoned cleanly.
+is noticed within STALL seconds and abandoned cleanly. On a USB console
+(native USB-Serial/JTAG) the board ignores --rate: USB has flow control.
 
 Protocol (lib/console/Commands/XFERCommands.cpp):
   tx <file> [offset [length]]: board prints "<size>\r\n" for that range,
@@ -53,7 +54,8 @@ CHUNK = 64
 ACK = b"+"
 GET_ACK_BATCH = 1024    # bytes received before the acks for them are sent
 GET_RATE = 98304        # board send pacing, bytes/s; 0 sends at line rate (see --rate)
-STALL = 0.5             # seconds without progress before a segment is abandoned (under the board's 2 s)
+STALL = 1.5             # seconds without progress before a segment is abandoned:
+                        # above an SD write of 16 KB (0.8 s seen), under the board's 2 s
 
 
 def open_port(port, baud):

@@ -90,12 +90,16 @@ private:
 #define TxBurst    4      // bytes sent back to back when pacing
 #define IoBlock    16384
 
-// On a UART console, read and write the driver directly: through stdio every
-// byte is its own VFS call and uart_*_bytes() call, which held a transfer to
-// about 40 KB/s whatever the baud rate. Other transports use stdio.
+// On a UART or USB Serial/JTAG console, read and write the driver directly:
+// through stdio every byte is its own VFS call and driver call, which held a
+// transfer to about 40 KB/s on a UART whatever the baud rate, and 60-70 KB/s
+// on USB. Other transports (USB-CDC) use stdio.
 #if defined(CONFIG_ESP_CONSOLE_UART_DEFAULT) || defined(CONFIG_ESP_CONSOLE_UART_CUSTOM)
 #include "driver/uart.h"
 #define XFER_UART ((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM)
+#elif defined(CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG)
+#include "driver/usb_serial_jtag.h"
+#define XFER_USJ
 #endif
 
 // Read what is available, at least one byte, waiting up to timeout_ms.
@@ -122,6 +126,9 @@ static int console_read(uint8_t *buf, size_t max, int timeout_ms)
             n += m;
     }
     return n;
+#elif defined(XFER_USJ)
+    int n = usb_serial_jtag_read_bytes(buf, max, pdMS_TO_TICKS(timeout_ms));
+    return n > 0 ? n : 0;
 #else
     // stdin is unbuffered (console_settings.c) and non-blocking for the
     // transfer (StdinNonBlock), so read() returns what is there.
@@ -146,6 +153,16 @@ static void console_write(const void *buf, size_t len)
     fflush(stdout);         // anything xout() left in the stdio buffer first
 #ifdef XFER_UART
     uart_write_bytes(XFER_UART, buf, len);
+#elif defined(XFER_USJ)
+    const uint8_t *p = (const uint8_t *)buf;
+    while (len > 0)
+    {
+        int n = usb_serial_jtag_write_bytes(p, len, pdMS_TO_TICKS(1000));
+        if (n <= 0)
+            break;      // host gone: the acks will time out
+        p += n;
+        len -= n;
+    }
 #else
     fwrite(buf, 1, len, stdout);
     fflush(stdout);
@@ -401,6 +418,8 @@ int tx(int argc, char **argv)
                 }
             int room = TxWindow - (sent - acks * ChunkSize);
             int len = (int)(n - off) < room ? (int)(n - off) : room;
+#ifdef XFER_UART
+            // Only a UART needs pacing; USB transports have flow control.
             if (rate > 0)
             {
                 // A USB-serial bridge may not take back-to-back bytes at
@@ -415,6 +434,7 @@ int tx(int argc, char **argv)
                 else if (wait > 0)
                     esp_rom_delay_us(wait);
             }
+#endif
             console_write(buffer + off, len);
             off += len;
             sent += len;
