@@ -55,6 +55,7 @@ description = The internet is a massive floppy drive for your C64 with Meatloaf!
 ;environment = clauss-v1_1-n8r8             ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 8M Flash, 8M PSRAM)
 ;environment = clauss-v1_1-n16r8            ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 16M Flash, 8M PSRAM)
 ;environment = clauss-v1_1-n32r16v          ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 32M Flash, 16M PSRAM)
+;environment = bcd-s3-meatloaf              ; BCD-S3-Meatloaf (Beaupré Circuit Design)    (ESP32-S3, 16M Flash, 8M PSRAM)
 
 ; EXPERIMENTAL
 ; ESP32-C3
@@ -573,6 +574,25 @@ build_flags =
     ${esp32_s3_carrier_clauss_v1_1.build_flags}
     -D FLASH_SIZE=32
     -D PSRAM_SIZE=16
+
+; BCD-S3-Meatloaf by Beaupré Circuit Design: standalone IEC drive with two DIN-6
+; sockets, buffered 5V-safe bus lines, a parallel cable to the C64 user port
+; (Dolphin DOS / SpeedDOS), 4-bit SDMMC microSD and a CH343P USB-UART console.
+; Hardware design files to build your own (KiCad, Gerbers, JLCPCB BOM/CPL):
+; https://github.com/Beaupre-Circuit-Design/BCD-S3-Meatloaf
+[env:bcd-s3-meatloaf]
+extends = esp32_base
+board = esp32-s3-wroom-1-n16r8
+board_build.esp-idf.sdkconfig_path = sdkconfig.bcd-s3-meatloaf
+custom_firmware_description = BCD-S3-Meatloaf (N16R8)
+build_flags =
+    ${env.build_flags}
+    -D PINMAP_BCD_S3_MEATLOAF
+    -D SD_CARD
+    -D MEATLOAF_CARD_DETECT_HOTPLUG
+    -D ENABLE_PARALLEL
+    -D ENABLE_CONSOLE
+    -D ENABLE_CONSOLE_TCP
 
 [env:lolin-s3-pro]
 extends = esp32_base
