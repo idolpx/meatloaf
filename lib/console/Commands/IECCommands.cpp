@@ -60,25 +60,91 @@ static void recordVirtualDisabled(uint8_t devnr)
     entry["enabled"] = 0;
 }
 
+// Physical devices the last "iec scan" found, by ID. The bus cannot be probed
+// for a status listing (the computer may be using it), so "iec" reports what
+// the scan saw. kind == nullptr: nothing found there, or that ID not scanned.
+struct PhysicalDevice
+{
+    const char *kind;
+    const char *type;   // drive model for a drive, else ""
+};
+static PhysicalDevice s_physical[31] = {};
+
+// One device ID: the virtual device (active or inactive) and/or the physical
+// device the last scan found there. Returns false when there is neither.
+static bool printDeviceLines(uint8_t devnr)
+{
+    bool any = false;
+    IECDevice *dev = IEC.findDevice(devnr, true);
+    if (dev != nullptr)
+    {
+        Serial.printf(" #%-2u: %-8s  %s\r\n", devnr, deviceTypeLabel(devnr),
+                      dev->isActive() ? "active" : "inactive");
+        any = true;
+    }
+    if (devnr < 31 && s_physical[devnr].kind != nullptr)
+    {
+        Serial.printf(" #%-2u: %-8s  physical  %s\r\n", devnr,
+                      s_physical[devnr].kind, s_physical[devnr].type);
+        any = true;
+    }
+    return any;
+}
+
+static bool anyPhysical()
+{
+    for (const auto &p : s_physical)
+        if (p.kind != nullptr) return true;
+    return false;
+}
+
 static void iecStatus()
 {
     Serial.printf("IEC bus: %s\r\n", IEC.isEnabled() ? "enabled" : "disabled");
 
-    if (IEC.m_numDevices == 0)
-    {
+    bool any = false;
+    for (uint8_t devnr = 0; devnr <= 30; devnr++)
+        any |= printDeviceLines(devnr);
+
+    if (!any)
         Serial.printf("No devices attached.\r\n");
-        return;
+    if (!anyPhysical())
+        Serial.printf("(physical devices are listed after \"iec scan\")\r\n");
+}
+
+static iecDrive *findDrive(uint8_t devnr);
+
+// "iec <id>": one device's line from iecStatus(), plus where a drive is and
+// how many channels it has open. The DOS status is not shown: reading it
+// would consume what the computer reads next on channel 15.
+static int iecDeviceStatus(const char *arg)
+{
+    int value = atoi(arg);
+    if (value < 0 || value > 30)
+    {
+        Serial.printf("Invalid device ID. Must be 0-30.\r\n");
+        return EXIT_FAILURE;
+    }
+    uint8_t devnr = static_cast<uint8_t>(value);
+
+    if (IEC.findDevice(devnr, true) == nullptr && s_physical[devnr].kind == nullptr)
+    {
+        Serial.printf("No device #%u attached%s.\r\n", devnr,
+                      anyPhysical() ? "" : " (physical devices are known after \"iec scan\")");
+        return EXIT_FAILURE;
     }
 
-    Serial.printf("Attached devices:\r\n");
-    for (uint8_t i = 0; i < IEC.m_numDevices; i++)
+    if (!IEC.isEnabled())
+        Serial.printf("IEC bus: disabled\r\n");
+    printDeviceLines(devnr);
+
+    iecDrive *drive = findDrive(devnr);
+    if (drive != nullptr)
     {
-        IECDevice *dev = IEC.m_devices[i];
-        Serial.printf(" #%-2d: %-8s  %s\r\n",
-                      dev->getDeviceNumber(),
-                      deviceTypeLabel(dev->getDeviceNumber()),
-                      dev->isActive() ? "active" : "inactive");
+        Serial.printf("  directory: %s\r\n", drive->getCWD().c_str());
+        Serial.printf("  open channels: %u\r\n", (unsigned) drive->getNumOpenChannels());
     }
+    return EXIT_SUCCESS;
 }
 
 static int iecScan(int argc, char **argv)
@@ -126,6 +192,10 @@ static int iecScan(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    // Forget what an earlier scan found in this range; record what this one finds.
+    for (uint8_t devnr = first; devnr <= last && devnr < 31; devnr++)
+        s_physical[devnr] = {};
+
     if (found == 0 && !truncated)
     {
         Serial.printf("No physical IEC devices discovered.\r\n");
@@ -167,8 +237,14 @@ static int iecScan(int argc, char **argv)
                           (device.errorLevels & 4) ? "[0]" : "[1]");
 
         // After the error report above: detection runs its own transactions.
+        const char *type = "";
         if (device.kind == IEC_KIND_DRIVE)
-            Serial.printf("          type[%s]\r\n", iecDriveName(host.detectDrive(devnr)));
+        {
+            type = iecDriveName(host.detectDrive(devnr));
+            Serial.printf("          type[%s]\r\n", type);
+        }
+        if (devnr < 31)
+            s_physical[devnr] = { deviceKindLabel(device.kind), type };
 
         // Only disable a virtual device if a physical device with the same ID
         // actually responded on the wire.
@@ -687,7 +763,11 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    if (strcmp(argv[1], "sleep") == 0)
+    if (mstr::isNumeric(argv[1]))
+    {
+        return iecDeviceStatus(argv[1]);
+    }
+    else if (strcmp(argv[1], "sleep") == 0)
     {
         if (argc >= 3)
         {
@@ -839,7 +919,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|send {text|0xXX}|progress [on|off]|reset]\r\n");
+    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|send {text|0xXX}|progress [on|off]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
