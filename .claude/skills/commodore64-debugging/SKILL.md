@@ -549,6 +549,26 @@ LOAD with a fixed `sleep` and one screen read afterwards passed 8 of 8 with
 JiffyDOS on and off. It reads exactly like a drive-side protocol bug and is
 not one. **Wait a fixed time, then read the screen once.**
 
+### Reading a drive's status from the C64: INPUT# needs a program
+
+`INPUT#` is illegal in direct mode (`?ILLEGAL DIRECT ERROR`), so a status
+read has to be a numbered program that is then `RUN`. Type each line
+separately (`type` drops characters from one long line):
+
+```
+NEW
+10 OPEN15,11,15,"UI"
+20 INPUT#15,A,B$,C,D
+30 ?A;B$;C;D
+40 CLOSE15
+RUN
+```
+
+A failed direct attempt can leave channel 15 open: the next `OPEN15` then
+answers `?FILE OPEN ERROR`. Type `CLOSE15` first. With JiffyDOS, `@` alone
+prints the status of the current device, which is a quick check that needs
+no program.
+
 ### Known limitations
 
 - **Blocking I/O blocks the IRQ** — if the C64 is stuck in KERNAL IEC
