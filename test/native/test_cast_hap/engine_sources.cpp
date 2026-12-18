@@ -13,6 +13,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 // Translation units for test_cast_hap, included by relative path. Monocypher
 // is C; wrapped extern "C" so the C++ test build links it unmangled.

@@ -13,6 +13,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 #include "cast_hap_crypto.h"
@@ -24,6 +25,7 @@
 
 #ifdef TEST_NATIVE
 #include <cstdio>
+#include <cstdlib>
 #else
 #include <esp_random.h>
 #endif
@@ -37,7 +39,9 @@ void hapRandom(uint8_t *out, size_t n)
     if (s_random) { s_random(out, n); return; }
 #ifdef TEST_NATIVE
     FILE *f = fopen("/dev/urandom", "rb");
-    if (f) { size_t got = fread(out, 1, n, f); (void)got; fclose(f); }
+    size_t got = 0;
+    if (f) { got = fread(out, 1, n, f); fclose(f); }
+    if (got != n) abort(); // never hand back unfilled "random" bytes
 #else
     esp_fill_random(out, n);
 #endif
@@ -64,7 +68,8 @@ bool hapX25519Shared(const uint8_t sk[32], const uint8_t peer[32], uint8_t share
     crypto_x25519(shared, sk, peer);
     uint8_t acc = 0;
     for (int i = 0; i < 32; i++) acc |= shared[i];
-    return acc != 0;
+    if (acc == 0) { crypto_wipe(shared, 32); return false; }
+    return true;
 }
 
 void hapEd25519Public(const uint8_t seed[32], uint8_t pk[32])
