@@ -58,11 +58,13 @@ private:
     uint8_t sessionKey_[32] = {0};
     uint8_t controllerX_[32] = {0};
     uint8_t accessoryX_[32] = {0};
+    int step_ = 0;  // last message handled: 0, 2, 4
 };
 
 class HapPairVerify {
 public:
     HapPairVerify(const HapIdentity &me, const HapPeer &peer);
+    ~HapPairVerify();
     std::string m1();
     bool m2(const std::string &body, std::string &m3, std::string &err);
     bool m4(const std::string &body, std::string &err);
@@ -72,12 +74,14 @@ private:
     HapPeer peer_;
     uint8_t sk_[32] = {0}, pub_[32] = {0}, tvPub_[32] = {0};
     uint8_t shared_[32] = {0};
+    bool gotM2_ = false;
 };
 
 // One direction pair of a connection: ≤1024-byte frames, [len LE16][data][tag].
 class HapCipher {
 public:
     HapCipher(const uint8_t *shared, const char *salt, const char *writeInfo, const char *readInfo);
+    ~HapCipher();
     std::string seal(const std::string &plain);
     // Appends decrypted bytes to out and keeps any partial frame inside. False on
     // a bad tag, and the cipher stays failed.
