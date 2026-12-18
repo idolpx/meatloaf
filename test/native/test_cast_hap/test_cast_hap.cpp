@@ -23,6 +23,7 @@
 #include "cast_hap_srp.h"
 #include "cast_hap.h"
 #include "cast_bplist.h"
+#include "cast_airplay2_proto.h"
 #include <fstream>
 #include <sstream>
 #include "fixtures/srp_vector.h"
@@ -721,6 +722,184 @@ void test_bplist_payload_budget()
     TEST_ASSERT_EQUAL_UINT32(600000, v.arr[0].s.size());
 }
 
+
+// ---- tvOS playback messages ----
+static const BValue &need(const BValue &d, const char *k)
+{
+    const BValue *v = d.get(k);
+    TEST_ASSERT_NOT_NULL_MESSAGE(v, k);
+    return *v;
+}
+static std::string eventRequest(const char *proto, int cseq, const std::string &body)
+{
+    return std::string("POST /command ") + proto + "\r\nContent-Length: " + std::to_string(body.size()) +
+           "\r\nCSeq: " + std::to_string(cseq) + "\r\nServer: AirTunes/1\r\n\r\n" + body;
+}
+
+void test_setup_session_body_has_required_keys()
+{
+    BValue d;
+    TEST_ASSERT_TRUE(bplistDecode(airplay2SetupSessionBody("47:F9:11:38:FB:03", "64E81C35-9908-4BFC-B2B0-C24EA7E8C296", 50535), d));
+    BValue ref;
+    TEST_ASSERT_TRUE(bplistDecode(fixture("req_setup_session.bin"), ref));
+    for (auto &kv : ref.dict)
+        TEST_ASSERT_NOT_NULL_MESSAGE(d.get(kv.first.c_str()), kv.first.c_str());
+    TEST_ASSERT_EQUAL_STRING("NTP", need(d, "timingProtocol").s.c_str());
+    TEST_ASSERT_EQUAL_INT(50535, (int)need(d, "timingPort").i);
+    TEST_ASSERT_EQUAL_STRING("47:F9:11:38:FB:03", need(d, "deviceID").s.c_str());
+    TEST_ASSERT_EQUAL_STRING("47:F9:11:38:FB:03", need(d, "macAddress").s.c_str());
+    TEST_ASSERT_EQUAL_STRING("64E81C35-9908-4BFC-B2B0-C24EA7E8C296", need(d, "sessionUUID").s.c_str());
+    TEST_ASSERT_EQUAL_STRING("Meatloaf", need(d, "name").s.c_str());
+    TEST_ASSERT_TRUE(need(d, "model").s.size() > 0);
+    TEST_ASSERT_TRUE(need(d, "isMultiSelectAirPlay").b);
+    TEST_ASSERT_FALSE(need(d, "statsCollectionEnabled").b);
+}
+
+void test_setup_stream_body_matches_capture_shape()
+{
+    BValue d;
+    TEST_ASSERT_TRUE(bplistDecode(airplay2SetupStreamBody("1DEB986B-D205-44D3-97EA-C80DE45A3991", "C81116EA-0316-44AA-8177-24B9D96CA64C"), d));
+    const BValue &streams = need(d, "streams");
+    TEST_ASSERT_EQUAL_INT(1, (int)streams.arr.size());
+    const BValue &s = streams.arr[0];
+    TEST_ASSERT_EQUAL_INT(130, (int)need(s, "type").i);
+    TEST_ASSERT_EQUAL_INT(1, (int)need(s, "controlType").i);
+    TEST_ASSERT_EQUAL_STRING("A6B27562-B43A-4F2D-B75F-82391E250194", need(s, "clientTypeUUID").s.c_str());
+    TEST_ASSERT_EQUAL_STRING("1DEB986B-D205-44D3-97EA-C80DE45A3991", need(s, "channelID").s.c_str());
+    TEST_ASSERT_EQUAL_STRING("C81116EA-0316-44AA-8177-24B9D96CA64C", need(s, "clientUUID").s.c_str());
+}
+
+void test_insert_item_keys()
+{
+    BValue item = airplay2InsertItem("http://x/a.m3u8", "08EA1945-7D54-461D-AF10-DB6648D71158");
+    TEST_ASSERT_EQUAL_STRING("insertPlayQueueItem", need(item, "type").s.c_str());
+    const BValue &it = need(item, "item");
+    TEST_ASSERT_EQUAL_STRING("file", need(it, "mediaType").s.c_str());
+    TEST_ASSERT_EQUAL_STRING("http://x/a.m3u8", need(it, "Content-Location").s.c_str());
+    TEST_ASSERT_EQUAL_STRING("08EA1945-7D54-461D-AF10-DB6648D71158", need(it, "uuid").s.c_str());
+
+    // Wrapped: {params:{data:<bplist>}}, same nesting as the capture.
+    BValue outer;
+    TEST_ASSERT_TRUE(bplistDecode(airplay2Command(item), outer));
+    const BValue &data = need(need(outer, "params"), "data");
+    TEST_ASSERT_EQUAL_INT(BValue::Data, data.type);
+    BValue inner;
+    TEST_ASSERT_TRUE(bplistDecode(data.s, inner));
+    TEST_ASSERT_EQUAL_STRING("insertPlayQueueItem", need(inner, "type").s.c_str());
+
+    BValue rate = airplay2SetRate(1);
+    TEST_ASSERT_EQUAL_STRING("setRate", need(rate, "type").s.c_str());
+    TEST_ASSERT_EQUAL_INT(BValue::Real, need(rate, "rate").type);
+    BValue info = airplay2PlaybackInfoRequest(7);
+    TEST_ASSERT_EQUAL_STRING("request", need(info, "kind").s.c_str());
+    TEST_ASSERT_EQUAL_INT(7, (int)need(info, "messageID").i);
+    BValue act = airplay2ActionAtItemEnd();
+    TEST_ASSERT_EQUAL_STRING("setProperty", need(act, "type").s.c_str());
+    TEST_ASSERT_EQUAL_STRING("actionAtItemEnd", need(act, "property").s.c_str());
+    TEST_ASSERT_EQUAL_INT(1, (int)need(act, "value").i);
+}
+
+void test_request_framing()
+{
+    std::string r = airplay2Request("POST", "/command", "HTTP/1.1", 4, {{"X-Apple-StreamID", "9"}}, "abc", "application/x-apple-binary-plist");
+    TEST_ASSERT_EQUAL_STRING("POST /command HTTP/1.1\r\nCSeq: 4\r\nX-Apple-StreamID: 9\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: 3\r\n\r\nabc", r.c_str());
+    std::string e = airplay2Request("RECORD", "rtsp://h/1", "RTSP/1.0", 5, {}, "", "");
+    TEST_ASSERT_EQUAL_STRING("RECORD rtsp://h/1 RTSP/1.0\r\nCSeq: 5\r\nContent-Length: 0\r\n\r\n", e.c_str());
+}
+
+void test_event_state_fixtures()
+{
+    struct { const char *f, *name; CastState st; } c[] = {
+        {"event_state_loading.bin", "loading", CastState::Buffering},
+        {"event_state_playing.bin", "playing", CastState::Playing},
+        {"event_state_paused.bin", "paused", CastState::Paused},
+    };
+    for (auto &x : c) {
+        Airplay2Event ev = airplay2ParseEvent(fixture(x.f));
+        TEST_ASSERT_EQUAL_INT_MESSAGE(Airplay2Event::State, ev.kind, x.f);
+        TEST_ASSERT_EQUAL_STRING(x.name, ev.state.c_str());
+        TEST_ASSERT_EQUAL_INT(x.st, ev.status.state);
+    }
+    // No params.data (updateInfo-style) is nothing.
+    BValue d = BValue::dictionary();
+    d.dict.push_back({"params", BValue::dictionary()});
+    TEST_ASSERT_EQUAL_INT(Airplay2Event::None, airplay2ParseEvent(bplistEncode(d)).kind);
+    TEST_ASSERT_EQUAL_INT(Airplay2Event::None, airplay2ParseEvent("garbage").kind);
+    TEST_ASSERT_EQUAL_INT(Airplay2Event::None, airplay2ParseEvent("").kind);
+}
+
+void test_event_info_response_status()
+{
+    Airplay2Event ev = airplay2ParseEvent(fixture("event_playbackinfo_response.bin"));
+    TEST_ASSERT_EQUAL_INT(Airplay2Event::InfoResponse, ev.kind);
+    TEST_ASSERT_EQUAL_INT(1, (int)ev.message_id);
+    TEST_ASSERT_EQUAL_INT(CastState::Playing, ev.status.state);
+    TEST_ASSERT_EQUAL_INT(599, ev.status.duration);
+    TEST_ASSERT_EQUAL_INT(0, ev.status.position);
+}
+
+void test_event_error()
+{
+    BValue err = BValue::dictionary();
+    err.dict.push_back({"code", BValue::integer(-12938)});
+    err.dict.push_back({"domain", BValue::str("CoreMediaErrorDomain")});
+    BValue in = BValue::dictionary();
+    in.dict.push_back({"type", BValue::str("error")});
+    in.dict.push_back({"error", err});
+    Airplay2Event ev = airplay2ParseEvent(airplay2Command(in));
+    TEST_ASSERT_EQUAL_INT(Airplay2Event::Error, ev.kind);
+    TEST_ASSERT_EQUAL_STRING("playback error -12938 (CoreMediaErrorDomain)", ev.error.c_str());
+}
+
+void test_event_split_across_reads_and_two_in_one()
+{
+    std::string a = fixture("event_state_loading.bin"), b = fixture("event_state_playing.bin");
+    std::string r1 = eventRequest("RTSP/1.0", 11, a), r2 = eventRequest("HTTP/1.1", 12, b);
+    std::string buf = r1.substr(0, r1.size() - 5), body, reply;
+    TEST_ASSERT_FALSE(airplay2NextEvent(buf, body, reply));
+    TEST_ASSERT_EQUAL_UINT(r1.size() - 5, buf.size()); // untouched
+    buf = r1.substr(0, 10);
+    TEST_ASSERT_FALSE(airplay2NextEvent(buf, body, reply));
+    TEST_ASSERT_EQUAL_UINT(10, buf.size());
+    buf = r1.substr(0, r1.size() - 5);
+    buf += r1.substr(r1.size() - 5) + r2;
+    TEST_ASSERT_TRUE(airplay2NextEvent(buf, body, reply));
+    TEST_ASSERT_TRUE(body == a);
+    TEST_ASSERT_EQUAL_STRING("RTSP/1.0 200 OK\r\nContent-Length: 0\r\nAudio-Latency: 0\r\nCSeq: 11\r\nServer: AirTunes/1\r\n\r\n", reply.c_str());
+    TEST_ASSERT_EQUAL_UINT(r2.size(), buf.size());
+    TEST_ASSERT_TRUE(airplay2NextEvent(buf, body, reply));
+    TEST_ASSERT_TRUE(body == b);
+    TEST_ASSERT_EQUAL_STRING("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nAudio-Latency: 0\r\nCSeq: 12\r\nServer: AirTunes/1\r\n\r\n", reply.c_str());
+    TEST_ASSERT_EQUAL_UINT(0, buf.size());
+    TEST_ASSERT_FALSE(airplay2NextEvent(buf, body, reply));
+    // No Content-Length body and no CSeq/Server: still answered.
+    buf = "POST /command RTSP/1.0\r\n\r\n";
+    TEST_ASSERT_TRUE(airplay2NextEvent(buf, body, reply));
+    TEST_ASSERT_EQUAL_STRING("RTSP/1.0 200 OK\r\nContent-Length: 0\r\nAudio-Latency: 0\r\n\r\n", reply.c_str());
+    // Malformed start line / length does not stall.
+    buf = "POST /command\r\n\r\n";
+    TEST_ASSERT_FALSE(airplay2NextEvent(buf, body, reply));
+    TEST_ASSERT_EQUAL_UINT(0, buf.size());
+    buf = "POST /command RTSP/1.0\r\nContent-Length: 99999999\r\n\r\n";
+    TEST_ASSERT_FALSE(airplay2NextEvent(buf, body, reply));
+    TEST_ASSERT_EQUAL_UINT(0, buf.size());
+}
+
+void test_hls_detection_case_and_query()
+{
+    TEST_ASSERT_TRUE(airplay2IsHls("http://h/a.M3U8?token=1"));
+    TEST_ASSERT_TRUE(airplay2IsHls("http://h/a.m3u8#x"));
+    TEST_ASSERT_TRUE(airplay2IsHls("http://h/a.m3u8"));
+    TEST_ASSERT_FALSE(airplay2IsHls("http://h/a.mp4"));
+    TEST_ASSERT_FALSE(airplay2IsHls("http://h/a.mp4?x=b.m3u8"));
+}
+
+void test_start_failure_text()
+{
+    TEST_ASSERT_EQUAL_STRING("apple tv did not start this link", airplay2StartFailure("http://h/a.m3u8").c_str());
+    TEST_ASSERT_EQUAL_STRING("apple tv did not start this link (mp4 links may need hls on this apple tv)", airplay2StartFailure("http://h/a.mp4").c_str());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -764,5 +943,15 @@ int main()
     RUN_TEST(test_bplist_encoder_matches_plistlib_golden);
     RUN_TEST(test_bplist_survives_corrupted_body);
     RUN_TEST(test_bplist_payload_budget);
+    RUN_TEST(test_setup_session_body_has_required_keys);
+    RUN_TEST(test_setup_stream_body_matches_capture_shape);
+    RUN_TEST(test_insert_item_keys);
+    RUN_TEST(test_request_framing);
+    RUN_TEST(test_event_state_fixtures);
+    RUN_TEST(test_event_info_response_status);
+    RUN_TEST(test_event_error);
+    RUN_TEST(test_event_split_across_reads_and_two_in_one);
+    RUN_TEST(test_hls_detection_case_and_query);
+    RUN_TEST(test_start_failure_text);
     return UNITY_END();
 }
