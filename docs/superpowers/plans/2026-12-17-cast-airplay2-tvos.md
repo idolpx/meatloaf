@@ -19,7 +19,12 @@ A new `AirPlay2MSession` + `AppleTvOsDriver` pair uses them on the device. It si
 
 ## Global Constraints
 
-- Gate every new `lib/` source file whole with `#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG) // MEATLOAF-GATE`. `lib/` sources are plain objects and are never dropped by the linker.
+- Branch: `feature/cast-airplay2` (off `feature/cast-fs`).
+- **`DISABLE_AIRPLAY2` gates the whole feature.** Every new `lib/` source file is wrapped whole in `#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE`, because `lib/` sources are plain objects that the linker never drops.
+  - Every call site that reaches the new code (the `makeAppleTvDriver()` routing and the AirPlay 1 fallback) uses the same `// MEATLOAF-GATE` guard.
+  - With the flag set, tvOS Apple TVs answer `airplay pairing not supported yet` exactly as today, and the Monocypher component is unreferenced, so it drops from the link.
+  - The pure `pair` verb parsing in `cast_command` stays ungated; the driver default answers `not supported`.
+  - The flag is documented in `platformio.ini.sample` beside `DISABLE_CAST`/`DISABLE_WS` and set on no board by default.
 - New files start with the GPL v3 Meatloaf header, year 2026. Vendored Monocypher keeps its own header. Code ported from node-appletv-remote (MIT, Ted Slesinski) or pyatv (MIT) names its origin and license below the Meatloaf header.
 - ESP-IDF is `-fno-exceptions`: no throwing `new`, no `std::stoi`/`std::stof`. Read config with `json_str()`/`json_int()`, never `value()`.
 - Big numbers, crypto contexts and buffers ≥ 1 KB go on the heap (`malloc` + NULL check), never in a stack frame.
@@ -350,7 +355,7 @@ A new `AirPlay2MSession` + `AppleTvOsDriver` pair uses them on the device. It si
   PATH=~/.platformio/penv/bin:$PATH pio run -e lolin-d32-pro > /tmp/claude-501/b2.log 2>&1
   PATH=~/.platformio/penv/bin:$PATH pio run -e esp32-s3-devkitc-1 > /tmp/claude-501/b3.log 2>&1
   ```
-  Expected: `SUCCESS` in each. Record `.flash.text` (`xtensa-esp32-elf-size -A .pio/build/<env>/firmware.elf`) against the 3,342,304 window for the two ESP32 boards. Also verify that the Task 1-6 native suites still pass.
+  Expected: `SUCCESS` in each. Then build `fujiloaf-rev0` once more with `-D DISABLE_AIRPLAY2` added to its env (locally, not committed) and confirm it links and that `.flash.text` drops back to within 1 KB of the pre-feature size. Record both figures. Record `.flash.text` (`xtensa-esp32-elf-size -A .pio/build/<env>/firmware.elf`) against the 3,342,304 window for the two ESP32 boards. Also verify that the Task 1-6 native suites still pass.
 - [ ] **Step 5: Commit.** `git commit -m "feat(cast): tvOS Apple TV driver over AirPlay 2"`
 
 ### Task 8: Hardware verification and documentation
