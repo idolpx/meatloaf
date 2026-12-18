@@ -21,7 +21,9 @@
 #include <string>
 #include "cast_hap_crypto.h"
 #include "cast_hap_srp.h"
+#include "cast_hap.h"
 #include "fixtures/srp_vector.h"
+#include "fixtures/hap_transcript.h"
 
 static std::string hex(const uint8_t *p, size_t n)
 {
@@ -210,6 +212,201 @@ void test_srp_pin_is_a_string()
     hapSrpFree(b);
 }
 
+// ---- TLV8, pairing messages, frame cipher (Task 3) -------------------------
+
+static const std::string PS_PIN_STR = "2598";
+static std::string S(const uint8_t *p, size_t n) { return std::string((const char *)p, n); }
+#define SA(a) S(a, sizeof(a))
+
+static const uint8_t *g_rnd;
+static void rndFixed(uint8_t *out, size_t n) { memcpy(out, g_rnd, n); }
+
+static HapIdentity meIdentity()
+{
+    HapIdentity me;
+    me.id = SA(PS_ME_ID);
+    memcpy(me.seed, PS_ME_SEED, 32);
+    memcpy(me.pk, PS_ME_PK, 32);
+    return me;
+}
+
+void test_tlv8_splits_and_joins_long_values()
+{
+    std::string big(384, 'x');
+    for (size_t i = 0; i < big.size(); i++) big[i] = (char)i;
+    std::string enc = tlv8Encode({{0x06, "\x01"}, {0x03, big}});
+    // 03 FF <255>, 03 81 <129>, plus the 3-byte state item
+    TEST_ASSERT_EQUAL(3 + 2 + 255 + 2 + 129, enc.size());
+    TEST_ASSERT_EQUAL_UINT8(0x03, (uint8_t)enc[3]);
+    TEST_ASSERT_EQUAL_UINT8(255, (uint8_t)enc[4]);
+    TEST_ASSERT_EQUAL_UINT8(0x03, (uint8_t)enc[3 + 2 + 255]);
+    TEST_ASSERT_EQUAL_UINT8(129, (uint8_t)enc[3 + 2 + 255 + 1]);
+    std::map<uint8_t, std::string> out;
+    TEST_ASSERT_TRUE(tlv8Decode(enc, out));
+    TEST_ASSERT_TRUE(out[0x03] == big);
+    TEST_ASSERT_EQUAL_STRING("\x01", out[0x06].c_str());
+    std::string trunc = enc.substr(0, enc.size() - 1);
+    TEST_ASSERT_FALSE(tlv8Decode(trunc, out));
+}
+
+void test_pair_setup_matches_transcript()
+{
+    g_rnd = PS_A;
+    hapSetRandom(rndFixed);
+    HapPairSetup ps(meIdentity(), PS_PIN_STR);
+    TEST_ASSERT_TRUE(ps.m1() == SA(PS_M1));
+    std::string m3, m5, err;
+    TEST_ASSERT_TRUE(ps.m2(SA(PS_M2), m3, err));
+    TEST_ASSERT_TRUE(m3 == SA(PS_M3));
+    TEST_ASSERT_TRUE(ps.m4(SA(PS_M4), m5, err));
+    TEST_ASSERT_TRUE(m5 == SA(PS_M5));
+    HapPeer peer;
+    TEST_ASSERT_TRUE(ps.m6(SA(PS_M6), peer, err));
+    TEST_ASSERT_TRUE(peer.id == SA(PS_TV_ID));
+    TEST_ASSERT_EQUAL_MEMORY(PS_TV_PK, peer.pk, 32);
+    hapSetRandom(nullptr);
+}
+
+void test_pair_setup_wrong_pin_error()
+{
+    g_rnd = PS_A;
+    hapSetRandom(rndFixed);
+    HapPairSetup ps(meIdentity(), PS_PIN_STR);
+    ps.m1();
+    std::string m3, m5, err;
+    TEST_ASSERT_TRUE(ps.m2(SA(PS_M2), m3, err));
+    // the TV rejects the proof: state 4 + error 2 (authentication)
+    TEST_ASSERT_FALSE(ps.m4(tlv8Encode({{0x06, "\x04"}, {0x07, "\x02"}}), m5, err));
+    TEST_ASSERT_EQUAL_STRING("wrong pin", err.c_str());
+    // other errors keep their number
+    HapPairSetup p2(meIdentity(), PS_PIN_STR);
+    p2.m1();
+    TEST_ASSERT_FALSE(p2.m2(tlv8Encode({{0x06, "\x02"}, {0x07, "\x06"}}), m3, err));
+    TEST_ASSERT_EQUAL_STRING("pairing failed 6", err.c_str());
+    // a wrong-PIN client against the same TV: its server proof does not match
+    HapPairSetup p3(meIdentity(), "0000");
+    p3.m1();
+    TEST_ASSERT_TRUE(p3.m2(SA(PS_M2), m3, err));
+    TEST_ASSERT_FALSE(p3.m4(SA(PS_M4), m5, err));
+    TEST_ASSERT_EQUAL_STRING("wrong pin", err.c_str());
+    hapSetRandom(nullptr);
+}
+
+void test_pair_setup_rejects_bad_m6_signature()
+{
+    g_rnd = PS_A;
+    hapSetRandom(rndFixed);
+    HapPairSetup ps(meIdentity(), PS_PIN_STR);
+    ps.m1();
+    std::string m3, m5, err;
+    TEST_ASSERT_TRUE(ps.m2(SA(PS_M2), m3, err));
+    TEST_ASSERT_TRUE(ps.m4(SA(PS_M4), m5, err));
+    HapPeer peer;
+    TEST_ASSERT_FALSE(ps.m6(SA(PS_M6_BADSIG), peer, err));
+    TEST_ASSERT_EQUAL_STRING("bad signature from the tv", err.c_str());
+    hapSetRandom(nullptr);
+}
+
+void test_pair_verify_matches_transcript()
+{
+    g_rnd = PV_ME_EPH_SK;
+    hapSetRandom(rndFixed);
+    HapPeer tv;
+    tv.id = SA(PS_TV_ID);
+    memcpy(tv.pk, PS_TV_PK, 32);
+    HapPairVerify pv(meIdentity(), tv);
+    TEST_ASSERT_TRUE(pv.m1() == SA(PV_M1));
+    std::string m3, err;
+    TEST_ASSERT_TRUE(pv.m2(SA(PV_M2), m3, err));
+    TEST_ASSERT_TRUE(m3 == SA(PV_M3));
+    TEST_ASSERT_TRUE(pv.m4(SA(PV_M4), err));
+    TEST_ASSERT_EQUAL_MEMORY(PV_SHARED, pv.shared(), 32);
+    hapSetRandom(nullptr);
+}
+
+void test_pair_verify_rejects_unknown_tv_key()
+{
+    g_rnd = PV_ME_EPH_SK;
+    hapSetRandom(rndFixed);
+    HapPeer tv;
+    tv.id = SA(PS_TV_ID);
+    memcpy(tv.pk, PS_TV_PK, 32);
+    tv.pk[3] ^= 1;  // a different long-term key than the TV signs with
+    HapPairVerify pv(meIdentity(), tv);
+    pv.m1();
+    std::string m3, err;
+    TEST_ASSERT_FALSE(pv.m2(SA(PV_M2), m3, err));
+    TEST_ASSERT_EQUAL_STRING("bad signature from the tv", err.c_str());
+    // and a TV that names a different identity
+    g_rnd = PV_ME_EPH_SK;
+    HapPeer other;
+    other.id = "someone-else";
+    memcpy(other.pk, PS_TV_PK, 32);
+    HapPairVerify pv2(meIdentity(), other);
+    pv2.m1();
+    TEST_ASSERT_FALSE(pv2.m2(SA(PV_M2), m3, err));
+    TEST_ASSERT_EQUAL_STRING("unknown tv", err.c_str());
+    hapSetRandom(nullptr);
+}
+
+static HapCipher *ctl() { return new HapCipher(PV_SHARED, "Control-Salt", "Control-Write-Encryption-Key", "Control-Read-Encryption-Key"); }
+
+// What we write, a TV reads with the keys swapped; the fixture holds both.
+void test_cipher_round_trip_1024_boundary()
+{
+    HapCipher *w = ctl();
+    TEST_ASSERT_TRUE(w->seal(SA(CIPHER_PLAIN)) == SA(CIPHER_SEALED));
+    delete w;
+    // frame counts: 1023 -> 1, 1024 -> 1, 1025 -> 2 (each frame is 2 + n + 16)
+    size_t lens[3] = {1023, 1024, 1025}, frames[3] = {1, 1, 2};
+    for (int i = 0; i < 3; i++) {
+        HapCipher c(PV_SHARED, "Control-Salt", "Control-Write-Encryption-Key", "Control-Read-Encryption-Key");
+        std::string sealed = c.seal(std::string(lens[i], 'a'));
+        TEST_ASSERT_EQUAL(lens[i] + frames[i] * 18, sealed.size());
+    }
+    // what the TV wrote opens with our read key
+    HapCipher r(PV_SHARED, "Control-Salt", "Control-Write-Encryption-Key", "Control-Read-Encryption-Key");
+    std::string out;
+    std::string tv = SA(CIPHER_TV_SEALED);
+    TEST_ASSERT_TRUE(r.open((const uint8_t *)tv.data(), tv.size(), out));
+    TEST_ASSERT_TRUE(out == SA(CIPHER_PLAIN));
+}
+
+void test_cipher_open_fed_byte_by_byte()
+{
+    HapCipher *r = ctl();
+    std::string tv = SA(CIPHER_TV_SEALED), out;
+    for (size_t i = 0; i < tv.size(); i++)
+        TEST_ASSERT_TRUE(r->open((const uint8_t *)tv.data() + i, 1, out));
+    TEST_ASSERT_TRUE(out == SA(CIPHER_PLAIN));
+    delete r;
+}
+
+void test_cipher_open_two_and_a_half_frames()
+{
+    HapCipher *r = ctl();
+    std::string tv = SA(CIPHER_TV_SEALED), out;   // 2500 bytes = 2 full frames + 452
+    size_t cut = 2 * 1042 + 100;
+    TEST_ASSERT_TRUE(r->open((const uint8_t *)tv.data(), cut, out));
+    TEST_ASSERT_EQUAL(2048, out.size());
+    TEST_ASSERT_TRUE(r->open((const uint8_t *)tv.data() + cut, tv.size() - cut, out));
+    TEST_ASSERT_TRUE(out == SA(CIPHER_PLAIN));
+    delete r;
+}
+
+void test_cipher_open_rejects_bad_tag()
+{
+    HapCipher *r = ctl();
+    std::string tv = SA(CIPHER_TV_SEALED), out;
+    tv[1040] ^= 1;  // inside the first frame's tag
+    TEST_ASSERT_FALSE(r->open((const uint8_t *)tv.data(), tv.size(), out));
+    TEST_ASSERT_EQUAL(0, out.size());
+    // the cipher stays failed
+    std::string good = SA(CIPHER_TV_SEALED);
+    TEST_ASSERT_FALSE(r->open((const uint8_t *)good.data(), good.size(), out));
+    delete r;
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -228,5 +425,15 @@ int main()
     RUN_TEST(test_srp_rejects_wrong_server_proof);
     RUN_TEST(test_srp_rejects_zero_B);
     RUN_TEST(test_srp_pin_is_a_string);
+    RUN_TEST(test_tlv8_splits_and_joins_long_values);
+    RUN_TEST(test_pair_setup_matches_transcript);
+    RUN_TEST(test_pair_setup_wrong_pin_error);
+    RUN_TEST(test_pair_setup_rejects_bad_m6_signature);
+    RUN_TEST(test_pair_verify_matches_transcript);
+    RUN_TEST(test_pair_verify_rejects_unknown_tv_key);
+    RUN_TEST(test_cipher_round_trip_1024_boundary);
+    RUN_TEST(test_cipher_open_fed_byte_by_byte);
+    RUN_TEST(test_cipher_open_two_and_a_half_frames);
+    RUN_TEST(test_cipher_open_rejects_bad_tag);
     return UNITY_END();
 }
