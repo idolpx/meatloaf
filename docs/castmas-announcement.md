@@ -66,6 +66,12 @@ LOAD"ML:CASTMAS",8
 RUN
 ```
 
+Thanks to [CodeMonkeyATL](https://github.com/CodeMonkeyATL) for the VIC20 version:
+```
+LOAD"ML:CASTMAS20",8
+RUN
+```
+
 Point it at your TV and have a very retro Christmas. 🎄🕹️
 
 *#MeatloafManiacs #Commodore64 #C64 #RetroComputing*
