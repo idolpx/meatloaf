@@ -20,6 +20,8 @@
 #include <cstring>
 #include <string>
 #include "cast_hap_crypto.h"
+#include "cast_hap_srp.h"
+#include "fixtures/srp_vector.h"
 
 static std::string hex(const uint8_t *p, size_t n)
 {
@@ -159,6 +161,55 @@ void test_random_override()
     hapSetRandom(nullptr);
 }
 
+
+static HapSrpClient *srpFixtureStart(const char *pin)
+{
+    return hapSrpStart(SRP_SALT, SRP_B, sizeof(SRP_B), pin, SRP_A_PRIV);
+}
+
+void test_srp_matches_srptools_vector()
+{
+    HapSrpClient *c = srpFixtureStart(SRP_PIN);
+    TEST_ASSERT_NOT_NULL(c);
+    TEST_ASSERT_EQUAL(384, hapSrpA(c).size());
+    TEST_ASSERT_EQUAL_MEMORY(SRP_A, hapSrpA(c).data(), 384);
+    TEST_ASSERT_EQUAL_MEMORY(SRP_M1, hapSrpProof(c), 64);
+    TEST_ASSERT_EQUAL_MEMORY(SRP_K, hapSrpKey(c), 64);
+    TEST_ASSERT_TRUE(hapSrpVerifyServer(c, SRP_M2, 64));
+    hapSrpFree(c);
+}
+
+void test_srp_rejects_wrong_server_proof()
+{
+    HapSrpClient *c = srpFixtureStart(SRP_PIN);
+    TEST_ASSERT_NOT_NULL(c);
+    uint8_t m2[64];
+    memcpy(m2, SRP_M2, 64);
+    m2[10] ^= 1;
+    TEST_ASSERT_FALSE(hapSrpVerifyServer(c, m2, 64));
+    TEST_ASSERT_FALSE(hapSrpVerifyServer(c, SRP_M2, 63));
+    hapSrpFree(c);
+}
+
+void test_srp_rejects_zero_B()
+{
+    // B = N and B = 0 are both 0 mod N.
+    TEST_ASSERT_NULL(hapSrpStart(SRP_SALT, SRP_N, sizeof(SRP_N), SRP_PIN, SRP_A_PRIV));
+    uint8_t zero[384] = {0};
+    TEST_ASSERT_NULL(hapSrpStart(SRP_SALT, zero, sizeof(zero), SRP_PIN, SRP_A_PRIV));
+}
+
+void test_srp_pin_is_a_string()
+{
+    HapSrpClient *a = srpFixtureStart("0123");
+    HapSrpClient *b = srpFixtureStart("123");
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(b);
+    TEST_ASSERT_TRUE(memcmp(hapSrpProof(a), hapSrpProof(b), 64) != 0);
+    hapSrpFree(a);
+    hapSrpFree(b);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -173,5 +224,9 @@ int main()
     RUN_TEST(test_chacha20poly1305_rfc8439_2_8_2);
     RUN_TEST(test_nonce_layouts);
     RUN_TEST(test_random_override);
+    RUN_TEST(test_srp_matches_srptools_vector);
+    RUN_TEST(test_srp_rejects_wrong_server_proof);
+    RUN_TEST(test_srp_rejects_zero_B);
+    RUN_TEST(test_srp_pin_is_a_string);
     return UNITY_END();
 }
