@@ -464,6 +464,22 @@ void test_steps_must_run_in_order()
     hapSetRandom(nullptr);
 }
 
+void test_pair_verify_m4_error2_means_tv_no_longer_paired()
+{
+    g_rnd = PV_ME_EPH_SK;
+    hapSetRandom(rndFixed);
+    HapPeer tv;
+    tv.id = SA(PS_TV_ID);
+    memcpy(tv.pk, PS_TV_PK, 32);
+    HapPairVerify pv(meIdentity(), tv);
+    pv.m1();
+    std::string m3, err;
+    TEST_ASSERT_TRUE(pv.m2(SA(PV_M2), m3, err));
+    TEST_ASSERT_FALSE(pv.m4(tlv8Encode({{0x06, "\x04"}, {0x07, "\x02"}}), err));
+    TEST_ASSERT_EQUAL_STRING("tv no longer paired", err.c_str());
+    hapSetRandom(nullptr);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -495,5 +511,6 @@ int main()
     RUN_TEST(test_pair_verify_error2_means_tv_no_longer_paired);
     RUN_TEST(test_cipher_open_rejects_oversize_frame);
     RUN_TEST(test_steps_must_run_in_order);
+    RUN_TEST(test_pair_verify_m4_error2_means_tv_no_longer_paired);
     return UNITY_END();
 }
