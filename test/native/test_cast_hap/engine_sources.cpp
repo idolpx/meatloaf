@@ -22,3 +22,4 @@ extern "C" {
 #include "../../../components/monocypher/monocypher-ed25519.c"
 }
 #include "../../../lib/meatloaf/service/cast/cast_hap_crypto.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_hap_srp.cpp"
