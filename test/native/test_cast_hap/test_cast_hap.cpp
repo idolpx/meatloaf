@@ -22,6 +22,9 @@
 #include "cast_hap_crypto.h"
 #include "cast_hap_srp.h"
 #include "cast_hap.h"
+#include "cast_bplist.h"
+#include <fstream>
+#include <sstream>
 #include "fixtures/srp_vector.h"
 #include "fixtures/hap_transcript.h"
 
@@ -480,6 +483,145 @@ void test_pair_verify_m4_error2_means_tv_no_longer_paired()
     hapSetRandom(nullptr);
 }
 
+
+// ---- binary plist ----
+static std::string fixture(const char *name)
+{
+    std::string f = __FILE__;
+    f = f.substr(0, f.find_last_of('/')) + "/fixtures/tvos/" + name;
+    std::ifstream in(f, std::ios::binary);
+    TEST_ASSERT_TRUE_MESSAGE(in.good(), f.c_str());
+    std::stringstream ss; ss << in.rdbuf();
+    return ss.str();
+}
+
+void test_bplist_round_trip_all_types()
+{
+    BValue inner = BValue::dictionary();
+    inner.dict.emplace_back("k", BValue::integer(7));
+    BValue d = BValue::dictionary();
+    d.dict.emplace_back("null", BValue());
+    d.dict.emplace_back("t", BValue::boolean(true));
+    d.dict.emplace_back("f", BValue::boolean(false));
+    d.dict.emplace_back("i0", BValue::integer(0));
+    d.dict.emplace_back("i300", BValue::integer(300));
+    d.dict.emplace_back("i70000", BValue::integer(70000));
+    d.dict.emplace_back("big", BValue::integer(5000000000LL));
+    d.dict.emplace_back("neg", BValue::integer(-42));
+    d.dict.emplace_back("real", BValue::real(3.25));
+    d.dict.emplace_back("ascii", BValue::str("hello"));
+    d.dict.emplace_back("utf8", BValue::str("caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x8D\x95"));
+    d.dict.emplace_back("long", BValue::str(std::string(300, 'x')));
+    d.dict.emplace_back("data", BValue::data(std::string("\x00\x01\xff", 3)));
+    d.dict.emplace_back("nested", BValue::data(bplistEncode(inner)));
+    BValue a = BValue::array();
+    a.arr.push_back(BValue::integer(1)); a.arr.push_back(BValue::str("two")); a.arr.push_back(inner);
+    d.dict.emplace_back("arr", a);
+    std::string enc = bplistEncode(d);
+    BValue o;
+    TEST_ASSERT_TRUE(bplistDecode(enc, o));
+    TEST_ASSERT_EQUAL_STRING(enc.c_str(), bplistEncode(o).c_str());
+    TEST_ASSERT_EQUAL(-42, o.get("neg")->i);
+    TEST_ASSERT_EQUAL(5000000000LL, o.get("big")->i);
+    TEST_ASSERT_TRUE(o.get("real")->r == 3.25);
+    TEST_ASSERT_TRUE(o.get("t")->b);
+    TEST_ASSERT_EQUAL_STRING("caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x8D\x95", o.get("utf8")->s.c_str());
+    TEST_ASSERT_EQUAL(300, o.get("long")->s.size());
+    TEST_ASSERT_EQUAL(3, o.get("data")->s.size());
+    BValue n;
+    TEST_ASSERT_TRUE(bplistDecode(o.get("nested")->s, n));
+    TEST_ASSERT_EQUAL(7, n.get("k")->i);
+    TEST_ASSERT_EQUAL(3, o.get("arr")->arr.size());
+    TEST_ASSERT_NULL(o.get("missing"));
+    TEST_ASSERT_NULL(o.get("i0")->get("x"));
+}
+
+void test_bplist_decodes_tv_setup_reply()
+{
+    BValue v;
+    TEST_ASSERT_TRUE(bplistDecode(fixture("resp_setup_session.bin"), v));
+    TEST_ASSERT_EQUAL(49172, v.get("eventPort")->i);
+    TEST_ASSERT_TRUE(v.get("skipRecord")->b);
+}
+
+void test_bplist_decodes_stream_reply()
+{
+    BValue v;
+    TEST_ASSERT_TRUE(bplistDecode(fixture("resp_setup_stream.bin"), v));
+    const BValue *streams = v.get("streams");
+    if (streams && streams->type == BValue::Array && !streams->arr.empty())
+        TEST_ASSERT_EQUAL(1, streams->arr[0].get("streamID")->i);
+    else
+        TEST_ASSERT_EQUAL(1, v.get("streamID")->i);
+}
+
+void test_bplist_decodes_nested_playbackinfo()
+{
+    BValue v, in;
+    TEST_ASSERT_TRUE(bplistDecode(fixture("event_playbackinfo_response.bin"), v));
+    const BValue *data = v.get("params")->get("data");
+    TEST_ASSERT_EQUAL(BValue::Data, data->type);
+    TEST_ASSERT_TRUE(bplistDecode(data->s, in));
+    TEST_ASSERT_EQUAL_STRING("response", in.get("kind")->s.c_str());
+    const BValue *info = in.get("info");
+    TEST_ASSERT_EQUAL_STRING("playing", info->get("playbackState")->s.c_str());
+    TEST_ASSERT_EQUAL(599999, info->get("duration")->get("value")->i);
+    TEST_ASSERT_EQUAL(1000, info->get("duration")->get("timescale")->i);
+}
+
+void test_bplist_reencodes_insert_queue_item()
+{
+    BValue v, w;
+    TEST_ASSERT_TRUE(bplistDecode(fixture("req_insert_queue_item.bin"), v));
+    std::string enc = bplistEncode(v);
+    TEST_ASSERT_TRUE(bplistDecode(enc, w));
+    TEST_ASSERT_EQUAL_STRING(enc.c_str(), bplistEncode(w).c_str());
+    BValue a, b;
+    TEST_ASSERT_TRUE(bplistDecode(v.get("params")->get("data")->s, a));
+    TEST_ASSERT_TRUE(bplistDecode(w.get("params")->get("data")->s, b));
+    TEST_ASSERT_EQUAL_STRING(bplistEncode(a).c_str(), bplistEncode(b).c_str());
+}
+
+void test_bplist_decodes_all_fixtures()
+{
+    const char *names[] = {"event_current_item_changed", "event_playbackinfo_response", "event_state_loading",
+        "event_state_paused", "event_state_playing", "req_insert_queue_item", "req_playbackinfo", "req_set_rate_0",
+        "req_set_rate_1", "req_setup_session", "req_setup_stream", "resp_feedback", "resp_setup_session", "resp_setup_stream"};
+    for (const char *n : names) {
+        BValue v;
+        TEST_ASSERT_TRUE_MESSAGE(bplistDecode(fixture((std::string(n) + ".bin").c_str()), v), n);
+    }
+}
+
+void test_bplist_rejects_truncated()
+{
+    const char *names[] = {"req_setup_session", "event_playbackinfo_response", "req_insert_queue_item"};
+    for (const char *n : names) {
+        std::string f = fixture((std::string(n) + ".bin").c_str());
+        for (size_t len = 0; len < f.size(); len++) {
+            BValue v;
+            TEST_ASSERT_FALSE(bplistDecode(f.substr(0, len), v));
+        }
+    }
+}
+
+void test_bplist_rejects_cycle_and_deep_nesting()
+{
+    // single array whose element ref points at itself
+    std::string s = "bplist00";
+    s += (char)0xA1; s += (char)0x00;       // obj0: array [ref 0]
+    s += (char)0x08;                         // offset table at 10
+    s.append(6, '\0'); s += (char)1; s += (char)1;
+    s.append(7, '\0'); s += (char)1;         // numObjects 1
+    s.append(8, '\0');                       // top 0
+    s.append(7, '\0'); s += (char)10;        // table offset 10
+    BValue v;
+    TEST_ASSERT_FALSE(bplistDecode(s, v));
+    BValue deep = BValue::integer(1);
+    for (int i = 0; i < 40; i++) { BValue a = BValue::array(); a.arr.push_back(deep); deep = a; }
+    TEST_ASSERT_FALSE(bplistDecode(bplistEncode(deep), v));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -512,5 +654,13 @@ int main()
     RUN_TEST(test_cipher_open_rejects_oversize_frame);
     RUN_TEST(test_steps_must_run_in_order);
     RUN_TEST(test_pair_verify_m4_error2_means_tv_no_longer_paired);
+    RUN_TEST(test_bplist_round_trip_all_types);
+    RUN_TEST(test_bplist_decodes_tv_setup_reply);
+    RUN_TEST(test_bplist_decodes_stream_reply);
+    RUN_TEST(test_bplist_decodes_nested_playbackinfo);
+    RUN_TEST(test_bplist_reencodes_insert_queue_item);
+    RUN_TEST(test_bplist_decodes_all_fixtures);
+    RUN_TEST(test_bplist_rejects_truncated);
+    RUN_TEST(test_bplist_rejects_cycle_and_deep_nesting);
     return UNITY_END();
 }
