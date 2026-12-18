@@ -288,7 +288,14 @@ void test_pair_setup_wrong_pin_error()
     p3.m1();
     TEST_ASSERT_TRUE(p3.m2(SA(PS_M2), m3, err));
     TEST_ASSERT_FALSE(p3.m4(SA(PS_M4), m5, err));
-    TEST_ASSERT_EQUAL_STRING("wrong pin", err.c_str());
+    TEST_ASSERT_EQUAL_STRING("tv proof mismatch", err.c_str());
+    // a missing proof TLV is the same
+    HapPairSetup p4(meIdentity(), PS_PIN_STR);
+    g_rnd = PS_A;
+    p4.m1();
+    TEST_ASSERT_TRUE(p4.m2(SA(PS_M2), m3, err));
+    TEST_ASSERT_FALSE(p4.m4(tlv8Encode({{0x06, "\x04"}}), m5, err));
+    TEST_ASSERT_EQUAL_STRING("tv proof mismatch", err.c_str());
     hapSetRandom(nullptr);
 }
 
@@ -407,6 +414,56 @@ void test_cipher_open_rejects_bad_tag()
     delete r;
 }
 
+void test_pair_verify_error2_means_tv_no_longer_paired()
+{
+    g_rnd = PV_ME_EPH_SK;
+    hapSetRandom(rndFixed);
+    HapPeer tv;
+    tv.id = SA(PS_TV_ID);
+    memcpy(tv.pk, PS_TV_PK, 32);
+    HapPairVerify pv(meIdentity(), tv);
+    pv.m1();
+    std::string m3, err;
+    TEST_ASSERT_FALSE(pv.m2(tlv8Encode({{0x06, "\x02"}, {0x07, "\x02"}}), m3, err));
+    TEST_ASSERT_EQUAL_STRING("tv no longer paired", err.c_str());
+    hapSetRandom(nullptr);
+}
+
+void test_cipher_open_rejects_oversize_frame()
+{
+    HapCipher *r = ctl();
+    uint8_t hdr[2] = {0x01, 0x04};  // 1025
+    std::string out;
+    TEST_ASSERT_FALSE(r->open(hdr, 2, out));
+    std::string good = SA(CIPHER_TV_SEALED);
+    TEST_ASSERT_FALSE(r->open((const uint8_t *)good.data(), good.size(), out));  // sticky
+    delete r;
+}
+
+void test_steps_must_run_in_order()
+{
+    std::string m5, m3, err;
+    HapPeer peer;
+    HapPairSetup a(meIdentity(), PS_PIN_STR);
+    TEST_ASSERT_FALSE(a.m4(SA(PS_M4), m5, err));
+    TEST_ASSERT_EQUAL_STRING("pairing out of order", err.c_str());
+    TEST_ASSERT_FALSE(a.m6(SA(PS_M6), peer, err));
+    TEST_ASSERT_EQUAL_STRING("pairing out of order", err.c_str());
+    g_rnd = PS_A;
+    hapSetRandom(rndFixed);
+    HapPairSetup b(meIdentity(), PS_PIN_STR);
+    TEST_ASSERT_TRUE(b.m2(SA(PS_M2), m3, err));
+    TEST_ASSERT_FALSE(b.m6(SA(PS_M6), peer, err));   // m4 not done
+    TEST_ASSERT_EQUAL_STRING("pairing out of order", err.c_str());
+    HapPeer tv;
+    tv.id = SA(PS_TV_ID);
+    memcpy(tv.pk, PS_TV_PK, 32);
+    HapPairVerify pv(meIdentity(), tv);
+    TEST_ASSERT_FALSE(pv.m4(SA(PV_M4), err));
+    TEST_ASSERT_EQUAL_STRING("pairing out of order", err.c_str());
+    hapSetRandom(nullptr);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -435,5 +492,8 @@ int main()
     RUN_TEST(test_cipher_open_fed_byte_by_byte);
     RUN_TEST(test_cipher_open_two_and_a_half_frames);
     RUN_TEST(test_cipher_open_rejects_bad_tag);
+    RUN_TEST(test_pair_verify_error2_means_tv_no_longer_paired);
+    RUN_TEST(test_cipher_open_rejects_oversize_frame);
+    RUN_TEST(test_steps_must_run_in_order);
     return UNITY_END();
 }

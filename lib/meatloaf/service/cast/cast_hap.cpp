@@ -22,6 +22,8 @@
 
 #include <cstring>
 
+#include "monocypher.h"
+
 namespace {
 
 enum : uint8_t { T_METHOD = 0, T_ID = 1, T_SALT = 2, T_PK = 3, T_PROOF = 4, T_ENC = 5,
@@ -31,12 +33,14 @@ std::string one(uint8_t b) { return std::string(1, (char)b); }
 std::string bytes(const uint8_t *p, size_t n) { return std::string((const char *)p, n); }
 
 // Pairing messages carry either an error TLV or the expected state.
-bool checkReply(const std::map<uint8_t, std::string> &t, uint8_t state, std::string &err)
+// authMsg is what error 2 (authentication) means for the caller.
+bool checkReply(const std::map<uint8_t, std::string> &t, uint8_t state, std::string &err,
+                const char *authMsg = "wrong pin")
 {
     auto e = t.find(T_ERROR);
     if (e != t.end()) {
         uint8_t n = e->second.empty() ? 0 : (uint8_t)e->second[0];
-        err = (n == 2) ? "wrong pin" : "pairing failed " + std::to_string(n);
+        err = (n == 2) ? authMsg : "pairing failed " + std::to_string(n);
         return false;
     }
     auto s = t.find(T_STATE);
@@ -115,9 +119,11 @@ HapPairSetup::HapPairSetup(const HapIdentity &me, const std::string &pin) : me_(
 HapPairSetup::~HapPairSetup()
 {
     if (srp_) hapSrpFree(srp_);
-    memset(sessionKey_, 0, sizeof(sessionKey_));
-    memset(controllerX_, 0, sizeof(controllerX_));
-    memset(me_.seed, 0, sizeof(me_.seed));
+    crypto_wipe(sessionKey_, sizeof(sessionKey_));
+    crypto_wipe(controllerX_, sizeof(controllerX_));
+    crypto_wipe(accessoryX_, sizeof(accessoryX_));
+    crypto_wipe(me_.seed, sizeof(me_.seed));
+    if (!pin_.empty()) crypto_wipe((uint8_t *)&pin_[0], pin_.size());
 }
 
 std::string HapPairSetup::m1()
@@ -145,16 +151,18 @@ bool HapPairSetup::m2(const std::string &body, std::string &m3, std::string &err
     const std::vector<uint8_t> &A = hapSrpA(srp_);
     m3 = tlv8Encode({{T_STATE, one(3)}, {T_PK, bytes(A.data(), A.size())},
                      {T_PROOF, bytes(hapSrpProof(srp_), 64)}});
+    step_ = 2;
     return true;
 }
 
 bool HapPairSetup::m4(const std::string &body, std::string &m5, std::string &err)
 {
     std::map<uint8_t, std::string> t;
-    if (!srp_ || !tlv8Decode(body, t)) { err = "unexpected pairing reply"; return false; }
+    if (step_ != 2 || !srp_) { err = "pairing out of order"; return false; }
+    if (!tlv8Decode(body, t)) { err = "unexpected pairing reply"; return false; }
     if (!checkReply(t, 4, err)) return false;
     if (!hapSrpVerifyServer(srp_, (const uint8_t *)t[T_PROOF].data(), t[T_PROOF].size())) {
-        err = "wrong pin";
+        err = "tv proof mismatch";
         return false;
     }
     std::string info = bytes(controllerX_, 32) + me_.id + bytes(me_.pk, 32);
@@ -162,12 +170,14 @@ bool HapPairSetup::m4(const std::string &body, std::string &m5, std::string &err
     hapEd25519Sign(me_.seed, (const uint8_t *)info.data(), info.size(), sig);
     std::string inner = tlv8Encode({{T_ID, me_.id}, {T_PK, bytes(me_.pk, 32)}, {T_SIG, bytes(sig, 64)}});
     m5 = tlv8Encode({{T_STATE, one(5)}, {T_ENC, sealLabel(sessionKey_, "PS-Msg05", inner)}});
+    step_ = 4;
     return true;
 }
 
 bool HapPairSetup::m6(const std::string &body, HapPeer &peer, std::string &err)
 {
     std::map<uint8_t, std::string> t, in;
+    if (step_ != 4) { err = "pairing out of order"; return false; }
     if (!tlv8Decode(body, t)) { err = "unexpected pairing reply"; return false; }
     if (!checkReply(t, 6, err)) return false;
     std::string plain;
@@ -194,6 +204,13 @@ bool HapPairSetup::m6(const std::string &body, HapPeer &peer, std::string &err)
 
 HapPairVerify::HapPairVerify(const HapIdentity &me, const HapPeer &peer) : me_(me), peer_(peer) {}
 
+HapPairVerify::~HapPairVerify()
+{
+    crypto_wipe(sk_, sizeof(sk_));
+    crypto_wipe(shared_, sizeof(shared_));
+    crypto_wipe(me_.seed, sizeof(me_.seed));
+}
+
 std::string HapPairVerify::m1()
 {
     hapRandom(sk_, 32);
@@ -205,22 +222,26 @@ bool HapPairVerify::m2(const std::string &body, std::string &m3, std::string &er
 {
     std::map<uint8_t, std::string> t, in;
     if (!tlv8Decode(body, t)) { err = "unexpected pairing reply"; return false; }
-    if (!checkReply(t, 2, err)) return false;
+    // error 2 here means the TV no longer has our pairing, not a bad PIN
+    if (!checkReply(t, 2, err, "tv no longer paired")) return false;
     if (t[T_PK].size() != 32) { err = "unexpected pairing reply"; return false; }
     memcpy(tvPub_, t[T_PK].data(), 32);
     if (!hapX25519Shared(sk_, tvPub_, shared_)) { err = "bad tv public key"; return false; }
     uint8_t skey[32];
     derive(shared_, 32, "Pair-Verify-Encrypt-Salt", "Pair-Verify-Encrypt-Info", skey);
     std::string plain;
-    if (!openLabel(skey, "PV-Msg02", t[T_ENC], plain) || !tlv8Decode(plain, in)) {
+    bool opened = openLabel(skey, "PV-Msg02", t[T_ENC], plain) && tlv8Decode(plain, in);
+    if (!opened) {
+        crypto_wipe(skey, sizeof(skey));
         err = "cannot decrypt the tv's answer";
         return false;
     }
-    if (in[T_ID] != peer_.id) { err = "unknown tv"; return false; }
-    if (in[T_SIG].size() != 64) { err = "unexpected pairing reply"; return false; }
+    if (in[T_ID] != peer_.id) { crypto_wipe(skey, sizeof(skey)); err = "unknown tv"; return false; }
+    if (in[T_SIG].size() != 64) { crypto_wipe(skey, sizeof(skey)); err = "unexpected pairing reply"; return false; }
     std::string info = bytes(tvPub_, 32) + in[T_ID] + bytes(pub_, 32);
     if (!hapEd25519Verify(peer_.pk, (const uint8_t *)info.data(), info.size(),
                           (const uint8_t *)in[T_SIG].data())) {
+        crypto_wipe(skey, sizeof(skey));
         err = "bad signature from the tv";
         return false;
     }
@@ -229,14 +250,17 @@ bool HapPairVerify::m2(const std::string &body, std::string &m3, std::string &er
     hapEd25519Sign(me_.seed, (const uint8_t *)mine.data(), mine.size(), sig);
     std::string inner = tlv8Encode({{T_ID, me_.id}, {T_SIG, bytes(sig, 64)}});
     m3 = tlv8Encode({{T_STATE, one(3)}, {T_ENC, sealLabel(skey, "PV-Msg03", inner)}});
+    crypto_wipe(skey, sizeof(skey));
+    gotM2_ = true;
     return true;
 }
 
 bool HapPairVerify::m4(const std::string &body, std::string &err)
 {
     std::map<uint8_t, std::string> t;
+    if (!gotM2_) { err = "pairing out of order"; return false; }
     if (!tlv8Decode(body, t)) { err = "unexpected pairing reply"; return false; }
-    return checkReply(t, 4, err);
+    return checkReply(t, 4, err, "tv no longer paired");
 }
 
 // ---- frame cipher ----------------------------------------------------------
@@ -245,6 +269,12 @@ HapCipher::HapCipher(const uint8_t *shared, const char *salt, const char *writeI
 {
     hapHkdfSha512(shared, 32, salt, writeInfo, wkey_, 32);
     hapHkdfSha512(shared, 32, salt, readInfo, rkey_, 32);
+}
+
+HapCipher::~HapCipher()
+{
+    crypto_wipe(wkey_, sizeof(wkey_));
+    crypto_wipe(rkey_, sizeof(rkey_));
 }
 
 std::string HapCipher::seal(const std::string &plain)
@@ -274,6 +304,7 @@ bool HapCipher::open(const uint8_t *data, size_t n, std::string &out)
     while (pending_.size() - used >= 2) {
         const uint8_t *p = (const uint8_t *)pending_.data() + used;
         size_t len = p[0] | (size_t)p[1] << 8;
+        if (len > 1024) { failed_ = true; pending_.clear(); return false; }
         if (pending_.size() - used < 2 + len + 16) break;
         uint8_t nonce[12];
         hapCounterNonce(rcount_, nonce);
