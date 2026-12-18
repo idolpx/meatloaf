@@ -520,7 +520,11 @@ void test_bplist_round_trip_all_types()
     std::string enc = bplistEncode(d);
     BValue o;
     TEST_ASSERT_TRUE(bplistDecode(enc, o));
-    TEST_ASSERT_EQUAL_STRING(enc.c_str(), bplistEncode(o).c_str());
+    {
+        std::string e2 = bplistEncode(o);
+        TEST_ASSERT_EQUAL_UINT32(enc.size(), e2.size());
+        TEST_ASSERT_EQUAL_MEMORY(enc.data(), e2.data(), enc.size());
+    }
     TEST_ASSERT_EQUAL(-42, o.get("neg")->i);
     TEST_ASSERT_EQUAL(5000000000LL, o.get("big")->i);
     TEST_ASSERT_TRUE(o.get("real")->r == 3.25);
@@ -575,11 +579,17 @@ void test_bplist_reencodes_insert_queue_item()
     TEST_ASSERT_TRUE(bplistDecode(fixture("req_insert_queue_item.bin"), v));
     std::string enc = bplistEncode(v);
     TEST_ASSERT_TRUE(bplistDecode(enc, w));
-    TEST_ASSERT_EQUAL_STRING(enc.c_str(), bplistEncode(w).c_str());
+    {
+        std::string e2 = bplistEncode(w);
+        TEST_ASSERT_EQUAL_UINT32(enc.size(), e2.size());
+        TEST_ASSERT_EQUAL_MEMORY(enc.data(), e2.data(), enc.size());
+    }
     BValue a, b;
     TEST_ASSERT_TRUE(bplistDecode(v.get("params")->get("data")->s, a));
     TEST_ASSERT_TRUE(bplistDecode(w.get("params")->get("data")->s, b));
-    TEST_ASSERT_EQUAL_STRING(bplistEncode(a).c_str(), bplistEncode(b).c_str());
+    std::string ea = bplistEncode(a), eb = bplistEncode(b);
+    TEST_ASSERT_EQUAL_UINT32(ea.size(), eb.size());
+    TEST_ASSERT_EQUAL_MEMORY(ea.data(), eb.data(), ea.size());
 }
 
 void test_bplist_decodes_all_fixtures()
@@ -622,6 +632,95 @@ void test_bplist_rejects_cycle_and_deep_nesting()
     TEST_ASSERT_FALSE(bplistDecode(bplistEncode(deep), v));
 }
 
+
+static std::string fromHex(const char *h)
+{
+    std::string s;
+    for (size_t i = 0; h[i] && h[i + 1]; i += 2) { unsigned v; sscanf(h + i, "%2x", &v); s += (char)v; }
+    return s;
+}
+
+// Golden: bytes from Python's plistlib (this encoder produces them identically):
+//   import plistlib
+//   d = {"i":300,"n":-5,"a":"hello","u":"caf\u00e9","r":1.5,"b":True,"d":b"\x00\x01\xff"}
+//   plistlib.dumps(d, fmt=plistlib.FMT_BINARY, sort_keys=False).hex()
+static const char *GOLDEN_HEX =
+    "62706c6973743030d70102030405060708090a0b0c0d0e5169516e5161517551725162516411012c13fffffffffffffffb55"
+    "68656c6c6f6400630061006600e9233ff800000000000009430001ff0817191b1d1f21232528313740494a00000000000001"
+    "01000000000000000f0000000000000000000000000000004e";
+
+void test_bplist_encoder_matches_plistlib_golden()
+{
+    BValue d = BValue::dictionary();
+    d.dict.emplace_back("i", BValue::integer(300));
+    d.dict.emplace_back("n", BValue::integer(-5));
+    d.dict.emplace_back("a", BValue::str("hello"));
+    d.dict.emplace_back("u", BValue::str("caf\xC3\xA9"));
+    d.dict.emplace_back("r", BValue::real(1.5));
+    d.dict.emplace_back("b", BValue::boolean(true));
+    d.dict.emplace_back("d", BValue::data(std::string("\x00\x01\xff", 3)));
+    std::string golden = fromHex(GOLDEN_HEX), ours = bplistEncode(d);
+    TEST_ASSERT_EQUAL_UINT32(golden.size(), ours.size());
+    TEST_ASSERT_EQUAL_MEMORY(golden.data(), ours.data(), golden.size());
+    BValue g;
+    TEST_ASSERT_TRUE(bplistDecode(golden, g));
+    TEST_ASSERT_EQUAL(300, g.get("i")->i);
+    TEST_ASSERT_EQUAL(-5, g.get("n")->i);
+    TEST_ASSERT_EQUAL_STRING("caf\xC3\xA9", g.get("u")->s.c_str());
+    TEST_ASSERT_TRUE(g.get("r")->r == 1.5);
+    TEST_ASSERT_TRUE(g.get("b")->b);
+    TEST_ASSERT_EQUAL_UINT32(3, g.get("d")->s.size());
+}
+
+// Valid trailer, corrupted body: flip each body byte three ways; decode must
+// not crash and anything accepted must re-encode.
+void test_bplist_survives_corrupted_body()
+{
+    const char *names[] = {"event_playbackinfo_response", "req_insert_queue_item", "resp_setup_stream"};
+    const uint8_t masks[] = {0xFF, 0x01, 0x80};
+    for (const char *n : names) {
+        std::string f = fixture((std::string(n) + ".bin").c_str());
+        for (size_t i = 0; i < f.size() - 32; i++)
+            for (uint8_t m : masks) {
+                std::string c = f; c[i] ^= m;
+                BValue v;
+                if (bplistDecode(c, v)) bplistEncode(v);
+            }
+        // body cut short, trailer intact (table offset now points past/into garbage)
+        for (size_t cut = 1; cut < f.size() - 32; cut += 3) {
+            std::string c = f.substr(0, f.size() - 32 - cut) + f.substr(f.size() - 32);
+            BValue v;
+            TEST_ASSERT_FALSE(bplistDecode(c, v));
+        }
+    }
+}
+
+static std::string budgetPlist(int nrefs, size_t N)
+{
+    auto be = [](std::string &o, uint64_t v, int n) { for (int k = n - 1; k >= 0; k--) o += (char)((v >> (8 * k)) & 0xFF); };
+    std::string s = "bplist00";
+    s += (char)(0xA0 | nrefs);
+    for (int k = 0; k < nrefs; k++) s += (char)1;       // every ref -> object 1
+    size_t o1 = s.size();
+    s += (char)0x4F; s += (char)0x12; be(s, N, 4);
+    s.append(N, 'x');
+    size_t tab = s.size();
+    be(s, 8, 4); be(s, o1, 4);
+    s.append(6, '\0'); s += (char)4; s += (char)1;
+    be(s, 2, 8); be(s, 0, 8); be(s, tab, 8);
+    return s;
+}
+
+void test_bplist_payload_budget()
+{
+    BValue v;
+    // two refs to one 600000-byte object: 1.2 MB copied -> refused
+    TEST_ASSERT_FALSE(bplistDecode(budgetPlist(2, 600000), v));
+    // a single ref (600 KB) is fine
+    TEST_ASSERT_TRUE(bplistDecode(budgetPlist(1, 600000), v));
+    TEST_ASSERT_EQUAL_UINT32(600000, v.arr[0].s.size());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -662,5 +761,8 @@ int main()
     RUN_TEST(test_bplist_decodes_all_fixtures);
     RUN_TEST(test_bplist_rejects_truncated);
     RUN_TEST(test_bplist_rejects_cycle_and_deep_nesting);
+    RUN_TEST(test_bplist_encoder_matches_plistlib_golden);
+    RUN_TEST(test_bplist_survives_corrupted_body);
+    RUN_TEST(test_bplist_payload_budget);
     return UNITY_END();
 }
