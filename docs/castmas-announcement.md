@@ -1,3 +1,5 @@
+![Merry CASTmas Meatloaf Maniacs!](media/merrycastmas-idolpx.png)
+
 🎄📺 **Merry CASTmas from Meatloaf! 2026** 📺🎄
 
 Your Commodore 64 can now run your living room TV.
