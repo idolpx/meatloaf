@@ -13,6 +13,7 @@
 # GNU General Public License for more details.
 #
 # You should have received a copy of the GNU General Public License
+# along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 idf_component_register(SRCS "monocypher.c" "monocypher-ed25519.c"
                        INCLUDE_DIRS ".")

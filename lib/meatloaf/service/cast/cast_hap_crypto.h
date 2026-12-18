@@ -13,6 +13,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 // HAP (HomeKit Accessory Protocol) crypto primitives for AirPlay 2 pairing,
 // over Monocypher. Fixed-size arrays; bool = success.
