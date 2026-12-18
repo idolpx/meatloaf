@@ -167,11 +167,13 @@ namespace {
 const int MAX_DEPTH = 16;
 const uint64_t MAX_OBJECTS = 65536;
 const int MAX_NODES = 20000;
+const uint64_t MAX_PAYLOAD = 1u << 20; // total string/data bytes copied per decode
 
 struct Dec {
     const uint8_t *p; size_t size;
     int offSize, refSize; uint64_t numObjs, tableOff;
     int nodes = 0;
+    uint64_t payload = 0;
 
     bool be(size_t pos, int n, uint64_t &v) const
     {
@@ -244,6 +246,7 @@ struct Dec {
             uint64_t n;
             if (!count(lo, pos, n)) return false;
             if (pos > size || n > size - pos) return false;
+            if ((payload += n) > MAX_PAYLOAD) return false;
             std::string s((const char *)p + pos, (size_t)n);
             if (hi == 0x4) out = BValue::data(s);
             else {
@@ -256,6 +259,7 @@ struct Dec {
             uint64_t n;
             if (!count(lo, pos, n)) return false;
             if (pos > size || n > (size - pos) / 2) return false;
+            if ((payload += n * 3) > MAX_PAYLOAD) return false;
             std::string s;
             for (uint64_t k = 0; k < n; k++) {
                 uint32_t c = (p[pos + 2 * k] << 8) | p[pos + 2 * k + 1];
