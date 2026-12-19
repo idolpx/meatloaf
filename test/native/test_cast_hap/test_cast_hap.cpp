@@ -187,6 +187,26 @@ void test_srp_matches_srptools_vector()
     hapSrpFree(c);
 }
 
+// A leading zero byte in A, B or S (1 pairing in about 85): hashed without it, sent with it.
+void test_srp_leading_zero_vectors()
+{
+    for (const SrpShortVector &v : SRP_SHORT)
+        for (int strip = 0; strip < 2; strip++) // a TV may send B padded or not
+        {
+            const uint8_t *B = v.B;
+            size_t n = sizeof(v.B);
+            while (strip && *B == 0) { B++; n--; }
+            HapSrpClient *c = hapSrpStart(SRP_SALT, B, n, SRP_PIN, v.a);
+            TEST_ASSERT_NOT_NULL_MESSAGE(c, v.which);
+            TEST_ASSERT_EQUAL_MESSAGE(384, hapSrpA(c).size(), v.which);
+            TEST_ASSERT_EQUAL_MEMORY_MESSAGE(v.A, hapSrpA(c).data(), 384, v.which);
+            TEST_ASSERT_EQUAL_MEMORY_MESSAGE(v.M1, hapSrpProof(c), 64, v.which);
+            TEST_ASSERT_EQUAL_MEMORY_MESSAGE(v.K, hapSrpKey(c), 64, v.which);
+            TEST_ASSERT_TRUE_MESSAGE(hapSrpVerifyServer(c, v.M2, 64), v.which);
+            hapSrpFree(c);
+        }
+}
+
 void test_srp_rejects_wrong_server_proof()
 {
     HapSrpClient *c = srpFixtureStart(SRP_PIN);
@@ -253,6 +273,15 @@ void test_tlv8_splits_and_joins_long_values()
     TEST_ASSERT_EQUAL_STRING("\x01", out[0x06].c_str());
     std::string trunc = enc.substr(0, enc.size() - 1);
     TEST_ASSERT_FALSE(tlv8Decode(trunc, out));
+}
+
+void test_tlv8_joins_only_adjacent_fragments()
+{
+    std::map<uint8_t, std::string> out;
+    const std::string two = tlv8Encode({{0x01, "first"}, {0x06, "\x02"}, {0x01, "second"}});
+    TEST_ASSERT_TRUE(tlv8Decode(two, out));
+    TEST_ASSERT_EQUAL_STRING("first", out[0x01].c_str());
+    TEST_ASSERT_EQUAL_STRING("\x02", out[0x06].c_str());
 }
 
 void test_pair_setup_matches_transcript()
@@ -714,6 +743,36 @@ static std::string budgetPlist(int nrefs, size_t N)
     return s;
 }
 
+// 86400 s after 2001-01-01 is 33 40f5180000000000, as plistlib writes it.
+void test_bplist_dates_bad_ascii_and_repeated_keys()
+{
+    BValue d = BValue::dictionary(), date = BValue::real(86400), v;
+    date.type = BValue::Date;
+    d.dict.emplace_back("d", date);
+    d.dict.emplace_back("a", BValue::str("xyz"));
+    std::string e = bplistEncode(d);
+    TEST_ASSERT_TRUE(e.find(fromHex("3340f5180000000000")) != std::string::npos);
+    e[e.find("xyz") + 1] = (char)0xE9;
+    TEST_ASSERT_TRUE(bplistDecode(e, v));
+    TEST_ASSERT_EQUAL(BValue::Date, v.get("d")->type);
+    TEST_ASSERT_TRUE(v.get("d")->r == 86400);
+    TEST_ASSERT_EQUAL_STRING("x\xEF\xBF\xBDz", v.get("a")->s.c_str());
+
+    BValue twice = BValue::dictionary();
+    twice.dict.emplace_back("k", BValue::integer(1));
+    twice.dict.emplace_back("other", BValue::integer(5));
+    twice.dict.emplace_back("k", BValue::integer(2)); // plistlib keeps the last too
+    TEST_ASSERT_TRUE(bplistDecode(bplistEncode(twice), v));
+    TEST_ASSERT_EQUAL_UINT(2, v.dict.size());
+    TEST_ASSERT_EQUAL(2, v.get("k")->i);
+
+    BValue many = BValue::dictionary();
+    for (int i = 0; i < 1024; i++) many.dict.emplace_back("k" + std::to_string(i), BValue::integer(i));
+    TEST_ASSERT_TRUE(bplistDecode(bplistEncode(many), v));
+    many.dict.emplace_back("one more", BValue::integer(1));
+    TEST_ASSERT_FALSE(bplistDecode(bplistEncode(many), v));
+}
+
 void test_bplist_payload_budget()
 {
     BValue v;
@@ -838,6 +897,52 @@ void test_event_info_response_status()
     TEST_ASSERT_EQUAL_INT(CastState::Playing, ev.status.state);
     TEST_ASSERT_EQUAL_INT(599, ev.status.duration);
     TEST_ASSERT_EQUAL_INT(0, ev.status.position);
+}
+
+static BValue cmTime(int64_t value, int64_t scale, int64_t flags)
+{
+    BValue t = BValue::dictionary();
+    t.dict.push_back({"value", BValue::integer(value)});
+    t.dict.push_back({"timescale", BValue::integer(scale)});
+    t.dict.push_back({"flags", BValue::integer(flags)});
+    return t;
+}
+
+static Airplay2Event infoReply(const BValue &id, const char *state, int64_t position_flags)
+{
+    BValue info = BValue::dictionary(), in = BValue::dictionary();
+    if (state) info.dict.push_back({"playbackState", BValue::str(state)});
+    info.dict.push_back({"duration", cmTime(90000, 1000, 1)});
+    info.dict.push_back({"position", cmTime(5000, 1000, position_flags)});
+    in.dict.push_back({"kind", BValue::str("response")});
+    in.dict.push_back({"messageID", id});
+    in.dict.push_back({"info", info});
+    return airplay2ParseEvent(airplay2Command(in));
+}
+
+void test_event_info_response_corner_cases()
+{
+    struct { const char *state; CastState st; } c[] = {{"stopped", CastState::Idle}, {"paused", CastState::Paused},
+        {"somethingNew", CastState::Buffering}, {nullptr, CastState::Buffering}};
+    for (auto &x : c)
+        TEST_ASSERT_EQUAL_INT(x.st, infoReply(BValue::integer(3), x.state, 1).status.state);
+    Airplay2Event ev = infoReply(BValue::real(7), "playing", 0); // a Real id; position not valid
+    TEST_ASSERT_EQUAL_INT(Airplay2Event::InfoResponse, ev.kind);
+    TEST_ASSERT_EQUAL_INT(7, (int)ev.message_id);
+    TEST_ASSERT_EQUAL_INT(90, ev.status.duration);
+    TEST_ASSERT_EQUAL_INT(-1, ev.status.position);
+    TEST_ASSERT_EQUAL_INT(5, infoReply(BValue::integer(8), "playing", 1).status.position);
+    // No usable id is not a reply.
+    TEST_ASSERT_EQUAL_INT(Airplay2Event::None, infoReply(BValue::str("7"), "playing", 1).kind);
+}
+
+void test_event_lowercase_headers()
+{
+    std::string body, reply, buf = "POST /command RTSP/1.0\r\ncseq:  4 \r\nx: y\r\ncontent-length: 3\r\n\r\nabcPOST";
+    TEST_ASSERT_TRUE(airplay2NextEvent(buf, body, reply));
+    TEST_ASSERT_EQUAL_STRING("abc", body.c_str());
+    TEST_ASSERT_EQUAL_STRING("POST", buf.c_str());
+    TEST_ASSERT_TRUE(reply.find("CSeq: 4\r\n") != std::string::npos);
 }
 
 void test_event_error()
@@ -965,6 +1070,7 @@ static void test_store_dump_survives_non_utf8_id()
     Airplay2Store b;
     TEST_ASSERT_TRUE(airplay2StoreParse(j, b));
     TEST_ASSERT_EQUAL(1, (int)b.tvs.size());
+    TEST_ASSERT_EQUAL_STRING("TV\xEF\xBF\xBD-id", b.tvs["aabbccddeeff"].id.c_str());
 }
 
 static void test_store_ensure_identity_is_uuid_v4()
@@ -1083,10 +1189,12 @@ int main()
     RUN_TEST(test_nonce_layouts);
     RUN_TEST(test_random_override);
     RUN_TEST(test_srp_matches_srptools_vector);
+    RUN_TEST(test_srp_leading_zero_vectors);
     RUN_TEST(test_srp_rejects_wrong_server_proof);
     RUN_TEST(test_srp_rejects_zero_B);
     RUN_TEST(test_srp_pin_is_a_string);
     RUN_TEST(test_tlv8_splits_and_joins_long_values);
+    RUN_TEST(test_tlv8_joins_only_adjacent_fragments);
     RUN_TEST(test_pair_setup_matches_transcript);
     RUN_TEST(test_pair_setup_wrong_pin_error);
     RUN_TEST(test_pair_setup_rejects_bad_m6_signature);
@@ -1110,6 +1218,7 @@ int main()
     RUN_TEST(test_bplist_rejects_cycle_and_deep_nesting);
     RUN_TEST(test_bplist_encoder_matches_plistlib_golden);
     RUN_TEST(test_bplist_survives_corrupted_body);
+    RUN_TEST(test_bplist_dates_bad_ascii_and_repeated_keys);
     RUN_TEST(test_bplist_payload_budget);
     RUN_TEST(test_setup_session_body_has_required_keys);
     RUN_TEST(test_setup_stream_body_matches_capture_shape);
@@ -1117,8 +1226,10 @@ int main()
     RUN_TEST(test_request_framing);
     RUN_TEST(test_event_state_fixtures);
     RUN_TEST(test_event_info_response_status);
+    RUN_TEST(test_event_info_response_corner_cases);
     RUN_TEST(test_event_error);
     RUN_TEST(test_event_split_across_reads_and_two_in_one);
+    RUN_TEST(test_event_lowercase_headers);
     RUN_TEST(test_hls_detection_case_and_query);
     RUN_TEST(test_start_failure_text);
     RUN_TEST(test_store_round_trip);

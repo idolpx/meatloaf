@@ -105,7 +105,7 @@ static AdbLoad adbKeyLoad(mbedtls_pk_context **out)
     *out = nullptr;
     if (!fsFlash.running()) return AdbLoad::Retry;
     errno = 0;
-    FILE *f = fsFlash.file_open(ADB_KEY_PATH, "r");
+    FILE *f = fopen(ADB_KEY_PATH, "r"); // not fsFlash, which refuses key files (private_files.h)
     if (!f)
     {
         int err = errno;
@@ -170,7 +170,7 @@ static bool adbKeySave(mbedtls_pk_context *pk)
     if (ok)
     {
         fsFlash.create_path(ADB_KEY_DIR);
-        FILE *f = fsFlash.file_open(ADB_KEY_PATH, "w");
+        FILE *f = fopen(ADB_KEY_PATH, "w");
         size_t len = strlen((const char *)pem);
         ok = f && fwrite(pem, 1, len, f) == len;
         if (f) fclose(f);

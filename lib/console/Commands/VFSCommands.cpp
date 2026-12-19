@@ -26,6 +26,7 @@ static inline void *psram_malloc(size_t sz) {
 }
 
 #include "fsFlash.h"
+#include "private_files.h"
 #include "fnFsSD.h"
 #include "fnConfig.h"
 #ifdef ESP_PLATFORM
@@ -1223,7 +1224,7 @@ int wget(int argc, char **argv)
         Debug_printv("size[%lu] name[%s] url[%s] outfile[%s]", f->size, outname.c_str(), s->url.c_str(), outfile.c_str());
 
 
-        FILE *file = fopen(outfile.c_str(), "w");
+        FILE *file = fopenUnlessPrivate(outfile.c_str(), "w");
         if (file == nullptr)
         {
             Serial.printf("2 Error: Can't open file!\r\n");
@@ -2345,13 +2346,13 @@ static int cmd_gzip(int argc, char **argv)
     }
     size_t total = (size_t)st.st_size;
 
-    FILE *in = fopen(src.c_str(), "rb");
+    FILE *in = fopenUnlessPrivate(src.c_str(), "rb");
     if (!in) {
         Serial.printf("gzip: cannot open '%s'\r\n", src.c_str());
         return EXIT_FAILURE;
     }
 
-    gzFile gz = gzopen(dst.c_str(), "wb9");
+    gzFile gz = isPrivateKeyPath(dst) ? nullptr : gzopen(dst.c_str(), "wb9");
     if (!gz) {
         Serial.printf("gzip: cannot create '%s'\r\n", dst.c_str());
         fclose(in);

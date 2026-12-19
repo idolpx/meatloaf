@@ -102,9 +102,10 @@ int encodeObj(const BValue &v, std::vector<EObj> &objs)
         else { o.head += (char)0x13; putBE(o.head, (uint64_t)x, 8); }
         break;
     }
-    case BValue::Real: {
+    case BValue::Real:
+    case BValue::Date: {
         uint64_t bits; memcpy(&bits, &v.r, 8);
-        o.head += (char)0x23; putBE(o.head, bits, 8);
+        o.head += (char)(v.type == BValue::Date ? 0x33 : 0x23); putBE(o.head, bits, 8);
         break;
     }
     case BValue::String: {
@@ -167,6 +168,7 @@ namespace {
 const int MAX_DEPTH = 16;
 const uint64_t MAX_OBJECTS = 65536;
 const int MAX_NODES = 20000;
+const uint64_t MAX_DICT = 1024;    // keys per dict: each is compared with those before it
 const uint64_t MAX_PAYLOAD = 1u << 20; // total string/data bytes copied per decode
 
 struct Dec {
@@ -239,7 +241,7 @@ struct Dec {
         case 0x3: {
             uint64_t v;
             if (lo != 3 || !be(pos, 8, v)) return false;
-            double d; memcpy(&d, &v, 8); out = BValue::real(d);
+            double d; memcpy(&d, &v, 8); out = BValue::real(d); out.type = BValue::Date;
             return true;
         }
         case 0x4: case 0x5: {
@@ -250,8 +252,13 @@ struct Dec {
             std::string s((const char *)p + pos, (size_t)n);
             if (hi == 0x4) out = BValue::data(s);
             else {
-                for (unsigned char c : s) if (c >= 0x80) return false;
-                out = BValue::str(s);
+                std::string t;
+                for (char ch : s) {
+                    if ((unsigned char)ch < 0x80) t += ch;
+                    else if ((payload += 2) > MAX_PAYLOAD) return false;
+                    else t += "\xEF\xBF\xBD";
+                }
+                out = BValue::str(t);
             }
             return true;
         }
@@ -291,14 +298,17 @@ struct Dec {
         case 0xD: {
             uint64_t n;
             if (!count(lo, pos, n)) return false;
-            if (n > numObjs || pos > size || 2 * n * refSize > size - pos) return false;
+            if (n > MAX_DICT || n > numObjs || pos > size || 2 * n * refSize > size - pos) return false;
             out = BValue::dictionary();
             for (uint64_t k = 0; k < n; k++) {
                 uint64_t kr, vr; BValue kv, vv;
                 if (!be(pos + k * refSize, refSize, kr) || !be(pos + (n + k) * refSize, refSize, vr)) return false;
                 if (!parse(kr, depth + 1, kv) || kv.type != BValue::String) return false;
                 if (!parse(vr, depth + 1, vv)) return false;
-                out.dict.emplace_back(kv.s, std::move(vv));
+                size_t at = 0;
+                while (at < out.dict.size() && out.dict[at].first != kv.s) at++;
+                if (at < out.dict.size()) out.dict[at].second = std::move(vv);
+                else out.dict.emplace_back(kv.s, std::move(vv));
             }
             return true;
         }

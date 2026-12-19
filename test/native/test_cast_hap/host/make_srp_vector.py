@@ -45,6 +45,42 @@ def ctx():
                       generator=constants.PRIME_3072_GEN, hash_func=hashlib.sha512)
 
 
+def short_vectors(v_hex):
+    """One exchange each with a leading zero byte in A, in B and in S. The integers are hashed
+    without it, A and B are sent (and hashed in u) padded to 384 bytes."""
+    n = int_from_hex(constants.PRIME_3072)
+    want, out, i = ["A", "B", "S"], "", 0
+    rows = []
+    while want:
+        a_hex, b_hex = fixed_secret("sa", i), fixed_secret("sb", i)
+        i += 1
+        server = SRPServerSession(ctx(), v_hex, b_hex)
+        client = SRPClientSession(ctx(), a_hex)
+        A, B = int(client.public, 16), int(server.public, 16)
+        u = int.from_bytes(hashlib.sha512(A.to_bytes(384, "big") + B.to_bytes(384, "big")).digest(), "big")
+        S = pow(A * pow(int(v_hex, 16), u, n), int(b_hex, 16), n)
+        short = [k for k, x in (("A", A), ("B", B), ("S", S)) if x.bit_length() <= 3064]
+        hit = [k for k in short if k in want]
+        if not hit:
+            continue
+        for k in hit:
+            want.remove(k)
+        key, proof, m2 = client.process(server.public, SALT.hex())
+        assert client.verify_proof(client.key_proof_hash)
+        assert bytes.fromhex(key.decode() if isinstance(key, bytes) else key) == \
+            hashlib.sha512(S.to_bytes((S.bit_length() + 7) // 8, "big")).digest()
+
+        def c(hexs, n=64):
+            h = hexs.decode() if isinstance(hexs, bytes) else hexs
+            return "{" + ",".join("0x" + h.rjust(2 * n, "0")[j:j + 2] for j in range(0, 2 * n, 2)) + "}"
+        rows.append('    {"%s", %s,\n     %s,\n     %s,\n     %s,\n     %s,\n     %s},' % (
+            "".join(hit), c(a_hex, 32), c("%x" % A, 384), c("%x" % B, 384), c(proof), c(key), c(m2)))
+    out += "\n// Exchanges in which A, B or S starts with a zero byte; A and B are padded here.\n"
+    out += "struct SrpShortVector { const char *which; uint8_t a[32], A[384], B[384], M1[64], K[64], M2[64]; };\n"
+    out += "static const SrpShortVector SRP_SHORT[] = {\n" + "\n".join(rows) + "\n};\n"
+    return out
+
+
 def main():
     c = ctx()
     x = c.get_common_password_hash(SALT)
@@ -80,6 +116,7 @@ def main():
     out += arr("SRP_M1", proof)
     out += arr("SRP_K", key)
     out += arr("SRP_M2", m2)
+    out += short_vectors("%x" % v)
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "..", "fixtures", "srp_vector.h"), "w") as f:
         f.write(out)

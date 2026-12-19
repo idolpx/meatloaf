@@ -38,6 +38,7 @@
 
 #include <atomic>
 #include <esp_random.h>
+#include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <sys/time.h>
 
@@ -60,6 +61,7 @@
 #define AP2_KEEPALIVE_MS 1000    // broker keep-alive interval (must be <= the heartbeat)
 #define AP2_BUF_MAX 65536        // control/event plaintext waiting to be parsed
 #define AP2_PHOTO_MS 15000
+#define AP2_PAIR_HEAP 65536      // free heap a pair-setup must find
 #define AP2_PHOTO_CHUNK 4096
 #define AP2_PIN_MSG "pair with the pin shown on the tv"
 #define AP2_BPLIST "application/x-apple-binary-plist"
@@ -534,6 +536,12 @@ CastResult AirPlay2MSession::finishPair(const std::string &pin, int64_t deadline
         unlock();
         return CastResult::Fail("pin expired, play again");
     }
+    // The standard containers the pairing uses reboot the board when memory runs out.
+    if (heap_caps_get_free_size(MALLOC_CAP_8BIT) < AP2_PAIR_HEAP)
+    {
+        unlock();
+        return CastResult::Fail("out of memory");
+    }
     error_.clear();
     HapIdentity me;
     if (!storeIdentity(me))
@@ -784,7 +792,7 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
     source_ = url;
 
     // The queue was accepted; the start is confirmed only by the TV reporting playing or paused
-    // (and, when it replaces a video, by that holding: a clip shorter than that reads as not started).
+    // (and, when it replaces a video, by that holding).
     const int64_t start_deadline = nowMs() + AP2_START_MS;
     int64_t next_poll = nowMs() + 1000;
     Airplay2StartGate gate(replacing);
@@ -804,6 +812,7 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
         {
             Debug_printv("airplay2 %s: paused by the session it replaced, resuming", host.c_str());
             if (!command(airplay2Command(airplay2SetRate(1.0)), err, nowMs() + AP2_REPLY_MS) && stream_id_.empty()) break;
+            continue; // at most one slow reply between two looks at the window
         }
         if (go == Airplay2StartGate::Started)
         {
@@ -815,6 +824,7 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
         }
         serviceTiming();
         if (!heartbeat(nowMs() + AP2_REPLY_MS)) break;
+        if (nowMs() >= start_deadline) continue;
         if (nowMs() >= next_poll)
         {
             info_wait_ = ++info_id_;
@@ -826,12 +836,14 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    Debug_printv("airplay2 %s: not started (state %s%s%s)", host.c_str(), pushed_.empty() ? "?" : pushed_.c_str(),
+    // A clip shorter than the second a replacement has to hold did play: an OK, and idle after it.
+    const bool played = started_ && pushed_ == "stopped" && error_.empty();
+    if (!played) Debug_printv("airplay2 %s: not started (state %s%s%s)", host.c_str(), pushed_.empty() ? "?" : pushed_.c_str(),
                  error_.empty() ? "" : ", ", error_.c_str());
     closeAll();
     error_.clear();
     unlock();
-    return CastResult::Fail(airplay2StartFailure(url));
+    return played ? CastResult::Ok() : CastResult::Fail(airplay2StartFailure(url));
 }
 
 CastResult AirPlay2MSession::photo(MStream &body, size_t length, const uint8_t *first, size_t first_len,
@@ -865,7 +877,6 @@ CastResult AirPlay2MSession::photo(MStream &body, size_t length, const uint8_t *
         {
             if (nowMs() >= deadline_ms)
             {
-                err = "image send timed out";
                 sent = false;
                 break;
             }
@@ -881,12 +892,13 @@ CastResult AirPlay2MSession::photo(MStream &body, size_t length, const uint8_t *
             if (!sendRaw(std::string((const char *)buf, n), deadline_ms)) sent = false;
             done += n;
         }
+        if (!sent && err.empty()) err = nowMs() >= deadline_ms ? "image send timed out" : "image send failed";
         int code = 0;
         std::string resp;
         // A TV that refuses the photo may answer, and stop reading or close, before the whole body
         // went out: that answer is then already here, so it only gets a short wait.
         const bool got = !read_failed && receive(code, resp, sent ? deadline_ms : nowMs() + 300) == Rx::Response && code >= 0;
-        if (!sent && (!got || code / 100 == 2)) result = CastResult::Fail(err.empty() ? "image send failed" : err);
+        if (!sent && (!got || code / 100 == 2)) result = CastResult::Fail(err);
         else if (!got) result = CastResult::Fail("no response");
         else if (code / 100 != 2)
         {
@@ -1066,6 +1078,9 @@ CastResult AppleTvOsDriver::acquire(int64_t deadline_ms)
     return CastResult::Ok();
 }
 
+// A command that answered busy did nothing, so a picture the TV shows is still there.
+static bool stillBusy(const CastResult &r) { return !r.ok && r.error == "busy"; }
+
 CastResult AppleTvOsDriver::showPhoto(const CastMedia &m)
 {
     // Streamed from an MStream to the TV as it arrives, as the AirPlay 1 driver does.
@@ -1098,9 +1113,8 @@ CastResult AppleTvOsDriver::showPhoto(const CastMedia &m)
         sess_->releaseIO();
     }
     free(first);
-    if (!r.ok) return r;
-    last_image_ = true;
-    last_image_src_ = m.value;
+    if (!stillBusy(r)) last_image_ = r.ok; // a photo that failed has ended the old one too
+    if (r.ok) last_image_src_ = m.value;
     return r;
 }
 
@@ -1108,14 +1122,16 @@ CastResult AppleTvOsDriver::play(const CastMedia &m)
 {
     notice_.clear();
     if (m.kind == CastMedia::YouTube) return CastResult::Fail("youtube not supported on airplay");
-    last_image_ = false;
     if (m.media == CastKind::Image) return showPhoto(m);
     const int64_t deadline = nowMs() + AP2_PLAY_MS;
     CastResult r = acquire(deadline);
-    if (!r.ok) return r;
-    sess_->acquireIO();
-    r = sess_->play(m.value, deadline);
-    sess_->releaseIO();
+    if (r.ok)
+    {
+        sess_->acquireIO();
+        r = sess_->play(m.value, deadline);
+        sess_->releaseIO();
+    }
+    if (!stillBusy(r)) last_image_ = false;
     return r;
 }
 
@@ -1146,11 +1162,11 @@ CastResult AppleTvOsDriver::resume()
 CastResult AppleTvOsDriver::stop()
 {
     notice_.clear();
-    last_image_ = false;
     const int64_t deadline = nowMs() + AP2_COMMAND_MS;
     CastResult r = acquire(deadline);
-    if (!r.ok) return r;
-    return sess_->stop(deadline);
+    if (r.ok) r = sess_->stop(deadline);
+    if (!stillBusy(r)) last_image_ = false;
+    return r;
 }
 
 CastResult AppleTvOsDriver::status(CastStatus &st)
@@ -1181,7 +1197,6 @@ CastResult AppleTvOsDriver::status(CastStatus &st)
 CastResult AppleTvOsDriver::pair(const std::string &pin)
 {
     notice_.clear();
-    last_image_ = false;
     // pin-start shares the play budget; M1-M6 (two 3072-bit modexps) get their own.
     const int64_t deadline = nowMs() + (pin.empty() ? AP2_PLAY_MS : AP2_PAIR_MS);
     CastResult r = acquire(deadline);
@@ -1189,6 +1204,8 @@ CastResult AppleTvOsDriver::pair(const std::string &pin)
     sess_->acquireIO();
     r = pin.empty() ? sess_->startPin(deadline) : sess_->finishPair(pin, deadline);
     sess_->releaseIO();
+    // A pair that was turned away before it used the connection leaves the picture up.
+    if (pin.empty() ? !stillBusy(r) : !sess_->isConnected()) last_image_ = false;
     if (r.ok) notice_ = "paired";
     return r;
 }

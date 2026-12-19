@@ -58,7 +58,8 @@ std::vector<uint8_t> minBytes(const mbedtls_mpi *x)
     if (n == 0)
         return std::vector<uint8_t>(1, 0);
     std::vector<uint8_t> v(n);
-    mbedtls_mpi_write_binary(x, v.data(), n);
+    if (mbedtls_mpi_write_binary(x, v.data(), n) != 0)
+        v.assign(n, 0);  // cannot happen with an exact size; the proofs then do not match
     return v;
 }
 

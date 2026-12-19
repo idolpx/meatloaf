@@ -143,7 +143,6 @@ static bool headerValue(const std::string &head, const char *name, std::string &
             }
         }
         pos = head.find("\r\n", s);
-        if (pos == e && e >= head.size()) break;
     }
     return false;
 }
@@ -233,10 +232,11 @@ Airplay2Event airplay2ParseEvent(const std::string &body)
 
     const BValue *type = in.get("type"), *kind = in.get("kind"), *mid = in.get("messageID");
     bool is_type = type && type->type == BValue::String;
-    if (kind && kind->type == BValue::String && kind->s == "response" && mid && mid->type == BValue::Int)
+    double id;
+    if (kind && kind->type == BValue::String && kind->s == "response" && numeric(mid, id))
     {
         ev.kind = Airplay2Event::InfoResponse;
-        ev.message_id = mid->i;
+        ev.message_id = mid->type == BValue::Int ? mid->i : (int64_t)id;
         const BValue *info = in.get("info");
         if (info && info->type == BValue::Dict)
         {
