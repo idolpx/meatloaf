@@ -302,24 +302,15 @@ Airplay2StartGate::Step Airplay2StartGate::step(bool started, const std::string 
 {
     if (!started) return Wait;
     if (!replacing_) return Started;
-    if (paused)
-    {
-        since_ = now_ms;
-        if (resumes_ < max_resumes)
-        {
-            resumes_++;
-            return Resume;
-        }
-        return Wait;
-    }
-    const bool settled = state == "playing" || (state == "paused" && resumes_ >= max_resumes);
-    if (!settled)
-    {
-        since_ = -1;
-        return Wait;
-    }
-    if (since_ < 0 || (state == "playing" && state_ != state)) since_ = now_ms;
+    if (paused || state != state_) since_ = now_ms;
     state_ = state;
-    return now_ms - since_ >= settle_ms ? Started : Wait;
+    const bool held = now_ms - since_ >= settle_ms;
+    if ((paused || (held && state == "paused")) && resumes_ < max_resumes)
+    {
+        resumes_++;
+        since_ = now_ms;
+        return Resume;
+    }
+    return held && (state == "playing" || state == "paused") ? Started : Wait;
 }
 #endif // MEATLOAF-GATE

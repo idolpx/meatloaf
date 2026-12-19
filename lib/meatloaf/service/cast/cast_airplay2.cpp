@@ -67,8 +67,8 @@
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
 // Until when a TV may still be shutting down the last playback session. Not a member: `stop`
-// followed by `play` uses two session objects. One value for every TV; a second TV only waits
-// a second longer for its start to be confirmed.
+// followed by `play` uses two session objects. One value for every TV: a play on a second TV
+// within this time is also treated as a replacement, which costs it a second.
 static std::atomic<int64_t> s_replaced_until{0};
 
 static uint32_t leftMs(int64_t deadline_ms)
@@ -270,7 +270,7 @@ void AirPlay2MSession::closeAll()
     timing_port_ = 0;
     tv_timing_port_ = 0;
     stream_id_.clear();
-    if (play_hold_) s_replaced_until = nowMs() + AP2_TEARDOWN_MS;
+    if (play_hold_ || started_) s_replaced_until = nowMs() + AP2_TEARDOWN_MS;
     started_ = false;
     paused_ = false;
     ended_ = false;
@@ -673,7 +673,11 @@ bool AirPlay2MSession::pumpEvents(int64_t deadline_ms)
                 info_ = ev.status;
                 info_got_ = true;
             }
-            if (ev.status.state == CastState::Playing || ev.status.state == CastState::Paused) started_ = true;
+            if (ev.status.state == CastState::Playing || ev.status.state == CastState::Paused)
+            {
+                started_ = true;
+                pushed_ = ev.status.state == CastState::Playing ? "playing" : "paused";
+            }
             break;
         case Airplay2Event::Error:
             Debug_printv("airplay2 %s: %s", host.c_str(), ev.error.c_str());
@@ -779,20 +783,27 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
     }
     source_ = url;
 
-    // The queue was accepted; the start is confirmed only by the TV reporting playing or paused.
+    // The queue was accepted; the start is confirmed only by the TV reporting playing or paused
+    // (and, when it replaces a video, by that holding: a clip shorter than that reads as not started).
     const int64_t start_deadline = nowMs() + AP2_START_MS;
     int64_t next_poll = nowMs() + 1000;
     Airplay2StartGate gate(replacing);
-    while (nowMs() < start_deadline)
+    for (;;)
     {
-        if (!pumpEvents(start_deadline) || ended_ || pushed_ == "stopped") break;
-        // Only a poll can have reported the start when nothing was pushed yet.
-        const Airplay2StartGate::Step go = gate.step(started_, pushed_.empty() ? "playing" : pushed_, paused_, nowMs());
+        // Each command gets a whole reply time, even past the window: one cut short there would end
+        // a video that plays.
+        if (!pumpEvents(nowMs() + AP2_REPLY_MS) || ended_ || pushed_ == "stopped" || stream_id_.empty()) break;
+        Airplay2StartGate::Step go = gate.step(started_, pushed_, paused_, nowMs());
         paused_ = false;
+        if (nowMs() >= start_deadline)
+        {
+            if (!started_) break;
+            go = Airplay2StartGate::Started; // it did start, but never settled: leave it running
+        }
         if (go == Airplay2StartGate::Resume)
         {
             Debug_printv("airplay2 %s: paused by the session it replaced, resuming", host.c_str());
-            if (!command(airplay2Command(airplay2SetRate(1.0)), err, start_deadline) && stream_id_.empty()) break;
+            if (!command(airplay2Command(airplay2SetRate(1.0)), err, nowMs() + AP2_REPLY_MS) && stream_id_.empty()) break;
         }
         if (go == Airplay2StartGate::Started)
         {
@@ -803,14 +814,13 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
             return CastResult::Ok();
         }
         serviceTiming();
-        const int64_t step = std::min<int64_t>(start_deadline, nowMs() + AP2_REPLY_MS);
-        if (!heartbeat(step)) break;
+        if (!heartbeat(nowMs() + AP2_REPLY_MS)) break;
         if (nowMs() >= next_poll)
         {
             info_wait_ = ++info_id_;
             info_got_ = false;
             // A refused poll is not a failed start; a lost connection (which closed the session) is.
-            if (!command(airplay2Command(airplay2PlaybackInfoRequest(info_wait_)), err, step) && stream_id_.empty())
+            if (!command(airplay2Command(airplay2PlaybackInfoRequest(info_wait_)), err, nowMs() + AP2_REPLY_MS) && stream_id_.empty())
                 break;
             next_poll = nowMs() + AP2_INFO_POLL_MS;
         }
