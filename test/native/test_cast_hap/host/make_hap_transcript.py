@@ -16,16 +16,19 @@
 # along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 # Writes fixtures/hap_transcript.h: a full HAP pair-setup and pair-verify
-# exchange. The CONTROLLER messages come from pyatv's own controller code
-# (SRPAuthHandler, HAPSession) with its randomness fixed, so the C++ client is
+# exchange. The CONTROLLER messages are the bodies pyatv's own AirPlay pairing
+# code posts (AirPlayHapPairSetupProcedure, AirPlayHapPairVerifyProcedure and
+# HAPSession, over a fake HTTP connection) with its randomness fixed, so the C++ client is
 # compared against pyatv byte for byte; only the ACCESSORY side (the Apple TV)
 # is implemented here, from the HAP specification, on srptools + cryptography.
 #
 # Requirements: pyatv==0.18.0, srptools==1.0.1 (2.0 breaks pyatv), cryptography.
 #   python -I make_hap_transcript.py
+import asyncio
 import hashlib
 import os
 import binascii
+from types import SimpleNamespace
 from unittest import mock
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -40,6 +43,8 @@ from pyatv.auth.hap_pairing import HapCredentials
 from pyatv.auth.hap_session import HAPSession
 from pyatv.auth.hap_srp import SRPAuthHandler
 from pyatv.auth.hap_tlv8 import TlvValue, read_tlv, write_tlv
+from pyatv.protocols.airplay.auth.hap import (
+    AirPlayHapPairSetupProcedure, AirPlayHapPairVerifyProcedure)
 
 PIN = "2598"
 SALT = bytes(range(0x10, 0x20))
@@ -51,6 +56,18 @@ ME_EPH = hashlib.sha256(b"meatloaf-hap-me-eph").digest()
 TV_EPH = hashlib.sha256(b"meatloaf-hap-tv-eph").digest()
 PLAIN = bytes((i * 7 + 3) & 0xFF for i in range(2500))
 CTRL = ("Control-Salt", "Control-Write-Encryption-Key", "Control-Read-Encryption-Key")
+
+
+class FakeHttp:
+    """Hands every posted body to the accessory and returns what it answers."""
+
+    def __init__(self, answer):
+        self.answer, self.sent = answer, []
+
+    async def post(self, path, headers=None, body=b""):
+        if body:
+            self.sent.append(body)
+        return SimpleNamespace(body=self.answer(path, body))
 
 
 def raw_pub(sk):
@@ -106,49 +123,59 @@ def pair_setup(out):
     # them separately.
     h = SRPAuthHandler()
     h.pairing_id = ME_ID
-    h._signing_key = Ed25519PrivateKey.from_private_bytes(ME_SEED)
-    h._auth_public = me_pk
-    h._auth_private = a
-    m1 = write_tlv({TlvValue.Method: b"\x00", TlvValue.SeqNo: b"\x01"})
-
     server = SRPServerSession(ctx(), "%x" % v, b_hex)
     B = binascii.unhexlify(server.public)
-    m2 = write_tlv({TlvValue.SeqNo: b"\x02", TlvValue.PublicKey: B, TlvValue.Salt: SALT})
-
-    h.step1(PIN)
-    pub, proof = h.step2(B, SALT)
-    m3 = write_tlv({TlvValue.SeqNo: b"\x03", TlvValue.PublicKey: pub, TlvValue.Proof: proof})
+    got = {}
 
     # ---- accessory
-    server.process(pub.hex(), SALT.hex())
-    assert binascii.unhexlify(server.key_proof) == proof  # the TV checks M1
-    m2proof = binascii.unhexlify(server.key_proof_hash)
-    m4 = write_tlv({TlvValue.SeqNo: b"\x04", TlvValue.Proof: m2proof})
-    K = binascii.unhexlify(server.key)
+    def tv(path, body):
+        if path == "/pair-pin-start":  # initialize() has just drawn random keys: fix them
+            h._signing_key = Ed25519PrivateKey.from_private_bytes(ME_SEED)
+            h._auth_public = me_pk
+            h._auth_private = a
+            return b""
+        t = read_tlv(body)
+        step = t[TlvValue.SeqNo][0]
+        if step == 1:
+            got["m2"] = write_tlv({TlvValue.SeqNo: b"\x02", TlvValue.PublicKey: B, TlvValue.Salt: SALT})
+            return got["m2"]
+        if step == 3:
+            server.process(bytes(t[TlvValue.PublicKey]).hex(), SALT.hex())
+            assert binascii.unhexlify(server.key_proof) == bytes(t[TlvValue.Proof])  # the TV checks M1
+            got["m4"] = write_tlv({TlvValue.SeqNo: b"\x04",
+                                   TlvValue.Proof: binascii.unhexlify(server.key_proof_hash)})
+            return got["m4"]
+        assert step == 5
+        K = binascii.unhexlify(server.key)
+        skey = hkdf("Pair-Setup-Encrypt-Salt", "Pair-Setup-Encrypt-Info", K)
+        inner = read_tlv(unseal(skey, "PS-Msg05", bytes(t[TlvValue.EncryptedData])))
+        ios_x = hkdf("Pair-Setup-Controller-Sign-Salt", "Pair-Setup-Controller-Sign-Info", K)
+        me_pk_got = bytes(inner[TlvValue.PublicKey])
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        Ed25519PublicKey.from_public_bytes(me_pk_got).verify(
+            bytes(inner[TlvValue.Signature]), ios_x + bytes(inner[TlvValue.Identifier]) + me_pk_got)
+        acc_x = hkdf("Pair-Setup-Accessory-Sign-Salt", "Pair-Setup-Accessory-Sign-Info", K)
+        sig = tv_key.sign(acc_x + TV_ID + tv_pk)
 
-    m5_enc = h.step3(name="Meatloaf")
-    m5 = write_tlv({TlvValue.SeqNo: b"\x05", TlvValue.EncryptedData: m5_enc})
-    skey = hkdf("Pair-Setup-Encrypt-Salt", "Pair-Setup-Encrypt-Info", K)
-    inner = read_tlv(unseal(skey, "PS-Msg05", m5_enc))
-    ios_x = hkdf("Pair-Setup-Controller-Sign-Salt", "Pair-Setup-Controller-Sign-Info", K)
-    me_pk_got = bytes(inner[TlvValue.PublicKey])
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    Ed25519PublicKey.from_public_bytes(me_pk_got).verify(
-        bytes(inner[TlvValue.Signature]), ios_x + bytes(inner[TlvValue.Identifier]) + me_pk_got)
+        def m6_for(signature):
+            inner6 = write_tlv({TlvValue.Identifier: TV_ID, TlvValue.PublicKey: tv_pk,
+                                TlvValue.Signature: signature})
+            return write_tlv({TlvValue.SeqNo: b"\x06",
+                              TlvValue.EncryptedData: seal(skey, "PS-Msg06", inner6)})
+        bad = bytearray(sig); bad[5] ^= 1
+        got["m6"], got["bad"] = m6_for(sig), m6_for(bytes(bad))
+        return got["m6"]
 
-    acc_x = hkdf("Pair-Setup-Accessory-Sign-Salt", "Pair-Setup-Accessory-Sign-Info", K)
-    sig = tv_key.sign(acc_x + TV_ID + tv_pk)
-    def m6_for(signature):
-        t = write_tlv({TlvValue.Identifier: TV_ID, TlvValue.PublicKey: tv_pk,
-                       TlvValue.Signature: signature})
-        return write_tlv({TlvValue.SeqNo: b"\x06",
-                          TlvValue.EncryptedData: seal(skey, "PS-Msg06", t)})
-    m6 = m6_for(sig)
-    bad = bytearray(sig); bad[5] ^= 1
-    m6_bad = m6_for(bytes(bad))
-    # pyatv reads it back (sanity: its step4 parses what we built)
-    cred = h.step4(read_tlv(m6)[TlvValue.EncryptedData])
+    http = FakeHttp(tv)
+    proc = AirPlayHapPairSetupProcedure(http, h)
+
+    async def run():
+        await proc.start_pairing()
+        return await proc.finish_pairing("", PIN, "Meatloaf")
+    cred = asyncio.run(run())
     assert bytes(cred.ltpk) == tv_pk
+    m1, m3, m5 = http.sent
+    m2, m4, m6, m6_bad = got["m2"], got["m4"], got["m6"], got["bad"]
 
     for n, d in (("PS_PIN", PIN.encode()), ("PS_ME_ID", ME_ID), ("PS_ME_SEED", ME_SEED),
                  ("PS_ME_PK", me_pk), ("PS_A", a), ("PS_TV_ID", TV_ID), ("PS_TV_PK", tv_pk),
@@ -165,31 +192,39 @@ def pair_verify(out, tv_pk):
     tv_eph = X25519PrivateKey.from_private_bytes(TV_EPH)
     tv_eph_pub = raw_pub(tv_eph)
 
+    got = {}
+
+    # ---- accessory
+    def tv(path, body):
+        t = read_tlv(body)
+        if t[TlvValue.SeqNo] == b"\x01":
+            got["eph"] = bytes(t[TlvValue.PublicKey])
+            got["shared"] = tv_eph.exchange(X25519PublicKey.from_public_bytes(got["eph"]))
+            got["key"] = hkdf("Pair-Verify-Encrypt-Salt", "Pair-Verify-Encrypt-Info", got["shared"])
+            sig = tv_key.sign(tv_eph_pub + TV_ID + got["eph"])
+            enc2 = seal(got["key"], "PV-Msg02",
+                        write_tlv({TlvValue.Identifier: TV_ID, TlvValue.Signature: sig}))
+            got["m2"] = write_tlv({TlvValue.SeqNo: b"\x02", TlvValue.PublicKey: tv_eph_pub,
+                                   TlvValue.EncryptedData: enc2})
+            return got["m2"]
+        inner = read_tlv(unseal(got["key"], "PV-Msg03", bytes(t[TlvValue.EncryptedData])))
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        Ed25519PublicKey.from_public_bytes(me_pk).verify(
+            bytes(inner[TlvValue.Signature]), got["eph"] + ME_ID + tv_eph_pub)
+        assert bytes(inner[TlvValue.Identifier]) == ME_ID
+        got["m4"] = write_tlv({TlvValue.SeqNo: b"\x04"})
+        return got["m4"]
+
     h = SRPAuthHandler()
+    http = FakeHttp(tv)
+    proc = AirPlayHapPairVerifyProcedure(http, h, HapCredentials(tv_pk, ME_SEED, TV_ID, ME_ID))
     # initialize() draws a signing seed and then the X25519 secret
-    with mock.patch("os.urandom", side_effect=[b"\x01" * 32, ME_EPH]):
-        _, me_eph_pub = h.initialize()
-    m1 = write_tlv({TlvValue.SeqNo: b"\x01", TlvValue.PublicKey: me_eph_pub})
+    with mock.patch("pyatv.auth.hap_srp.os.urandom", side_effect=[b"\x01" * 32, ME_EPH]):
+        assert _run(proc.verify_credentials())
+    m1, m3 = http.sent
+    m2, m4, shared = got["m2"], got["m4"], got["shared"]
 
-    shared = tv_eph.exchange(X25519PublicKey.from_public_bytes(me_eph_pub))
-    skey = hkdf("Pair-Verify-Encrypt-Salt", "Pair-Verify-Encrypt-Info", shared)
-    sig = tv_key.sign(tv_eph_pub + TV_ID + me_eph_pub)
-    enc2 = seal(skey, "PV-Msg02", write_tlv({TlvValue.Identifier: TV_ID, TlvValue.Signature: sig}))
-    m2 = write_tlv({TlvValue.SeqNo: b"\x02", TlvValue.PublicKey: tv_eph_pub,
-                    TlvValue.EncryptedData: enc2})
-
-    creds = HapCredentials(tv_pk, ME_SEED, TV_ID, ME_ID)
-    enc3 = h.verify1(creds, tv_eph_pub, enc2)
-    m3 = write_tlv({TlvValue.SeqNo: b"\x03", TlvValue.EncryptedData: enc3})
-    # the TV checks our signature
-    t = read_tlv(unseal(skey, "PV-Msg03", enc3))
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    Ed25519PublicKey.from_public_bytes(me_pk).verify(
-        bytes(t[TlvValue.Signature]), me_eph_pub + ME_ID + tv_eph_pub)
-    assert bytes(t[TlvValue.Identifier]) == ME_ID
-    m4 = write_tlv({TlvValue.SeqNo: b"\x04"})
-
-    wkey, rkey = h.verify2(*CTRL)
+    wkey, rkey = proc.encryption_keys(*CTRL)
     s = HAPSession()
     s.enable(wkey, rkey)
     sealed = s.encrypt(PLAIN)
@@ -204,6 +239,16 @@ def pair_verify(out, tv_pk):
                  ("PV_READ_KEY", rkey), ("CIPHER_PLAIN", PLAIN), ("CIPHER_SEALED", sealed),
                  ("CIPHER_TV_SEALED", tv_sealed)):
         out.append(arr(n, d))
+
+
+def _run(coro):
+    """Runs a coroutine that never really waits, without an event loop (which would draw from
+    the patched os.urandom)."""
+    try:
+        coro.send(None)
+    except StopIteration as e:
+        return e.value
+    raise AssertionError("waited")
 
 
 def arr(name, raw):

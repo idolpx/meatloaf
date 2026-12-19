@@ -111,18 +111,6 @@ static bool isFilteredJunkPath(const std::string &path)
     return isJunkLeafName(getLeafName(path));
 }
 
-// True when removing or moving the folder at path would take a private key
-// file with it.
-static bool holdsPrivateKey(const std::string &path)
-{
-    struct stat st;
-    if (isPrivateKeyFolder(path))
-        for (const char *key : PRIVATE_KEY_FILES)
-            if (stat(key, &st) == 0)
-                return true;
-    return false;
-}
-
 static int mfile_rm_rf(const std::string &path)
 {
     // Use FlashMFile for local paths so .gz files aren't routed to ArchiveMFileSystem,
@@ -888,7 +876,7 @@ int Server::doCopy(Request &req, Response &resp)
     {
         if (!req.getOverwrite())
             return 412;
-        if (holdsPrivateKey(destination))
+        if (folderHoldsPrivateKey(destination))
             return 403;
         // Overwrite: T means DELETE the destination first (RFC 4918 9.8.4),
         // so a file can replace a folder and vice versa.
@@ -941,7 +929,7 @@ int Server::doDelete(Request &req, Response &resp)
     if (isFilteredJunkPath(path))
         return 204;
 
-    if (holdsPrivateKey(path))
+    if (folderHoldsPrivateKey(path))
         return 403;
 
     if (int ls = lockStatus(req, path, true))
@@ -1384,7 +1372,7 @@ int Server::doMove(Request &req, Response &resp)
         return destinationExists ? 204 : 201;
     }
 
-    if (holdsPrivateKey(source))
+    if (folderHoldsPrivateKey(source))
         return 403;
 
     if (int ls = lockStatus(req, source, true))
@@ -1409,7 +1397,7 @@ int Server::doMove(Request &req, Response &resp)
     {
         if (!req.getOverwrite())
             return 412;
-        if (holdsPrivateKey(destination))
+        if (folderHoldsPrivateKey(destination))
             return 403;
 
         mfile_rm_rf(destination);

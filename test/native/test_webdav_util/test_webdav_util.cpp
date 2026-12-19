@@ -4,6 +4,8 @@
 #include <string>
 #include "../../../lib/www/webdav/dav_util.h"
 
+#include <cerrno>
+
 using namespace WebDav;
 
 void setUp() {}
@@ -240,6 +242,7 @@ static void test_private_key_paths()
         "/.sys/airplay.json?x=1", "/.sys/airplay.json#frag", "/.sys/adbkey?",
         "/.sys/:airplay.json", "/:.sys/adbkey", "/x/:../.sys/adbkey", "/.sys/:/airplay.json",
         "/.sys/airplay.json/me/seed", "/.sys/airplay.json.tmp/me",
+        "/x?/../.sys/adbkey", "/a#/../.sys/airplay.json", "/x?y/../.sys//airplay.json.tmp",
         "/.sys/*", "/.sys/air*", "/.sys/AIR*", "/.sys/*key",
     };
     for (const char *p : refused)
@@ -258,12 +261,22 @@ static void test_private_key_paths()
 
 static void test_private_key_folders()
 {
-    const char *yes[] = {"/", "/.sys", "/.sys/", "//.sys", "/sd/../.sys", "/:.sys", "/.sys/x/.."};
+    const char *yes[] = {"/", "/.sys", "/.sys/", "//.sys", "/sd/../.sys", "/x?/../.sys", "/:.sys", "/.sys/x/.."};
     for (const char *p : yes)
         TEST_ASSERT_TRUE_MESSAGE(isPrivateKeyFolder(p), p);
     const char *no[] = {"/sd", "/sd/.sys", "/.sys/x", "/.syst", "/.sy", "/.sys/airplay.json"};
     for (const char *p : no)
         TEST_ASSERT_FALSE_MESSAGE(isPrivateKeyFolder(p), p);
+}
+
+static void test_private_key_open_is_refused()
+{
+    errno = 0;
+    TEST_ASSERT_NULL(fopenUnlessPrivate("/.sys/./adbkey", "r"));
+    TEST_ASSERT_EQUAL_INT(EACCES, errno);
+    FILE *f = fopenUnlessPrivate("/dev/null", "r");
+    TEST_ASSERT_NOT_NULL(f);
+    fclose(f);
 }
 
 int main(int, char **)
@@ -287,5 +300,6 @@ int main(int, char **)
     RUN_TEST(test_lock_release_under_keeps_ancestor);
     RUN_TEST(test_private_key_paths);
     RUN_TEST(test_private_key_folders);
+    RUN_TEST(test_private_key_open_is_refused);
     return UNITY_END();
 }

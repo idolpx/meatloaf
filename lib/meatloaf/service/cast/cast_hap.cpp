@@ -105,12 +105,18 @@ bool tlv8Decode(const std::string &in, std::map<uint8_t, std::string> &out)
 {
     out.clear();
     size_t i = 0;
+    int prev = -1;
+    bool skip = false;
     while (i < in.size()) {
         if (i + 2 > in.size()) return false;
         uint8_t t = (uint8_t)in[i], n = (uint8_t)in[i + 1];
         i += 2;
         if (i + n > in.size()) return false;
-        out[t].append(in, i, n);
+        // Only fragments that follow each other are one value; of a type seen again later, the
+        // first value counts.
+        if (t != prev) skip = out.count(t) != 0;
+        prev = t;
+        if (!skip) out[t].append(in, i, n);
         i += n;
     }
     return true;

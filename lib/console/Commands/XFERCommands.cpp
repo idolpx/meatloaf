@@ -31,6 +31,7 @@ static inline void *psram_malloc(size_t sz) {
 }
 
 #include "string_utils.h"
+#include "private_files.h"
 
 #include "../Console.h"
 #include "../Helpers/PWDHelpers.h"
@@ -264,7 +265,7 @@ int rx(int argc, char **argv)
     // and SD work while it arrives is what overflowed the UART RX FIFO.
     // Offset 0 creates or truncates; any other offset writes into the file
     // that earlier segments made.
-    FILE *file = fopen(filename, offset ? "r+" : "w");
+    FILE *file = fopenUnlessPrivate(filename, offset ? "r+" : "w");
     if (file && offset && fseek(file, offset, SEEK_SET) != 0)
     {
         fclose(file);
@@ -367,7 +368,7 @@ int tx(int argc, char **argv)
         size = length;
 
     uint8_t *buffer = (uint8_t *)psram_malloc(IoBlock);
-    FILE *file = fopen(filename, "r");
+    FILE *file = fopenUnlessPrivate(filename, "r");
     if (file == nullptr || buffer == nullptr || fseek(file, offset, SEEK_SET) != 0)
     {
         if (file) fclose(file);

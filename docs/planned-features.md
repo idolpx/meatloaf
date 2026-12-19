@@ -60,10 +60,8 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 
 **What:** ask for a password before the Meatloaf console can be used over the network.
 
-**Why:** anyone on the local network can open the console with no password and run any command. That
-includes reading the private key files (`/.sys/airplay.json`, `/.sys/adbkey`), which the web and
-WebDAV server refuse to serve. Copying a key file to another name in the console and downloading the
-copy gets around that refusal.
+**Why:** anyone on the local network can open the console with no password and run any command. (The
+private key files are the exception: since 2026-12-19 the console cannot open or rename them.)
 
 **Where the console can be reached:**
 

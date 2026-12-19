@@ -153,7 +153,7 @@ Airplay2Load airplay2StoreLoad(Airplay2Store &out)
     out = Airplay2Store();
     if (!fsFlash.running()) return Airplay2Load::Retry;
     errno = 0;
-    FILE *f = fsFlash.file_open(AP2_STORE_PATH, "r");
+    FILE *f = fopen(AP2_STORE_PATH, "r"); // not fsFlash, which refuses key files (private_files.h)
     if (!f)
     {
         int err = errno;
@@ -199,12 +199,12 @@ bool airplay2StoreSave(const Airplay2Store &s)
     fsFlash.create_path(AP2_STORE_DIR);
     // Write beside the file and rename over it (littlefs rename replaces atomically), so a power
     // cut or a full flash leaves the old pairings intact.
-    FILE *f = fsFlash.file_open(AP2_STORE_TMP, "w");
+    FILE *f = fopen(AP2_STORE_TMP, "w");
     if (!f) return false;
     bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = fflush(f) == 0 && ok;
     ok = fclose(f) == 0 && ok;
-    if (ok) ok = fsFlash.rename(AP2_STORE_TMP, AP2_STORE_PATH);
+    if (ok) ok = ::rename(AP2_STORE_TMP, AP2_STORE_PATH) == 0;
     if (!ok) fsFlash.remove(AP2_STORE_TMP);
     return ok;
 }
