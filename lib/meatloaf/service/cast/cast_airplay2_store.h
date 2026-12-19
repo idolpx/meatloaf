@@ -40,9 +40,11 @@ struct Airplay2Store
 bool airplay2StoreParse(const std::string &json, Airplay2Store &out);
 std::string airplay2StoreDump(const Airplay2Store &s);
 
-// Missing = absent or unusable (a new identity may be made); Retry = flash not up or out of
-// memory, which must NOT lead to replacing a file that is fine.
+// Missing = absent or unusable (a new identity may be made); Retry = flash not up, out of memory
+// or a failed read, which must NOT lead to replacing a file that is fine.
 enum class Airplay2Load { Ok, Missing, Retry };
+// What a failed open of the store means, from its errno: only ENOENT says there is no file.
+Airplay2Load airplay2StoreOpenFailed(int err);
 Airplay2Load airplay2StoreLoad(Airplay2Store &out);
 bool airplay2StoreSave(const Airplay2Store &s);
 // Makes a fresh identity (random seed, UUID v4 id) when s has none. Cannot fail.

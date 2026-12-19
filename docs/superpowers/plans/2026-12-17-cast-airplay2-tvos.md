@@ -372,6 +372,7 @@ A new `AirPlay2MSession` + `AppleTvOsDriver` pair uses them on the device. It si
   5. `close 2`, wait 60 s; the video keeps playing (ask the user). Reopen; status still reports `playing`.
   6. `stop`.
   7. Play `https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4`. Expect the mp4 failure text within 20 s.
+     - Note 2026-12-19: this link is dead (it answers 403 to everyone), and MP4 does play on this TV; test with another mp4 link and expect `playing`.
   8. Reboot the board and play bip-bop with no PIN.
   9. The user removes the pairing on the TV (Settings → AirPlay and HomeKit → … or a reset of the TV's AirPlay pairing). The next play asks for a PIN.
   10. Apple TV 3 regression: the 2026-12-07 sequence (play mp4, pause, resume, seek, stop).
