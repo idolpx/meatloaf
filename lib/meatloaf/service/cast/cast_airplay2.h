@@ -62,7 +62,8 @@ public:
     bool lock(uint32_t wait_ms);
     void unlock();
     // Name, model and the TXT deviceid that keys the pairing store (the IP when it has none).
-    void setDevice(const CastDevice &dev);
+    // False when the session stayed busy until the deadline.
+    bool setDevice(const CastDevice &dev, int64_t deadline_ms);
 
     bool connect() override;
     void disconnect() override;
@@ -80,18 +81,18 @@ public:
     CastResult setRate(double rate, int64_t deadline_ms);
     CastResult info(CastStatus &st, int64_t deadline_ms);
     // Ends the playback session: the TV stops when it closes.
-    void stop();
+    CastResult stop(int64_t deadline_ms);
     // Why the last playback ended badly, empty if it did not; reported by info() until a command.
-    std::string lastError();
-    void setLastError(const std::string &e);
+    std::string lastError(int64_t deadline_ms);
+    void setLastError(const std::string &e, int64_t deadline_ms);
 
 private:
     enum class Rx { Response, Timeout, Dead };
     enum class Verify { Ok, NeedPin, Failed };
 
     bool open(int64_t deadline_ms);
-    void closeAll();     // every connection and cipher; releases the play and PIN holds
-    void endPlayback();  // closeAll() keeping the reason for the next status
+    // Every connection and cipher; releases the play and PIN holds. Keeps error_ for the next status.
+    void closeAll();
     bool request(const std::string &method, const std::string &uri, const char *proto,
                  const std::vector<std::pair<std::string, std::string>> &extra, const std::string &body,
                  const std::string &content_type, int &code, std::string &resp, std::string &err,
@@ -101,14 +102,14 @@ private:
     bool pairingPost(const std::string &path, const std::string &body, std::string &resp, std::string &err,
                      int64_t deadline_ms, bool may_retry);
     bool command(const std::string &plist, std::string &err, int64_t deadline_ms);
-    bool sendRaw(const std::string &plain);
+    bool sendRaw(const std::string &plain, int64_t deadline_ms);
     Rx receive(int &code, std::string &body, int64_t deadline_ms);
     Verify verify(std::string &err, int64_t deadline_ms);
     CastResult startPinLocked(int64_t deadline_ms);
     CastResult setupAndQueue(const std::string &url, int64_t deadline_ms);
     bool openTiming();
     void serviceTiming();
-    bool pumpEvents();   // false when the event connection is dead or broken
+    bool pumpEvents(int64_t deadline_ms);   // false when the event connection is dead or broken
     bool heartbeat(int64_t deadline_ms);
     std::vector<std::pair<std::string, std::string>> headers() const;
     std::string storeKey() const;
