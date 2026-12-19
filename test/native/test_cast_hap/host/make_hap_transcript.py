@@ -126,7 +126,7 @@ def pair_setup(out):
     m4 = write_tlv({TlvValue.SeqNo: b"\x04", TlvValue.Proof: m2proof})
     K = binascii.unhexlify(server.key)
 
-    m5_enc = h.step3(name=None)
+    m5_enc = h.step3(name="Meatloaf")
     m5 = write_tlv({TlvValue.SeqNo: b"\x05", TlvValue.EncryptedData: m5_enc})
     skey = hkdf("Pair-Setup-Encrypt-Salt", "Pair-Setup-Encrypt-Info", K)
     inner = read_tlv(unseal(skey, "PS-Msg05", m5_enc))

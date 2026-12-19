@@ -27,7 +27,11 @@
 namespace {
 
 enum : uint8_t { T_METHOD = 0, T_ID = 1, T_SALT = 2, T_PK = 3, T_PROOF = 4, T_ENC = 5,
-                 T_STATE = 6, T_ERROR = 7, T_SIG = 10 };
+                 T_STATE = 6, T_ERROR = 7, T_SIG = 10, T_NAME = 17 };
+
+// OPACK {"name": "Meatloaf"} (dict of 1, 4-char string, 8-char string), as pyatv
+// sends in pair-setup M5; without it the Apple TV lists the pairing as "Unknown".
+static const char kPairName[] = "\xE1\x44name\x48Meatloaf";
 
 std::string one(uint8_t b) { return std::string(1, (char)b); }
 std::string bytes(const uint8_t *p, size_t n) { return std::string((const char *)p, n); }
@@ -168,7 +172,8 @@ bool HapPairSetup::m4(const std::string &body, std::string &m5, std::string &err
     std::string info = bytes(controllerX_, 32) + me_.id + bytes(me_.pk, 32);
     uint8_t sig[64];
     hapEd25519Sign(me_.seed, (const uint8_t *)info.data(), info.size(), sig);
-    std::string inner = tlv8Encode({{T_ID, me_.id}, {T_PK, bytes(me_.pk, 32)}, {T_SIG, bytes(sig, 64)}});
+    std::string inner = tlv8Encode({{T_ID, me_.id}, {T_PK, bytes(me_.pk, 32)}, {T_SIG, bytes(sig, 64)},
+                                  {T_NAME, std::string(kPairName, sizeof(kPairName) - 1)}});
     m5 = tlv8Encode({{T_STATE, one(5)}, {T_ENC, sealLabel(sessionKey_, "PS-Msg05", inner)}});
     step_ = 4;
     return true;
