@@ -1520,6 +1520,50 @@ static void test_stream_clip_default_not_supported()
     TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"not supported\"\r"));
 }
 
+// ---- pair ----
+static void test_parse_pair_without_pin()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_TRUE(castParseCommand("pair", c, err));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Pair);
+    TEST_ASSERT_EQUAL_STRING("", c.arg.c_str());
+}
+
+static void test_parse_pair_keeps_leading_zero()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_TRUE(castParseCommand("pair 0123", c, err));
+    TEST_ASSERT_TRUE(c.verb == CastVerb::Pair);
+    TEST_ASSERT_EQUAL_STRING("0123", c.arg.c_str());
+}
+
+static void test_parse_pair_rejects_non_digit()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_FALSE(castParseCommand("pair 12a4", c, err));
+    TEST_ASSERT_EQUAL_STRING("bad pin", err.c_str());
+}
+
+static void test_parse_pair_rejects_wrong_length()
+{
+    CastCommand c; std::string err;
+    TEST_ASSERT_FALSE(castParseCommand("pair 123", c, err));
+    TEST_ASSERT_EQUAL_STRING("bad pin", err.c_str());
+    err.clear();
+    TEST_ASSERT_FALSE(castParseCommand("pair 12345", c, err));
+    TEST_ASSERT_EQUAL_STRING("bad pin", err.c_str());
+}
+
+static void test_stream_pair_default_not_supported()
+{
+    auto d = std::make_shared<FakeDriver>();
+    auto s = mk(d);
+    put(*s, "pair 1234\r");
+    uint32_t n;
+    std::string a = get(*s, 512, n);
+    TEST_ASSERT_TRUE(a == mstr::toPETSCII2("error,,,\"not supported\"\r"));
+}
+
 // Sonos local WebSocket API. These reply shapes follow Sonos's documented
 // Control API and the sonos-websocket library; they are NOT captured from a
 // speaker.
@@ -1760,6 +1804,9 @@ int main(int, char **)
     RUN_TEST(test_parse_clip_link_only); RUN_TEST(test_parse_clip_with_volume);
     RUN_TEST(test_parse_clip_volume_out_of_range); RUN_TEST(test_parse_clip_needs_link);
     RUN_TEST(test_stream_clip_default_not_supported);
+    RUN_TEST(test_parse_pair_without_pin); RUN_TEST(test_parse_pair_keeps_leading_zero);
+    RUN_TEST(test_parse_pair_rejects_non_digit); RUN_TEST(test_parse_pair_rejects_wrong_length);
+    RUN_TEST(test_stream_pair_default_not_supported);
     RUN_TEST(test_sonos_ws_requests); RUN_TEST(test_sonos_ws_household);
     RUN_TEST(test_sonos_ws_player); RUN_TEST(test_sonos_ws_clip_result);
     return UNITY_END();

@@ -88,6 +88,18 @@ bool castParseCommand(const std::string &line, CastCommand &out, std::string &er
         out.arg = link;
         return true;
     }
+    if (verb == "pair")
+    {
+        // pair [pin]: the 4 digits an Apple TV shows. Kept as text, a leading zero matters.
+        if (!arg.empty() && (arg.size() != 4 || arg.find_first_not_of("0123456789") != std::string::npos))
+        {
+            err = "bad pin";
+            return false;
+        }
+        out.verb = CastVerb::Pair;
+        out.arg = arg;
+        return true;
+    }
     if (verb == "install")
     {
         if (arg.empty())

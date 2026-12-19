@@ -26,7 +26,7 @@
 #include <utility>
 #include <vector>
 
-enum class CastVerb { Play, Pause, Resume, Stop, Seek, FastForward, Rewind, Next, Prev, Volume, Mute, Unmute, Install, Clip };
+enum class CastVerb { Play, Pause, Resume, Stop, Seek, FastForward, Rewind, Next, Prev, Volume, Mute, Unmute, Install, Clip, Pair };
 
 struct CastCommand
 {
