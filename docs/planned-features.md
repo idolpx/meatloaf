@@ -39,6 +39,8 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 | AirPlay 1: notice a photo refused during upload | It answers `image send failed`, and an Apple TV whose model is unknown is not switched to AirPlay 2 |
 | Add a line ending in the console's `write` | `write 2 play <url>` does nothing on a `cast://` channel until a `0x0D` is sent too, which is easy to miss |
 | Native tests for the AirPlay 2 playback states | The rules that decide started, ended and stopped are only tested on hardware |
+| Chromecast: protect a reconnect in progress | `ChromecastDriver::acquire()` reconnects without marking the session busy, so the cleanup can drop it and the next command opens a second connection. Put `acquireIO()`/`releaseIO()` around that `connect()` |
+| Fire TV: say when the key cannot be read | It answers `generating adb key, try again` even when flash cannot be read. The guide should also say that deleting `/.sys/adbkey` makes a new key |
 | Share code between the two AirPlay drivers | Time helpers, the photo upload and the session setup are duplicated |
 
 ### Files and the web server

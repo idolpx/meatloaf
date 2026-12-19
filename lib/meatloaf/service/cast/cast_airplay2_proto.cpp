@@ -297,4 +297,29 @@ std::string airplay2StartFailure(const std::string &url)
     if (!airplay2IsHls(url)) m += " (mp4 links may need hls on this apple tv)";
     return m;
 }
+
+Airplay2StartGate::Step Airplay2StartGate::step(bool started, const std::string &state, bool paused, int64_t now_ms)
+{
+    if (!started) return Wait;
+    if (!replacing_) return Started;
+    if (paused)
+    {
+        since_ = now_ms;
+        if (resumes_ < max_resumes)
+        {
+            resumes_++;
+            return Resume;
+        }
+        return Wait;
+    }
+    const bool settled = state == "playing" || (state == "paused" && resumes_ >= max_resumes);
+    if (!settled)
+    {
+        since_ = -1;
+        return Wait;
+    }
+    if (since_ < 0 || (state == "playing" && state_ != state)) since_ = now_ms;
+    state_ = state;
+    return now_ms - since_ >= settle_ms ? Started : Wait;
+}
 #endif // MEATLOAF-GATE

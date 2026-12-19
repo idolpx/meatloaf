@@ -36,6 +36,7 @@
 #include "meat_session.h"
 #include "meatloaf.h"
 
+#include <atomic>
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <sys/time.h>
@@ -54,6 +55,7 @@
 #define AP2_PAIR_MS 15000        // pair-setup M1-M6 (two 3072-bit modexps)
 #define AP2_PIN_HOLD_MS 60000    // the connection a PIN was started on
 #define AP2_FEEDBACK_MS 2000     // heartbeat while a playback session lives
+#define AP2_TEARDOWN_MS 5000     // how long a TV may still be shutting down an ended session
 #define AP2_INFO_POLL_MS 2000    // playbackInfo while waiting for the start
 #define AP2_KEEPALIVE_MS 1000    // broker keep-alive interval (must be <= the heartbeat)
 #define AP2_BUF_MAX 65536        // control/event plaintext waiting to be parsed
@@ -63,6 +65,11 @@
 #define AP2_BPLIST "application/x-apple-binary-plist"
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
+
+// Until when a TV may still be shutting down the last playback session. Not a member: `stop`
+// followed by `play` uses two session objects. One value for every TV; a second TV only waits
+// a second longer for its start to be confirmed.
+static std::atomic<int64_t> s_replaced_until{0};
 
 static uint32_t leftMs(int64_t deadline_ms)
 {
@@ -263,7 +270,9 @@ void AirPlay2MSession::closeAll()
     timing_port_ = 0;
     tv_timing_port_ = 0;
     stream_id_.clear();
+    if (play_hold_) s_replaced_until = nowMs() + AP2_TEARDOWN_MS;
     started_ = false;
+    paused_ = false;
     ended_ = false;
     pushed_.clear();
     info_wait_ = 0;
@@ -655,6 +664,7 @@ bool AirPlay2MSession::pumpEvents(int64_t deadline_ms)
             if (ev.state != pushed_) Debug_printv("airplay2 %s: state %s", host.c_str(), ev.state.c_str());
             pushed_ = ev.state;
             if (ev.state == "playing" || ev.state == "paused") started_ = true;
+            if (ev.state == "paused") paused_ = true;
             else if (ev.state == "stopped" && started_) ended_ = true; // a reported end
             break;
         case Airplay2Event::InfoResponse:
@@ -743,6 +753,7 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
     if (!lock(leftMs(deadline_ms))) return CastResult::Fail("busy");
     // One playback session at a time: a new link replaces the old one.
     if (ctl_ || pin_ || events_.isOpen() || !stream_id_.empty()) closeAll();
+    const bool replacing = nowMs() < s_replaced_until;
     error_.clear();
     std::string err;
     Verify v = verify(err, deadline_ms);
@@ -771,10 +782,19 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
     // The queue was accepted; the start is confirmed only by the TV reporting playing or paused.
     const int64_t start_deadline = nowMs() + AP2_START_MS;
     int64_t next_poll = nowMs() + 1000;
+    Airplay2StartGate gate(replacing);
     while (nowMs() < start_deadline)
     {
         if (!pumpEvents(start_deadline) || ended_ || pushed_ == "stopped") break;
-        if (started_)
+        // Only a poll can have reported the start when nothing was pushed yet.
+        const Airplay2StartGate::Step go = gate.step(started_, pushed_.empty() ? "playing" : pushed_, paused_, nowMs());
+        paused_ = false;
+        if (go == Airplay2StartGate::Resume)
+        {
+            Debug_printv("airplay2 %s: paused by the session it replaced, resuming", host.c_str());
+            if (!command(airplay2Command(airplay2SetRate(1.0)), err, start_deadline) && stream_id_.empty()) break;
+        }
+        if (go == Airplay2StartGate::Started)
         {
             play_hold_ = true;
             hold();
