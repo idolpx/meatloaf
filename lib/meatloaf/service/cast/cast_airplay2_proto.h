@@ -61,14 +61,15 @@ std::string airplay2StartFailure(const std::string &url);
 
 // When has a queued link really started? A TV that is still shutting down the session it
 // replaces pauses the player a moment later, which would leave the NEW video paused at 0. So
-// while replacing, a pause is answered with play again (Resume, at most 3 times) and `playing`
-// must hold for settle_ms. Without a replaced session the first playing or paused counts.
+// while replacing, a pause is answered with play again (Resume, at most 3 times, repeated when
+// the pause lasts) and `playing` must hold for settle_ms; after 3 a lasting pause is accepted.
+// Without a replaced session the first playing or paused counts.
 class Airplay2StartGate
 {
 public:
     enum Step { Wait, Resume, Started };
     explicit Airplay2StartGate(bool replacing) : replacing_(replacing) {}
-    // started: the TV has reported playing or paused; state: its last pushed state;
+    // started: the TV has reported playing or paused; state: its last reported state;
     // paused: it pushed a pause since the last call, even if another state followed.
     Step step(bool started, const std::string &state, bool paused, int64_t now_ms);
 
@@ -77,7 +78,7 @@ private:
     static const int max_resumes = 3;
     bool replacing_;
     int resumes_ = 0;
-    int64_t since_ = -1; // when the current steady state began
+    int64_t since_ = 0; // when the current state began, or the last resume
     std::string state_;
 };
 #endif // MEATLOAF-GATE

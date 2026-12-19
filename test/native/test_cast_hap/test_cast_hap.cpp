@@ -1041,6 +1041,33 @@ static void test_start_gate_gives_in_to_a_lasting_pause()
     TEST_ASSERT_EQUAL(Airplay2StartGate::Started, g.step(true, "paused", false, 1300));
 }
 
+// One pushed pause, and a resume that was lost or refused: asked again each second, then accepted.
+static void test_start_gate_repeats_a_lost_resume()
+{
+    Airplay2StartGate g(true);
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Resume, g.step(true, "paused", true, 5000));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "paused", false, 5999));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Resume, g.step(true, "paused", false, 6000));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Resume, g.step(true, "paused", false, 7000));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "paused", false, 7999));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Started, g.step(true, "paused", false, 8000));
+
+    // A pause known only from a poll is never pushed.
+    Airplay2StartGate p(true);
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, p.step(true, "paused", false, 100));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Resume, p.step(true, "paused", false, 1100));
+}
+
+static void test_start_gate_rebuffering_restarts_the_second()
+{
+    Airplay2StartGate g(true);
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "playing", false, 100));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "loading", false, 900));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "playing", false, 1200));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "playing", false, 2199));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Started, g.step(true, "playing", false, 2200));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1104,5 +1131,7 @@ int main()
     RUN_TEST(test_start_gate_replacing_waits_for_playing_to_hold);
     RUN_TEST(test_start_gate_replacing_resumes_after_a_late_pause);
     RUN_TEST(test_start_gate_gives_in_to_a_lasting_pause);
+    RUN_TEST(test_start_gate_repeats_a_lost_resume);
+    RUN_TEST(test_start_gate_rebuffering_restarts_the_second);
     return UNITY_END();
 }
