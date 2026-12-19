@@ -190,6 +190,7 @@ void CASTMStream::execute(const std::string &line)
     case CastVerb::Mute: r = driver_->setMuted(true); break;
     case CastVerb::Unmute: r = driver_->setMuted(false); break;
     case CastVerb::Install: r = driver_->installPlayer(c.arg); break;
+    case CastVerb::Pair: r = driver_->pair(c.arg); break;
     }
     if (!r.ok)
     {

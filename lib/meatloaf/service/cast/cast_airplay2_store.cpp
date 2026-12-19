@@ -1,0 +1,179 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2026 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+
+// MEATLOAF-GATE
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG)
+
+#include "cast_airplay2_store.h"
+#include "cast_hap_crypto.h"
+
+#include <json.hpp>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#ifndef TEST_NATIVE
+#include "../../../../include/debug.h"
+#include "fsFlash.h"
+#endif
+
+#define AP2_STORE_DIR "/.sys"
+#define AP2_STORE_PATH "/.sys/airplay.json"
+#define AP2_STORE_MAX 8192
+
+static std::string hexOf(const uint8_t *p, size_t n)
+{
+    static const char *d = "0123456789abcdef";
+    std::string s;
+    for (size_t i = 0; i < n; i++) { s += d[p[i] >> 4]; s += d[p[i] & 15]; }
+    return s;
+}
+
+static bool unhex32(const std::string &s, uint8_t out[32])
+{
+    if (s.size() != 64) return false;
+    for (size_t i = 0; i < 32; i++)
+    {
+        int v[2];
+        for (int k = 0; k < 2; k++)
+        {
+            char c = s[i * 2 + k];
+            if (c >= '0' && c <= '9') v[k] = c - '0';
+            else if (c >= 'a' && c <= 'f') v[k] = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') v[k] = c - 'A' + 10;
+            else return false;
+        }
+        out[i] = (uint8_t)(v[0] << 4 | v[1]);
+    }
+    return true;
+}
+
+// Reads obj[key] only when it is a string.
+static bool strField(const nlohmann::json &obj, const char *key, std::string &out)
+{
+    if (!obj.is_object()) return false;
+    auto it = obj.find(key);
+    if (it == obj.end() || !it->is_string()) return false;
+    out = it->get<std::string>();
+    return true;
+}
+
+bool airplay2StoreParse(const std::string &text, Airplay2Store &out)
+{
+    out = Airplay2Store();
+    nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return false;
+
+    auto me = j.find("me");
+    if (me != j.end())
+    {
+        std::string seed;
+        if (!me->is_object() || !strField(*me, "id", out.me.id) || out.me.id.empty() ||
+            !strField(*me, "seed", seed) || !unhex32(seed, out.me.seed))
+        {
+            out = Airplay2Store();
+            return false;
+        }
+        hapEd25519Public(out.me.seed, out.me.pk);
+        out.have_me = true;
+    }
+    auto tvs = j.find("tvs");
+    if (tvs != j.end())
+    {
+        if (!tvs->is_object()) { out = Airplay2Store(); return false; }
+        for (auto it = tvs->begin(); it != tvs->end(); ++it)
+        {
+            HapPeer p;
+            std::string pk;
+            if (!strField(it.value(), "id", p.id) || !strField(it.value(), "pk", pk) || !unhex32(pk, p.pk))
+                continue; // a damaged TV entry is dropped, the others stay
+            out.tvs[it.key()] = p;
+        }
+    }
+    return true;
+}
+
+std::string airplay2StoreDump(const Airplay2Store &s)
+{
+    nlohmann::json j = nlohmann::json::object();
+    if (s.have_me)
+        j["me"] = {{"id", s.me.id}, {"seed", hexOf(s.me.seed, 32)}};
+    nlohmann::json tvs = nlohmann::json::object();
+    for (const auto &kv : s.tvs)
+        tvs[kv.first] = {{"id", kv.second.id}, {"pk", hexOf(kv.second.pk, 32)}};
+    j["tvs"] = tvs;
+    return j.dump();
+}
+
+bool airplay2StoreEnsureIdentity(Airplay2Store &s)
+{
+    if (s.have_me) return true;
+    uint8_t r[16];
+    hapRandom(s.me.seed, 32);
+    hapRandom(r, 16);
+    r[6] = (uint8_t)((r[6] & 0x0F) | 0x40); // UUID version 4
+    r[8] = (uint8_t)((r[8] & 0x3F) | 0x80);
+    std::string h = hexOf(r, 16);
+    s.me.id = h.substr(0, 8) + "-" + h.substr(8, 4) + "-" + h.substr(12, 4) + "-" + h.substr(16, 4) + "-" + h.substr(20);
+    for (auto &c : s.me.id)
+        if (c >= 'a' && c <= 'f') c = (char)(c - 'a' + 'A');
+    hapEd25519Public(s.me.seed, s.me.pk);
+    s.have_me = true;
+    return true;
+}
+
+#ifndef TEST_NATIVE
+
+Airplay2Load airplay2StoreLoad(Airplay2Store &out)
+{
+    out = Airplay2Store();
+    if (!fsFlash.running()) return Airplay2Load::Retry;
+    FILE *f = fsFlash.file_open(AP2_STORE_PATH, "r");
+    if (!f) return Airplay2Load::Missing;
+    char *buf = (char *)malloc(AP2_STORE_MAX + 1);
+    if (!buf)
+    {
+        fclose(f);
+        return Airplay2Load::Retry;
+    }
+    size_t n = fread(buf, 1, AP2_STORE_MAX, f);
+    fclose(f);
+    std::string text(buf, n);
+    free(buf);
+    if (!airplay2StoreParse(text, out))
+    {
+        Debug_printv("airplay2: %s unreadable", AP2_STORE_PATH);
+        return Airplay2Load::Missing;
+    }
+    return Airplay2Load::Ok;
+}
+
+bool airplay2StoreSave(const Airplay2Store &s)
+{
+    if (!fsFlash.running()) return false;
+    std::string text = airplay2StoreDump(s);
+    fsFlash.create_path(AP2_STORE_DIR);
+    FILE *f = fsFlash.file_open(AP2_STORE_PATH, "w");
+    if (!f) return false;
+    bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    fclose(f);
+    return ok;
+}
+
+#endif // TEST_NATIVE
+
+#endif

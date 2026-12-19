@@ -1,0 +1,50 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2026 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+
+// The AirPlay 2 pairing store: our own long-term identity and, per Apple TV, the key it gave us
+// at pairing. Kept as JSON on INTERNAL flash at /.sys/airplay.json (never the SD card: a new
+// identity would mean pairing every TV again).
+// {"me":{"id":"<uuid>","seed":"<64 hex>"},"tvs":{"<deviceid>":{"id":"<tv pairing id>","pk":"<64 hex>"}}}
+// MEATLOAF-GATE
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG)
+#pragma once
+
+#include "cast_hap.h"
+
+#include <map>
+#include <string>
+
+struct Airplay2Store
+{
+    HapIdentity me;
+    std::map<std::string, HapPeer> tvs;
+    bool have_me = false;
+};
+
+// False when the text is unusable as a store (not JSON, wrong shape, a bad "me"). Never aborts.
+// A damaged "tvs" entry is skipped; the others are kept.
+bool airplay2StoreParse(const std::string &json, Airplay2Store &out);
+std::string airplay2StoreDump(const Airplay2Store &s);
+
+// Missing = absent or unusable (a new identity may be made); Retry = flash not up or out of
+// memory, which must NOT lead to replacing a file that is fine.
+enum class Airplay2Load { Ok, Missing, Retry };
+Airplay2Load airplay2StoreLoad(Airplay2Store &out);
+bool airplay2StoreSave(const Airplay2Store &s);
+// Makes a fresh identity (random seed and id) when s has none. False if randomness failed.
+bool airplay2StoreEnsureIdentity(Airplay2Store &s);
+
+#endif

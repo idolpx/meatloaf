@@ -26,3 +26,4 @@ extern "C" {
 #include "../../../lib/meatloaf/service/cast/cast_hap.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_bplist.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_airplay2_proto.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_airplay2_store.cpp"

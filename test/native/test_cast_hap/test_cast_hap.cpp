@@ -24,6 +24,7 @@
 #include "cast_hap.h"
 #include "cast_bplist.h"
 #include "cast_airplay2_proto.h"
+#include "cast_airplay2_store.h"
 #include <fstream>
 #include <sstream>
 #include "fixtures/srp_vector.h"
@@ -900,6 +901,60 @@ void test_start_failure_text()
     TEST_ASSERT_EQUAL_STRING("apple tv did not start this link (mp4 links may need hls on this apple tv)", airplay2StartFailure("http://h/a.mp4").c_str());
 }
 
+
+// ---- pairing store ----
+static Airplay2Store sampleStore()
+{
+    Airplay2Store s;
+    s.have_me = true;
+    s.me.id = "11111111-2222-3333-4444-555555555555";
+    for (int i = 0; i < 32; i++) s.me.seed[i] = (uint8_t)i;
+    hapEd25519Public(s.me.seed, s.me.pk);
+    HapPeer p; p.id = "TV-PAIR-ID";
+    for (int i = 0; i < 32; i++) p.pk[i] = (uint8_t)(0xA0 + i);
+    s.tvs["aabbccddeeff"] = p;
+    return s;
+}
+
+static void test_store_round_trip()
+{
+    Airplay2Store a = sampleStore(), b;
+    std::string j = airplay2StoreDump(a);
+    TEST_ASSERT_TRUE(airplay2StoreParse(j, b));
+    TEST_ASSERT_TRUE(b.have_me);
+    TEST_ASSERT_EQUAL_STRING(a.me.id.c_str(), b.me.id.c_str());
+    TEST_ASSERT_EQUAL_MEMORY(a.me.seed, b.me.seed, 32);
+    TEST_ASSERT_EQUAL_MEMORY(a.me.pk, b.me.pk, 32);
+    TEST_ASSERT_EQUAL(1, (int)b.tvs.size());
+    TEST_ASSERT_EQUAL_STRING("TV-PAIR-ID", b.tvs["aabbccddeeff"].id.c_str());
+    TEST_ASSERT_EQUAL_MEMORY(a.tvs["aabbccddeeff"].pk, b.tvs["aabbccddeeff"].pk, 32);
+}
+
+static void test_store_rejects_wrong_shapes()
+{
+    const char *bad[] = {"x", "42", "{\"me\":3}", "{\"me\":{\"seed\":\"00\"}}", "{\"tvs\":[]}", "[]", ""};
+    for (const char *j : bad)
+    {
+        Airplay2Store s;
+        TEST_ASSERT_FALSE_MESSAGE(airplay2StoreParse(j, s), j);
+    }
+}
+
+static void test_store_keeps_unknown_tvs_entries_valid()
+{
+    Airplay2Store a = sampleStore();
+    std::string j = airplay2StoreDump(a);
+    // add a damaged TV beside the good one: the good one survives
+    size_t at = j.find("\"tvs\":{");
+    TEST_ASSERT_TRUE(at != std::string::npos);
+    j.insert(at + 7, "\"bad1\":5,\"bad2\":{\"id\":\"x\",\"pk\":\"zz\"},");
+    Airplay2Store b;
+    TEST_ASSERT_TRUE(airplay2StoreParse(j, b));
+    TEST_ASSERT_EQUAL(1, (int)b.tvs.size());
+    TEST_ASSERT_EQUAL(1, (int)b.tvs.count("aabbccddeeff"));
+    TEST_ASSERT_TRUE(b.have_me);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -953,5 +1008,8 @@ int main()
     RUN_TEST(test_event_split_across_reads_and_two_in_one);
     RUN_TEST(test_hls_detection_case_and_query);
     RUN_TEST(test_start_failure_text);
+    RUN_TEST(test_store_round_trip);
+    RUN_TEST(test_store_rejects_wrong_shapes);
+    RUN_TEST(test_store_keeps_unknown_tvs_entries_valid);
     return UNITY_END();
 }
