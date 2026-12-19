@@ -241,4 +241,17 @@ std::string airplayHttpError(int code, const std::string &path)
     return "airplay http " + std::to_string(code);
 }
 
+bool appleTvIsTvos(const std::string &model)
+{
+    static const char prefix[] = "AppleTV";
+    const size_t n = sizeof(prefix) - 1;
+    if (model.compare(0, n, prefix) != 0) return false;
+    size_t i = n;
+    long major = 0;
+    while (i < model.size() && isdigit((unsigned char)model[i]) && major < 1000)
+        major = major * 10 + (model[i++] - '0');
+    if (i == n || i >= model.size() || model[i] != ',') return false;
+    return major >= 5;
+}
+
 #endif // DISABLE_CAST

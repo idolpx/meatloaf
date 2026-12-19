@@ -55,3 +55,7 @@ std::string airplayHttpError(int code, const std::string &path);
 // answers an empty dict, which parses as idle. So idle before anything loaded is a refused load.
 #define AIRPLAY_LOAD_FAILED "cannot play this media"
 CastState airplayResolveState(CastState parsed, bool seen_loaded);
+
+// TXT "model" names a tvOS Apple TV (AppleTV5,* and later: HD and every 4K), which needs AirPlay 2
+// pairing. Major numbers compare numerically. False for an empty or unknown model.
+bool appleTvIsTvos(const std::string &model);

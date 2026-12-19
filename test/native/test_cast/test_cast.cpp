@@ -868,6 +868,19 @@ static std::string apPlist(const std::string &inner)
 {
     return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n") + inner + "</dict>\n</plist>\n";
 }
+static void test_appletv_is_tvos()
+{
+    TEST_ASSERT_FALSE(appleTvIsTvos("AppleTV3,2"));
+    TEST_ASSERT_FALSE(appleTvIsTvos("AppleTV2,1"));
+    TEST_ASSERT_TRUE(appleTvIsTvos("AppleTV5,3"));
+    TEST_ASSERT_TRUE(appleTvIsTvos("AppleTV11,1"));
+    TEST_ASSERT_TRUE(appleTvIsTvos("AppleTV14,1"));
+    TEST_ASSERT_TRUE(appleTvIsTvos("AppleTV10,x")); // numeric, not lexical
+    TEST_ASSERT_FALSE(appleTvIsTvos(""));
+    TEST_ASSERT_FALSE(appleTvIsTvos("AppleTV"));
+    TEST_ASSERT_FALSE(appleTvIsTvos("AppleTV,1"));
+    TEST_ASSERT_FALSE(appleTvIsTvos("4670X"));
+}
 static void test_airplay_request_play()
 {
     std::string r = airplayRequest("POST", "/play", "S1", airplayPlayBody("http://h/a.mp4"), "text/parameters");
@@ -1807,6 +1820,7 @@ int main(int, char **)
     RUN_TEST(test_parse_pair_without_pin); RUN_TEST(test_parse_pair_keeps_leading_zero);
     RUN_TEST(test_parse_pair_rejects_non_digit); RUN_TEST(test_parse_pair_rejects_wrong_length);
     RUN_TEST(test_stream_pair_default_not_supported);
+    RUN_TEST(test_appletv_is_tvos);
     RUN_TEST(test_sonos_ws_requests); RUN_TEST(test_sonos_ws_household);
     RUN_TEST(test_sonos_ws_player); RUN_TEST(test_sonos_ws_clip_result);
     return UNITY_END();

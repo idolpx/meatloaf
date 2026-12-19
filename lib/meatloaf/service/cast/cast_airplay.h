@@ -92,6 +92,8 @@ public:
     explicit AirPlayDriver(CastDevice dev) : dev_(std::move(dev)) {}
     ~AirPlayDriver() override;
 
+    // Each public call forwards to the tvOS (AirPlay 2) driver once this receiver turned out to
+    // need pairing; see toTvos().
     CastResult play(const CastMedia &m) override;
     CastResult pause() override;
     CastResult resume() override;
@@ -101,8 +103,20 @@ public:
     CastResult fastForward(int32_t sec) override { return seekBy(sec); }
     CastResult rewind(int32_t sec) override { return seekBy(-sec); }
     CastResult status(CastStatus &st) override;
+    CastResult pair(const std::string &pin) override;
 
 private:
+    CastResult playV1(const CastMedia &m);
+    CastResult pauseV1();
+    CastResult resumeV1();
+    CastResult stopV1();
+    CastResult seekToV1(int32_t sec);
+    CastResult seekByV1(int32_t sec);
+    CastResult statusV1(CastStatus &st);
+    // A receiver with no TXT model that answered 401/403/470 is a tvOS Apple TV: from then on
+    // every call goes to an AirPlay 2 driver for the same device. False in a build without it.
+    bool toTvos();
+
     CastResult acquire(int64_t deadline_ms);
     // One request; a non-2xx answer becomes airplayHttpError().
     CastResult call(const std::string &method, const std::string &path, int64_t deadline_ms,
@@ -116,4 +130,6 @@ private:
     std::shared_ptr<AirPlayMSession> sess_; // held while this driver lives
     bool last_image_ = false;               // the last play showed a photo
     std::string last_image_src_;
+    bool want_tvos_ = false;                // a pairing answer from a receiver with no model
+    std::shared_ptr<CastDriver> tvos_;      // the AirPlay 2 driver everything goes to then
 };
