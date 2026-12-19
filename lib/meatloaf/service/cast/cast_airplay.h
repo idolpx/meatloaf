@@ -118,6 +118,8 @@ private:
     bool toTvos();
 
     CastResult acquire(int64_t deadline_ms);
+    // The error for a non-2xx answer; notes a receiver that turned out to need AirPlay 2.
+    CastResult refused(int code, const std::string &path);
     // One request; a non-2xx answer becomes airplayHttpError().
     CastResult call(const std::string &method, const std::string &path, int64_t deadline_ms,
                     std::string *resp = nullptr, const std::string &body = "",

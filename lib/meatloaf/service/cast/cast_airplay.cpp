@@ -409,6 +409,15 @@ CastResult AirPlayDriver::acquire(int64_t deadline_ms)
     return CastResult::Ok();
 }
 
+CastResult AirPlayDriver::refused(int code, const std::string &path)
+{
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+    // An unknown model that wants pairing is a tvOS Apple TV: toTvos() then switches to AirPlay 2.
+    if ((code == 401 || code == 403 || code == 470) && dev_.model.empty()) want_tvos_ = true;
+#endif
+    return CastResult::Fail(airplayHttpError(code, path));
+}
+
 CastResult AirPlayDriver::call(const std::string &method, const std::string &path, int64_t deadline_ms,
                                std::string *resp, const std::string &body, const std::string &content_type)
 {
@@ -423,11 +432,7 @@ CastResult AirPlayDriver::call(const std::string &method, const std::string &pat
     if (code / 100 != 2)
     {
         Debug_printv("airplay %s: %s %s -> %d", dev_.ip.c_str(), method.c_str(), path.c_str(), code);
-#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
-        // An unknown model that wants pairing is a tvOS Apple TV (spec: "switches to the tvOS path").
-        if ((code == 401 || code == 403 || code == 470) && dev_.model.empty()) want_tvos_ = true;
-#endif
-        return CastResult::Fail(airplayHttpError(code, path));
+        return refused(code, path);
     }
     if (resp) *resp = out;
     return CastResult::Ok();
@@ -491,7 +496,7 @@ CastResult AirPlayDriver::showPhoto(const CastMedia &m)
     Debug_printv("airplay %s: photo %u bytes in %d ms: %s", dev_.ip.c_str(), (unsigned)length,
                  (int)(nowMs() - t0), ok ? std::to_string(code).c_str() : err.c_str());
     if (!ok) return CastResult::Fail(err);
-    if (code / 100 != 2) return CastResult::Fail(airplayHttpError(code, "/photo"));
+    if (code / 100 != 2) return refused(code, "/photo");
     if (sess_) sess_->playing(false);
     last_image_ = true;
     last_image_src_ = m.value;

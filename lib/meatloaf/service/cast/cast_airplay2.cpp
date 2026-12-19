@@ -200,9 +200,9 @@ void AirPlay2MSession::unlock()
     if (mutex_) xSemaphoreGiveRecursive(mutex_);
 }
 
-void AirPlay2MSession::setDevice(const CastDevice &dev)
+bool AirPlay2MSession::setDevice(const CastDevice &dev, int64_t deadline_ms)
 {
-    if (!lock(AP2_REPLY_MS)) return;
+    if (!lock(leftMs(deadline_ms))) return false;
     if (name_ != dev.name || model_ != dev.model || device_id_ != dev.id)
         Debug_printv("airplay2 %s: %s model %s id %s", host.c_str(), dev.name.c_str(),
                      dev.model.empty() ? "?" : dev.model.c_str(), dev.id.empty() ? "?" : dev.id.c_str());
@@ -210,6 +210,7 @@ void AirPlay2MSession::setDevice(const CastDevice &dev)
     model_ = dev.model;
     device_id_ = dev.id;
     unlock();
+    return true;
 }
 
 std::string AirPlay2MSession::storeKey() const
@@ -280,13 +281,6 @@ void AirPlay2MSession::closeAll()
     }
 }
 
-void AirPlay2MSession::endPlayback()
-{
-    std::string why = error_;
-    closeAll();
-    error_ = why;
-}
-
 std::vector<std::pair<std::string, std::string>> AirPlay2MSession::headers() const
 {
     return {{"Host", host + ":" + std::to_string(port)},
@@ -297,11 +291,11 @@ std::vector<std::pair<std::string, std::string>> AirPlay2MSession::headers() con
             {"Client-Instance", dacp_}};
 }
 
-bool AirPlay2MSession::sendRaw(const std::string &plain)
+bool AirPlay2MSession::sendRaw(const std::string &plain, int64_t deadline_ms)
 {
-    if (!connected || !socket()->isOpen()) return false;
+    if (!connected || !socket()->isOpen() || nowMs() >= deadline_ms) return false;
     const std::string data = ctl_ ? ctl_->seal(plain) : plain;
-    socket()->setPlainWriteTimeout(AP2_REPLY_MS);
+    socket()->setPlainWriteTimeout(leftMs(deadline_ms));
     return socket()->write(data.data(), data.size()) == data.size();
 }
 
@@ -337,7 +331,7 @@ AirPlay2MSession::Rx AirPlay2MSession::receive(int &code, std::string &body, int
             n = 0;
         if (n != (int)_MEAT_NO_DATA_AVAIL) return Rx::Dead; // 0 = closed by the TV
         // The TV may push events while we wait; they are answered so it never stalls on us.
-        pumpEvents();
+        pumpEvents(deadline_ms);
         serviceTiming();
         vTaskDelay(1);
     }
@@ -363,7 +357,7 @@ bool AirPlay2MSession::pairingPost(const std::string &path, const std::string &b
             {"Connection", "keep-alive"}, {"X-Apple-HKP", "3"}};
         const std::string req = airplay2Request("POST", path, "HTTP/1.1", ++cseq_, h, body, "application/octet-stream");
         int code = 0;
-        Rx r = sendRaw(req) ? receive(code, resp, deadline_ms) : Rx::Dead;
+        Rx r = sendRaw(req, deadline_ms) ? receive(code, resp, deadline_ms) : Rx::Dead;
         if (r == Rx::Response && code >= 0)
         {
             if (code / 100 == 2) return true;
@@ -394,7 +388,7 @@ bool AirPlay2MSession::request(const std::string &method, const std::string &uri
     std::vector<std::pair<std::string, std::string>> h = headers();
     h.insert(h.end(), extra.begin(), extra.end());
     const std::string req = airplay2Request(method, uri, proto, ++cseq_, h, body, content_type);
-    Rx r = sendRaw(req) ? receive(code, resp, deadline_ms) : Rx::Dead;
+    Rx r = sendRaw(req, deadline_ms) ? receive(code, resp, deadline_ms) : Rx::Dead;
     if (r == Rx::Response && code >= 0) return true;
     // The connection's state is unknown now, and playback cannot outlive it.
     err = r == Rx::Response ? "bad airplay response" : "apple tv connection lost";
@@ -427,7 +421,12 @@ bool AirPlay2MSession::heartbeat(int64_t deadline_ms)
     last_feedback_ = nowMs();
     int code = 0;
     std::string resp, err;
-    return request("POST", "/feedback", "RTSP/1.0", {}, "", "", code, resp, err, deadline_ms);
+    if (!request("POST", "/feedback", "RTSP/1.0", {}, "", "", code, resp, err, deadline_ms)) return false;
+    if (code / 100 == 2) return true;
+    Debug_printv("airplay2 %s: /feedback -> %d, session lost", host.c_str(), code);
+    closeAll();
+    error_ = "apple tv connection lost";
+    return false;
 }
 
 AirPlay2MSession::Verify AirPlay2MSession::verify(std::string &err, int64_t deadline_ms)
@@ -481,6 +480,13 @@ AirPlay2MSession::Verify AirPlay2MSession::verify(std::string &err, int64_t dead
         storeDrop(storeKey());
         return Verify::NeedPin;
     }
+    if (err == "unknown tv" || err == "bad signature from the tv")
+    {
+        // Perhaps a reset TV, perhaps not the TV we paired with: ask for a PIN, but keep the stored
+        // entry until a new pairing succeeds and replaces it.
+        Debug_printv("airplay2 %s: %s, pairing again", host.c_str(), err.c_str());
+        return Verify::NeedPin;
+    }
     return Verify::Failed;
 }
 
@@ -513,13 +519,13 @@ CastResult AirPlay2MSession::startPin(int64_t deadline_ms)
 CastResult AirPlay2MSession::finishPair(const std::string &pin, int64_t deadline_ms)
 {
     if (!lock(leftMs(deadline_ms))) return CastResult::Fail("busy");
-    error_.clear();
     if (!pin_ || nowMs() >= pin_expiry_ || !connected || !socket()->isOpen())
     {
-        closeAll();
+        if (pin_) closeAll(); // with no PIN pending a running playback is left alone
         unlock();
         return CastResult::Fail("pin expired, play again");
     }
+    error_.clear();
     HapIdentity me;
     if (!storeIdentity(me))
     {
@@ -614,7 +620,7 @@ void AirPlay2MSession::serviceTiming()
     }
 }
 
-bool AirPlay2MSession::pumpEvents()
+bool AirPlay2MSession::pumpEvents(int64_t deadline_ms)
 {
     if (!evc_ || !events_.isOpen()) return true;
     bool dead = false;
@@ -636,7 +642,7 @@ bool AirPlay2MSession::pumpEvents()
     while (!dead && airplay2NextEvent(evbuf_, body, reply))
     {
         const std::string out = evc_->seal(reply);
-        events_.setPlainWriteTimeout(AP2_REPLY_MS);
+        events_.setPlainWriteTimeout(std::min<uint32_t>(leftMs(deadline_ms), AP2_REPLY_MS));
         if (events_.write(out.data(), out.size()) != out.size())
         {
             dead = true;
@@ -707,6 +713,7 @@ CastResult AirPlay2MSession::setupAndQueue(const std::string &url, int64_t deadl
 
     // 3. /feedback, RECORD.
     if (!request("POST", "/feedback", "RTSP/1.0", {}, "", "", code, resp, err, deadline_ms)) return CastResult::Fail(err);
+    if (code / 100 != 2) return CastResult::Fail("apple tv refused feedback (http " + std::to_string(code) + ")");
     if (!request("RECORD", rtsp_uri_, "RTSP/1.0", {}, "", "", code, resp, err, deadline_ms)) return CastResult::Fail(err);
     if (code / 100 != 2) return CastResult::Fail("apple tv refused record (http " + std::to_string(code) + ")");
 
@@ -766,7 +773,7 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
     int64_t next_poll = nowMs() + 1000;
     while (nowMs() < start_deadline)
     {
-        if (!pumpEvents() || ended_ || pushed_ == "stopped") break;
+        if (!pumpEvents(start_deadline) || ended_ || pushed_ == "stopped") break;
         if (started_)
         {
             play_hold_ = true;
@@ -782,7 +789,9 @@ CastResult AirPlay2MSession::play(const std::string &url, int64_t deadline_ms)
         {
             info_wait_ = ++info_id_;
             info_got_ = false;
-            if (!command(airplay2Command(airplay2PlaybackInfoRequest(info_wait_)), err, step)) break;
+            // A refused poll is not a failed start; a lost connection (which closed the session) is.
+            if (!command(airplay2Command(airplay2PlaybackInfoRequest(info_wait_)), err, step) && stream_id_.empty())
+                break;
             next_poll = nowMs() + AP2_INFO_POLL_MS;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -818,7 +827,9 @@ CastResult AirPlay2MSession::photo(MStream &body, size_t length, const uint8_t *
         for (auto &h : headers()) head += h.first + ": " + h.second + "\r\n";
         head += "X-Apple-Session-ID: " + makeUuid() + "\r\nContent-Type: image/jpeg\r\nContent-Length: " +
                 std::to_string(length) + "\r\n\r\n";
-        bool sent = sendRaw(head) && (first_len == 0 || sendRaw(std::string((const char *)first, first_len)));
+        bool sent = sendRaw(head, deadline_ms) &&
+                    (first_len == 0 || sendRaw(std::string((const char *)first, first_len), deadline_ms));
+        bool read_failed = false;
         size_t done = first_len;
         while (sent && done < length)
         {
@@ -833,16 +844,20 @@ CastResult AirPlay2MSession::photo(MStream &body, size_t length, const uint8_t *
             if (n == 0 || n > want)
             {
                 err = "image read failed";
+                read_failed = true;
                 sent = false;
                 break;
             }
-            if (!sendRaw(std::string((const char *)buf, n))) sent = false;
+            if (!sendRaw(std::string((const char *)buf, n), deadline_ms)) sent = false;
             done += n;
         }
         int code = 0;
         std::string resp;
-        if (!sent) result = CastResult::Fail(err.empty() ? "image send failed" : err);
-        else if (receive(code, resp, deadline_ms) != Rx::Response || code < 0) result = CastResult::Fail("no response");
+        // A TV that refuses the photo may answer, and stop reading or close, before the whole body
+        // went out: that answer is then already here, so it only gets a short wait.
+        const bool got = !read_failed && receive(code, resp, sent ? deadline_ms : nowMs() + 300) == Rx::Response && code >= 0;
+        if (!sent && (!got || code / 100 == 2)) result = CastResult::Fail(err.empty() ? "image send failed" : err);
+        else if (!got) result = CastResult::Fail("no response");
         else if (code / 100 != 2)
         {
             Debug_printv("airplay2 %s: PUT /photo -> %d", host.c_str(), code);
@@ -860,14 +875,15 @@ CastResult AirPlay2MSession::photo(MStream &body, size_t length, const uint8_t *
 CastResult AirPlay2MSession::setRate(double rate, int64_t deadline_ms)
 {
     if (!lock(leftMs(deadline_ms))) return CastResult::Fail("busy");
-    pumpEvents();
-    if (ended_) endPlayback();
+    pumpEvents(deadline_ms);
+    if (ended_) closeAll();
     // A C64 polling the status keeps the session too busy for the broker's keep_alive().
-    heartbeat(std::min<int64_t>(deadline_ms, nowMs() + AP2_REPLY_MS));
+    const bool alive = heartbeat(std::min<int64_t>(deadline_ms, nowMs() + AP2_REPLY_MS));
     if (stream_id_.empty() || !ctl_)
     {
+        const std::string why = alive ? "nothing playing" : error_;
         unlock();
-        return CastResult::Fail("nothing playing");
+        return CastResult::Fail(why);
     }
     std::string err;
     bool ok = command(airplay2Command(airplay2SetRate(rate)), err, deadline_ms);
@@ -879,8 +895,8 @@ CastResult AirPlay2MSession::info(CastStatus &st, int64_t deadline_ms)
 {
     st = CastStatus();
     if (!lock(leftMs(deadline_ms))) return CastResult::Fail("busy");
-    pumpEvents();
-    if (ended_) endPlayback();
+    pumpEvents(deadline_ms);
+    if (ended_) closeAll();
     // A C64 polling the status keeps the session too busy for the broker's keep_alive().
     heartbeat(std::min<int64_t>(deadline_ms, nowMs() + AP2_REPLY_MS));
     if (stream_id_.empty() || !ctl_)
@@ -903,7 +919,7 @@ CastResult AirPlay2MSession::info(CastStatus &st, int64_t deadline_ms)
     }
     while (!info_got_ && !ended_ && nowMs() < deadline_ms)
     {
-        if (!pumpEvents()) break;
+        if (!pumpEvents(deadline_ms)) break;
         serviceTiming();
         if (!heartbeat(std::min<int64_t>(deadline_ms, nowMs() + AP2_REPLY_MS))) break;
         if (!info_got_) vTaskDelay(pdMS_TO_TICKS(20));
@@ -916,7 +932,7 @@ CastResult AirPlay2MSession::info(CastStatus &st, int64_t deadline_ms)
     if (ended_ || stream_id_.empty())
     {
         // A reported end or a lost connection: the session (and its hold) ends here.
-        endPlayback();
+        closeAll();
         st = CastStatus();
         if (!error_.empty())
         {
@@ -926,7 +942,7 @@ CastResult AirPlay2MSession::info(CastStatus &st, int64_t deadline_ms)
     }
     else if (started_ && st.state == CastState::Idle)
     {
-        endPlayback();
+        closeAll();
         st = CastStatus();
     }
     else
@@ -935,27 +951,28 @@ CastResult AirPlay2MSession::info(CastStatus &st, int64_t deadline_ms)
     return CastResult::Ok();
 }
 
-std::string AirPlay2MSession::lastError()
+std::string AirPlay2MSession::lastError(int64_t deadline_ms)
 {
-    if (!lock(AP2_REPLY_MS)) return "";
+    if (!lock(leftMs(deadline_ms))) return "";
     std::string e = error_;
     unlock();
     return e;
 }
 
-void AirPlay2MSession::setLastError(const std::string &e)
+void AirPlay2MSession::setLastError(const std::string &e, int64_t deadline_ms)
 {
-    if (!lock(AP2_REPLY_MS)) return;
+    if (!lock(leftMs(deadline_ms))) return;
     if (error_.empty() && stream_id_.empty()) error_ = e;
     unlock();
 }
 
-void AirPlay2MSession::stop()
+CastResult AirPlay2MSession::stop(int64_t deadline_ms)
 {
-    if (!lock(AP2_COMMAND_MS)) return;
+    if (!lock(leftMs(deadline_ms))) return CastResult::Fail("busy");
     closeAll(); // the TV stops when the session ends
     error_.clear();
     unlock();
+    return CastResult::Ok();
 }
 
 bool AirPlay2MSession::keep_alive()
@@ -969,14 +986,15 @@ bool AirPlay2MSession::keep_alive()
     }
     else if (!stream_id_.empty())
     {
-        pumpEvents();
+        const int64_t deadline = nowMs() + AP2_REPLY_MS;
+        pumpEvents(deadline);
         serviceTiming();
-        if (!ended_) heartbeat(nowMs() + AP2_REPLY_MS); // a failure ends the session itself
-        if (!stream_id_.empty() && !ended_) pumpEvents();
+        if (!ended_) heartbeat(deadline); // a failure ends the session itself
+        if (!stream_id_.empty() && !ended_) pumpEvents(deadline);
         if (ended_)
         {
             Debug_printv("airplay2 %s: playback ended%s%s", host.c_str(), error_.empty() ? "" : ": ", error_.c_str());
-            endPlayback();
+            closeAll();
         }
     }
     // No updateActivity() here: the broker then calls this every second (keep_alive_interval)
@@ -1008,12 +1026,13 @@ CastResult AppleTvOsDriver::acquire(int64_t deadline_ms)
         if (sess_)
         {
             // The broker disposes a session that ended; why it ended is still to be reported.
-            s->setLastError(sess_->lastError());
+            s->setLastError(sess_->lastError(deadline_ms), deadline_ms);
             sess_->unhold();
         }
         sess_ = s;
     }
-    s->setDevice(dev_);
+    // The device id keys the pairing store, so a command cannot go on without it.
+    if (!s->setDevice(dev_, deadline_ms)) return CastResult::Fail("busy");
     return CastResult::Ok();
 }
 
@@ -1059,8 +1078,8 @@ CastResult AppleTvOsDriver::play(const CastMedia &m)
 {
     notice_.clear();
     if (m.kind == CastMedia::YouTube) return CastResult::Fail("youtube not supported on airplay");
-    if (m.media == CastKind::Image) return showPhoto(m);
     last_image_ = false;
+    if (m.media == CastKind::Image) return showPhoto(m);
     const int64_t deadline = nowMs() + AP2_PLAY_MS;
     CastResult r = acquire(deadline);
     if (!r.ok) return r;
@@ -1098,10 +1117,10 @@ CastResult AppleTvOsDriver::stop()
 {
     notice_.clear();
     last_image_ = false;
-    CastResult r = acquire(nowMs() + AP2_COMMAND_MS);
+    const int64_t deadline = nowMs() + AP2_COMMAND_MS;
+    CastResult r = acquire(deadline);
     if (!r.ok) return r;
-    sess_->stop();
-    return CastResult::Ok();
+    return sess_->stop(deadline);
 }
 
 CastResult AppleTvOsDriver::status(CastStatus &st)
