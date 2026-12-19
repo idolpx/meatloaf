@@ -998,6 +998,49 @@ static void test_store_open_failure_is_missing_only_for_enoent()
         TEST_ASSERT_TRUE_MESSAGE(airplay2StoreOpenFailed(e) == Airplay2Load::Retry, strerror(e));
 }
 
+static void test_start_gate_fresh_start_is_immediate()
+{
+    Airplay2StartGate g(false);
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(false, "loading", false, 0));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Started, g.step(true, "playing", false, 500));
+    Airplay2StartGate p(false);
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Started, p.step(true, "paused", true, 0));
+}
+
+static void test_start_gate_replacing_waits_for_playing_to_hold()
+{
+    Airplay2StartGate g(true);
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "playing", false, 100));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "playing", false, 1099));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Started, g.step(true, "playing", false, 1100));
+}
+
+// Both orders seen on an Apple TV 4K (2026-12-19): playing then paused, paused then loading.
+static void test_start_gate_replacing_resumes_after_a_late_pause()
+{
+    Airplay2StartGate g(true);
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "playing", false, 0));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Resume, g.step(true, "paused", true, 300));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "paused", false, 320));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "playing", false, 600));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Started, g.step(true, "playing", false, 1600));
+
+    Airplay2StartGate l(true);
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Resume, l.step(true, "loading", true, 0));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, l.step(true, "loading", false, 5000));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, l.step(true, "playing", false, 5100));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Started, l.step(true, "playing", false, 6100));
+}
+
+// A TV that insists on a pause (someone holding its remote) is not fought for ever.
+static void test_start_gate_gives_in_to_a_lasting_pause()
+{
+    Airplay2StartGate g(true);
+    for (int i = 0; i < 3; i++) TEST_ASSERT_EQUAL(Airplay2StartGate::Resume, g.step(true, "paused", true, i * 100));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Wait, g.step(true, "paused", true, 300));
+    TEST_ASSERT_EQUAL(Airplay2StartGate::Started, g.step(true, "paused", false, 1300));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1057,5 +1100,9 @@ int main()
     RUN_TEST(test_store_dump_survives_non_utf8_id);
     RUN_TEST(test_store_ensure_identity_is_uuid_v4);
     RUN_TEST(test_store_open_failure_is_missing_only_for_enoent);
+    RUN_TEST(test_start_gate_fresh_start_is_immediate);
+    RUN_TEST(test_start_gate_replacing_waits_for_playing_to_hold);
+    RUN_TEST(test_start_gate_replacing_resumes_after_a_late_pause);
+    RUN_TEST(test_start_gate_gives_in_to_a_lasting_pause);
     return UNITY_END();
 }

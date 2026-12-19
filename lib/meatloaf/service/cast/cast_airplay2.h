@@ -135,6 +135,7 @@ private:
     int64_t pin_expiry_ = 0;
     bool play_hold_ = false;
     bool started_ = false;              // the TV reported playing or paused
+    bool paused_ = false;               // ... and pushed a pause since play() last looked
     bool ended_ = false;                // a reported end, an error, or a dead connection
     std::string pushed_;                // last pushed playbackState
     std::string error_;                 // why the session last ended badly (for status)
