@@ -106,10 +106,10 @@ public:
     // Install the player app the driver plays links through (Roku: Meatloaf Player) using this
     // developer password. Drivers with no such app keep the default.
     virtual CastResult installPlayer(const std::string &) { return CastResult::Fail("not supported"); }
-    // Plays an alert over whatever is playing, without stopping it. volume is
-    // 0-100, or -1 for the player's default. Sonos only for now.
     // pair [pin]: Apple TV pairing; an empty PIN asks the TV to show one.
     virtual CastResult pair(const std::string &) { return CastResult::Fail("not supported"); }
+    // Plays an alert over whatever is playing, without stopping it. volume is
+    // 0-100, or -1 for the player's default. Sonos only for now.
     virtual CastResult clip(const CastMedia &, int32_t) { return CastResult::Fail("not supported"); }
 };
 

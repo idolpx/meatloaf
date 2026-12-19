@@ -955,6 +955,38 @@ static void test_store_keeps_unknown_tvs_entries_valid()
     TEST_ASSERT_TRUE(b.have_me);
 }
 
+
+static void test_store_dump_survives_non_utf8_id()
+{
+    Airplay2Store a = sampleStore();
+    a.tvs["aabbccddeeff"].id = std::string("TV\xFF-id");
+    std::string j = airplay2StoreDump(a);
+    Airplay2Store b;
+    TEST_ASSERT_TRUE(airplay2StoreParse(j, b));
+    TEST_ASSERT_EQUAL(1, (int)b.tvs.size());
+}
+
+static void test_store_ensure_identity_is_uuid_v4()
+{
+    hapSetRandom([](uint8_t *o, size_t n) { for (size_t i = 0; i < n; i++) o[i] = (uint8_t)(0xB0 + i); });
+    Airplay2Store s;
+    airplay2StoreEnsureIdentity(s);
+    hapSetRandom(nullptr);
+    TEST_ASSERT_TRUE(s.have_me);
+    const std::string &id = s.me.id;
+    TEST_ASSERT_EQUAL(36, (int)id.size());
+    TEST_ASSERT_EQUAL('-', id[8]); TEST_ASSERT_EQUAL('-', id[13]);
+    TEST_ASSERT_EQUAL('-', id[18]); TEST_ASSERT_EQUAL('-', id[23]);
+    TEST_ASSERT_EQUAL('4', id[14]);
+    TEST_ASSERT_TRUE(strchr("89AB", id[19]) != nullptr);
+    for (char c : id) TEST_ASSERT_FALSE(c >= 'a' && c <= 'z');
+    uint8_t zero[32] = {0};
+    TEST_ASSERT_TRUE(memcmp(s.me.pk, zero, 32) != 0);
+    uint8_t pk[32]; hapEd25519Public(s.me.seed, pk);
+    TEST_ASSERT_EQUAL_MEMORY(pk, s.me.pk, 32);
+    TEST_ASSERT_EQUAL_MEMORY("\xB0\xB1", s.me.seed, 2);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1011,5 +1043,7 @@ int main()
     RUN_TEST(test_store_round_trip);
     RUN_TEST(test_store_rejects_wrong_shapes);
     RUN_TEST(test_store_keeps_unknown_tvs_entries_valid);
+    RUN_TEST(test_store_dump_survives_non_utf8_id);
+    RUN_TEST(test_store_ensure_identity_is_uuid_v4);
     return UNITY_END();
 }

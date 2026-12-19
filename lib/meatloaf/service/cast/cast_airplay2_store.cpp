@@ -13,6 +13,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 // MEATLOAF-GATE
 #if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG)
@@ -33,6 +34,7 @@
 
 #define AP2_STORE_DIR "/.sys"
 #define AP2_STORE_PATH "/.sys/airplay.json"
+#define AP2_STORE_TMP "/.sys/airplay.json.tmp"
 #define AP2_STORE_MAX 8192
 
 static std::string hexOf(const uint8_t *p, size_t n)
@@ -116,12 +118,13 @@ std::string airplay2StoreDump(const Airplay2Store &s)
     for (const auto &kv : s.tvs)
         tvs[kv.first] = {{"id", kv.second.id}, {"pk", hexOf(kv.second.pk, 32)}};
     j["tvs"] = tvs;
-    return j.dump();
+    // replace, not strict: ids come off the network and a strict dump aborts under -fno-exceptions
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-bool airplay2StoreEnsureIdentity(Airplay2Store &s)
+void airplay2StoreEnsureIdentity(Airplay2Store &s)
 {
-    if (s.have_me) return true;
+    if (s.have_me) return;
     uint8_t r[16];
     hapRandom(s.me.seed, 32);
     hapRandom(r, 16);
@@ -133,7 +136,6 @@ bool airplay2StoreEnsureIdentity(Airplay2Store &s)
         if (c >= 'a' && c <= 'f') c = (char)(c - 'a' + 'A');
     hapEd25519Public(s.me.seed, s.me.pk);
     s.have_me = true;
-    return true;
 }
 
 #ifndef TEST_NATIVE
@@ -144,6 +146,7 @@ Airplay2Load airplay2StoreLoad(Airplay2Store &out)
     if (!fsFlash.running()) return Airplay2Load::Retry;
     FILE *f = fsFlash.file_open(AP2_STORE_PATH, "r");
     if (!f) return Airplay2Load::Missing;
+    // a file over AP2_STORE_MAX is cut short, fails to parse and so reads as Missing
     char *buf = (char *)malloc(AP2_STORE_MAX + 1);
     if (!buf)
     {
@@ -167,10 +170,15 @@ bool airplay2StoreSave(const Airplay2Store &s)
     if (!fsFlash.running()) return false;
     std::string text = airplay2StoreDump(s);
     fsFlash.create_path(AP2_STORE_DIR);
-    FILE *f = fsFlash.file_open(AP2_STORE_PATH, "w");
+    // Write beside the file and rename over it (littlefs rename replaces atomically), so a power
+    // cut or a full flash leaves the old pairings intact.
+    FILE *f = fsFlash.file_open(AP2_STORE_TMP, "w");
     if (!f) return false;
     bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-    fclose(f);
+    ok = fflush(f) == 0 && ok;
+    ok = fclose(f) == 0 && ok;
+    if (ok) ok = fsFlash.rename(AP2_STORE_TMP, AP2_STORE_PATH);
+    if (!ok) fsFlash.remove(AP2_STORE_TMP);
     return ok;
 }
 
