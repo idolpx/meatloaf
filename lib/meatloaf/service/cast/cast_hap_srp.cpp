@@ -18,6 +18,7 @@
 #if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 #include "cast_hap_srp.h"
 #include "cast_hap_crypto.h"
+#include "monocypher.h"
 
 #include <cstring>
 #include <new>
@@ -111,7 +112,7 @@ HapSrpClient *hapSrpStart(const uint8_t salt[16], const uint8_t *B, size_t bn,
             hapRandom(araw, 32);
         if (mbedtls_mpi_read_binary(&am.m, araw, 32) != 0)
             break;
-        memset(araw, 0, sizeof(araw));
+        crypto_wipe(araw, sizeof(araw));
 
         // A = g^a mod N
         if (mbedtls_mpi_exp_mod(&A.m, &g.m, &am.m, &N.m, nullptr) != 0)
@@ -136,7 +137,12 @@ HapSrpClient *hapSrpStart(const uint8_t salt[16], const uint8_t *B, size_t bn,
         memcpy(xin, salt, 16);
         memcpy(xin + 16, inner, 64);
         hapSha512(xin, sizeof(xin), h);
-        if (mbedtls_mpi_read_binary(&x.m, h, 64) != 0)
+        crypto_wipe(&up[0], up.size());
+        crypto_wipe(inner, sizeof(inner));
+        crypto_wipe(xin, sizeof(xin));
+        int xrc = mbedtls_mpi_read_binary(&x.m, h, 64);
+        crypto_wipe(h, sizeof(h));
+        if (xrc != 0)
             break;
 
         // u = H(pad(A) | pad(B))
@@ -161,6 +167,7 @@ HapSrpClient *hapSrpStart(const uint8_t salt[16], const uint8_t *B, size_t bn,
         // K = H(S)
         std::vector<uint8_t> Smin = minBytes(&S.m);
         hapSha512(Smin.data(), Smin.size(), c->key);
+        crypto_wipe(Smin.data(), Smin.size());
 
         // M1 = H(H(N)^H(g) | H(user) | salt | A | B | K), the XOR and H(user) as
         // minimal integers (srptools hashes ints that way).
@@ -186,6 +193,7 @@ HapSrpClient *hapSrpStart(const uint8_t salt[16], const uint8_t *B, size_t bn,
         cat(buf, Bmin);
         cat(buf, c->key, 64);
         hapSha512(buf.data(), buf.size(), c->m1);
+        crypto_wipe(buf.data(), buf.size());  // ends with K
 
         // expected M2 = H(A | M1 | K)
         buf.clear();
@@ -193,6 +201,7 @@ HapSrpClient *hapSrpStart(const uint8_t salt[16], const uint8_t *B, size_t bn,
         cat(buf, c->m1, 64);
         cat(buf, c->key, 64);
         hapSha512(buf.data(), buf.size(), c->m2);
+        crypto_wipe(buf.data(), buf.size());
         ok = true;
     } while (false);
 
@@ -220,7 +229,7 @@ bool hapSrpVerifyServer(const HapSrpClient *c, const uint8_t *M2, size_t n)
 void hapSrpFree(HapSrpClient *c)
 {
     if (c) {
-        memset(c->key, 0, sizeof(c->key));
+        crypto_wipe(c->key, sizeof(c->key));
         delete c;
     }
 }

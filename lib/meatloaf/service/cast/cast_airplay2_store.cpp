@@ -23,11 +23,13 @@
 
 #include <json.hpp>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 #ifndef TEST_NATIVE
+#include <sys/stat.h>
 #include "../../../../include/debug.h"
 #include "fsFlash.h"
 #endif
@@ -138,14 +140,31 @@ void airplay2StoreEnsureIdentity(Airplay2Store &s)
     s.have_me = true;
 }
 
+Airplay2Load airplay2StoreOpenFailed(int err)
+{
+    return err == ENOENT ? Airplay2Load::Missing : Airplay2Load::Retry;
+}
+
 #ifndef TEST_NATIVE
 
 Airplay2Load airplay2StoreLoad(Airplay2Store &out)
 {
     out = Airplay2Store();
     if (!fsFlash.running()) return Airplay2Load::Retry;
+    errno = 0;
     FILE *f = fsFlash.file_open(AP2_STORE_PATH, "r");
-    if (!f) return Airplay2Load::Missing;
+    if (!f)
+    {
+        int err = errno;
+        if (err != ENOENT) Debug_printv("airplay2: cannot open %s errno[%d]", AP2_STORE_PATH, err);
+        return airplay2StoreOpenFailed(err);
+    }
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0)
+    {
+        fclose(f);
+        return Airplay2Load::Retry;
+    }
     // a file over AP2_STORE_MAX is cut short, fails to parse and so reads as Missing
     char *buf = (char *)malloc(AP2_STORE_MAX + 1);
     if (!buf)
@@ -153,8 +172,15 @@ Airplay2Load airplay2StoreLoad(Airplay2Store &out)
         fclose(f);
         return Airplay2Load::Retry;
     }
+    size_t want = (size_t)st.st_size < AP2_STORE_MAX ? (size_t)st.st_size : AP2_STORE_MAX;
     size_t n = fread(buf, 1, AP2_STORE_MAX, f);
+    bool failed = ferror(f) || n < want;
     fclose(f);
+    if (failed)
+    {
+        free(buf);
+        return Airplay2Load::Retry;
+    }
     std::string text(buf, n);
     free(buf);
     if (!airplay2StoreParse(text, out))

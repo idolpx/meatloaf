@@ -19,7 +19,7 @@ Measured from the Mac against `AppleTV11,1` at 192.168.1.132:
 - The **queue route** used by node-appletv-remote (MIT, `src/airplay-playback.ts`) **plays**.
   Apple's HLS example `img_bipbop_adv_example_fmp4/master.m3u8` reached `playing` and its position
   advanced; the user saw the video.
-- **Correction 2026-12-19: progressive MP4 DOES start on this TV** over the queue route (1080p, 634 s over http in 3.4 s; an https 1080p clip in 1.9 s; end of item reported as idle). The link behind the claim, `commondatastorage.googleapis.com/gtv-videos-bucket/.../BigBuckBunny.mp4`, answers 403 to everyone. The text below is the original finding.
+- **Correction 2026-12-19: progressive MP4 DOES start on this TV** over the queue route (1080p, 634 s over http in 3.4 s; an https 1080p clip in 1.9 s; end of item reported as idle). One of the links used in the original tests, `commondatastorage.googleapis.com/gtv-videos-bucket/.../BigBuckBunny.mp4`, answers 403 to everyone now; whether that explains the original result is not known. The text below is the original finding.
 - **Progressive MP4 does not start** on this TV by any route tried: a direct link, and a one-segment
   `.m3u8` that points at the MP4 (the TV fetched the playlist, then sat idle). node-appletv-remote
   documents the same on Apple TV HD and 4K 1st gen on tvOS 26.6. Its testers report MP4 playing on

@@ -44,20 +44,23 @@ tell.
    and an SD card swap.
 
 `pair` with no PIN on an already paired TV starts a new PIN and replaces the pairing only when the
-new one succeeds. The TV lists the pairing as **Meatloaf**.
+new one succeeds. The TV lists the pairing as **Meatloaf**; one made with an earlier build shows as
+**Unknown**.
 
 | Message | What to do |
 |---|---|
 | `pair with the pin shown on the tv` | Read the PIN off the TV and send `pair <pin>`. |
 | `wrong pin` | Check the digits; the next `play` shows a new PIN. |
 | `pin expired, play again` | The PIN is held for 60 seconds. Play again for a new one. |
-| `bad pin` | `pair` takes digits only. |
+| `bad pin` | `pair` needs exactly four digits. |
+| `pairing failed <n>` | The TV refused the pairing. Wait a minute, then play again for a new PIN. |
 
 ## Removing the pairing
 
-Remove **Meatloaf** from the TV's list of paired devices (Settings → AirPlay and HomeKit). The next
-`play` notices that the TV has forgotten Meatloaf, drops the stored pairing and shows a new PIN;
-pair again as above. Nothing needs to be cleared on the Meatloaf side.
+Remove **Meatloaf** (or **Unknown**, for a pairing made with an earlier build) from the TV's
+**Remote App and Devices** list in Settings. The next `play` notices that the TV has forgotten
+Meatloaf, drops the stored pairing and shows a new PIN; pair again as above. Nothing needs to be
+cleared on the Meatloaf side.
 
 ## What it plays
 

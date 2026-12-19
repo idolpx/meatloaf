@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
+#include <cerrno>
 #include <unity.h>
 #include <cstdio>
 #include <cstring>
@@ -987,6 +988,16 @@ static void test_store_ensure_identity_is_uuid_v4()
     TEST_ASSERT_EQUAL_MEMORY("\xB0\xB1", s.me.seed, 2);
 }
 
+// Only "no such file" lets a new identity be made: any other failed open (no memory, no
+// descriptors, an I/O error) may hide a store that is fine and must not be replaced.
+static void test_store_open_failure_is_missing_only_for_enoent()
+{
+    TEST_ASSERT_TRUE(airplay2StoreOpenFailed(ENOENT) == Airplay2Load::Missing);
+    const int retry[] = {ENOMEM, ENFILE, EMFILE, EIO, EACCES, 0};
+    for (int e : retry)
+        TEST_ASSERT_TRUE_MESSAGE(airplay2StoreOpenFailed(e) == Airplay2Load::Retry, strerror(e));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1045,5 +1056,6 @@ int main()
     RUN_TEST(test_store_keeps_unknown_tvs_entries_valid);
     RUN_TEST(test_store_dump_survives_non_utf8_id);
     RUN_TEST(test_store_ensure_identity_is_uuid_v4);
+    RUN_TEST(test_store_open_failure_is_missing_only_for_enoent);
     return UNITY_END();
 }
