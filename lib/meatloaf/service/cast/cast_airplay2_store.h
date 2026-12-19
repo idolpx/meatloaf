@@ -13,6 +13,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 // The AirPlay 2 pairing store: our own long-term identity and, per Apple TV, the key it gave us
 // at pairing. Kept as JSON on INTERNAL flash at /.sys/airplay.json (never the SD card: a new
@@ -44,7 +45,7 @@ std::string airplay2StoreDump(const Airplay2Store &s);
 enum class Airplay2Load { Ok, Missing, Retry };
 Airplay2Load airplay2StoreLoad(Airplay2Store &out);
 bool airplay2StoreSave(const Airplay2Store &s);
-// Makes a fresh identity (random seed and id) when s has none. False if randomness failed.
-bool airplay2StoreEnsureIdentity(Airplay2Store &s);
+// Makes a fresh identity (random seed, UUID v4 id) when s has none. Cannot fail.
+void airplay2StoreEnsureIdentity(Airplay2Store &s);
 
 #endif
