@@ -21,6 +21,9 @@
 
 #include "cast_airplay.h"
 #include "cast_airplay_proto.h"
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+#include "cast_airplay2.h"
+#endif
 #include "cast_drivers.h"
 
 #include "../../../../include/debug.h"
@@ -420,6 +423,10 @@ CastResult AirPlayDriver::call(const std::string &method, const std::string &pat
     if (code / 100 != 2)
     {
         Debug_printv("airplay %s: %s %s -> %d", dev_.ip.c_str(), method.c_str(), path.c_str(), code);
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+        // An unknown model that wants pairing is a tvOS Apple TV (spec: "switches to the tvOS path").
+        if ((code == 401 || code == 403 || code == 470) && dev_.model.empty()) want_tvos_ = true;
+#endif
         return CastResult::Fail(airplayHttpError(code, path));
     }
     if (resp) *resp = out;
@@ -491,7 +498,7 @@ CastResult AirPlayDriver::showPhoto(const CastMedia &m)
     return CastResult::Ok();
 }
 
-CastResult AirPlayDriver::play(const CastMedia &m)
+CastResult AirPlayDriver::playV1(const CastMedia &m)
 {
     if (m.kind == CastMedia::YouTube) return CastResult::Fail("youtube not supported on airplay");
     if (m.media == CastKind::Image) return showPhoto(m);
@@ -520,19 +527,19 @@ CastResult AirPlayDriver::play(const CastMedia &m)
     return CastResult::Ok();
 }
 
-CastResult AirPlayDriver::pause()
+CastResult AirPlayDriver::pauseV1()
 {
     if (last_image_) return CastResult::Fail("not supported for images");
     return call("POST", "/rate?value=0.000000", nowMs() + AIRPLAY_COMMAND_MS);
 }
 
-CastResult AirPlayDriver::resume()
+CastResult AirPlayDriver::resumeV1()
 {
     if (last_image_) return CastResult::Fail("not supported for images");
     return call("POST", "/rate?value=1.000000", nowMs() + AIRPLAY_COMMAND_MS);
 }
 
-CastResult AirPlayDriver::stop()
+CastResult AirPlayDriver::stopV1()
 {
     CastResult r = call("POST", "/stop", nowMs() + AIRPLAY_COMMAND_MS);
     if (r.ok && sess_) sess_->playing(false);
@@ -540,7 +547,7 @@ CastResult AirPlayDriver::stop()
     return r;
 }
 
-CastResult AirPlayDriver::seekTo(int32_t sec)
+CastResult AirPlayDriver::seekToV1(int32_t sec)
 {
     if (last_image_) return CastResult::Fail("not supported for images");
     // Absolute = relative to the current position, so a live stream is refused the same way.
@@ -555,7 +562,7 @@ CastResult AirPlayDriver::seekTo(int32_t sec)
     return call("POST", "/scrub?position=" + std::to_string(target) + ".000000", deadline);
 }
 
-CastResult AirPlayDriver::seekBy(int32_t sec)
+CastResult AirPlayDriver::seekByV1(int32_t sec)
 {
     if (last_image_) return CastResult::Fail("not supported for images");
     const int64_t deadline = nowMs() + AIRPLAY_COMMAND_MS;
@@ -569,7 +576,7 @@ CastResult AirPlayDriver::seekBy(int32_t sec)
     return call("POST", "/scrub?position=" + std::to_string(target) + ".000000", deadline);
 }
 
-CastResult AirPlayDriver::status(CastStatus &st)
+CastResult AirPlayDriver::statusV1(CastStatus &st)
 {
     CastResult r = info(st, nowMs() + AIRPLAY_COMMAND_MS);
     if (!r.ok) return r;
@@ -585,8 +592,54 @@ CastResult AirPlayDriver::status(CastStatus &st)
     return CastResult::Ok();
 }
 
+bool AirPlayDriver::toTvos()
+{
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+    if (!tvos_ && want_tvos_)
+    {
+        Debug_printv("airplay %s: needs pairing, switching to airplay 2", dev_.ip.c_str());
+        tvos_ = makeAppleTvOsDriver(dev_);
+        if (sess_) sess_->unhold();
+        sess_.reset();
+    }
+#endif
+    return tvos_ != nullptr;
+}
+
+// Every call: forward once switched; otherwise AirPlay 1, forwarding the same call when it is the
+// one that found out the receiver needs pairing.
+#define AIRPLAY_ROUTE(v1, fwd)       \
+    do                               \
+    {                                \
+        if (toTvos()) return tvos_->fwd; \
+        CastResult r_ = v1;          \
+        if (toTvos()) return tvos_->fwd; \
+        return r_;                   \
+    } while (0)
+
+CastResult AirPlayDriver::play(const CastMedia &m) { AIRPLAY_ROUTE(playV1(m), play(m)); }
+CastResult AirPlayDriver::pause() { AIRPLAY_ROUTE(pauseV1(), pause()); }
+CastResult AirPlayDriver::resume() { AIRPLAY_ROUTE(resumeV1(), resume()); }
+CastResult AirPlayDriver::stop() { AIRPLAY_ROUTE(stopV1(), stop()); }
+CastResult AirPlayDriver::seekTo(int32_t sec) { AIRPLAY_ROUTE(seekToV1(sec), seekTo(sec)); }
+CastResult AirPlayDriver::seekBy(int32_t sec) { AIRPLAY_ROUTE(seekByV1(sec), seekBy(sec)); }
+CastResult AirPlayDriver::status(CastStatus &st) { AIRPLAY_ROUTE(statusV1(st), status(st)); }
+
+CastResult AirPlayDriver::pair(const std::string &pin)
+{
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+    // A receiver with no model may be a tvOS Apple TV; one announced as an Apple TV 2/3 is not.
+    if (dev_.model.empty()) want_tvos_ = true;
+#endif
+    if (toTvos()) return tvos_->pair(pin);
+    return CastResult::Fail("not supported");
+}
+
 std::shared_ptr<CastDriver> makeAppleTvDriver(const CastDevice &dev)
 {
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+    if (appleTvIsTvos(dev.model)) return makeAppleTvOsDriver(dev);
+#endif
     return std::make_shared<AirPlayDriver>(dev);
 }
 

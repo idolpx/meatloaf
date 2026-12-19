@@ -224,6 +224,9 @@ build_flags =
     ; The ten below free 1,067,152 bytes if all are set.
     ;
     ;-D DISABLE_CAST            ; Disables cast:// support
+    ;-D DISABLE_AIRPLAY2        ; Drops cast:// AirPlay 2 (tvOS Apple TV pairing
+    ;                             and queue playback, Monocypher); those TVs then
+    ;                             answer 'airplay pairing not supported yet'.
     ;-D DISABLE_LOCATEDB        ; 406,890 - sqlite3. Removes the 'updatedb' and
     ;                             'locate' console commands. Sits inside
     ;                             #ifdef SD_CARD, so frees nothing on a board

@@ -212,7 +212,10 @@ bool CASTMSession::discover(bool force)
                 d.id = mdnsTxt(r, "u");
             }
             else if (q.ct == CastType::AppleTV)
+            {
                 d.model = mdnsTxt(r, "model");
+                d.id = mdnsTxt(r, "deviceid"); // keys the AirPlay 2 pairing store
+            }
             found.push_back(d);
         }
         if (results) mdns_query_results_free(results);

@@ -38,7 +38,24 @@
 //   POST /play (text/parameters "Content-Location: <url>\nStart-Position: 0\n"),
 //   POST /rate?value=0.000000|1.000000, POST /stop, GET /scrub ("duration: s\nposition: s"),
 //   POST /scrub?position=<s>, GET /playback-info (XML plist). 401/403/470 = pairing required
-//   (stage 2, not implemented); 404/501 on /play = a receiver that cannot play links (Roku, LG).
+//   (a receiver with no TXT model then switches to AirPlay 2); 404/501 on /play = a receiver that
+//   cannot play links (Roku, LG).
+//
+// AirPlay 2 (tvOS Apple TV: TXT model AppleTV5,* and later; cast_airplay2.h, gated by
+//   DISABLE_AIRPLAY2): HAP over HTTP to port 7000 with X-Apple-HKP: 3 and TLV8 bodies.
+//   Pairing: POST /pair-pin-start (the TV shows a PIN), then /pair-setup M1-M6 (SRP-6a 3072 SHA-512,
+//   user Pair-Setup) on the SAME connection; the TV's long-term key is kept in /.sys/airplay.json
+//   keyed by TXT deviceid. Every session: /pair-verify M1-M4 (X25519 + Ed25519), then the connection
+//   is framed [len LE16 <= 1024][ChaCha20-Poly1305][tag] under HKDF(Control-Salt, Control-Write/
+//   Read-Encryption-Key). RTSP SETUP rtsp://<our ip>/<n> (binary plist: deviceID, timingPort ...)
+//   gives eventPort (+ optional timingPort); the event connection is framed under Events-Salt (we
+//   write with Events-Read, read with Events-Write) and every request on it is answered 200 OK with
+//   its CSeq. POST /feedback, RECORD, SETUP of a type-130 remote-control stream -> streamID, then
+//   POST /command (bplist, params.data = nested bplist) insertPlayQueueItem, setProperty
+//   actionAtItemEnd, setRate 1; /feedback every 2 s. pause/resume = setRate 0/1, status =
+//   playbackInfo (answered on the event connection by messageID), stop = close the session. The
+//   start counts only once the TV reports playing/paused. A local UDP NTP responder answers the
+//   TV's 32-byte timing requests. Reference: node-appletv-remote src/airplay-playback.ts (MIT).
 //
 // Fire TV (mDNS _amzn-wplay._tcp for discovery; control is ADB over TCP 5555, which the user turns
 //   on in Settings > My Fire TV > Developer options > ADB debugging):

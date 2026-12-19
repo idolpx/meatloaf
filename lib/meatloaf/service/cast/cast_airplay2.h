@@ -1,0 +1,178 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2026 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
+// tvOS Apple TV driver (Apple TV HD and every 4K): AirPlay 2 HAP pairing from a PIN shown on the
+// TV, then URL playback through the remote-control play queue. Protocol notes are in cast_drivers.h.
+// Origin: the session flow (pair-verify, SETUP, event channel, /feedback, RECORD, the type-130
+// stream, /command, the NTP timing responder) follows node-appletv-remote src/airplay-playback.ts,
+// MIT, Copyright Ted Slesinski; pairing order follows pyatv (MIT).
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+#pragma once
+#include "cast_driver.h"
+#include "network/tcp.h"
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+class HapCipher;
+class HapPairVerify;
+class MStream;
+
+// One receiver. Commands run on the IEC (or console) task, keep_alive()/disconnect() on the broker
+// task, so everything that touches a socket or the state below takes the session's RECURSIVE
+// mutex. Deadlines are absolute, in esp_timer milliseconds.
+//
+// The session owns three things the playback depends on: the control connection (port 7000,
+// encrypted once pair-verify succeeds), the event connection the TV opens a port for in SETUP,
+// and a UDP timing socket. The TV stops playback when they close, so the session holds itself
+// (MSession::hold) from a confirmed start until stop, a reported end or a dead connection.
+//
+// A PIN started with /pair-pin-start lives on the control connection, which the session also
+// holds for 60 s, so `pair <pin>` works from a channel opened after the one that started it.
+//
+// The broker task never runs pair-setup, pair-verify or SRP: keep_alive() only sends the 2 s
+// /feedback heartbeat and drains and answers the event connection, with frame crypto only.
+class AirPlay2MSession : public TCPMSession
+{
+public:
+    AirPlay2MSession(std::string host, uint16_t port = 7000);
+    ~AirPlay2MSession() override;
+
+    static std::string getScheme() { return "airplay2"; }
+
+    bool lock(uint32_t wait_ms);
+    void unlock();
+    // Name, model and the TXT deviceid that keys the pairing store (the IP when it has none).
+    void setDevice(const CastDevice &dev);
+
+    bool connect() override;
+    void disconnect() override;
+    bool keep_alive() override;
+
+    // POST /pair-pin-start on a fresh connection and hold it 60 s. Fails with the PIN message on
+    // success, so the command answers it.
+    CastResult startPin(int64_t deadline_ms);
+    // Pair-setup M1-M6 with the PIN on the held connection; stores the TV on success.
+    CastResult finishPair(const std::string &pin, int64_t deadline_ms);
+    // Verify (or start a PIN when unpaired), set up, queue the link and wait for the start.
+    CastResult play(const std::string &url, int64_t deadline_ms);
+    // A JPEG shown with PUT /photo on a verified connection; the body is streamed from `body`.
+    CastResult photo(MStream &body, size_t length, const uint8_t *first, size_t first_len, int64_t deadline_ms);
+    CastResult setRate(double rate, int64_t deadline_ms);
+    CastResult info(CastStatus &st, int64_t deadline_ms);
+    // Ends the playback session: the TV stops when it closes.
+    void stop();
+    // Why the last playback ended badly, empty if it did not; reported by info() until a command.
+    std::string lastError();
+    void setLastError(const std::string &e);
+
+private:
+    enum class Rx { Response, Timeout, Dead };
+    enum class Verify { Ok, NeedPin, Failed };
+
+    bool open(int64_t deadline_ms);
+    void closeAll();     // every connection and cipher; releases the play and PIN holds
+    void endPlayback();  // closeAll() keeping the reason for the next status
+    bool request(const std::string &method, const std::string &uri, const char *proto,
+                 const std::vector<std::pair<std::string, std::string>> &extra, const std::string &body,
+                 const std::string &content_type, int &code, std::string &resp, std::string &err,
+                 int64_t deadline_ms);
+    // A plain HTTP POST of a pairing message. may_retry: the first message of a flow, which may
+    // be resent once on a fresh connection when a reused one turns out closed.
+    bool pairingPost(const std::string &path, const std::string &body, std::string &resp, std::string &err,
+                     int64_t deadline_ms, bool may_retry);
+    bool command(const std::string &plist, std::string &err, int64_t deadline_ms);
+    bool sendRaw(const std::string &plain);
+    Rx receive(int &code, std::string &body, int64_t deadline_ms);
+    Verify verify(std::string &err, int64_t deadline_ms);
+    CastResult startPinLocked(int64_t deadline_ms);
+    CastResult setupAndQueue(const std::string &url, int64_t deadline_ms);
+    bool openTiming();
+    void serviceTiming();
+    bool pumpEvents();   // false when the event connection is dead or broken
+    bool heartbeat(int64_t deadline_ms);
+    std::vector<std::pair<std::string, std::string>> headers() const;
+    std::string storeKey() const;
+
+    SemaphoreHandle_t mutex_ = nullptr;
+    std::string name_, model_, device_id_;
+
+    std::string rx_;                    // control plaintext not yet parsed
+    std::unique_ptr<HapCipher> ctl_;    // control frames, after pair-verify
+    std::unique_ptr<HapCipher> evc_;    // event frames
+    MeatSocket events_;
+    std::string evbuf_;                 // event plaintext not yet parsed (capped)
+    int timing_fd_ = -1;
+    uint16_t timing_port_ = 0;          // ours
+    uint16_t tv_timing_port_ = 0;       // the TV's, from SETUP (0 = any)
+    uint32_t tv_addr_ = 0;
+
+    int cseq_ = 0;
+    std::string session_uuid_, dacp_, rtsp_uri_, stream_id_;
+    uint32_t active_remote_ = 0;
+
+    bool pin_ = false;                  // a PIN connection is held
+    int64_t pin_expiry_ = 0;
+    bool play_hold_ = false;
+    bool started_ = false;              // the TV reported playing or paused
+    bool ended_ = false;                // a reported end, an error, or a dead connection
+    std::string pushed_;                // last pushed playbackState
+    std::string error_;                 // why the session last ended badly (for status)
+    std::string source_;
+    int64_t last_feedback_ = 0;
+    int64_t info_id_ = 0, info_wait_ = 0;
+    bool info_got_ = false;
+    CastStatus info_;
+};
+
+class AppleTvOsDriver : public CastDriver
+{
+public:
+    explicit AppleTvOsDriver(CastDevice dev) : dev_(std::move(dev)) {}
+    ~AppleTvOsDriver() override;
+
+    CastResult play(const CastMedia &m) override;
+    CastResult pause() override;
+    CastResult resume() override;
+    CastResult stop() override;
+    CastResult seekTo(int32_t) override { return noSeek(); }
+    CastResult seekBy(int32_t) override { return noSeek(); }
+    CastResult fastForward(int32_t) override { return noSeek(); }
+    CastResult rewind(int32_t) override { return noSeek(); }
+    CastResult status(CastStatus &st) override;
+    CastResult pair(const std::string &pin) override;
+
+private:
+    static CastResult noSeek() { return CastResult::Fail("seek not supported on this apple tv"); }
+    CastResult acquire(int64_t deadline_ms);
+    CastResult showPhoto(const CastMedia &m);
+
+    CastDevice dev_;
+    std::shared_ptr<AirPlay2MSession> sess_; // held while this driver lives
+    bool last_image_ = false;
+    std::string last_image_src_;
+    std::string notice_; // reported once by the next status ("paired")
+};
+
+std::shared_ptr<CastDriver> makeAppleTvOsDriver(const CastDevice &dev);
+
+#endif // MEATLOAF-GATE
