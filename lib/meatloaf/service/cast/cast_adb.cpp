@@ -21,6 +21,11 @@
 
 #include "cast_adb.h"
 
+#include <mbedtls/asn1.h>
+#include <mbedtls/bignum.h>
+#include <mbedtls/pem.h>
+#include <mbedtls/pk.h>
+
 #include <cctype>
 #include <cstring>
 #include <cstdlib>
@@ -276,6 +281,15 @@ std::string adbStopCommand(const CastStatus &st)
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_'))
             return "";
     return "am force-stop " + pkg;
+}
+
+bool adbKeyParseNoMemory(int rc)
+{
+    // mbedtls returns -(high + low): the high-level part is a multiple of 0x80, the low-level
+    // part is below it.
+    const int low = -(-rc & 0x7F), high = rc - low;
+    return low == MBEDTLS_ERR_MPI_ALLOC_FAILED || low == MBEDTLS_ERR_ASN1_ALLOC_FAILED ||
+           high == MBEDTLS_ERR_PEM_ALLOC_FAILED || high == MBEDTLS_ERR_PK_ALLOC_FAILED;
 }
 
 #endif // DISABLE_CAST
