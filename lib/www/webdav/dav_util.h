@@ -68,6 +68,22 @@ namespace WebDav
                       const std::function<bool(const std::string &)> &tokenHeld,
                       const std::string &etag);
 
+    // Files on internal flash that hold private keys (the AirPlay 2 controller
+    // seed, the adb RSA key). The web server never reads, writes, copies or
+    // moves them. config.json and the rest of /.sys stay reachable.
+    extern const char *const PRIVATE_KEY_FILES[3];
+
+    // True when path names one of them in any spelling MFile would open: give
+    // it the percent-DECODED path. Repeated and back slashes, "." and "..", a
+    // trailing slash, a "?query" or "#fragment" and CBM's "/:" are resolved.
+    // A path below one counts (a decoder filesystem can open a file as a folder), and
+    // a "*" in a name in /.sys counts too, since FlashMFile resolves it to the
+    // first match. Case matters, as it does on LittleFS.
+    bool isPrivateKeyPath(const std::string &path);
+
+    // True when path is a folder those files live in or below ("/" or "/.sys").
+    bool isPrivateKeyFolder(const std::string &path);
+
     struct Lock
     {
         std::string path, token, owner;

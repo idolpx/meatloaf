@@ -105,6 +105,13 @@ static std::unique_ptr<MFile> make_mfile(const std::string &path)
     return std::make_unique<FlashMFile>(path);
 }
 
+// What the file would really open is checked, not the request text: the URL
+// parser also drops a "//host" and a "scheme:" in front of a local path.
+static bool opensPrivateKey(MFile *mfile)
+{
+    return mfile && WebDav::isPrivateKeyPath(mfile->path + "/" + mfile->pathInStream);
+}
+
 bool exists(std::string path)
 {
     return make_mfile(path)->exists();
@@ -377,6 +384,9 @@ static void send_file(httpd_req_t *req, const char *filename)
 
     Debug_printv("fpath[%s]", fpath.c_str());
 
+    if (WebDav::isPrivateKeyPath(uri) || opensPrivateKey(make_mfile(fpath).get()))
+        return HttpServer::send_http_error(req, 403);
+
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "*");
@@ -399,7 +409,7 @@ static void send_file(httpd_req_t *req, const char *filename)
     if (!stream || !stream->isOpen())
     {
         auto mfile_net = std::unique_ptr<MFile>(MFSOwner::File(uri));
-        if (mfile_net) {
+        if (mfile_net && !opensPrivateKey(mfile_net.get())) {
             auto net_stream = mfile_net->getSourceStream(std::ios_base::in);
             if (net_stream && net_stream->isOpen()) {
                 mfile = std::move(mfile_net);
