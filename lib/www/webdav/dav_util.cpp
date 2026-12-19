@@ -17,6 +17,7 @@
 
 #include "dav_util.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -24,6 +25,54 @@
 
 namespace WebDav
 {
+    const char *const PRIVATE_KEY_FILES[3] = {"/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey"};
+
+    // The path MFile and the filesystem end up with, always absolute.
+    static std::string resolvedPath(const std::string &path)
+    {
+        std::vector<std::string> segs;
+        std::string seg;
+        size_t end = std::min(path.find_first_of("?#"), path.size());
+        for (size_t i = 0; i <= end; i++)
+        {
+            char c = i < end ? path[i] : '/';
+            if (c != '/' && c != '\\')
+            {
+                if (c != ':' || !seg.empty())   // CBM "dir/:file"
+                    seg += c;
+                continue;
+            }
+            if (seg == "..")
+            {
+                if (!segs.empty())
+                    segs.pop_back();
+            }
+            else if (!seg.empty() && seg != ".")
+                segs.push_back(seg);
+            seg.clear();
+        }
+        std::string out;
+        for (const auto &s : segs)
+            out += "/" + s;
+        return out.empty() ? "/" : out;
+    }
+
+    bool isPrivateKeyPath(const std::string &path)
+    {
+        std::string p = resolvedPath(path);
+        for (const char *key : PRIVATE_KEY_FILES)
+            if (p == key || p.compare(0, strlen(key) + 1, std::string(key) + "/") == 0)
+                return true;
+        return p.compare(0, 6, "/.sys/") == 0 && p.find('/', 6) == std::string::npos &&
+               p.find('*', 6) != std::string::npos;
+    }
+
+    bool isPrivateKeyFolder(const std::string &path)
+    {
+        std::string p = resolvedPath(path);
+        return p == "/" || p == "/.sys";
+    }
+
     // Parse a run of decimal digits at s. Returns false when there are none or
     // the value overflows. strtoull would accept a sign and leading space.
     static bool parseDigits(const char *s, size_t len, uint64_t &out)

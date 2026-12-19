@@ -230,6 +230,42 @@ static void test_lock_release_under_keeps_ancestor()
     TEST_ASSERT_NOT_NULL(t.findToken(a, 0));
 }
 
+static void test_private_key_paths()
+{
+    const char *refused[] = {
+        "/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey",
+        "//.sys///airplay.json", "/./.sys/./airplay.json", "/sd/../.sys/airplay.json",
+        "/.sys/x/../adbkey", "/../.sys/adbkey", "/.www/../.sys/airplay.json",
+        "/.sys/airplay.json/", "/.sys/airplay.json/.", "\\.sys\\adbkey", ".sys/adbkey",
+        "/.sys/airplay.json?x=1", "/.sys/airplay.json#frag", "/.sys/adbkey?",
+        "/.sys/:airplay.json", "/:.sys/adbkey", "/x/:../.sys/adbkey", "/.sys/:/airplay.json",
+        "/.sys/airplay.json/me/seed", "/.sys/airplay.json.tmp/me",
+        "/.sys/*", "/.sys/air*", "/.sys/AIR*", "/.sys/*key",
+    };
+    for (const char *p : refused)
+        TEST_ASSERT_TRUE_MESSAGE(isPrivateKeyPath(p), p);
+
+    const char *allowed[] = {
+        "", "/", "/.sys", "/.sys/", "/.sys/config.json", "/.sys/devices.json", "/.sys/secret.json",
+        "/sd/.sys/airplay.json", "/sd/.sys/adbkey", "/airplay.json", "/adbkey", "/.sys/airplay.jsonx",
+        "/.sys/airplay", "/.sys/airplay.json.bak", "/.sys/sub/airplay.json", "/x.sys/adbkey",
+        "/.sys/airplay.json/..", "/.sys/../airplay.json", "/.SYS/airplay.json", "/.sys/Airplay.json",
+        "/sd/*", "/games/a*",
+    };
+    for (const char *p : allowed)
+        TEST_ASSERT_FALSE_MESSAGE(isPrivateKeyPath(p), p);
+}
+
+static void test_private_key_folders()
+{
+    const char *yes[] = {"/", "/.sys", "/.sys/", "//.sys", "/sd/../.sys", "/:.sys", "/.sys/x/.."};
+    for (const char *p : yes)
+        TEST_ASSERT_TRUE_MESSAGE(isPrivateKeyFolder(p), p);
+    const char *no[] = {"/sd", "/sd/.sys", "/.sys/x", "/.syst", "/.sy", "/.sys/airplay.json"};
+    for (const char *p : no)
+        TEST_ASSERT_FALSE_MESSAGE(isPrivateKeyFolder(p), p);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -249,5 +285,7 @@ int main(int, char **)
     RUN_TEST(test_lock_token_exact_match);
     RUN_TEST(test_lock_release_under);
     RUN_TEST(test_lock_release_under_keeps_ancestor);
+    RUN_TEST(test_private_key_paths);
+    RUN_TEST(test_private_key_folders);
     return UNITY_END();
 }

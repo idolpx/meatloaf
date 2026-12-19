@@ -111,6 +111,18 @@ static bool isFilteredJunkPath(const std::string &path)
     return isJunkLeafName(getLeafName(path));
 }
 
+// True when removing or moving the folder at path would take a private key
+// file with it.
+static bool holdsPrivateKey(const std::string &path)
+{
+    struct stat st;
+    if (isPrivateKeyFolder(path))
+        for (const char *key : PRIVATE_KEY_FILES)
+            if (stat(key, &st) == 0)
+                return true;
+    return false;
+}
+
 static int mfile_rm_rf(const std::string &path)
 {
     // Use FlashMFile for local paths so .gz files aren't routed to ArchiveMFileSystem,
@@ -245,7 +257,12 @@ static std::unique_ptr<MFile> webdav_mfile(const std::string &path)
 
     auto mf = std::unique_ptr<MFile>(MFSOwner::File(path));
     if (mf && !mf->scheme.empty())
+    {
+        // A .config base_url can name a local file through a made-up scheme.
+        if (isPrivateKeyPath(mf->path))
+            return nullptr;
         return mf;
+    }
 
     return std::make_unique<FlashMFile>(path);
 }
@@ -268,7 +285,13 @@ static int mfile_copy_recursive(const std::string &source, const std::string &de
         return -ENOENT;
 
     auto dstFile = webdav_mfile(destination);
-    bool dstExists = dstFile && dstFile->exists();
+    if (!dstFile)
+        return -EIO;
+    // Private keys are left out of a folder copy, and not written by one. The
+    // resolved paths are checked: "//.sys" (a copy of "/") parses as a host.
+    if (isPrivateKeyPath(srcFile->path) || isPrivateKeyPath(dstFile->path))
+        return 0;
+    bool dstExists = dstFile->exists();
 
     if (dstExists && !overwrite)
         return -EEXIST;
@@ -589,6 +612,11 @@ std::string Server::uriToPath(std::string uri)
     if (!resolveUnderRoot(normalizedRootPath, relativePath, resolvedPath))
         return "";
 
+    // Every method resolves its path and its Destination here, so "" (403)
+    // keeps the private key files out of reach of all of them.
+    if (isPrivateKeyPath(resolvedPath))
+        return "";
+
     return resolvedPath;
 }
 
@@ -860,6 +888,8 @@ int Server::doCopy(Request &req, Response &resp)
     {
         if (!req.getOverwrite())
             return 412;
+        if (holdsPrivateKey(destination))
+            return 403;
         // Overwrite: T means DELETE the destination first (RFC 4918 9.8.4),
         // so a file can replace a folder and vice versa.
         mfile_rm_rf(destination);
@@ -911,6 +941,8 @@ int Server::doDelete(Request &req, Response &resp)
     if (isFilteredJunkPath(path))
         return 204;
 
+    if (holdsPrivateKey(path))
+        return 403;
 
     if (int ls = lockStatus(req, path, true))
         return ls;
@@ -1352,6 +1384,9 @@ int Server::doMove(Request &req, Response &resp)
         return destinationExists ? 204 : 201;
     }
 
+    if (holdsPrivateKey(source))
+        return 403;
+
     if (int ls = lockStatus(req, source, true))
         return ls;
     if (int ls = lockStatus(req, destination, false))
@@ -1374,6 +1409,8 @@ int Server::doMove(Request &req, Response &resp)
     {
         if (!req.getOverwrite())
             return 412;
+        if (holdsPrivateKey(destination))
+            return 403;
 
         mfile_rm_rf(destination);
     }
