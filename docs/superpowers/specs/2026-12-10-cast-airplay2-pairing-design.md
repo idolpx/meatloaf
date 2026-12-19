@@ -19,6 +19,7 @@ Measured from the Mac against `AppleTV11,1` at 192.168.1.132:
 - The **queue route** used by node-appletv-remote (MIT, `src/airplay-playback.ts`) **plays**.
   Apple's HLS example `img_bipbop_adv_example_fmp4/master.m3u8` reached `playing` and its position
   advanced; the user saw the video.
+- **Correction 2026-12-19: progressive MP4 DOES start on this TV** over the queue route (1080p, 634 s over http in 3.4 s; an https 1080p clip in 1.9 s; end of item reported as idle). The link behind the claim, `commondatastorage.googleapis.com/gtv-videos-bucket/.../BigBuckBunny.mp4`, answers 403 to everyone. The text below is the original finding.
 - **Progressive MP4 does not start** on this TV by any route tried: a direct link, and a one-segment
   `.m3u8` that points at the MP4 (the TV fetched the playlist, then sat idle). node-appletv-remote
   documents the same on Apple TV HD and 4K 1st gen on tvOS 26.6. Its testers report MP4 playing on
@@ -77,7 +78,7 @@ Measured from the Mac against `AppleTV11,1` at 192.168.1.132:
   - **Queue route over the remote-control stream (chosen).** Measured to play HLS.
   - **Media Remote (MRP) protobuf.** Not needed: the queue route uses binary-plist `/command`s.
     Rejected as unnecessary.
-- **MP4 on TVs that refuse it:**
+- **MP4 on TVs that refuse it** (correction 2026-12-19: the 4K 2nd gen does not refuse MP4, so these matter only for models reported to, such as Apple TV HD and 4K 1st gen, untested; the bounded failure message is kept):
   - **Serve a wrapping `.m3u8`.** Measured to fail. Rejected.
   - **Remux or proxy through the ESP32.** Beyond what the board should carry. Rejected.
   - **Bounded failure with a clear message (chosen).**
