@@ -17,8 +17,13 @@
 
 // cast:// player driver interface
 #pragma once
+#include <cerrno>
 #include <cstdint>
 #include <string>
+
+// What the errno of a failed open says about a stored key file: only ENOENT means there is none.
+// After any other failure the file may be fine, so it must not be replaced.
+inline bool castKeyFileMissing(int err) { return err == ENOENT; }
 
 enum class CastType { Roku, Chromecast, AppleTV, FireTV, Tizen, Sonos };
 

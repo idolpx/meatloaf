@@ -35,6 +35,10 @@
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
 
+#include <sys/stat.h>
+
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -95,17 +99,37 @@ static bool adbKeyIsRsa2048(mbedtls_pk_context *pk)
 enum class AdbLoad { Loaded, Missing, Retry };
 
 // Reads /.sys/adbkey from internal flash. Missing = absent or unusable (make a new key);
-// Retry = flash not up or out of memory, which must NOT replace a key that is fine.
+// Retry = flash not up, out of memory or a failed read, which must NOT replace a key that is fine.
 static AdbLoad adbKeyLoad(mbedtls_pk_context **out)
 {
     *out = nullptr;
     if (!fsFlash.running()) return AdbLoad::Retry;
+    errno = 0;
     FILE *f = fsFlash.file_open(ADB_KEY_PATH, "r");
-    if (!f) return AdbLoad::Missing;
-    char *pem = (char *)malloc(ADB_KEY_PEM_MAX + 1);
-    size_t n = pem ? fread(pem, 1, ADB_KEY_PEM_MAX, f) : 0;
+    if (!f)
+    {
+        int err = errno;
+        if (castKeyFileMissing(err)) return AdbLoad::Missing;
+        Debug_printv("adb: cannot open %s errno[%d]", ADB_KEY_PATH, err);
+        return AdbLoad::Retry;
+    }
+    struct stat st;
+    char *pem = fstat(fileno(f), &st) == 0 ? (char *)malloc(ADB_KEY_PEM_MAX + 1) : nullptr;
+    if (!pem)
+    {
+        fclose(f);
+        return AdbLoad::Retry;
+    }
+    // a file over ADB_KEY_PEM_MAX is cut short, fails to parse and so reads as Missing
+    size_t want = (size_t)st.st_size < ADB_KEY_PEM_MAX ? (size_t)st.st_size : ADB_KEY_PEM_MAX;
+    size_t n = fread(pem, 1, ADB_KEY_PEM_MAX, f);
+    bool failed = ferror(f) || n < want;
     fclose(f);
-    if (!pem) return AdbLoad::Retry;
+    if (failed)
+    {
+        free(pem);
+        return AdbLoad::Retry;
+    }
     pem[n] = '\0';
     mbedtls_pk_context *pk = (mbedtls_pk_context *)malloc(sizeof(mbedtls_pk_context));
     AdbDrbg *d = pk ? adbDrbgNew() : nullptr;
@@ -121,7 +145,7 @@ static AdbLoad adbKeyLoad(mbedtls_pk_context **out)
                                   &d->drbg);
     adbDrbgFree(d);
     free(pem);
-    if (rc == MBEDTLS_ERR_PK_ALLOC_FAILED)
+    if (adbKeyParseNoMemory(rc))
     {
         mbedtls_pk_free(pk);
         free(pk);

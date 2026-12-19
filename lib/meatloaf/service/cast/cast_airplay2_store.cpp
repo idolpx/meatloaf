@@ -19,6 +19,7 @@
 #if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG)
 
 #include "cast_airplay2_store.h"
+#include "cast_driver.h"
 #include "cast_hap_crypto.h"
 
 #include <json.hpp>
@@ -142,7 +143,7 @@ void airplay2StoreEnsureIdentity(Airplay2Store &s)
 
 Airplay2Load airplay2StoreOpenFailed(int err)
 {
-    return err == ENOENT ? Airplay2Load::Missing : Airplay2Load::Retry;
+    return castKeyFileMissing(err) ? Airplay2Load::Missing : Airplay2Load::Retry;
 }
 
 #ifndef TEST_NATIVE

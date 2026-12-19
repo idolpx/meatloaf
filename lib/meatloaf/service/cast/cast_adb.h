@@ -55,6 +55,10 @@ std::string adbBase64(const std::string &bytes);
 // least significant) then " <name>\0". rr = 2^4096 mod n.
 std::string adbPublicKeyBlob(const uint32_t n[64], const uint32_t rr[64], uint32_t e, const std::string &name);
 
+// True when a mbedtls_pk_parse_key() error is an allocation failure, alone or added to a
+// high-level code: the key may be fine.
+bool adbKeyParseNoMemory(int rc);
+
 // Android key codes sent with `input keyevent`.
 #define ADB_KEY_PLAY 126
 #define ADB_KEY_PAUSE 127

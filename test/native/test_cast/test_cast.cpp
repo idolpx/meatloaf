@@ -34,6 +34,11 @@
 #include "fixtures/fixtures.h"
 #include "fixtures/airplay_fixtures.h"
 #include "cast_adb.h"
+#include <mbedtls/asn1.h>
+#include <mbedtls/bignum.h>
+#include <mbedtls/pem.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/rsa.h>
 #include "fixtures/adbkey_fixture.h"
 
 void setUp() {}
@@ -1758,6 +1763,35 @@ void test_roku_digest_authorization()
         a.c_str());
 }
 
+// Only "no such file" lets a new key be made: any other failed open may hide a good one.
+static void test_key_file_is_missing_only_for_enoent()
+{
+    TEST_ASSERT_TRUE(castKeyFileMissing(ENOENT));
+    const int retry[] = {ENOMEM, ENFILE, EMFILE, EIO, EACCES, 0};
+    for (int e : retry) TEST_ASSERT_FALSE_MESSAGE(castKeyFileMissing(e), strerror(e));
+}
+
+static void test_adb_key_parse_no_memory()
+{
+    const int rcs[] = {MBEDTLS_ERR_PK_ALLOC_FAILED, MBEDTLS_ERR_PEM_ALLOC_FAILED, MBEDTLS_ERR_MPI_ALLOC_FAILED,
+                       MBEDTLS_ERR_ASN1_ALLOC_FAILED,
+                       // as mbedtls_rsa_import() and mbedtls_rsa_check_pubkey() report it
+                       MBEDTLS_ERR_RSA_BAD_INPUT_DATA + MBEDTLS_ERR_MPI_ALLOC_FAILED,
+                       MBEDTLS_ERR_RSA_KEY_CHECK_FAILED + MBEDTLS_ERR_MPI_ALLOC_FAILED,
+                       MBEDTLS_ERR_PK_KEY_INVALID_FORMAT + MBEDTLS_ERR_ASN1_ALLOC_FAILED};
+    for (int rc : rcs) TEST_ASSERT_TRUE_MESSAGE(adbKeyParseNoMemory(rc), std::to_string(rc).c_str());
+}
+
+static void test_adb_key_parse_malformed()
+{
+    const int rcs[] = {0, MBEDTLS_ERR_PK_KEY_INVALID_FORMAT, MBEDTLS_ERR_PEM_INVALID_DATA,
+                       MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT, MBEDTLS_ERR_RSA_BAD_INPUT_DATA,
+                       MBEDTLS_ERR_PK_PASSWORD_REQUIRED, MBEDTLS_ERR_ASN1_OUT_OF_DATA,
+                       MBEDTLS_ERR_PK_KEY_INVALID_FORMAT + MBEDTLS_ERR_ASN1_LENGTH_MISMATCH,
+                       MBEDTLS_ERR_RSA_BAD_INPUT_DATA + MBEDTLS_ERR_MPI_BAD_INPUT_DATA};
+    for (int rc : rcs) TEST_ASSERT_FALSE_MESSAGE(adbKeyParseNoMemory(rc), std::to_string(rc).c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1777,6 +1811,9 @@ int main(int, char **)
     RUN_TEST(test_adb_media_session_position_advances_while_playing);
     RUN_TEST(test_adb_media_session_position_without_uptime_or_when_paused);
     RUN_TEST(test_adb_stop_command);
+    RUN_TEST(test_key_file_is_missing_only_for_enoent);
+    RUN_TEST(test_adb_key_parse_no_memory);
+    RUN_TEST(test_adb_key_parse_malformed);
     RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
     RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_dedupe_sonos_beats_airplay);
