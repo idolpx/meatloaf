@@ -194,7 +194,7 @@ bool CbmDos::cmdSd2iec(std::string& command, size_t colon_position)
 // host filesystem it is mkdir().
 void CbmDos::cmdMakeDirectory(const std::string& arg)
 {
-    std::string path = mstr::toUTF8(arg);
+    std::string path = fromWire(arg);
 
     // MD:name.hdd makes a new, empty IDE64 CFS image
     if ( HDDImageRegistry::isImageName(path) )
@@ -277,7 +277,7 @@ void CbmDos::cmdMakeDirectory(const std::string& arg)
 
 void CbmDos::cmdRemoveDirectory(const std::string& arg)
 {
-    std::string path = mstr::toUTF8(arg);
+    std::string path = fromWire(arg);
     Debug_printv("remove directory path[%s]", path.c_str());
     std::unique_ptr<MFile> f(m_host.dosCwd()->cd(path));
     if ( f == nullptr )
@@ -310,7 +310,7 @@ void CbmDos::cmdRemoveDirectory(const std::string& arg)
 void CbmDos::cmdPrintWorkingDirectory()
 {
     Debug_printv("print working directory");
-    std::string path = mstr::toPETSCII2(m_host.dosCwd()->url);
+    std::string path = toWire(m_host.dosCwd()->url);
     path += "\r";
     m_host.dosSetStatusData((const char *) path.c_str(), path.length());
 }
@@ -320,7 +320,7 @@ void CbmDos::cmdPrintWorkingDirectory()
 
 void CbmDos::cmdSetRom(const std::string& arg)
 {
-    std::string name = mstr::toUTF8(arg);
+    std::string name = fromWire(arg);
     Debug_printv("rom[%s]", name.c_str());
     // It used to break out of the switch here, so the final 31 overwrote the 62.
     if ( !m_host.dosMemory().setROM(name) )
@@ -349,7 +349,7 @@ void CbmDos::cmdReadTime(const std::string& command)
         case 'Z':
         {
             const char *tz_value = getenv("TZ");
-            std::string tz = mstr::toPETSCII2(tz_value != nullptr ? tz_value : "UTC");
+            std::string tz = toWire(tz_value != nullptr ? tz_value : "UTC");
             Debug_printv("read TIMEZONE [%s]", tz.c_str());
             len = std::min(tz.size(), sizeof(buf));
             memcpy(buf, tz.data(), len);
@@ -367,7 +367,7 @@ void CbmDos::cmdReadTime(const std::string& command)
 void CbmDos::cmdSetTimezone(const std::string& command, size_t colon_position)
 {
     std::string tz = colon_position ? command.substr(colon_position + 1) : mstr::drop(command, 4);
-    tz = mstr::toUTF8(tz);
+    tz = fromWire(tz);
     mstr::trim(tz);
     mstr::replaceAll(tz, " ", "_");
     Debug_printv("write TIMEZONE [%s]", tz.c_str());

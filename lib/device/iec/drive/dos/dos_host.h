@@ -63,6 +63,11 @@ public:
   // N: command uses when that mode is on.
   virtual bool     dosUseVDrive() = 0;
   virtual bool     dosCreateDiskImage(const std::string& url, const std::string& diskname) = 0;
+
+  // Per-drive UTF-8 passthrough: when true, the IEC wire carries UTF-8
+  // verbatim (no PETSCII or ACE translation).
+  virtual bool     dosUtf8Mode() const = 0;
+  virtual void     dosSetUtf8Mode(bool enable) = 0;
 };
 
 #endif
