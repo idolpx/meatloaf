@@ -104,4 +104,13 @@ bool parseExtensionMode(const std::string& command, int* mode, bool* hide);
 // The text of the 03 status sd2iec gives after XE: "E<mode><+|->".
 std::string extensionModeStatus(int mode, bool hide);
 
+// Meatloaf's UTF8 command: UTF8 / UTF8? query; UTF8+ / UTF8:1 / UTF8:ON
+// enable; UTF8- / UTF8:0 / UTF8:OFF disable. The command word and argument
+// are compared after stripping bit 7 and uppercasing ASCII, so UTF-8, plain
+// ASCII and shifted/unshifted PETSCII spellings all match. Returns 0 when not
+// a UTF8 command, 1 for a query, 2 when *enable is set, -1 for an invalid
+// UTF8 argument (ST_SYNTAX_UNKNOWN).
+int parseUtf8Command(const std::string& command, bool* enable);
+bool isUtf8Command(const std::string& command);
+
 #endif

@@ -43,6 +43,16 @@
 #include "../../../../../include/debug.h"
 #include "../../../../../include/cbm_defines.h"
 
+std::string CbmDos::fromWire(const std::string& s) const
+{
+    return m_host.dosUtf8Mode() ? s : mstr::toUTF8(s);
+}
+
+std::string CbmDos::toWire(const std::string& s) const
+{
+    return m_host.dosUtf8Mode() ? s : mstr::toPETSCII2(s);
+}
+
 static bool isMatch(std::string name, std::string pattern)
 {
     signed char found = -1;
@@ -444,7 +454,7 @@ void CbmDos::cmdNew(const std::string& command, size_t colon_position)
     // N0:name.dhd (or .d1m .d2m .d4m) makes a new CMD container - also in
     // VDrive mode, whose own N: cannot create these types.
     {
-        std::string spec = mstr::toUTF8(command.substr(colon_position + 1));
+        std::string spec = fromWire(command.substr(colon_position + 1));
         std::string name = spec.substr(0, spec.find(','));
         mstr::trim(name);
         if ( HDDImageRegistry::isImageName(name) )
@@ -464,7 +474,7 @@ void CbmDos::cmdNew(const std::string& command, size_t colon_position)
     if ( !m_host.dosUseVDrive() )
     {
         Debug_printv("new (format)");
-        std::string spec = mstr::toUTF8(command.substr(colon_position + 1));
+        std::string spec = fromWire(command.substr(colon_position + 1));
         if ( !m_host.dosCwd()->format(spec) )
             m_host.dosSetStatus(ST_WRITE_VERIFY);
         return;
@@ -483,12 +493,12 @@ void CbmDos::cmdNew(const std::string& command, size_t colon_position)
     size_t comma = params.find(',');
     if ( comma == std::string::npos )
     {
-        filename = mstr::toUTF8(params);
+        filename = fromWire(params);
         diskname = params.substr(0, dot);
     }
     else
     {
-        filename = mstr::toUTF8(params.substr(0, comma));
+        filename = fromWire(params.substr(0, comma));
         diskname = params.substr(comma + 1);
     }
 
@@ -509,7 +519,7 @@ void CbmDos::cmdNew(const std::string& command, size_t colon_position)
 // L[d]:name toggles the lock bit (vdrive_command_lockunlock).
 void CbmDos::cmdLock(const std::string& arg)
 {
-    std::string name = stripDrivePrefix(mstr::toUTF8(arg));
+    std::string name = stripDrivePrefix(fromWire(arg));
     if ( name.empty() || hasWildcard(name) )
     {
         m_host.dosSetStatus(name.empty() ? ST_SYNTAX_NO_NAME : ST_SYNTAX_UNKNOWN);
@@ -560,7 +570,7 @@ void CbmDos::cmdScratch(const std::string& command, size_t colon_position)
         std::unique_ptr<MFile> entry;
         while ( (entry = std::unique_ptr<MFile>(dir->getNextFileInDir())) != nullptr )
         {
-            if ( !entry->isDirectory() && isMatch(mstr::toPETSCII2(entry->name), pattern) )
+            if ( !entry->isDirectory() && isMatch(toWire(entry->name), pattern) )
             {
                 Debug_printv("DELETING %s", entry->name.c_str());
                 if ( entry->remove() ) n++;
@@ -766,7 +776,7 @@ bool CbmDos::hasWildcard(const std::string& name)
 // new name must be free (63), the old one must exist (62).
 void CbmDos::cmdRename(const std::string& arg)
 {
-    std::string body = mstr::toUTF8(arg);
+    std::string body = fromWire(arg);
     size_t eq = body.find('=');
     if ( eq == std::string::npos )
     {
@@ -816,7 +826,7 @@ void CbmDos::cmdRename(const std::string& arg)
 // R-H:name (vdrive_command_renameheader)
 void CbmDos::cmdRenameHeader(const std::string& arg)
 {
-    std::string name = stripDrivePrefix(mstr::toUTF8(arg));
+    std::string name = stripDrivePrefix(fromWire(arg));
     if ( hasWildcard(name) )
     {
         m_host.dosSetStatus(ST_SYNTAX_UNKNOWN);
@@ -839,7 +849,7 @@ void CbmDos::cmdRenameHeader(const std::string& arg)
 // first source's type and the rest are appended. REL is not concatenated.
 void CbmDos::cmdCopy(const std::string& arg)
 {
-    std::string body = mstr::toUTF8(arg);
+    std::string body = fromWire(arg);
     size_t eq = body.find('=');
     if ( eq == std::string::npos )
     {
@@ -977,7 +987,7 @@ void CbmDos::cmdSelectSubPartition(const std::string& command, size_t colon)
         m_host.dosSetStatus(ST_SYNTAX_INVALID);
         return;
     }
-    name = mstr::toUTF8(name);
+    name = fromWire(name);
 
     if ( name.empty() )
     {

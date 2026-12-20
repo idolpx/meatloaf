@@ -324,6 +324,8 @@ public:
   std::string consoleStatus(bool *isError = nullptr);
 
   uint8_t getStatusCode() { return m_statusCode; }
+  bool    utf8Mode() const { return m_utf8Mode; }
+  void    setUtf8Mode(bool enable) { m_utf8Mode = enable; }
   void    setStatusCode(uint8_t code, uint8_t trk = 0, uint8_t sec = 0);
   // Overrides the canned getStatus() text.  For failures whose reason the
   // numeric CBM code cannot carry -- a network drive is "NOT READY" whether
@@ -472,6 +474,8 @@ protected:
   void     dosWakeDevice(uint8_t devnr) override;
   bool     dosUseVDrive() override;
   bool     dosCreateDiskImage(const std::string &url, const std::string &diskname) override;
+  bool     dosUtf8Mode() const override;
+  void     dosSetUtf8Mode(bool enable) override;
 #ifndef DISABLE_TAPE   // MEATLOAF-GATE
   void tapeCommand(std::string command);  // "T-C"/"T-I" on a mounted tape image
 #endif
@@ -480,6 +484,7 @@ protected:
   iecChannelHandler *m_channels[16];
   uint8_t m_statusCode, m_statusTrk, m_statusSec, m_numOpenChannels;
   std::string m_statusMessage;   // when non-empty, replaces getStatus()'s canned text
+  bool m_utf8Mode = false;       // runtime-only per-drive UTF-8 passthrough
 //#ifdef USE_VDRIVE
   VDrive   *m_vdrive;
 //#endif
