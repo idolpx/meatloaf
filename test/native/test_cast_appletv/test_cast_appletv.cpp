@@ -885,6 +885,29 @@ void test_seek_target()
     TEST_ASSERT_EQUAL_STRING("nothing playing", err.c_str());
 }
 
+void test_watch_late_first_status()
+{
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    MrpPlaying idle = mk(YT, "", CastState::Idle, -1, -1);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)w.status(&idle, 299999).state);
+    TEST_ASSERT_TRUE(w.active());
+
+    YouTubeWatch late;
+    late.begin(MrpPlaying(), 0);
+    MrpPlaying p = mk(YT, "Rick", CastState::Playing, 5, 200);
+    CastStatus s = late.status(&p, 400000);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("Rick", s.source.c_str());
+    TEST_ASSERT_TRUE(late.active());
+
+    // an old video that was paused is ignored too
+    YouTubeWatch w2;
+    MrpPlaying old = mk(YT, "Old", CastState::Paused, 100, 500);
+    w2.begin(old, 0);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)w2.status(&old, 1000).state);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -922,5 +945,6 @@ int main()
     RUN_TEST(test_watch_without_mrp);
     RUN_TEST(test_watch_title_is_one_line);
     RUN_TEST(test_seek_target);
+    RUN_TEST(test_watch_late_first_status);
     return UNITY_END();
 }

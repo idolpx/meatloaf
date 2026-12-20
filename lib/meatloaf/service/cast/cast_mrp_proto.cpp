@@ -471,12 +471,12 @@ CastStatus YouTubeWatch::status(const MrpPlaying *p, int64_t now_ms)
     CastStatus st;
     if (!active_) return st;
     if (!seen_) {
-        if (now_ms - begun_ >= 300000) { active_ = false; return st; }
         bool fresh = p && shows(*p);
         if (fresh && shows(before_) && p->title == before_.title && now_ms - begun_ < 5000 &&
             !(p->position >= 0 && before_.position >= 0 && p->position < before_.position - 1))
             fresh = false; // still the old video
         if (!fresh) {
+            if (now_ms - begun_ >= 300000) { active_ = false; return st; }
             st.state = CastState::Buffering;
             st.source = p ? "pick a profile on the tv" : "no status from the tv";
             return st;
