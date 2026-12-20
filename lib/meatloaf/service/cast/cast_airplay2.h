@@ -96,6 +96,8 @@ public:
     // Why the last playback ended badly, empty if it did not; reported by info() until a command.
     std::string lastError(int64_t deadline_ms);
     void setLastError(const std::string &e, int64_t deadline_ms);
+    // Whether a link of ours plays or is paused on the TV now; false when the session stayed busy.
+    bool ownPlayback(bool &yes, int64_t deadline_ms);
 
 protected:
     enum class Rx { Response, Timeout, Dead };
@@ -172,15 +174,15 @@ public:
     CastResult pause() override;
     CastResult resume() override;
     CastResult stop() override;
-    CastResult seekTo(int32_t) override { return noSeek(); }
-    CastResult seekBy(int32_t) override { return noSeek(); }
-    CastResult fastForward(int32_t) override { return noSeek(); }
-    CastResult rewind(int32_t) override { return noSeek(); }
+    CastResult seekTo(int32_t s) override { return seek(s, false); }
+    CastResult seekBy(int32_t s) override { return seek(s, true); }
+    CastResult fastForward(int32_t s) override { return seek(s, true); }
+    CastResult rewind(int32_t s) override { return seek(-(int64_t)s, true); }
     CastResult status(CastStatus &st) override;
     CastResult pair(const std::string &pin) override;
 
 private:
-    static CastResult noSeek() { return CastResult::Fail("seek not supported on this apple tv"); }
+    CastResult seek(int64_t offset, bool relative);
     CastResult acquire(int64_t deadline_ms);
     CastResult showPhoto(const CastMedia &m);
     CastResult playYouTube(const std::string &id);

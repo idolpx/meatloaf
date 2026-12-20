@@ -29,6 +29,7 @@ const size_t MRP_FRAME_MAX = 64 * 1024;
 const size_t MRP_MESSAGES_MAX = 256; // per frame
 const size_t MRP_PLAYERS_MAX = 16;
 const size_t MRP_RESULTS_MAX = 8;
+const int64_t MRP_SEEK_HOLD_MS = 2000; // the TV reports a seek ~1.3 s after it
 const size_t MRP_STRING_MAX = 256;
 const double MRP_DISTANT_FUTURE = 63113904000.0; // Apple's "never", in seconds since 2001
 const double MRP_SECONDS_MAX = 1e9;              // callers use int32_t
@@ -295,7 +296,10 @@ void MrpModel::merge(Item &item, Pb md, int64_t now_ms)
     while (md.next(f, w)) {
         if (f == 1 && w == 2) item.title = md.sub().text();
         else if (f == 14 && w == 1) item.duration = validSeconds(md.f64()) || md.f64() == INFINITY ? md.f64() : -1;
-        else if (f == 35 && w == 1) item.elapsed = validSeconds(md.f64()) ? md.f64() : -1;
+        else if (f == 35 && w == 1) {
+            item.elapsed = validSeconds(md.f64()) ? md.f64() : -1;
+            item.seek = -1;
+        }
         else if (f == 39 && w == 5) item.rate = std::isfinite(md.f32()) ? md.f32() : 0;
         else if (f == 74 && w == 1) {
             item.stamp = md.f64();
@@ -411,17 +415,23 @@ MrpPlaying MrpModel::playing(int64_t now_ms) const
     return active_.empty() ? MrpPlaying() : app(active_.c_str(), now_ms);
 }
 
+const MrpModel::Player *MrpModel::find(const std::string &app) const
+{
+    const Player *pl = nullptr;
+    int best = 0;
+    for (auto &c : players_) {
+        if (c.app != app) continue;
+        int rank = c.announced ? 3 : c.id == "MediaRemote-DefaultPlayer" ? 2 : 1;
+        if (rank >= best) { best = rank; pl = &c; }
+    }
+    return pl;
+}
+
 MrpPlaying MrpModel::app(const char *bundle_id, int64_t now_ms) const
 {
     MrpPlaying o;
     o.app = bundle_id;
-    const Player *pl = nullptr;
-    int best = 0;
-    for (auto &c : players_) {
-        if (c.app != o.app) continue;
-        int rank = c.announced ? 3 : c.id == "MediaRemote-DefaultPlayer" ? 2 : 1;
-        if (rank >= best) { best = rank; pl = &c; }
-    }
+    const Player *pl = find(o.app);
     if (!pl) return o;
     o.state = pl->state;
     if (!pl->has_item) return o;
@@ -429,7 +439,21 @@ MrpPlaying MrpModel::app(const char *bundle_id, int64_t now_ms) const
     o.title = it.title;
     o.duration = it.duration;
     o.position = o.state == CastState::Playing ? positionAt(it, clock_ + now_ms / 1000.0) : it.elapsed;
+    if (it.seek >= 0 && now_ms - it.seek_at < MRP_SEEK_HOLD_MS) {
+        o.position = it.seek;
+        if (o.state == CastState::Playing && it.rate > 0) o.position += it.rate * (now_ms - it.seek_at) / 1000.0;
+        if (it.duration > 0 && o.position > it.duration) o.position = it.duration;
+    }
     return o;
+}
+
+void MrpModel::seeked(double position, int64_t now_ms)
+{
+    const Player *pl = active_.empty() ? nullptr : find(active_);
+    if (!pl || !pl->has_item || !validSeconds(position)) return;
+    Item &it = const_cast<Player *>(pl)->item;
+    it.seek = position;
+    it.seek_at = now_ms;
 }
 
 bool MrpModel::takeResult(const std::string &id, Result &r)

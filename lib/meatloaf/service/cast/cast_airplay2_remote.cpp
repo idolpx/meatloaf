@@ -405,7 +405,11 @@ CastResult AirPlay2RemoteSession::send(MrpCommand c, double position, int64_t de
         return CastResult::Fail(err);
     }
     MrpModel::Result result;
-    if (model_.takeResult(id, result) && result.error == 0) return CastResult::Ok();
+    if (model_.takeResult(id, result) && result.error == 0)
+    {
+        if (c == MrpCommand::SeekTo) model_.seeked(position, nowMs());
+        return CastResult::Ok();
+    }
     Debug_printv("airplay2 %s: mrp command %d refused (%d)", host.c_str(), (int)c, result.error);
     return CastResult::Fail(MRP_REFUSED);
 }

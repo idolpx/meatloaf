@@ -969,6 +969,40 @@ void test_watch_late_first_status()
     TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)w2.status(&old, 1000).state);
 }
 
+void test_seek_twice_adds_up()
+{
+    // TV time is local time + 1000 s; the TV reports a seek about 1.3 s late, or never.
+    MrpModel m;
+    m.message(setClient("a"), 0);
+    m.message(setState("a", "p", 1, pstr(2, item("i", pdbl(14, 600) + pdbl(35, 100) + pflt(39, 1) + pdbl(74, 1000)))), 0);
+    std::string err;
+    int32_t t = mrpSeekTarget(m.playing(0), "a", 30, true, err);
+    TEST_ASSERT_EQUAL_INT32(130, t);
+    m.seeked(t, 0);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 130, m.playing(0).position);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 130.5, m.playing(500).position);
+    t = mrpSeekTarget(m.playing(500), "a", 30, true, err);
+    TEST_ASSERT_EQUAL_INT32(160, t);
+    m.seeked(t, 500);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 161, m.app("a", 1500).position);
+    // nothing reported for 2 s: the model's own time again
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 103, m.playing(3000).position);
+
+    // the next reported position ends it at once
+    m.seeked(300, 4000);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 300, m.playing(4000).position);
+    m.message(pint(1, 56) + pstr(60, pstr(1, item("i", pdbl(35, 250) + pdbl(74, 1004.1))) + pstr(2, path("a", "p"))), 4100);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 250, m.playing(4100).position);
+
+    // paused, the target does not run on
+    m.message(setState("a", "p", 2, ""), 5000);
+    m.seeked(40, 5000);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 40, m.playing(6000).position);
+    TEST_ASSERT_TRUE(m.playing(6000).state == CastState::Paused);
+    // a seek for another app's player changes nothing there
+    TEST_ASSERT_FLOAT_WITHIN(0.01, -1, m.app("b", 6000).position);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1010,5 +1044,6 @@ int main()
     RUN_TEST(test_watch_title_is_one_line);
     RUN_TEST(test_seek_target);
     RUN_TEST(test_watch_late_first_status);
+    RUN_TEST(test_seek_twice_adds_up);
     return UNITY_END();
 }

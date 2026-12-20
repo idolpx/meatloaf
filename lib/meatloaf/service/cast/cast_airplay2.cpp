@@ -69,6 +69,8 @@
 #define AP2_PAIR_HEAP 65536      // free heap a pair-setup must find
 #define AP2_PHOTO_CHUNK 4096
 #define AP2_PIN_MSG "pair with the pin shown on the tv"
+#define AP2_SEEK_SEND_MS 1500    // of a seek's budget: kept for sending it
+#define AIRPLAY_APP "com.apple.TVAirPlay"
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
@@ -1038,6 +1040,14 @@ void AirPlay2MSession::setLastError(const std::string &e, int64_t deadline_ms)
     unlock();
 }
 
+bool AirPlay2MSession::ownPlayback(bool &yes, int64_t deadline_ms)
+{
+    if (!lock(leftMs(deadline_ms))) return false;
+    yes = !stream_id_.empty() && ctl_ && started_ && !ended_;
+    unlock();
+    return true;
+}
+
 CastResult AirPlay2MSession::stop(int64_t deadline_ms)
 {
     if (!lock(leftMs(deadline_ms))) return CastResult::Fail("busy");
@@ -1365,6 +1375,42 @@ CastResult AppleTvOsDriver::youtubeStop()
     // says that a video may still play; when none was seen there is nothing to tell.
     const bool seen = endWatch(dev_.ip) || ran;
     return r.ok || seen ? r : CastResult::Ok();
+}
+
+CastResult AppleTvOsDriver::seek(int64_t offset, bool relative)
+{
+    if (last_image_) return CastResult::Fail("not supported for images");
+    const int64_t deadline = nowMs() + AP2_COMMAND_MS;
+    const char *mine = YOUTUBE_APP;
+    CastResult r;
+    if (!watching(dev_.ip))
+    {
+        r = acquire(deadline);
+        if (!r.ok) return r;
+        bool own = false;
+        if (!sess_->ownPlayback(own, deadline)) return CastResult::Fail("busy");
+        if (!own) return CastResult::Fail("nothing playing");
+        mine = AIRPLAY_APP;
+    }
+    r = openRemote(deadline);
+    MrpPlaying p;
+    if (r.ok) r = remote_->playing(p, deadline);
+    // A connection just opened may not have told the app's time yet.
+    const int64_t wait_until = deadline - AP2_SEEK_SEND_MS;
+    while (r.ok && nowMs() < wait_until &&
+           !(p.app == mine && (p.state == CastState::Playing || p.state == CastState::Paused) && p.duration != -1 &&
+             (!relative || p.position >= 0)))
+    {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        r = remote_->playing(p, deadline);
+    }
+    if (!r.ok) return r;
+    std::string err;
+    const int32_t target = mrpSeekTarget(p, mine, (int32_t)std::max<int64_t>(INT32_MIN, std::min<int64_t>(INT32_MAX, offset)),
+                                         relative, err);
+    if (target < 0) return CastResult::Fail(err);
+    Debug_printv("airplay2 %s: seek %s to %d", dev_.ip.c_str(), mine, (int)target);
+    return remote_->send(MrpCommand::SeekTo, target, deadline);
 }
 
 CastResult AppleTvOsDriver::play(const CastMedia &m)

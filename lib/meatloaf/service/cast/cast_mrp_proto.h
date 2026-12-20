@@ -61,6 +61,8 @@ public:
     // That app's announced player, else its default one, else the last one heard of.
     MrpPlaying app(const char *bundle_id, int64_t now_ms) const;
     bool takeResult(const std::string &id, Result &r);
+    // A seek sent to the active app: its target is the position until the TV reports one, or 2 s.
+    void seeked(double position, int64_t now_ms);
 
 private:
     // Only the queue's current item: the others never show, since the place
@@ -68,6 +70,8 @@ private:
     struct Item {
         std::string id, title;
         double duration = -1, elapsed = -1, stamp = -1, rate = 0;
+        double seek = -1;                  // a sent seek's target, until reported
+        int64_t seek_at = 0;               // local ms it was sent
     };
     struct Player {
         std::string app, id;
@@ -78,6 +82,7 @@ private:
     struct Pb;
     Player &touch(const std::string &app, const std::string &id);
     Player &touch(Pb path);
+    const Player *find(const std::string &app) const;
     static double positionAt(const Item &item, double tv_time);
     void merge(Item &item, Pb metadata, int64_t now_ms);
     void clock(double tv_time, int64_t now_ms);
