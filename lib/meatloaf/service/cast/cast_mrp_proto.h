@@ -86,4 +86,23 @@ private:
     bool clock_set_ = false;
     double clock_ = 0; // TV time (seconds since 2001) minus local time, at least
 };
+// One per TV; outlives the channel. Decides what to report while a YouTube
+// link starts and afterwards.
+class YouTubeWatch {
+public:
+    void begin(const MrpPlaying &before, int64_t now_ms); // the link was accepted
+    void end();                                           // stop, or an ordinary link
+    bool active() const { return active_; }
+    // p = the YouTube app's state, or nullptr when there is no MRP connection.
+    CastStatus status(const MrpPlaying *p, int64_t now_ms);
+
+private:
+    bool active_ = false, seen_ = false;
+    int64_t begun_ = 0;
+    MrpPlaying before_;
+};
+
+// Absolute target in seconds, -1 when it cannot be seeked (err set).
+// relative: offset is added to the position. mine = the app our link plays in.
+int32_t mrpSeekTarget(const MrpPlaying &p, const char *mine, int32_t offset, bool relative, std::string &err);
 #endif // MEATLOAF-GATE

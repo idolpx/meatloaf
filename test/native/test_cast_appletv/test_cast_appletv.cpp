@@ -25,6 +25,7 @@
 #include "cast_companion_proto.h"
 #include "cast_airplay2_proto.h"
 #include "cast_mrp_proto.h"
+#include "cast_command.h"
 
 static std::string unhex(const char *h)
 {
@@ -736,6 +737,154 @@ void test_setup_remote_bodies()
     TEST_ASSERT_EQUAL_STRING("1910A70F-DBC0-4242-AF95-115DB30604E1", s.get("clientTypeUUID")->s.c_str());
 }
 
+static MrpPlaying mk(const char *app, const char *title, CastState st, double pos, double dur)
+{
+    MrpPlaying p; p.app = app; p.title = title; p.state = st; p.position = pos; p.duration = dur;
+    return p;
+}
+static const char *YT = "com.google.ios.youtube";
+
+void test_watch_waits_for_a_profile()
+{
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    MrpPlaying idle = mk(YT, "", CastState::Idle, -1, -1);
+    CastStatus s = w.status(&idle, 60000);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("pick a profile on the tv", s.source.c_str());
+    TEST_ASSERT_EQUAL_INT32(-1, s.position);
+    TEST_ASSERT_EQUAL_INT32(-1, s.duration);
+    TEST_ASSERT_TRUE(w.active());
+    s = w.status(&idle, 300000);
+    TEST_ASSERT_EQUAL((int)CastState::Idle, (int)s.state);
+    TEST_ASSERT_FALSE(w.active());
+}
+
+void test_watch_reports_the_video()
+{
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    MrpPlaying p = mk(YT, "Rick", CastState::Playing, 12.9, 212.5);
+    CastStatus s = w.status(&p, 1000);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("Rick", s.source.c_str());
+    TEST_ASSERT_EQUAL_INT32(12, s.position);
+    TEST_ASSERT_EQUAL_INT32(212, s.duration);
+    p.state = CastState::Paused;
+    TEST_ASSERT_EQUAL((int)CastState::Paused, (int)w.status(&p, 2000).state);
+    MrpPlaying stopped = mk(YT, "", CastState::Idle, -1, -1);
+    s = w.status(&stopped, 3000);
+    TEST_ASSERT_EQUAL((int)CastState::Idle, (int)s.state);
+    TEST_ASSERT_TRUE(s.source.empty());
+    TEST_ASSERT_TRUE(w.active());
+    // long after the video was seen, no 300 s limit
+    TEST_ASSERT_EQUAL((int)CastState::Idle, (int)w.status(&stopped, 900000).state);
+    TEST_ASSERT_TRUE(w.active());
+}
+
+void test_watch_live_has_no_times()
+{
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    MrpPlaying p = mk(YT, "Live", CastState::Playing, 30, INFINITY);
+    CastStatus s = w.status(&p, 1000);
+    TEST_ASSERT_EQUAL_INT32(30, s.position);
+    TEST_ASSERT_EQUAL_INT32(-1, s.duration);
+    p.duration = 0;
+    TEST_ASSERT_EQUAL_INT32(-1, w.status(&p, 2000).duration);
+    p.position = -1;
+    TEST_ASSERT_EQUAL_INT32(-1, w.status(&p, 3000).position);
+}
+
+void test_watch_ignores_the_old_video()
+{
+    MrpPlaying before = mk(YT, "Old", CastState::Playing, 100, 500);
+    YouTubeWatch w;
+    w.begin(before, 0);
+    MrpPlaying same = mk(YT, "Old", CastState::Playing, 101, 500);
+    CastStatus s = w.status(&same, 1000);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)s.state);
+    MrpPlaying nw = mk(YT, "New", CastState::Playing, 0, 300);
+    s = w.status(&nw, 1500);
+    TEST_ASSERT_EQUAL_STRING("New", s.source.c_str());
+
+    YouTubeWatch w2;
+    w2.begin(before, 0);
+    MrpPlaying again = mk(YT, "Old", CastState::Playing, 2, 500);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)w2.status(&again, 1000).state);
+
+    YouTubeWatch w3;
+    w3.begin(before, 0);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)w3.status(&same, 4999).state);
+    s = w3.status(&same, 5000);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("Old", s.source.c_str());
+}
+
+void test_watch_without_mrp()
+{
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    CastStatus s = w.status(nullptr, 1000);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("no status from the tv", s.source.c_str());
+    TEST_ASSERT_TRUE(w.active());
+    w.end();
+    TEST_ASSERT_FALSE(w.active());
+}
+
+void test_watch_title_is_one_line()
+{
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    std::string t = "a\"b\r";
+    for (int i = 0; i < 25; i++) t += "\xF0\x9F\x8E\xB5";
+    MrpPlaying p = mk(YT, t.c_str(), CastState::Playing, 1, 10);
+    std::string line = castFormatStatus(w.status(&p, 1000));
+    TEST_ASSERT_TRUE(line.size() <= 88);
+    TEST_ASSERT_EQUAL(line.size() - 1, line.find('\r'));
+}
+
+void test_seek_target()
+{
+    std::string err;
+    MrpPlaying p = mk(YT, "V", CastState::Playing, 20, 600);
+    TEST_ASSERT_EQUAL_INT32(300, mrpSeekTarget(p, YT, 300, false, err));
+    TEST_ASSERT_EQUAL_INT32(0, mrpSeekTarget(p, YT, -50, true, err));
+    TEST_ASSERT_EQUAL_INT32(30, mrpSeekTarget(p, YT, 10, true, err));
+    TEST_ASSERT_EQUAL_INT32(600, mrpSeekTarget(p, YT, 9999, false, err));
+    TEST_ASSERT_EQUAL_INT32(600, mrpSeekTarget(p, YT, INT32_MAX, true, err));
+    TEST_ASSERT_EQUAL_INT32(0, mrpSeekTarget(p, YT, INT32_MIN, true, err));
+    TEST_ASSERT_EQUAL_INT32(0, mrpSeekTarget(p, YT, INT32_MIN, false, err));
+    TEST_ASSERT_EQUAL_INT32(600, mrpSeekTarget(p, YT, INT32_MAX, false, err));
+    p.state = CastState::Paused;
+    TEST_ASSERT_EQUAL_INT32(5, mrpSeekTarget(p, YT, 5, false, err));
+    p.duration = -1;
+    TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(p, YT, 5, false, err));
+    TEST_ASSERT_EQUAL_STRING("cannot seek this stream", err.c_str());
+    p.duration = 0;
+    err.clear();
+    TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(p, YT, 5, false, err));
+    TEST_ASSERT_EQUAL_STRING("cannot seek this stream", err.c_str());
+    p.duration = INFINITY;
+    err.clear();
+    TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(p, YT, 5, false, err));
+    TEST_ASSERT_EQUAL_STRING("cannot seek this stream", err.c_str());
+    p.duration = 600; p.position = -1;
+    err.clear();
+    TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(p, YT, 5, true, err));
+    TEST_ASSERT_EQUAL_STRING("cannot seek this stream", err.c_str());
+    TEST_ASSERT_EQUAL_INT32(5, mrpSeekTarget(p, YT, 5, false, err));
+    MrpPlaying idle = mk(YT, "", CastState::Idle, -1, -1);
+    err.clear();
+    TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(idle, YT, 5, false, err));
+    TEST_ASSERT_EQUAL_STRING("nothing playing", err.c_str());
+    MrpPlaying nf = mk("com.netflix.Netflix", "X", CastState::Playing, 1, 100);
+    err.clear();
+    TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(nf, YT, 5, false, err));
+    TEST_ASSERT_EQUAL_STRING("nothing playing", err.c_str());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -766,5 +915,12 @@ int main()
     RUN_TEST(test_mrp_frame_too_big_fails);
     RUN_TEST(test_mrp_survives_damage);
     RUN_TEST(test_setup_remote_bodies);
+    RUN_TEST(test_watch_waits_for_a_profile);
+    RUN_TEST(test_watch_reports_the_video);
+    RUN_TEST(test_watch_live_has_no_times);
+    RUN_TEST(test_watch_ignores_the_old_video);
+    RUN_TEST(test_watch_without_mrp);
+    RUN_TEST(test_watch_title_is_one_line);
+    RUN_TEST(test_seek_target);
     return UNITY_END();
 }

@@ -25,3 +25,9 @@ extern "C" {
 #include "../../../lib/meatloaf/service/cast/cast_companion_proto.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_airplay2_proto.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_mrp_proto.cpp"
+#include "../../../lib/utils/punycode.cpp"
+#undef min
+#include "../../../lib/utils/U8Char.cpp"
+#include "../../../lib/utils/string_utils.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_command.cpp"
+#include "../test_disk_write/native_stubs.cpp"

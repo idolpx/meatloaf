@@ -443,4 +443,67 @@ bool MrpModel::takeResult(const std::string &id, Result &r)
         }
     return false;
 }
+static bool shows(const MrpPlaying &p)
+{
+    return (p.state == CastState::Playing || p.state == CastState::Paused) && p.hasItem();
+}
+
+static int32_t wholeSeconds(double s)
+{
+    return s >= 0 && s < 2147483647.0 ? (int32_t)s : -1; // also -1 for NaN and INFINITY
+}
+
+void YouTubeWatch::begin(const MrpPlaying &before, int64_t now_ms)
+{
+    active_ = true;
+    seen_ = false;
+    begun_ = now_ms;
+    before_ = before;
+}
+
+void YouTubeWatch::end()
+{
+    active_ = false;
+}
+
+CastStatus YouTubeWatch::status(const MrpPlaying *p, int64_t now_ms)
+{
+    CastStatus st;
+    if (!active_) return st;
+    if (!seen_) {
+        if (now_ms - begun_ >= 300000) { active_ = false; return st; }
+        bool fresh = p && shows(*p);
+        if (fresh && shows(before_) && p->title == before_.title && now_ms - begun_ < 5000 &&
+            !(p->position >= 0 && before_.position >= 0 && p->position < before_.position - 1))
+            fresh = false; // still the old video
+        if (!fresh) {
+            st.state = CastState::Buffering;
+            st.source = p ? "pick a profile on the tv" : "no status from the tv";
+            return st;
+        }
+        seen_ = true;
+    }
+    if (!p || !shows(*p)) return st;
+    st.state = p->state;
+    st.source = p->title;
+    st.position = wholeSeconds(p->position);
+    st.duration = p->duration > 0 ? wholeSeconds(p->duration) : -1;
+    return st;
+}
+
+int32_t mrpSeekTarget(const MrpPlaying &p, const char *mine, int32_t offset, bool relative, std::string &err)
+{
+    if ((p.state != CastState::Playing && p.state != CastState::Paused) || p.app != mine) {
+        err = "nothing playing";
+        return -1;
+    }
+    if (!(p.duration > 0) || std::isinf(p.duration) || (relative && !(p.position >= 0))) {
+        err = "cannot seek this stream";
+        return -1;
+    }
+    double t = (relative ? p.position : 0) + offset;
+    if (t < 0) t = 0;
+    if (t > p.duration) t = p.duration;
+    return (int32_t)t;
+}
 #endif // MEATLOAF-GATE
