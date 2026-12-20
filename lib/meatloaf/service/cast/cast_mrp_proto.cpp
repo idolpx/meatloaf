@@ -31,6 +31,10 @@ const size_t MRP_PLAYERS_MAX = 16;
 const size_t MRP_RESULTS_MAX = 8;
 const size_t MRP_STRING_MAX = 256;
 const double MRP_DISTANT_FUTURE = 63113904000.0; // Apple's "never", in seconds since 2001
+const double MRP_SECONDS_MAX = 1e9;              // callers use int32_t
+
+bool validTime(double tv_time) { return tv_time >= 0 && tv_time < MRP_DISTANT_FUTURE; }
+bool validSeconds(double s) { return s >= 0 && s <= MRP_SECONDS_MAX; }
 
 bool readVarint(const uint8_t *&p, size_t &n, uint64_t &v)
 {
@@ -267,10 +271,21 @@ MrpModel::Player &MrpModel::touch(Pb path)
 // fastest message so far is the best estimate.
 void MrpModel::clock(double tv_time, int64_t now_ms)
 {
-    if (!(tv_time >= 0 && tv_time < MRP_DISTANT_FUTURE)) return;
+    if (!validTime(tv_time)) return;
     double c = tv_time - now_ms / 1000.0;
     if (!clock_set_ || c > clock_) clock_ = c;
     clock_set_ = true;
+}
+
+// Where a playing item is at that TV time.
+double MrpModel::positionAt(const Item &it, double tv_time)
+{
+    double pos = it.elapsed;
+    if (pos >= 0 && validTime(it.stamp)) {
+        double ran = it.rate * (tv_time - it.stamp);
+        if (ran > 0 && validSeconds(pos + ran)) pos += ran;
+    }
+    return it.duration > 0 && pos > it.duration ? it.duration : pos;
 }
 
 void MrpModel::merge(Item &item, Pb md, int64_t now_ms)
@@ -279,8 +294,8 @@ void MrpModel::merge(Item &item, Pb md, int64_t now_ms)
     int w;
     while (md.next(f, w)) {
         if (f == 1 && w == 2) item.title = md.sub().text();
-        else if (f == 14 && w == 1) item.duration = md.f64() >= 0 ? md.f64() : -1; // NaN too
-        else if (f == 35 && w == 1) item.elapsed = std::isfinite(md.f64()) && md.f64() >= 0 ? md.f64() : -1;
+        else if (f == 14 && w == 1) item.duration = validSeconds(md.f64()) || md.f64() == INFINITY ? md.f64() : -1;
+        else if (f == 35 && w == 1) item.elapsed = validSeconds(md.f64()) ? md.f64() : -1;
         else if (f == 39 && w == 5) item.rate = std::isfinite(md.f32()) ? md.f32() : 0;
         else if (f == 74 && w == 1) {
             item.stamp = md.f64();
@@ -318,10 +333,16 @@ void MrpModel::message(const std::string &protobuf, int64_t now_ms)
     case 4: { // SET_STATE
         body.find(9, x);
         Player &pl = touch(x);
+        const bool was_playing = pl.state == CastState::Playing;
+        bool new_queue = false;
+        double when = -1;
         while (body.next(f, w)) {
             if (f == 6 && w == 0) pl.state = stateOf(body.v);
-            else if (f == 11 && w == 1) clock(body.f64(), now_ms);
-            else if (f == 3 && w == 2) {
+            else if (f == 11 && w == 1) {
+                when = body.f64();
+                clock(when, now_ms);
+            } else if (f == 3 && w == 2) {
+                new_queue = true;
                 Pb queue = body.sub();
                 uint64_t location = 0, i = 0;
                 Pb q = queue;
@@ -336,6 +357,12 @@ void MrpModel::message(const std::string &protobuf, int64_t now_ms)
                         if (queue.sub().find(2, x)) merge(pl.item, x, now_ms);
                     }
             }
+        }
+        // The item's new position comes later, or never: stop or start its time here.
+        if (!new_queue && pl.item.elapsed >= 0 && clock_set_ && was_playing != (pl.state == CastState::Playing)) {
+            if (!validTime(when) || when < pl.item.stamp) when = clock_ + now_ms / 1000.0;
+            if (was_playing) pl.item.elapsed = positionAt(pl.item, when);
+            pl.item.stamp = when;
         }
         break;
     }
@@ -401,13 +428,7 @@ MrpPlaying MrpModel::app(const char *bundle_id, int64_t now_ms) const
     const Item &it = pl->item;
     o.title = it.title;
     o.duration = it.duration;
-    o.position = it.elapsed;
-    if (o.position < 0 || o.state != CastState::Playing) return o;
-    if (it.stamp >= 0 && it.stamp < MRP_DISTANT_FUTURE) {
-        double ran = it.rate * (clock_ + now_ms / 1000.0 - it.stamp);
-        if (ran > 0 && std::isfinite(o.position + ran)) o.position += ran;
-    }
-    if (o.duration > 0 && o.position > o.duration) o.position = o.duration;
+    o.position = o.state == CastState::Playing ? positionAt(it, clock_ + now_ms / 1000.0) : it.elapsed;
     return o;
 }
 

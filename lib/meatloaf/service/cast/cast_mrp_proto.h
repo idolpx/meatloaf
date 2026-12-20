@@ -47,7 +47,7 @@ std::string mrpCommand(MrpCommand c, const std::string &id, double position = -1
 struct MrpPlaying {
     std::string app, title;
     CastState state = CastState::Idle;
-    double position = -1, duration = -1; // seconds, -1 unknown; duration 0 or INFINITY = live
+    double position = -1, duration = -1; // seconds, -1 unknown; duration may be 0 or INFINITY = live
     bool hasItem() const { return !title.empty() || duration > 0; }
 };
 
@@ -76,6 +76,7 @@ private:
     struct Pb;
     Player &touch(const std::string &app, const std::string &id);
     Player &touch(Pb path);
+    static double positionAt(const Item &item, double tv_time);
     void merge(Item &item, Pb metadata, int64_t now_ms);
     void clock(double tv_time, int64_t now_ms);
 

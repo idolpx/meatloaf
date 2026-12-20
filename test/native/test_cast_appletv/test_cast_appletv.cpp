@@ -423,6 +423,56 @@ void test_mrp_pause_play_seek()
     TEST_ASSERT_FLOAT_WITHIN(0.1, 120.5, m.playing(8860).position);
 }
 
+void test_mrp_pause_before_its_item_update()
+{
+    MrpModel m;
+    feedFixture(m, "connect_playing", 1000);
+    m.message(messages(fixture("paused"))[0], 4130); // the state alone
+    TEST_ASSERT_TRUE(m.playing(4130).state == CastState::Paused);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 13.6, m.playing(4130).position);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 13.6, m.playing(14130).position);
+    m.message(messages(fixture("playing"))[0], 6330);
+    TEST_ASSERT_TRUE(m.playing(6330).state == CastState::Playing);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 13.6, m.playing(6330).position);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 14.6, m.playing(7330).position);
+
+    MrpModel f; // the same resume after a whole pause
+    feedFixture(f, "connect_playing", 1000);
+    feedFixture(f, "paused", 4650);
+    f.message(messages(fixture("playing"))[0], 6330);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 13.6, f.playing(6330).position);
+}
+
+void test_mrp_paused_time_is_not_counted()
+{
+    // TV time is local time + 1000 s. Field 11: right, absent, distant, older than the item.
+    for (double t : {0.0, -1.0, 63113904000.0, 5.0}) {
+        auto state = [&](int st, int64_t now) {
+            double when = t == 0 ? 1000 + now / 1000.0 : t;
+            return pint(1, 4) + pstr(9, pint(6, st) + pstr(9, path("a", "p")) + (t == -1 ? "" : pdbl(11, when)));
+        };
+        MrpModel m;
+        std::string it = item("i", pdbl(14, 600) + pdbl(35, 20) + pflt(39, 1) + pdbl(74, 1000));
+        m.message(setState("a", "p", 1, pstr(2, it)), 0);
+        for (int st : {2, 4}) {
+            int64_t t0 = st == 2 ? 10000 : 80000;
+            double at = st == 2 ? 30 : 40;
+            m.message(state(st, t0), t0);
+            TEST_ASSERT_EQUAL_FLOAT(at, m.app("a", t0).position);
+            TEST_ASSERT_EQUAL_FLOAT(at, m.app("a", t0 + 60000).position);
+            m.message(state(1, t0 + 60000), t0 + 60000);
+            TEST_ASSERT_EQUAL_FLOAT(at, m.app("a", t0 + 60000).position);
+            TEST_ASSERT_EQUAL_FLOAT(at + 10, m.app("a", t0 + 70000).position);
+        }
+    }
+    MrpModel u; // unknown stays unknown
+    u.message(setState("a", "p", 1, pstr(2, item("i", pdbl(74, 1000) + pflt(39, 1)))), 0);
+    u.message(setState("a", "p", 2, ""), 5000);
+    TEST_ASSERT_EQUAL_FLOAT(-1, u.app("a", 5000).position);
+    u.message(setState("a", "p", 1, ""), 6000);
+    TEST_ASSERT_EQUAL_FLOAT(-1, u.app("a", 9000).position);
+}
+
 void test_mrp_command_result()
 {
     MrpModel m;
@@ -481,6 +531,12 @@ void test_mrp_live_stream_has_no_duration()
     m.message(setState("live", "p", 1, pstr(2, item("i", pdbl(14, -3) + pdbl(35, -3) + pflt(39, NAN)))), 0);
     TEST_ASSERT_EQUAL_FLOAT(-1, m.playing(2000).duration);
     TEST_ASSERT_EQUAL_FLOAT(-1, m.playing(2000).position);
+    // so are those too big for an int32_t
+    m.message(setState("live", "p", 1, pstr(2, item("i", pdbl(14, 2e9) + pdbl(35, 2e9)))), 0);
+    TEST_ASSERT_EQUAL_FLOAT(-1, m.playing(2000).duration);
+    TEST_ASSERT_EQUAL_FLOAT(-1, m.playing(2000).position);
+    m.message(setState("live", "p", 1, pstr(2, item("i", pdbl(35, 5) + pflt(39, 1e30f) + pdbl(74, 1000)))), 0);
+    TEST_ASSERT_EQUAL_FLOAT(5, m.playing(2000).position);
 }
 
 void test_mrp_states_players_and_items()
@@ -698,6 +754,8 @@ int main()
     RUN_TEST(test_mrp_connect_to_a_playing_tv);
     RUN_TEST(test_mrp_youtube_seen_behind_airplay);
     RUN_TEST(test_mrp_pause_play_seek);
+    RUN_TEST(test_mrp_pause_before_its_item_update);
+    RUN_TEST(test_mrp_paused_time_is_not_counted);
     RUN_TEST(test_mrp_command_result);
     RUN_TEST(test_mrp_removed_client_is_idle);
     RUN_TEST(test_mrp_live_stream_has_no_duration);
