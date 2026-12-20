@@ -1120,6 +1120,12 @@ bool RAMFUNC(IECBusHandler::transmitIECByte)(uint8_t numData)
 
   noInterrupts();
 
+  // ATN may have been asserted, and atnRequest() run, after task() last
+  // looked at P_ATN. atnRequest() pulls DATA low, and with P_ATN set the wait
+  // below no longer sees ATN as changed: it would wait for DATA high forever,
+  // with interrupts off, while the bus master waits for us.
+  if( m_flags & P_ATN ) { interrupts(); return false; }
+
   // signal "ready-to-send" (CLK=1)
   writePinCLK(HIGH);
   
