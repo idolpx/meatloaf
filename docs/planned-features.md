@@ -11,7 +11,7 @@ Order agreed 2026-12-19: YouTube on Apple TV, then speaker groups.
 | Feature | Status |
 |---|---|
 | [Console password](#console-password) | Proposed 2026-12-19, not designed |
-| [YouTube on Apple TV](#youtube-on-apple-tv) | Agreed 2026-12-19, feasibility proven, not designed |
+| [YouTube on Apple TV](#youtube-on-apple-tv) | Agreed 2026-12-19, [design](superpowers/specs/2026-12-19-cast-appletv-youtube-design.md) waiting for approval |
 | [Casting to speaker groups](#casting-to-speaker-groups) | Requested 2026-12-19, [design](superpowers/specs/2026-12-19-cast-speaker-groups-design.md) approved, next step is a plan. Includes `clip` on groups and `cast://all` |
 | HomePod support | Put off 2026-12 until tvOS Apple TVs worked. HomePods answer `airplay pairing not supported yet`. They take audio only, so the Apple TV video route does not carry over |
 
@@ -99,14 +99,10 @@ them.
 accepted, so a second PIN is probably not needed. Details and open questions:
 [feasibility findings](superpowers/findings/2026-12-19-youtube-on-apple-tv-findings.md).
 
-**To decide:**
+**Left out of the design:**
 
-- How to tell the user that the TV is waiting for a profile to be picked.
-- Whether Meatloaf may answer the TV's "Open in YouTube?" prompt by itself. Not without the user
-  agreeing to it.
 - A name that tells two Meatloaf boards apart in the TV's "Remote App and Devices" list; today both
   would be called "Meatloaf".
-- Whether the same route can add seek to ordinary video links on these models.
 
 ### Casting to speaker groups
 

@@ -53,3 +53,19 @@ tried on a queue-route video.
   Which is the smaller way to get status on the board?
 - Does the "Open in YouTube?" prompt return, for example after a reboot of the TV?
 - Meatloaf must not answer that prompt automatically without the user agreeing to it.
+
+## Second session, same day (tvOS 27.4, nobody at the TV)
+
+- **A sleeping TV refuses the link.** `_launchApp` answered `Open URL failed` in every try, with
+  either pairing. After a Companion wake (`_hidC` 13) the same link was accepted 3 s later.
+- **The AirPlay pairing is enough.** Companion wake, launch and sleep all worked with the
+  credentials of an AirPlay pairing. Meatloaf's own pairing is still untried.
+- **Waiting for a profile reads as `Idle`.** For the 30 s after an accepted launch MRP reported
+  `Idle`, no title and no position, with the YouTube app in front. It cannot tell the profile
+  picker from the "Open in YouTube?" prompt or from an app still loading. (The screen was not seen;
+  that it showed the picker is inferred from the earlier session.)
+- **MRP can seek ordinary links.** With Meatloaf playing Apple's bip-bop HLS stream, a second,
+  remote-control-only AirPlay session from the Mac read position 12 of 600 s, then seeked to 300
+  and back to 60, paused and resumed, each confirmed in the next status. Both sessions ran at once
+  and Meatloaf's playback was not disturbed. The app was `com.apple.TVAirPlay`.
+- Meatloaf's own status for that video was `playing` with no position and no duration.
