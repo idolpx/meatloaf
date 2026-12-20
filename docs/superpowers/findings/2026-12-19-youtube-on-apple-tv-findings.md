@@ -68,4 +68,12 @@ tried on a queue-route video.
   remote-control-only AirPlay session from the Mac read position 12 of 600 s, then seeked to 300
   and back to 60, paused and resumed, each confirmed in the next status. Both sessions ran at once
   and Meatloaf's playback was not disturbed. The app was `com.apple.TVAirPlay`.
-- Meatloaf's own status for that video was `playing` with no position and no duration.
+- Meatloaf's own status for ordinary links already has the time (`PLAYING,5,600`). One early read
+  without it led to a wrong claim in the first draft of the design.
+- MRP `Stop` (command 4) only pauses an ordinary video. Untried on the YouTube app.
+- A pushed position is `elapsedTime` plus `elapsedTimeTimestamp`, seconds since 2001 on the TV's
+  clock. On connecting to a playing TV the position is old (0.04 s, 10.5 s earlier), so the TV's
+  present time is needed: `lastPlayingTimestamp` in the same burst is that time while something
+  plays.
+- A seek is answered at once; the new position follows 1.3 s later. Pause and play take about 0.7 s.
+- Captured messages: `test/native/test_cast_appletv/fixtures/mrp_*.bin`.

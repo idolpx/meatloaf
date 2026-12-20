@@ -1,13 +1,14 @@
-# YouTube, seek and real status on tvOS Apple TVs
+# YouTube and seek on tvOS Apple TVs
 
-Date: 2026-12-19. Status: waiting for the user's approval.
+Date: 2026-12-19. Status: approved by the user 2026-12-19.
+Changed while planning: ordinary links already show their time, so MRP is used only for YouTube and
+for seeking; the time is worked out on the TV's clock.
 Measurements: [findings](../findings/2026-12-19-youtube-on-apple-tv-findings.md).
 
 ## Why
 
 `play <YouTube link>` works on a Roku, a Chromecast and a Fire TV, and is refused on an Apple TV HD
-or 4K. Those Apple TVs also refuse every seek, and their status shows no time. The same TV service
-fixes all three.
+or 4K. Those Apple TVs also refuse every seek. The same TV service fixes both.
 
 ## What the user gets
 
@@ -24,15 +25,15 @@ The TV wakes if it is asleep and opens the video in its own YouTube app. Status 
 
 - `play` answers OK once the TV accepts the link. It does not wait for the profile.
 - `pause`, `resume`, `stop`, `seek`, `ff` and `rew` work on YouTube videos.
-- `seek`, `ff`, `rew` and the time in the status also start working for ordinary links on these
-  models. The message `seek not supported on this apple tv` goes away.
+- `seek`, `ff` and `rew` also start working for ordinary links on these models. The message
+  `seek not supported on this apple tv` goes away.
 - The existing pairing is reused. No second PIN.
 
 | Message | When |
 |---|---|
 | `youtube app not installed` | The TV has no YouTube app |
 | `apple tv did not open this link` | It refused the link though awake and with the app installed |
-| `nothing is playing` | `seek`, `ff` or `rew` with nothing playing |
+| `nothing playing` | `seek`, `ff` or `rew` with nothing playing |
 | `cannot seek this stream` | A live stream |
 
 An unpaired TV starts a PIN, as for any other link.
@@ -64,7 +65,8 @@ Two services on the TV, each with its own encrypted connection, both using the A
 - **Companion** (port from mDNS `_companion-link._tcp`) wakes the TV and opens the link. The
   connection is made for one `play` and closed again.
 - **MRP**, over a second AirPlay connection set up for remote control only, reports state, time and
-  title, and takes pause, play, stop and seek. It stays open while the channel is open.
+  title, and takes pause, play, stop and seek. It is opened by the first YouTube link or the first
+  seek, and stays open while the channel is open.
 
 ### `play` with a YouTube link
 
@@ -81,19 +83,23 @@ The whole command is bounded to 15 s.
 
 ### Status
 
-The driver remembers which kind of link it played last.
+Meatloaf remembers, per TV, whether the last thing it played there was a YouTube link. That outlives
+the channel, so a program that opens one channel per command works. `stop` and an ordinary link
+clear it, and so does a restart of Meatloaf.
 
 - **YouTube:** from MRP. Until the YouTube app (`com.google.ios.youtube`) reports playing or paused
-  with a title or a duration, the status is `buffering` as above. If a video was already playing in
-  the app, its title must change or its time restart first, for up to 5 s, so the old video is not
-  reported as the new one.
-- **Ordinary link:** state as today, from the play session. Time and duration come from MRP, and
-  only while its current app is `com.apple.TVAirPlay`. The source stays the link.
-- MRP sends the time only when something changes, so a playing video's time is the last one
-  reported plus the time since. That needs no clock shared with the TV: it counts from when the
-  message arrived.
+  with a title or a duration, the status is `buffering` as above. If a video was already showing in
+  the app, its title must change or its time start again first, for up to 5 s, so the old video is
+  not reported as the new one.
+- **Ordinary link:** exactly as today.
+- The TV sends the time only when something changes, as a position and the moment it was true on the
+  TV's own clock. Messages also carry other moments on that clock, and the newest of them gives
+  the TV's time now. Meatloaf's clock does not have to be right.
 
 ### Seek
+
+Seeking goes through MRP for both kinds of link, and only to the app that plays Meatloaf's link
+(`com.apple.TVAirPlay` or the YouTube app).
 
 `seek <n>` is absolute. `seek +n`, `seek -n`, `ff` and `rew` are added to the current time, and the
 result is kept between 0 and the duration. The answer to the seek decides OK or an error.
@@ -105,8 +111,7 @@ ordinary link keeps playing as today. Opening the channel again reads the real s
 
 ### If MRP cannot be opened
 
-Ordinary links play exactly as today, without time, and seek answers the reason. A YouTube link
-still opens, and the status is `buffering,,,"no status from the tv"`.
+Ordinary links play exactly as today, and seek answers the reason. A YouTube link still opens, and the status is `buffering,,,"no status from the tv"`.
 
 ## Parts
 
