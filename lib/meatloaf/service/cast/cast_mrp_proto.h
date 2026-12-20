@@ -95,7 +95,8 @@ public:
     void begin(const MrpPlaying &before, int64_t now_ms); // the link was accepted
     void end();                                           // stop, or an ordinary link
     bool active() const { return active_; }
-    // p = the YouTube app's state, or nullptr when there is no MRP connection.
+    bool seen() const { return seen_; } // the video was reported at least once
+    // p = the YouTube app's state, or nullptr when it is not known (no MRP connection).
     CastStatus status(const MrpPlaying *p, int64_t now_ms);
 
 private:

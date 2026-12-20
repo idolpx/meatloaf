@@ -865,6 +865,35 @@ void test_watch_without_mrp()
     TEST_ASSERT_FALSE(w.active());
 }
 
+// A lost connection says nothing about the video, so it never reads as idle.
+void test_watch_lost_connection_is_not_idle()
+{
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    TEST_ASSERT_FALSE(w.seen());
+    CastStatus s = w.status(nullptr, 300000);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("no status from the tv", s.source.c_str());
+    TEST_ASSERT_TRUE(w.active());
+    TEST_ASSERT_FALSE(w.seen());
+
+    MrpPlaying p = mk(YT, "Rick", CastState::Playing, 12, 212);
+    w.status(&p, 301000);
+    TEST_ASSERT_TRUE(w.seen());
+    s = w.status(nullptr, 302000);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("no status from the tv", s.source.c_str());
+    TEST_ASSERT_EQUAL_INT32(-1, s.position);
+    TEST_ASSERT_EQUAL_INT32(-1, s.duration);
+    TEST_ASSERT_TRUE(w.seen());
+    s = w.status(&p, 303000);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("Rick", s.source.c_str());
+
+    w.begin(MrpPlaying(), 304000);
+    TEST_ASSERT_FALSE(w.seen());
+}
+
 void test_watch_title_is_one_line()
 {
     YouTubeWatch w;
@@ -977,6 +1006,7 @@ int main()
     RUN_TEST(test_mrp_youtube_playing);
     RUN_TEST(test_watch_ignores_the_old_video);
     RUN_TEST(test_watch_without_mrp);
+    RUN_TEST(test_watch_lost_connection_is_not_idle);
     RUN_TEST(test_watch_title_is_one_line);
     RUN_TEST(test_seek_target);
     RUN_TEST(test_watch_late_first_status);

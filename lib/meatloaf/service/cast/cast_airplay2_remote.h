@@ -83,8 +83,10 @@ public:
     CastResult openRemote(int64_t deadline_ms);
     // Goes to the app in front; waits for the TV's answer.
     CastResult send(MrpCommand c, double position, int64_t deadline_ms);
-    MrpPlaying playing(int64_t deadline_ms);
-    MrpPlaying app(const char *bundle_id, int64_t deadline_ms);
+    // What the TV shows, and what one app does. out is only set when the answer is Ok: with the
+    // connection lost nothing is known.
+    CastResult playing(MrpPlaying &out, int64_t deadline_ms);
+    CastResult app(const char *bundle_id, MrpPlaying &out, int64_t deadline_ms);
     bool keep_alive() override;
 
 protected:

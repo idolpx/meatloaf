@@ -143,8 +143,8 @@ uint16_t castFindServicePort(const char *service, const std::string &ip, uint32_
     Debug_printv("cast: %s of %s is port %u (%u answers, %lld ms)", service, ip.c_str(), port, nres,
                  (long long)(nowMs() - start));
     // A play opens two encrypted connections next: give them mDNS's internal RAM (about 6 KB) now,
-    // not when the broker gets to it. Two owners = the broker and this function.
-    if (mdns.use_count() == 2) SessionBroker::dispose(mdns->getKey());
+    // not when the broker gets to it.
+    SessionBroker::disposeIfUnused(mdns);
     return port;
 }
 

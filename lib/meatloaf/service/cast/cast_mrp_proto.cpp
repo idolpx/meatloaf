@@ -470,21 +470,26 @@ CastStatus YouTubeWatch::status(const MrpPlaying *p, int64_t now_ms)
 {
     CastStatus st;
     if (!active_) return st;
+    if (!p) { // unknown is not idle
+        st.state = CastState::Buffering;
+        st.source = "no status from the tv";
+        return st;
+    }
     if (!seen_) {
         // An app that was closed first says paused without a title, while it loads.
-        bool fresh = p && shows(*p) && (p->state == CastState::Playing || !p->title.empty());
+        bool fresh = shows(*p) && (p->state == CastState::Playing || !p->title.empty());
         if (fresh && shows(before_) && p->title == before_.title && now_ms - begun_ < 5000 &&
             !(p->position >= 0 && before_.position >= 0 && p->position < before_.position - 1))
             fresh = false; // still the old video
         if (!fresh) {
             if (now_ms - begun_ >= 300000) { active_ = false; return st; }
             st.state = CastState::Buffering;
-            st.source = p ? "pick a profile on the tv" : "no status from the tv";
+            st.source = "pick a profile on the tv";
             return st;
         }
         seen_ = true;
     }
-    if (!p || !shows(*p)) return st;
+    if (!shows(*p)) return st;
     st.state = p->state;
     st.source = p->title;
     st.position = wholeSeconds(p->position);

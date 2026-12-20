@@ -410,18 +410,22 @@ CastResult AirPlay2RemoteSession::send(MrpCommand c, double position, int64_t de
     return CastResult::Fail(MRP_REFUSED);
 }
 
-MrpPlaying AirPlay2RemoteSession::playing(int64_t deadline_ms)
+CastResult AirPlay2RemoteSession::playing(MrpPlaying &out, int64_t deadline_ms)
 {
     Use use(*this, deadline_ms);
-    if (!use.ok || stream_id_.empty() || !drain(deadline_ms)) return MrpPlaying();
-    return model_.playing(nowMs());
+    if (!use.ok) return CastResult::Fail("busy");
+    if (stream_id_.empty() || !drain(deadline_ms)) return CastResult::Fail("apple tv connection lost");
+    out = model_.playing(nowMs());
+    return CastResult::Ok();
 }
 
-MrpPlaying AirPlay2RemoteSession::app(const char *bundle_id, int64_t deadline_ms)
+CastResult AirPlay2RemoteSession::app(const char *bundle_id, MrpPlaying &out, int64_t deadline_ms)
 {
     Use use(*this, deadline_ms);
-    if (!use.ok || stream_id_.empty() || !drain(deadline_ms)) return MrpPlaying();
-    return model_.app(bundle_id, nowMs());
+    if (!use.ok) return CastResult::Fail("busy");
+    if (stream_id_.empty() || !drain(deadline_ms)) return CastResult::Fail("apple tv connection lost");
+    out = model_.app(bundle_id, nowMs());
+    return CastResult::Ok();
 }
 
 bool AirPlay2RemoteSession::keep_alive()

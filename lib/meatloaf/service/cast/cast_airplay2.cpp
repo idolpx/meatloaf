@@ -62,6 +62,7 @@
 #define AP2_PHOTO_MS 15000
 #define AP2_YOUTUBE_MS 15000     // port lookup + connect + wake + launch
 #define AP2_MRP_MS 5000          // of which: opening MRP
+#define AP2_MRP_RETRY_MS 5000    // status polls after a failed one leave the TV alone
 #define AP2_PORT_LOOKUP_MS 1500
 #define AP2_PORT_WORST_MS 4000   // ... as long as such a lookup can take with slow answers
 #define AP2_WATCH_MAX 8          // TVs remembered for YouTube status
@@ -246,6 +247,7 @@ bool AirPlay2MSession::open(int64_t deadline_ms)
     TCPMSession::disconnect();
     rx_.clear();
     ctl_.reset();
+    wipe(shared_, sizeof(shared_));
     connect_timeout_ms = std::min<uint32_t>(leftMs(deadline_ms), AP2_REPLY_MS);
     bool ok = TCPMSession::connect();
     connect_timeout_ms = AP2_REPLY_MS;
@@ -1171,10 +1173,34 @@ static void beginWatch(const std::string &ip, const MrpPlaying &before)
     s_watches[ip].begin(before, nowMs());
 }
 
-static void endWatch(const std::string &ip)
+// True when its video had been seen.
+static bool endWatch(const std::string &ip)
 {
     std::lock_guard<std::mutex> l(s_watch_mutex);
-    s_watches.erase(ip);
+    auto it = s_watches.find(ip);
+    if (it == s_watches.end()) return false;
+    const bool seen = it->second.seen();
+    s_watches.erase(it);
+    return seen;
+}
+
+// When the status may try again to reach a TV whose MRP connection could not be opened: a program
+// that polls would otherwise wait for a failing attempt every time.
+static std::map<std::string, int64_t> s_mrp_retry; // under s_watch_mutex
+
+static bool mrpWaits(const std::string &ip)
+{
+    std::lock_guard<std::mutex> l(s_watch_mutex);
+    auto it = s_mrp_retry.find(ip);
+    return it != s_mrp_retry.end() && nowMs() < it->second;
+}
+
+static void mrpOpened(const std::string &ip, const CastResult &r)
+{
+    if (stillBusy(r)) return;
+    std::lock_guard<std::mutex> l(s_watch_mutex);
+    if (r.ok) s_mrp_retry.erase(ip);
+    else s_mrp_retry[ip] = nowMs() + AP2_MRP_RETRY_MS;
 }
 
 static CastStatus watchStatus(const std::string &ip, const MrpPlaying *p)
@@ -1219,7 +1245,12 @@ CastResult AppleTvOsDriver::openRemote(int64_t deadline_ms)
 {
     auto s = SessionBroker::obtain<AirPlay2RemoteSession>(dev_.ip, dev_.port ? dev_.port : 7000,
                                                           std::min<uint32_t>(leftMs(deadline_ms), AP2_REPLY_MS));
-    if (!s) return CastResult::Fail("no response");
+    if (!s)
+    {
+        const CastResult r = CastResult::Fail("no response");
+        mrpOpened(dev_.ip, r);
+        return r;
+    }
     if (s != remote_)
     {
         s->hold();
@@ -1227,7 +1258,9 @@ CastResult AppleTvOsDriver::openRemote(int64_t deadline_ms)
         remote_ = s;
     }
     if (!s->setDevice(dev_, deadline_ms)) return CastResult::Fail("busy");
-    return s->openRemote(deadline_ms);
+    const CastResult r = s->openRemote(deadline_ms);
+    mrpOpened(dev_.ip, r);
+    return r;
 }
 
 CastResult AppleTvOsDriver::playYouTube(const std::string &id)
@@ -1253,7 +1286,7 @@ CastResult AppleTvOsDriver::playYouTube(const std::string &id)
         const int64_t by = std::min<int64_t>(deadline, nowMs() + AP2_MRP_MS);
         r = openRemote(by);
         paired = r.ok || r.error != AP2_UNPAIRED;
-        if (r.ok) before = remote_->app(YOUTUBE_APP, by);
+        if (r.ok) remote_->app(YOUTUBE_APP, before, by);
     }
     if (!paired)
     {
@@ -1297,42 +1330,41 @@ CastResult AppleTvOsDriver::youtubeRate(bool play)
 {
     const int64_t deadline = nowMs() + AP2_COMMAND_MS;
     CastResult r = openRemote(deadline);
+    MrpPlaying p;
+    if (r.ok) r = remote_->playing(p, deadline);
     if (!r.ok) return r;
     // A command goes to the app in front, which may be another one by now.
-    if (!youtubeInFront(remote_->playing(deadline))) return CastResult::Fail("nothing playing");
+    if (!youtubeInFront(p)) return CastResult::Fail("nothing playing");
     return remote_->send(play ? MrpCommand::Play : MrpCommand::Pause, -1, deadline);
 }
 
 CastResult AppleTvOsDriver::youtubeStop()
 {
     const int64_t deadline = nowMs() + AP2_COMMAND_MS;
+    auto runs = [](const MrpPlaying &p) { return youtubeInFront(p) && p.state == CastState::Playing; };
+    MrpPlaying p;
     CastResult r = openRemote(deadline);
-    if (!r.ok) return r;
-    auto runs = [&] {
-        const MrpPlaying p = remote_->playing(deadline);
-        return youtubeInFront(p) && p.state == CastState::Playing;
-    };
+    if (r.ok) r = remote_->playing(p, deadline);
+    const bool ran = r.ok && runs(p);
     // At the picker, or paused, there is nothing to stop.
-    if (runs())
+    if (ran)
     {
         // The YouTube app of tvOS 27.4 refuses Stop, so it is paused.
         r = remote_->send(MrpCommand::Stop, -1, deadline);
-        if (!r.ok && r.error != MRP_REFUSED) return r;
-        const int64_t until = r.ok ? std::min<int64_t>(deadline, nowMs() + 1000) : 0;
-        bool still = true;
-        while (still && nowMs() < until)
+        const int64_t until = std::min<int64_t>(deadline, nowMs() + 1000);
+        while (r.ok && runs(p) && nowMs() < until)
         {
             vTaskDelay(pdMS_TO_TICKS(100));
-            still = runs();
+            r = remote_->playing(p, deadline);
         }
-        if (still)
-        {
-            r = remote_->send(MrpCommand::Pause, -1, deadline);
-            if (!r.ok) return r;
-        }
+        if (r.ok ? runs(p) : r.error == MRP_REFUSED) r = remote_->send(MrpCommand::Pause, -1, deadline);
+        if (!r.ok && r.error == MRP_REFUSED) return r;
     }
-    endWatch(dev_.ip);
-    return CastResult::Ok();
+    if (stillBusy(r)) return r;
+    // Without a connection the watch ends too, or nothing could free the channel from it. The error
+    // says that a video may still play; when none was seen there is nothing to tell.
+    const bool seen = endWatch(dev_.ip) || ran;
+    return r.ok || seen ? r : CastResult::Ok();
 }
 
 CastResult AppleTvOsDriver::play(const CastMedia &m)
@@ -1410,10 +1442,10 @@ CastResult AppleTvOsDriver::status(CastStatus &st)
     if (watching(dev_.ip))
     {
         const int64_t deadline = nowMs() + AP2_COMMAND_MS;
-        CastResult r = openRemote(deadline);
-        if (stillBusy(r)) return r;
+        CastResult r = mrpWaits(dev_.ip) ? CastResult::Fail("no response") : openRemote(deadline);
         MrpPlaying p;
-        if (r.ok) p = remote_->app(YOUTUBE_APP, deadline);
+        if (r.ok) r = remote_->app(YOUTUBE_APP, p, deadline);
+        if (stillBusy(r)) return r;
         st = watchStatus(dev_.ip, r.ok ? &p : nullptr);
         return CastResult::Ok();
     }
