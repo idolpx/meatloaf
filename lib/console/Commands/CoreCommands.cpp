@@ -6,6 +6,7 @@
 #include <string>
 
 #include "string_utils.h"
+#include "private_files.h"
 #include "../../../src/ml_tests.h"
 #include "mlConfig.h"
 #include "Esp.h"
@@ -77,7 +78,7 @@ static int declare(int argc, char **argv)
 // deadlock (the executor can't service a nested submission to itself).
 static int run_script(const char *path)
 {
-    FILE *f = fopen(path, "r");
+    FILE *f = fopenUnlessPrivate(path, "r");
     if (!f)
     {
         Serial.printf("Cannot open script: %s\r\n", path);

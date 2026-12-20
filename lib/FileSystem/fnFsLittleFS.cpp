@@ -10,6 +10,7 @@
 #include <filesystem>
 
 #include "esp_littlefs.h"
+#include "private_files.h"
 
 #include "../../include/debug.h"
 
@@ -151,7 +152,7 @@ bool FileSystemLittleFS::create_path(const char *fullpath)
 FILE * FileSystemLittleFS::file_open(const char* path, const char* mode)
 {
     char * fpath = _make_fullpath(path);
-    FILE * result = fopen(fpath, mode);
+    FILE * result = fopenUnlessPrivate(fpath, mode);
     free(fpath);
     return result;
 }
@@ -192,7 +193,7 @@ bool FileSystemLittleFS::rename(const char* pathFrom, const char* pathTo)
 {
     char * spath = _make_fullpath(pathFrom);
     char * dpath = _make_fullpath(pathTo);
-    int i = ::rename(spath, dpath);
+    int i = isPrivateKeyPath(spath) || isPrivateKeyPath(dpath) || folderHoldsPrivateKey(spath) ? -1 : ::rename(spath, dpath);
 #ifdef DEBUG
     Debug_printv("FileSystemLittleFS::rename returned %d on \"%s\" -> \"%s\" (%s -> %s)\r\n", i, pathFrom, pathTo, spath, dpath);
 #endif

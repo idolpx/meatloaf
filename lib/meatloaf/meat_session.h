@@ -220,13 +220,20 @@ public:
     uint32_t getIdleTime() const {
         auto now = std::chrono::steady_clock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_activity);
-        return static_cast<uint32_t>(elapsed.count());
+        // Another task can stamp last_activity after `now` was read: that is
+        // "just used", not the 49 days a negative count turns into.
+        return elapsed.count() > 0 ? static_cast<uint32_t>(elapsed.count()) : 0;
     }
 
     // Update last activity timestamp
     void updateActivity() {
         last_activity = std::chrono::steady_clock::now();
+        activity_count.fetch_add(1);
     }
+
+    // Changes on every updateActivity(), so two equal readings mean nobody
+    // used the session in between
+    uint32_t getActivityCount() const { return activity_count.load(); }
 
     // Get keep-alive interval in milliseconds
     uint32_t getKeepAliveInterval() const { return keep_alive_interval; }
@@ -254,6 +261,25 @@ public:
 
     bool isBusy() const {
         return io_active.load(std::memory_order_relaxed) > 0;
+    }
+
+    // A session held by an open stream that does not show up in any drive or
+    // console cwd (cast:// names a device, not this session's host) counts as
+    // in use: the broker keeps it and runs its keep-alive while it is held.
+    void hold() {
+        holders.fetch_add(1, std::memory_order_relaxed);
+        updateActivity();
+    }
+
+    void unhold() {
+        uint32_t current = holders.load(std::memory_order_relaxed);
+        while (current > 0 &&
+               !holders.compare_exchange_weak(current, current - 1, std::memory_order_relaxed)) {
+        }
+    }
+
+    bool isHeld() const {
+        return holders.load(std::memory_order_relaxed) > 0;
     }
 
     // File cache — avoids re-downloading files for random-access container I/O
@@ -305,7 +331,9 @@ protected:
     uint32_t idle_grace_period = 5000;  // ms before a not-in-use session is disposed
     std::unordered_map<std::string, std::shared_ptr<CachedFile>> file_cache;
     std::list<std::string> cache_order;  // LRU order (front = most recent)
+    std::atomic<uint32_t> activity_count{0};
     std::atomic<uint32_t> io_active{0};
+    std::atomic<uint32_t> holders{0};
 };
 
 
@@ -315,6 +343,10 @@ protected:
 
 class SessionBroker {
 private:
+#ifdef TEST_NATIVE
+    friend struct SessionBrokerTestAccess;
+    inline static std::string test_in_use_key;
+#endif
     static std::unordered_map<std::string, std::shared_ptr<MSession>> session_repo;
     static std::chrono::steady_clock::time_point last_keep_alive_check;
     static bool task_running;
@@ -385,11 +417,10 @@ private:
     // Check if a session is currently in use by any active drive or console
     static bool is_session_in_use(const std::string& key) {
 #ifdef TEST_NATIVE
-        // The native test build has no drives and no console, so nothing can
-        // be holding a session (the device layer isn't compiled — see the
-        // include guard above, and the same pattern in meat_media.h).
-        (void)key;
-        return false;
+        // The native test build has no drives and no console (the device layer
+        // isn't compiled — see the include guard above, and the same pattern in
+        // meat_media.h), so nothing holds a session unless a test says so.
+        return key == test_in_use_key;
 #else
         // Check fuji disk slots (devices 4-11 etc.)
         for (int i = 0; i < MAX_DISK_DEVICES; i++) {
@@ -413,6 +444,44 @@ private:
         }
         return false;
 #endif
+    }
+
+    // Why service() removes a session
+    enum class Removal { Unused, Disconnected };
+
+    // A session service() has decided to remove, as it was at that moment.
+    // Only a weak_ptr: the session must be able to die with its repo entry.
+    struct Candidate {
+        std::string key;
+        std::weak_ptr<MSession> session;
+        Removal why;
+        uint32_t activity;
+    };
+
+    static bool is_wanted(const std::string& key, const MSession& session) {
+        return is_session_in_use(key) || session.isHeld();
+    }
+
+    // The one test for removing a session, used when service() collects it and
+    // again just before it is disposed
+    static bool removal_due(Removal why, bool wanted, const MSession& session) {
+        if (session.isBusy()) return false;
+        if (why == Removal::Disconnected) return !session.isConnected();
+        // Grace period: keep sessions alive if recently active, since CWD isn't
+        // updated until after file loading completes.
+        // Per-session so e.g. the console exec session can linger 3 min.
+        return !wanted && session.getIdleTime() >= session.getIdleGracePeriod();
+    }
+
+    // False when another task used, revived or replaced the session since it
+    // was collected (caller must hold mutex)
+    static bool still_due(const Candidate& c) {
+        auto it = session_repo.find(c.key);
+        if (it == session_repo.end()) return false;
+        const auto& session = it->second;
+        if (c.session.owner_before(session) || session.owner_before(c.session)) return false;
+        bool wanted = c.why == Removal::Unused && is_wanted(c.key, *session);
+        return removal_due(c.why, wanted, *session) && session->getActivityCount() == c.activity;
     }
 
     // FreeRTOS task function
@@ -560,7 +629,7 @@ public:
         last_keep_alive_check = now;
 
         // Collect sessions that need keep-alive or removal under lock
-        std::vector<std::string> to_remove;
+        std::vector<Candidate> to_remove;
         std::vector<std::pair<std::string, std::shared_ptr<MSession>>> to_check;
 
         lock();
@@ -568,26 +637,21 @@ public:
             auto& session = pair.second;
             const std::string& key = pair.first;
 
-            // If session is NOT in use by any drive or console, consider removal
-            if (!is_session_in_use(key)) {
-                // Grace period: keep sessions alive if busy or recently active,
-                // since CWD isn't updated until after file loading completes.
-                // Per-session so e.g. the console exec session can linger 3 min.
-                if (session->isBusy() || session->getIdleTime() < session->getIdleGracePeriod()) {
-                    continue;
-                }
+            // Read before the checks, so a use during them is noticed later
+            uint32_t activity = session->getActivityCount();
+
+            // A session NOT in use by any drive or console goes once its grace
+            // period is over; one in use goes when its connection is lost
+            bool wanted = is_wanted(key, *session);
+            Removal why = wanted ? Removal::Disconnected : Removal::Unused;
+            if (removal_due(why, wanted, *session)) {
                 //Debug_printv("Session not in use, removing: %s", key.c_str());
-                to_remove.push_back(key);
+                to_remove.push_back({key, session, why, activity});
                 continue;
             }
 
-            if (session->isBusy()) {
-                continue;  // Skip busy sessions
-            }
-
-            if (!session->isConnected()) {
-                to_remove.push_back(key);
-                continue;
+            if (!wanted || session->isBusy()) {
+                continue;  // Within its grace period, or busy
             }
 
             // Session is in use - check if it needs keep-alive
@@ -609,19 +673,22 @@ public:
                 // Try to re-establish the connection
                 if (!pair.second->connect()) {
                     Debug_printv("Reconnect failed for: %s", pair.first.c_str());
-                    to_remove.push_back(pair.first);
+                    to_remove.push_back({pair.first, pair.second, Removal::Disconnected,
+                                         pair.second->getActivityCount()});
                 } else {
                     Debug_printv("Reconnected successfully: %s", pair.first.c_str());
                 }
             }
         }
 
-        // Remove failed sessions
+        // Remove what is still due: the keep-alives above can take seconds, and
+        // another task may have taken a session back in that time
         if (!to_remove.empty()) {
             lock();
-            for (const auto& key : to_remove) {
-                Debug_printv("Removing session: %s", key.c_str());
-                disposeByKey(key);
+            for (const auto& c : to_remove) {
+                if (!still_due(c)) continue;
+                Debug_printv("Removing session: %s", c.key.c_str());
+                disposeByKey(c.key);
             }
             Debug_printv("Active sessions: %d", session_repo.size());
             unlock();

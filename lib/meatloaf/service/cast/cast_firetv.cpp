@@ -1,394 +1,508 @@
-// PROMPT:
-// I need an esp-idf app that will discover a firetv device on the network.  
-// It will have functions for sending youtube video links to play on the 
-// device with the appropriate app and functions for controlling playback.
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-// To use this app in ESP-IDF, add the code to main.c, replace WiFi credentials, 
-// and build/run it on your ESP32 device. The example in app_main demonstrates 
-// discovery, sending a video link, and controlling playback. Note that this uses 
-// simple string parsing for XML and JSON, and assumes standard YouTube links. 
-// The lounge API is undocumented and may change. For production, add more error 
-// handling and perhaps a better XML/JSON parser.
-#if 0
-#include <string.h>
-#include <stdlib.h>
-#include <inttypes.h>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "freertos/event_groups.h"
-#include "esp_wifi.h"
-#include "esp_event.h"
-#include "esp_log.h"
-#include "esp_system.h"
-#include "nvs_flash.h"
-#include "lwip/err.h"
-#include "lwip/sys.h"
-#include "lwip/sockets.h"
-#include "lwip/dns.h"
-#include "lwip/netdb.h"
-#include "esp_http_client.h"
+// cast:// driver: Fire TV over ADB (TCP 5555). Protocol notes are in cast_drivers.h.
+// MEATLOAF-GATE
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
-#define WIFI_SSID "your_ssid"  // Replace with your WiFi SSID
-#define WIFI_PASS "your_password"  // Replace with your WiFi password
-#define MAX_HTTP_RECV_BUFFER 4096
+#include "cast_firetv.h"
+#include "cast_adb_key.h"
+#include "cast_drivers.h"
 
-static const char *TAG = "firetv_app";
-static EventGroupHandle_t s_wifi_event_group;
-#define WIFI_CONNECTED_BIT BIT0
+#include "../../../../include/debug.h"
+#include "meat_session.h"
 
-static char app_url[128] = {0};
-static char lounge_token[128] = {0};
+#include <esp_timer.h>
 
-static char *HTTP_BUFFER = NULL;
-static size_t HTTP_BUFFER_SIZE = 0;
+#include <algorithm>
+#include <cerrno>
 
-static void wifi_event_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
-    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
-    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
-        esp_wifi_connect();
-    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
-        xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+#define ADB_REPLY_MS 3000      // one reply
+#define ADB_COMMAND_MS 5000    // a control or status command
+#define ADB_PLAY_MS 9000       // connect + auth + am start (twice for the browser fallback)
+#define ADB_PENDING_MS 60000   // how long an unanswered Allow prompt is kept
+#define ADB_PENDING_POLL_MS 200
+#define ADB_SHELL_MAX 8192
+#define ADB_RX_MAX 65536
+#define ADB_KEEPALIVE_MS 10000
+
+static int64_t nowMs() { return esp_timer_get_time() / 1000; }
+
+static uint32_t leftMs(int64_t deadline_ms)
+{
+    int64_t l = deadline_ms - nowMs();
+    return l < 100 ? 100 : (uint32_t)l;
+}
+
+/********************************************************
+ * FireTvMSession
+ ********************************************************/
+
+FireTvMSession::FireTvMSession(std::string host, uint16_t port) : TCPMSession(host, port)
+{
+    // Must be spelled exactly as SessionBroker::obtain() spells it.
+    key = getScheme() + "://" + host + ":" + std::to_string(port);
+    keep_alive_interval = ADB_KEEPALIVE_MS;
+    connect_timeout_ms = ADB_REPLY_MS;
+    mutex_ = xSemaphoreCreateRecursiveMutex();
+}
+
+FireTvMSession::~FireTvMSession()
+{
+    if (mutex_ && xSemaphoreTakeRecursive(mutex_, portMAX_DELAY) == pdTRUE)
+    {
+        drop();
+        xSemaphoreGiveRecursive(mutex_);
+    }
+    else
+        drop();
+    if (mutex_) vSemaphoreDelete(mutex_);
+    mutex_ = nullptr;
+}
+
+bool FireTvMSession::lock(uint32_t wait_ms)
+{
+    TickType_t t = wait_ms == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(wait_ms);
+    return mutex_ && xSemaphoreTakeRecursive(mutex_, t) == pdTRUE;
+}
+
+void FireTvMSession::unlock()
+{
+    if (mutex_) xSemaphoreGiveRecursive(mutex_);
+}
+
+void FireTvMSession::drop()
+{
+    TCPMSession::disconnect();
+    rx_.clear();
+    phase_ = Phase::None;
+    sent_signature_ = false;
+}
+
+bool FireTvMSession::connect()
+{
+    if (!lock(ADB_REPLY_MS)) return connected;
+    bool ok = connected;
+    if (!ok)
+    {
+        drop();
+        ok = TCPMSession::connect();
+        connect_timeout_ms = ADB_REPLY_MS; // a command may have shortened it
+    }
+    unlock();
+    return ok;
+}
+
+void FireTvMSession::disconnect()
+{
+    // Called by the broker under its own lock: do not wait long. A session this misses is closed
+    // by its destructor when the last holder lets go.
+    if (!lock(500)) return;
+    drop();
+    unlock();
+}
+
+bool FireTvMSession::keep_alive()
+{
+    // A command is using the connection, which proves it alive.
+    if (!lock(0)) return true;
+    // A waiting prompt is left alone: reading here would swallow the CNXN its Allow sends.
+    if (connected && phase_ == Phase::Ready)
+    {
+        AdbMessage m;
+        // Notices a TV that closed the connection; stray messages for finished streams go.
+        while (receive(m, 0) == Rx::Message) {}
+    }
+    if (connected) updateActivity();
+    unlock();
+    // A dropped session is still "healthy": the broker disposes it (!isConnected) and the next
+    // command obtains a fresh one on the IEC task.
+    return true;
+}
+
+bool FireTvMSession::send(const AdbMessage &m, int64_t deadline_ms)
+{
+    (void)deadline_ms;
+    if (!connected || !socket()->isOpen()) return false;
+    std::string bytes = adbEncode(m);
+    size_t n = socket()->write(bytes.data(), bytes.size());
+    if (n != bytes.size())
+    {
+        drop();
+        lost_ = true;
+        return false;
+    }
+    return true;
+}
+
+FireTvMSession::Rx FireTvMSession::receive(AdbMessage &out, int64_t deadline_ms)
+{
+    for (;;)
+    {
+        AdbTake t = adbTakeMessage(rx_, out, ADB_RX_MAX);
+        if (t == AdbTake::Message) return Rx::Message;
+        if (t == AdbTake::Bad)
+        {
+            Debug_printv("adb %s: bad message, dropping", host.c_str());
+            drop();
+            lost_ = true;
+            return Rx::Dead;
+        }
+        if (!connected || !socket()->isOpen())
+        {
+            drop();
+            lost_ = true;
+            return Rx::Dead;
+        }
+        char buf[512];
+        errno = 0;
+        int n = socket()->read(buf, sizeof(buf));
+        int e = errno;
+        if (n > 0)
+        {
+            rx_.append(buf, (size_t)n);
+            continue;
+        }
+        // MeatSocket reports every recv() failure as "no data"; a reset or dead peer is not one.
+        if (n == (int)_MEAT_NO_DATA_AVAIL &&
+            (e == ECONNRESET || e == ENOTCONN || e == ETIMEDOUT || e == EPIPE || e == ECONNABORTED))
+            n = 0;
+        if (n == (int)_MEAT_NO_DATA_AVAIL)
+        {
+            if (nowMs() >= deadline_ms) return Rx::Timeout;
+            vTaskDelay(1);
+            continue;
+        }
+        drop(); // 0 = closed by the TV, anything else = not open
+        lost_ = true;
+        return Rx::Dead;
     }
 }
 
-static esp_err_t _http_event_handler(esp_http_client_event_t *evt) {
-    switch (evt->event_id) {
-        case HTTP_EVENT_ON_DATA:
-            if (HTTP_BUFFER == NULL) {
-                HTTP_BUFFER = malloc(evt->data_len + 1);
-                HTTP_BUFFER_SIZE = 0;
-            } if (HTTP_BUFFER_SIZE < HTTP_BUFFER_SIZE + evt->data_len) {
-                HTTP_BUFFER = realloc(HTTP_BUFFER, HTTP_BUFFER_SIZE + evt->data_len + 1);
-            }
-            memcpy(HTTP_BUFFER + HTTP_BUFFER_SIZE, evt->data, evt->data_len);
-            HTTP_BUFFER_SIZE += evt->data_len;
-            HTTP_BUFFER[HTTP_BUFFER_SIZE] = '\0';
+AdbAuth FireTvMSession::ensure(int64_t deadline_ms)
+{
+    if (!lock(leftMs(deadline_ms))) return AdbAuth::Failed;
+    lost_ = false;
+    AdbAuth result = AdbAuth::Failed;
+
+    if (phase_ == Phase::Pending && nowMs() - pending_since_ms_ > ADB_PENDING_MS)
+    {
+        Debug_printv("adb %s: Allow prompt not answered in %d s, starting over", host.c_str(),
+                     ADB_PENDING_MS / 1000);
+        drop();
+    }
+    if (connected && !socket()->isOpen()) drop();
+    if (!connected)
+    {
+        connect_timeout_ms = std::min<uint32_t>(leftMs(deadline_ms), ADB_REPLY_MS);
+        bool ok = TCPMSession::connect();
+        connect_timeout_ms = ADB_REPLY_MS;
+        if (!ok)
+        {
+            unlock();
+            return AdbAuth::Failed;
+        }
+    }
+    if (phase_ == Phase::Ready)
+    {
+        unlock();
+        return AdbAuth::Ready;
+    }
+    if (phase_ == Phase::None)
+    {
+        if (adbKeyEnsure() != AdbKeyState::Ready)
+        {
+            unlock();
+            return AdbAuth::KeyNotReady;
+        }
+        if (!send(adbConnectMessage(), deadline_ms))
+        {
+            unlock();
+            return AdbAuth::Failed;
+        }
+        phase_ = Phase::Handshake;
+        sent_signature_ = false;
+    }
+
+    for (;;)
+    {
+        int64_t until = phase_ == Phase::Pending ? std::min(deadline_ms, nowMs() + ADB_PENDING_POLL_MS)
+                                                 : std::min(deadline_ms, nowMs() + ADB_REPLY_MS);
+        AdbMessage m;
+        Rx r = receive(m, until);
+        if (r == Rx::Dead)
+        {
+            result = AdbAuth::Failed;
             break;
-        default:
-            break;
-    }
-    return ESP_OK;
-}
-
-static char *extract_substring(const char *str, const char *start, const char *end) {
-    char *s = strstr(str, start);
-    if (s == NULL) return NULL;
-    s += strlen(start);
-    char *e = strstr(s, end);
-    if (e == NULL) return NULL;
-    int len = e - s;
-    char *sub = malloc(len + 1);
-    strncpy(sub, s, len);
-    sub[len] = '\0';
-    return sub;
-}
-
-static int discover_firetv() {
-    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (sock < 0) {
-        ESP_LOGE(TAG, "Unable to create socket: errno %d", errno);
-        return -1;
-    }
-    int opt = 1;
-    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(int));
-
-    struct sockaddr_in local_addr = {
-        .sin_family = AF_INET,
-        .sin_port = htons(0),
-        .sin_addr.s_addr = INADDR_ANY,
-    };
-    if (bind(sock, (struct sockaddr *)&local_addr, sizeof(local_addr)) < 0) {
-        ESP_LOGE(TAG, "Socket unable to bind: errno %d", errno);
-        close(sock);
-        return -1;
-    }
-
-    struct ip_mreq mreq = {
-        .imr_multiaddr.s_addr = inet_addr("239.255.255.250"),
-        .imr_interface.s_addr = INADDR_ANY,
-    };
-    if (setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) < 0) {
-        ESP_LOGE(TAG, "Failed to join multicast group: errno %d", errno);
-        close(sock);
-        return -1;
-    }
-
-    struct sockaddr_in dest_addr = {
-        .sin_family = AF_INET,
-        .sin_port = htons(1900),
-        .sin_addr.s_addr = inet_addr("239.255.255.250"),
-    };
-
-    const char *message = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nST: urn:dial-multiscreen-org:service:dial:1\r\nMX: 5\r\nUSER-AGENT: ESP32/1.0\r\n\r\n";
-
-    if (sendto(sock, message, strlen(message), 0, (struct sockaddr *)&dest_addr, sizeof(dest_addr)) < 0) {
-        ESP_LOGE(TAG, "Error sending M-SEARCH: errno %d", errno);
-        close(sock);
-        return -1;
-    }
-
-    struct timeval tv = { .tv_sec = 5, .tv_usec = 0 };
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
-    char rx_buffer[1024];
-    while (1) {
-        int len = recv(sock, rx_buffer, sizeof(rx_buffer) - 1, 0);
-        if (len < 0) {
-            if (errno == EAGAIN) break;
-            ESP_LOGE(TAG, "recv failed: errno %d", errno);
+        }
+        if (r == Rx::Timeout)
+        {
+            if (phase_ == Phase::Pending)
+                result = AdbAuth::Pending;
+            else
+            {
+                drop();
+                result = AdbAuth::Failed;
+            }
             break;
         }
-        rx_buffer[len] = '\0';
+        if (m.command == ADB_CNXN)
+        {
+            phase_ = Phase::Ready;
+            updateActivity();
+            result = AdbAuth::Ready;
+            break;
+        }
+        if (m.command != ADB_AUTH || m.arg0 != ADB_AUTH_TOKEN) continue;
+        if (!sent_signature_)
+        {
+            std::string sig;
+            if (!adbKeySign(m.data, sig) || !send(AdbMessage{ADB_AUTH, ADB_AUTH_SIGNATURE, 0, sig}, deadline_ms))
+            {
+                drop();
+                result = AdbAuth::Failed;
+                break;
+            }
+            sent_signature_ = true;
+        }
+        else if (phase_ != Phase::Pending)
+        {
+            // The TV does not know our key: offer it, which puts the prompt on screen.
+            std::string blob = adbKeyPublicBlob();
+            if (blob.empty() || !send(AdbMessage{ADB_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, blob}, deadline_ms))
+            {
+                drop();
+                result = AdbAuth::Failed;
+                break;
+            }
+            Debug_printv("adb %s: key offered, waiting for Allow on the tv", host.c_str());
+            phase_ = Phase::Pending;
+            pending_since_ms_ = nowMs();
+            result = AdbAuth::Pending;
+            break;
+        }
+    }
+    unlock();
+    return result;
+}
 
-        char *location = strstr(rx_buffer, "LOCATION: ");
-        if (location) {
-            location += 10;
-            char *end = strstr(location, "\r\n");
-            if (end) {
-                *end = '\0';
-                char location_copy[256];
-                strcpy(location_copy, location);
-                esp_http_client_config_t config = {.url = location_copy, .event_handler = _http_event_handler};
-                esp_http_client_t *client = esp_http_client_init(&config);
-                if (HTTP_BUFFER) {
-                    free(HTTP_BUFFER);
-                    HTTP_BUFFER = NULL;
+bool FireTvMSession::shell(const std::string &cmd, std::string &out, std::string &err, int64_t deadline_ms)
+{
+    err = "no response";
+    out.clear();
+    if (!lock(leftMs(deadline_ms))) return false;
+    lost_ = false;
+    const uint32_t local = next_local_id_++;
+    if (next_local_id_ == 0) next_local_id_ = 1;
+    std::string dest = "shell:" + cmd;
+    dest.push_back('\0');
+    bool ok = false;
+    if (send(AdbMessage{ADB_OPEN, local, 0, dest}, deadline_ms))
+    {
+        uint32_t remote = 0;
+        bool opened = false;
+        for (;;)
+        {
+            AdbMessage m;
+            Rx r = receive(m, std::min(deadline_ms, nowMs() + ADB_REPLY_MS));
+            if (r == Rx::Dead) break;
+            if (r == Rx::Timeout)
+            {
+                drop(); // the stream's state is unknown now
+                // No OKAY at all: the connection went quiet while idle (a TV that slept), which
+                // is worth the one reconnect run() allows.
+                if (!opened) lost_ = true;
+                break;
+            }
+            if (m.arg1 != local) continue; // another stream's leftovers
+            if (m.command == ADB_OKAY)
+            {
+                remote = m.arg0;
+                opened = true;
+            }
+            else if (m.command == ADB_WRTE)
+            {
+                size_t room = ADB_SHELL_MAX - std::min<size_t>(out.size(), ADB_SHELL_MAX);
+                out.append(m.data, 0, std::min(room, m.data.size()));
+                if (!send(AdbMessage{ADB_OKAY, local, m.arg0, ""}, deadline_ms)) break;
+            }
+            else if (m.command == ADB_CLSE)
+            {
+                if (!opened)
+                {
+                    err = "shell refused";
+                    break;
                 }
-                HTTP_BUFFER_SIZE = 0;
-                esp_err_t err = esp_http_client_perform(client);
-                if (err == ESP_OK && esp_http_client_get_status_code(client) == 200) {
-                    char *buffer = HTTP_BUFFER;
-                    if (strstr(buffer, "<manufacturer>Amazon</manufacturer>") && strstr(buffer, "<modelName>AFT")) {
-                        char *app_header;
-                        if (esp_http_client_get_header(client, "Application-URL", &app_header) == ESP_OK) {
-                            strcpy(app_url, app_header);
-                            esp_http_client_cleanup(client);
-                            close(sock);
-                            return 0;
-                        }
-                    }
-                }
-                esp_http_client_cleanup(client);
+                send(AdbMessage{ADB_CLSE, local, remote, ""}, deadline_ms);
+                ok = true;
+                break;
             }
         }
     }
-    close(sock);
-    return -1;
+    if (ok)
+    {
+        err.clear();
+        updateActivity();
+    }
+    unlock();
+    return ok;
 }
 
-static int get_screen_id(char *screen_id_buf) {
-    char get_url[256];
-    sprintf(get_url, "%s/YouTube", app_url);
-    esp_http_client_config_t config = {.url = get_url, .event_handler = _http_event_handler};
-    esp_http_client_t *client = esp_http_client_init(&config);
-    if (HTTP_BUFFER) {
-        free(HTTP_BUFFER);
-        HTTP_BUFFER = NULL;
+/********************************************************
+ * FireTvDriver
+ ********************************************************/
+
+FireTvDriver::~FireTvDriver()
+{
+    if (sess_) sess_->unhold();
+}
+
+CastResult FireTvDriver::acquire(int64_t deadline_ms)
+{
+    auto s = SessionBroker::obtain<FireTvMSession>(dev_.ip, ADB_PORT,
+                                                   std::min<uint32_t>(leftMs(deadline_ms), ADB_REPLY_MS));
+    if (!s) return CastResult::Fail("no response");
+    if (s != sess_)
+    {
+        s->hold();
+        if (sess_) sess_->unhold();
+        sess_ = s;
     }
-    HTTP_BUFFER_SIZE = 0;
-    esp_err_t err = esp_http_client_perform(client);
-    if (err == ESP_OK && esp_http_client_get_status_code(client) == 200) {
-        char *buffer = HTTP_BUFFER;
-        char *state = extract_substring(buffer, "<state>", "</state>");
-        if (state) {
-            if (strcmp(state, "stopped") == 0) {
-                esp_http_client_set_method(client, HTTP_METHOD_POST);
-                esp_http_client_set_header(client, "Content-Length", "0");
-                err = esp_http_client_perform(client);
-                if (err != ESP_OK || esp_http_client_get_status_code(client) != 201 && esp_http_client_get_status_code(client) != 200) {
-                    ESP_LOGE(TAG, "Failed to launch YouTube app");
-                    free(state);
-                    esp_http_client_cleanup(client);
-                    free(HTTP_BUFFER);
-                    HTTP_BUFFER = NULL;
-                    return -1;
-                }
-                vTaskDelay(3000 / portTICK_PERIOD_MS); // Wait for app to start
-                free(HTTP_BUFFER);
-                HTTP_BUFFER = NULL;
-                HTTP_BUFFER_SIZE = 0;
-                esp_http_client_set_method(client, HTTP_METHOD_GET);
-                err = esp_http_client_perform(client);
-                if (err != ESP_OK) {
-                    free(state);
-                    esp_http_client_cleanup(client);
-                    free(HTTP_BUFFER);
-                    HTTP_BUFFER = NULL;
-                    return -1;
-                }
-            }
-            free(state);
-            buffer = HTTP_BUFFER;
-            char *screen_id = extract_substring(buffer, "<ytr:screenId>", "</ytr:screenId>");
-            if (screen_id) {
-                strcpy(screen_id_buf, screen_id);
-                free(screen_id);
-                esp_http_client_cleanup(client);
-                free(HTTP_BUFFER);
-                HTTP_BUFFER = NULL;
-                return 0;
-            }
+    return CastResult::Ok();
+}
+
+CastResult FireTvDriver::run(const std::string &cmd, std::string &out, int64_t deadline_ms)
+{
+    CastResult r = acquire(deadline_ms);
+    if (!r.ok) return r;
+    FireTvMSession *s = sess_.get();
+    s->acquireIO();
+    if (!s->lock(leftMs(deadline_ms)))
+    {
+        s->releaseIO();
+        return CastResult::Fail("busy");
+    }
+    r = CastResult::Fail("no response");
+    for (int attempt = 0; attempt < 2; attempt++)
+    {
+        AdbAuth a = s->ensure(deadline_ms);
+        if (a == AdbAuth::KeyNotReady)
+        {
+            r = CastResult::Fail("generating adb key, try again");
+            break;
         }
-    }
-    esp_http_client_cleanup(client);
-    free(HTTP_BUFFER);
-    HTTP_BUFFER = NULL;
-    return -1;
-}
-
-static int get_lounge_token(const char *screen_id) {
-    char body[256];
-    sprintf(body, "{\"screen_ids\":\"%s\"}", screen_id);
-    esp_http_client_config_t config = {.url = "https://www.youtube.com/api/lounge/pairing/get_lounge_token_batch", .event_handler = _http_event_handler};
-    esp_http_client_t *client = esp_http_client_init(&config);
-    esp_http_client_set_method(client, HTTP_METHOD_POST);
-    esp_http_client_set_header(client, "Content-Type", "application/json");
-    esp_http_client_set_post_field(client, body, strlen(body));
-    if (HTTP_BUFFER) {
-        free(HTTP_BUFFER);
-        HTTP_BUFFER = NULL;
-    }
-    HTTP_BUFFER_SIZE = 0;
-    esp_err_t err = esp_http_client_perform(client);
-    if (err == ESP_OK && esp_http_client_get_status_code(client) == 200) {
-        char *buffer = HTTP_BUFFER;
-        char *token = extract_substring(buffer, "\"loungeToken\":\"", "\"");
-        if (token) {
-            strcpy(lounge_token, token);
-            free(token);
-            esp_http_client_cleanup(client);
-            free(HTTP_BUFFER);
-            HTTP_BUFFER = NULL;
-            return 0;
+        if (a == AdbAuth::Pending)
+        {
+            r = CastResult::Fail("allow debugging on the tv");
+            break;
         }
-    }
-    esp_http_client_cleanup(client);
-    free(HTTP_BUFFER);
-    HTTP_BUFFER = NULL;
-    return -1;
-}
-
-static void send_command(const char *sc, const char *extra) {
-    char url[512];
-    sprintf(url, "https://www.youtube.com/api/lounge/bc/bind?loungeIdToken=%s&VER=8&CVER=1&RID=1337", lounge_token);
-    char body[256];
-    sprintf(body, "ofs=0&count=1&req0__sc=%s&%s", sc, extra);
-    esp_http_client_config_t config = {.url = url, .event_handler = _http_event_handler};
-    esp_http_client_t *client = esp_http_client_init(&config);
-    esp_http_client_set_method(client, HTTP_METHOD_POST);
-    esp_http_client_set_header(client, "Content-Type", "application/x-www-form-urlencoded");
-    esp_http_client_set_header(client, "Origin", "https://www.youtube.com");
-    esp_http_client_set_post_field(client, body, strlen(body));
-    if (HTTP_BUFFER) {
-        free(HTTP_BUFFER);
-        HTTP_BUFFER = NULL;
-    }
-    HTTP_BUFFER_SIZE = 0;
-    esp_err_t err = esp_http_client_perform(client);
-    if (err == ESP_OK && esp_http_client_get_status_code(client) == 200) {
-        ESP_LOGI(TAG, "Command '%s' sent successfully", sc);
-    } else {
-        ESP_LOGE(TAG, "Failed to send command '%s'", sc);
-    }
-    esp_http_client_cleanup(client);
-    free(HTTP_BUFFER);
-    HTTP_BUFFER = NULL;
-}
-
-static char *get_video_id(const char *link) {
-    char *v = strstr(link, "v=");
-    if (v) {
-        v += 2;
-        char *id = malloc(12);
-        strncpy(id, v, 11);
-        id[11] = '\0';
-        return id;
-    }
-    return NULL;
-}
-
-void send_youtube_video(const char *link) {
-    char screen_id[64];
-    if (get_screen_id(screen_id) == 0) {
-        ESP_LOGI(TAG, "Screen ID obtained: %s", screen_id);
-        if (get_lounge_token(screen_id) == 0) {
-            ESP_LOGI(TAG, "Lounge token obtained: %s", lounge_token);
-            char *video_id = get_video_id(link);
-            if (video_id) {
-                char extra[64];
-                sprintf(extra, "req0_videoId=%s", video_id);
-                send_command("setPlaylist", extra);
-                free(video_id);
-            }
+        if (a == AdbAuth::Failed)
+        {
+            if (s->lost() && attempt == 0) continue; // a connection that had died: one reconnect
+            break;
         }
+        std::string err;
+        if (s->shell(cmd, out, err, deadline_ms))
+        {
+            r = CastResult::Ok();
+            break;
+        }
+        r = CastResult::Fail(err);
+        if (!(s->lost() && attempt == 0)) break;
     }
+    s->unlock();
+    s->releaseIO();
+    return r;
 }
 
-void pause_playback() {
-    send_command("pause", "");
+CastResult FireTvDriver::key(int keycode, int repeat)
+{
+    std::string out;
+    return run(adbKeyCommand(keycode, repeat), out, nowMs() + ADB_COMMAND_MS);
 }
 
-void resume_playback() {
-    send_command("resume", "");
+CastResult FireTvDriver::stepVolume(int32_t delta)
+{
+    if (delta == 0) return CastResult::Ok();
+    return key(delta > 0 ? ADB_KEY_VOL_UP : ADB_KEY_VOL_DOWN, delta > 0 ? delta : -delta);
 }
 
-void seek_to(int seconds) {
-    char extra[64];
-    sprintf(extra, "req0_newCurrentTime=%d", seconds);
-    send_command("seekTo", extra);
-}
-
-void app_main(void) {
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
+CastResult FireTvDriver::play(const CastMedia &m)
+{
+    const int64_t deadline = nowMs() + ADB_PLAY_MS;
+    std::string out, err;
+    CastResult r = run(adbPlayCommand(m, true), out, deadline);
+    if (!r.ok) return r;
+    AdbAmResult a = adbClassifyAmStart(out, err);
+    if (a == AdbAmResult::NoActivity && m.kind == CastMedia::Url)
+    {
+        // No player app takes this type: let the browser have the bare URL.
+        r = run(adbPlayCommand(m, false), out, deadline);
+        if (!r.ok) return r;
+        a = adbClassifyAmStart(out, err);
     }
-    ESP_ERROR_CHECK(ret);
-
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_sta();
-
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
-
-    s_wifi_event_group = xEventGroupCreate();
-
-    esp_event_handler_instance_t instance_any_id;
-    esp_event_handler_instance_t instance_got_ip;
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, &instance_any_id));
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL, &instance_got_ip));
-
-    wifi_config_t wifi_config = {
-        .sta = {
-            .ssid = WIFI_SSID,
-            .password = WIFI_PASS,
-        },
-    };
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
-    ESP_ERROR_CHECK(esp_wifi_start());
-
-    xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
-
-    if (discover_firetv() == 0) {
-        ESP_LOGI(TAG, "Fire TV discovered with app_url: %s", app_url);
-
-        // Example usage
-        send_youtube_video("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-
-        vTaskDelay(10000 / portTICK_PERIOD_MS); // Wait 10 seconds
-        pause_playback();
-
-        vTaskDelay(5000 / portTICK_PERIOD_MS); // Wait 5 seconds
-        resume_playback();
-
-        vTaskDelay(5000 / portTICK_PERIOD_MS);
-        seek_to(30); // Seek to 30 seconds
-    } else {
-        ESP_LOGE(TAG, "No Fire TV device found");
-    }
+    if (a == AdbAmResult::NoActivity) return CastResult::Fail("no app can play this");
+    if (a == AdbAmResult::Error) return CastResult::Fail(err);
+    return CastResult::Ok();
 }
-#endif
+
+CastResult FireTvDriver::stop()
+{
+    // Many players honour the stop key; YouTube (and the browser) ignore it, so whatever still
+    // plays afterwards is closed.
+    CastResult r = key(ADB_KEY_STOP, 1);
+    if (!r.ok) return r;
+    CastStatus st;
+    r = status(st);
+    if (!r.ok) return r;
+    std::string cmd = adbStopCommand(st);
+    if (cmd.empty()) return CastResult::Ok();
+    std::string out;
+    return run(cmd, out, nowMs() + ADB_COMMAND_MS);
+}
+
+CastResult FireTvDriver::status(CastStatus &st)
+{
+    const int64_t deadline = nowMs() + ADB_COMMAND_MS;
+    std::string out;
+    // Only the lines the parser reads, so a TV with many sessions stays under the 8 KB cap. The
+    // uptime lets the parser advance a playing position past the session's last update.
+    CastResult r = run("dumpsys media_session | grep -E 'package=|active=|state=PlaybackState|duration='; "
+                       "cat /proc/uptime",
+                       out, deadline);
+    if (!r.ok) return r;
+    CastStatus s;
+    if (adbParseMediaSession(out, s))
+    {
+        st = s;
+        return CastResult::Ok();
+    }
+    r = run("dumpsys window | grep mCurrentFocus", out, deadline);
+    if (!r.ok) return r;
+    s = CastStatus();
+    if (adbSilkFocused(out))
+    {
+        s.state = CastState::Playing;
+        s.source = "browser";
+    }
+    st = s;
+    return CastResult::Ok();
+}
+
+std::shared_ptr<CastDriver> makeFireTvDriver(const CastDevice &dev) { return std::make_shared<FireTvDriver>(dev); }
+
+#endif // DISABLE_CAST

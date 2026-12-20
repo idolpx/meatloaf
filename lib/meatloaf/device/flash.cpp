@@ -28,6 +28,7 @@
 #include "meatloaf.h"
 #include "../../../include/debug.h"
 #include "peoples_url_parser.h"
+#include "private_files.h"
 #include "string_utils.h"
 
 static inline void *psram_malloc(size_t sz) {
@@ -176,6 +177,9 @@ bool FlashMFile::rename(std::string pathTo) {
 
     pathTo = basepath + pathToFile() + pathTo;
     Debug_printv("from[%s] to[%s]", fullPath().c_str(), pathTo.c_str());
+    // Under another name a private key could be read.
+    if (isPrivateKeyPath(fullPath()) || isPrivateKeyPath(pathTo) || folderHoldsPrivateKey(fullPath()))
+        return false;
     int rc = ::rename( fullPath().c_str(), pathTo.c_str() );
     flashSpaceChanged();
     if (rc != 0) {
@@ -489,6 +493,13 @@ bool FlashHandle::dispose() {
 }
 
 void FlashHandle::obtain(std::string m_path, std::string mode) {
+
+    // Every MFile on flash opens here: the console, a LOAD or SAVE from the C64, a copy.
+    if (isPrivateKeyPath(m_path)) {
+        Debug_printv("private key file refused path[%s]", m_path.c_str());
+        errno = EACCES;
+        return;
+    }
 
     //Debug_printv("*** Atempting opening flash  handle [%s]", m_path.c_str());
 

@@ -800,9 +800,31 @@ void test_unimplemented_lzh_method_is_still_refused(void)
         "an unsupported method must report an error, not succeed empty");
 }
 
+// The URL parser lives in this suite because it is the one that compiles the real parser.
+// A colon inside a path segment ("wiki/Special:FilePath") is part of the name; only the CBM
+// separator "/:" ("/settings/:components.t") is dropped.
+#include "peoples_url_parser.h"
+
+static void test_url_path_keeps_a_colon_inside_a_segment(void)
+{
+    auto u = PeoplesUrlParser::parseURL("https://commons.wikimedia.org/wiki/Special:FilePath/A_b.jpg?width=1280");
+    TEST_ASSERT_EQUAL_STRING("/wiki/Special:FilePath/A_b.jpg", u->path.c_str());
+    TEST_ASSERT_EQUAL_STRING("A_b.jpg", u->name.c_str());
+    TEST_ASSERT_EQUAL_STRING("width=1280", u->query.c_str());
+}
+
+static void test_url_path_drops_the_cbm_slash_colon(void)
+{
+    auto u = PeoplesUrlParser::parseURL("/settings/:components.t");
+    TEST_ASSERT_EQUAL_STRING("/settings/components.t", u->path.c_str());
+    TEST_ASSERT_EQUAL_STRING("components.t", u->name.c_str());
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_url_path_keeps_a_colon_inside_a_segment);
+    RUN_TEST(test_url_path_drops_the_cbm_slash_colon);
     RUN_TEST(test_zip_walk_lists_real_entries);
     RUN_TEST(test_misaligned_zip_is_not_extracted_as_raw_data);
     RUN_TEST(test_unreadable_zip_fails_rather_than_succeeding_with_junk);

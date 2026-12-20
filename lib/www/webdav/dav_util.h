@@ -27,6 +27,8 @@
 #include <string>
 #include <vector>
 
+#include "private_files.h"
+
 namespace WebDav
 {
     struct ByteRange
@@ -67,6 +69,11 @@ namespace WebDav
     bool evalIfHeader(const std::string &header,
                       const std::function<bool(const std::string &)> &tokenHeld,
                       const std::string &etag);
+
+    // See lib/utils/private_files.h.
+    using ::PRIVATE_KEY_FILES;
+    using ::isPrivateKeyFolder;
+    using ::isPrivateKeyPath;
 
     struct Lock
     {
