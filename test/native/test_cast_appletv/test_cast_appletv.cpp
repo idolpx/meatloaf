@@ -985,8 +985,9 @@ void test_seek_twice_adds_up()
     TEST_ASSERT_EQUAL_INT32(160, t);
     m.seeked(t, 500);
     TEST_ASSERT_FLOAT_WITHIN(0.01, 161, m.app("a", 1500).position);
-    // nothing reported for 2 s: the model's own time again
-    TEST_ASSERT_FLOAT_WITHIN(0.01, 103, m.playing(3000).position);
+    // nothing reported for 3 s: the model's own time again
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 162.9, m.app("a", 3400).position);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 103.6, m.playing(3600).position);
 
     // the next reported position ends it at once
     m.seeked(300, 4000);
@@ -1001,6 +1002,51 @@ void test_seek_twice_adds_up()
     TEST_ASSERT_TRUE(m.playing(6000).state == CastState::Paused);
     // a seek for another app's player changes nothing there
     TEST_ASSERT_FLOAT_WITHIN(0.01, -1, m.app("b", 6000).position);
+}
+
+static std::string update(const char *app, double elapsed, double stamp)
+{
+    std::string meta = pdbl(35, elapsed) + (stamp < 0 ? "" : pdbl(74, stamp));
+    return pint(1, 56) + pstr(60, pstr(1, item("i", meta)) + pstr(2, path(app, "p")));
+}
+
+void test_stale_position_keeps_the_seek()
+{
+    // TV time is local time + 1000 s
+    MrpModel m;
+    m.message(setClient("a"), 0);
+    m.message(setState("a", "p", 1, pstr(2, item("i", pdbl(14, 600) + pdbl(35, 100) + pflt(39, 1) + pdbl(74, 1000)))), 0);
+    m.seeked(130, 1000);
+    m.message(update("a", 100.8, 1000.8), 1200); // stamped before the seek
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 130.2, m.playing(1200).position);
+    m.message(update("a", 130.9, 1001.9), 1900); // the seek's own report
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 131, m.playing(2000).position);
+    m.seeked(200, 3000);
+    m.message(update("a", 133, -1), 3100); // no stamp: taken as new
+    TEST_ASSERT_TRUE(m.playing(3100).position < 150);
+
+    // capped at the duration while held
+    m.seeked(599, 4000);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 600, m.playing(6000).position);
+    // a new queue drops it
+    m.seeked(50, 7000);
+    m.message(setState("a", "p", 1, pstr(2, item("j", pdbl(14, 300) + pdbl(35, 10) + pflt(39, 1) + pdbl(74, 1007)))), 7000);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 10, m.playing(7000).position);
+}
+
+void test_seeked_without_item_or_position()
+{
+    MrpModel m;
+    m.seeked(10, 0); // nothing known at all
+    m.message(setClient("a"), 0);
+    m.message(setState("a", "p", 1, ""), 0); // no item
+    m.seeked(10, 0);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, -1, m.playing(0).position);
+    m.message(setState("a", "p", 1, pstr(2, item("i", pdbl(14, 600) + pdbl(35, 100) + pflt(39, 1) + pdbl(74, 1000)))), 0);
+    m.seeked(-5, 0);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 100, m.playing(0).position);
+    m.seeked(NAN, 0);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 100, m.playing(0).position);
 }
 
 int main()
@@ -1045,5 +1091,7 @@ int main()
     RUN_TEST(test_seek_target);
     RUN_TEST(test_watch_late_first_status);
     RUN_TEST(test_seek_twice_adds_up);
+    RUN_TEST(test_stale_position_keeps_the_seek);
+    RUN_TEST(test_seeked_without_item_or_position);
     return UNITY_END();
 }

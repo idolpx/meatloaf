@@ -29,7 +29,7 @@ const size_t MRP_FRAME_MAX = 64 * 1024;
 const size_t MRP_MESSAGES_MAX = 256; // per frame
 const size_t MRP_PLAYERS_MAX = 16;
 const size_t MRP_RESULTS_MAX = 8;
-const int64_t MRP_SEEK_HOLD_MS = 2000; // the TV reports a seek ~1.3 s after it
+const int64_t MRP_SEEK_HOLD_MS = 3000; // the TV reports a seek 1.7-2.3 s after it
 const size_t MRP_STRING_MAX = 256;
 const double MRP_DISTANT_FUTURE = 63113904000.0; // Apple's "never", in seconds since 2001
 const double MRP_SECONDS_MAX = 1e9;              // callers use int32_t
@@ -293,19 +293,24 @@ void MrpModel::merge(Item &item, Pb md, int64_t now_ms)
 {
     uint32_t f;
     int w;
+    bool reported = false, stamped = false;
     while (md.next(f, w)) {
         if (f == 1 && w == 2) item.title = md.sub().text();
         else if (f == 14 && w == 1) item.duration = validSeconds(md.f64()) || md.f64() == INFINITY ? md.f64() : -1;
         else if (f == 35 && w == 1) {
             item.elapsed = validSeconds(md.f64()) ? md.f64() : -1;
-            item.seek = -1;
+            reported = true;
         }
         else if (f == 39 && w == 5) item.rate = std::isfinite(md.f32()) ? md.f32() : 0;
         else if (f == 74 && w == 1) {
             item.stamp = md.f64();
             clock(item.stamp, now_ms);
+            stamped = true;
         }
     }
+    // A report sent before the seek reached the TV says nothing about it. No margin: seek_tv comes
+    // from a clock that is never ahead of the TV's.
+    if (reported && (!stamped || item.seek_tv < 0 || item.stamp >= item.seek_tv)) item.seek = -1;
 }
 
 void MrpModel::message(const std::string &protobuf, int64_t now_ms)
@@ -454,6 +459,7 @@ void MrpModel::seeked(double position, int64_t now_ms)
     Item &it = const_cast<Player *>(pl)->item;
     it.seek = position;
     it.seek_at = now_ms;
+    it.seek_tv = clock_set_ ? clock_ + now_ms / 1000.0 : -1;
 }
 
 bool MrpModel::takeResult(const std::string &id, Result &r)

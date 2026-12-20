@@ -61,7 +61,8 @@ public:
     // That app's announced player, else its default one, else the last one heard of.
     MrpPlaying app(const char *bundle_id, int64_t now_ms) const;
     bool takeResult(const std::string &id, Result &r);
-    // A seek sent to the active app: its target is the position until the TV reports one, or 2 s.
+    // A seek sent to the active app: its target is the position until the TV reports one stamped
+    // after it, or for 3 s.
     void seeked(double position, int64_t now_ms);
 
 private:
@@ -72,6 +73,7 @@ private:
         double duration = -1, elapsed = -1, stamp = -1, rate = 0;
         double seek = -1;                  // a sent seek's target, until reported
         int64_t seek_at = 0;               // local ms it was sent
+        double seek_tv = -1;               // ... and TV time, -1 unknown
     };
     struct Player {
         std::string app, id;
