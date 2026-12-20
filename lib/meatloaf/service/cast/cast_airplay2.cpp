@@ -25,6 +25,7 @@
 
 #include "cast_airplay2.h"
 #include "cast_airplay2_proto.h"
+#include "cast_airplay2_remote.h"
 #include "cast_airplay2_store.h"
 #include "cast_airplay_proto.h"
 #include "cast_bplist.h"
@@ -46,6 +47,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <new>
 
@@ -61,6 +63,8 @@
 #define AP2_KEEPALIVE_MS 1000    // broker keep-alive interval (must be <= the heartbeat)
 #define AP2_BUF_MAX 65536        // control/event plaintext waiting to be parsed
 #define AP2_PHOTO_MS 15000
+#define AP2_YOUTUBE_MS 15000     // port lookup + connect + wake + launch
+#define AP2_PORT_LOOKUP_MS 1500
 #define AP2_PAIR_HEAP 65536      // free heap a pair-setup must find
 #define AP2_PHOTO_CHUNK 4096
 #define AP2_PIN_MSG "pair with the pin shown on the tv"
@@ -124,17 +128,26 @@ static bool storeReady()
     return true;
 }
 
-enum class StorePeer { Found, None, NotReady };
-
-static StorePeer storeFind(const std::string &key, HapIdentity &me, HapPeer &peer)
+static Airplay2Pairing storeFind(const std::string &key, HapIdentity &me, HapPeer &peer)
 {
     std::lock_guard<std::mutex> l(s_store_mutex);
-    if (!storeReady()) return StorePeer::NotReady;
+    if (!storeReady()) return Airplay2Pairing::NotReady;
     auto it = s_store.tvs.find(key);
-    if (it == s_store.tvs.end() || !s_store.have_me) return StorePeer::None;
+    if (it == s_store.tvs.end() || !s_store.have_me) return Airplay2Pairing::None;
     me = s_store.me;
     peer = it->second;
-    return StorePeer::Found;
+    return Airplay2Pairing::Found;
+}
+
+// TXT deviceid survives a DHCP change; the IP is only a fallback for a TV that has none.
+static std::string pairingKey(const std::string &device_id, const std::string &ip)
+{
+    return device_id.empty() ? "ip:" + ip : device_id;
+}
+
+Airplay2Pairing airplay2FindPairing(const CastDevice &dev, HapIdentity &me, HapPeer &peer)
+{
+    return storeFind(pairingKey(dev.id, dev.ip), me, peer);
 }
 
 // Our identity, made in RAM on first need. It reaches flash with the first pairing.
@@ -224,8 +237,7 @@ bool AirPlay2MSession::setDevice(const CastDevice &dev, int64_t deadline_ms)
 
 std::string AirPlay2MSession::storeKey() const
 {
-    // TXT deviceid survives a DHCP change; the IP is only a fallback for a TV that has none.
-    return device_id_.empty() ? "ip:" + host : device_id_;
+    return pairingKey(device_id_, host);
 }
 
 bool AirPlay2MSession::open(int64_t deadline_ms)
@@ -446,9 +458,9 @@ AirPlay2MSession::Verify AirPlay2MSession::verify(std::string &err, int64_t dead
     HapPeer peer;
     switch (storeFind(storeKey(), me, peer))
     {
-    case StorePeer::NotReady: err = "pairing store not ready, try again"; return Verify::Failed;
-    case StorePeer::None: return Verify::NeedPin;
-    case StorePeer::Found: break;
+    case Airplay2Pairing::NotReady: err = "pairing store not ready, try again"; return Verify::Failed;
+    case Airplay2Pairing::None: return Verify::NeedPin;
+    case Airplay2Pairing::Found: break;
     }
     HapPairVerify *pv = new (std::nothrow) HapPairVerify(me, peer);
     wipeIdentity(me);
@@ -1118,10 +1130,71 @@ CastResult AppleTvOsDriver::showPhoto(const CastMedia &m)
     return r;
 }
 
+// The Companion port per TV. It changes when the TV restarts, so a failed connection drops it.
+static std::mutex s_port_mutex;
+static std::map<std::string, uint16_t> s_companion_ports;
+
+static uint16_t companionPort(const std::string &ip, int64_t deadline_ms)
+{
+    std::lock_guard<std::mutex> l(s_port_mutex);
+    uint16_t &port = s_companion_ports[ip];
+    if (!port) port = castFindServicePort("_companion-link", ip, std::min<uint32_t>(leftMs(deadline_ms), AP2_PORT_LOOKUP_MS));
+    return port;
+}
+
+static void forgetCompanionPort(const std::string &ip)
+{
+    std::lock_guard<std::mutex> l(s_port_mutex);
+    s_companion_ports.erase(ip);
+}
+
+CastResult AppleTvOsDriver::playYouTube(const std::string &id)
+{
+    const int64_t deadline = nowMs() + AP2_YOUTUBE_MS;
+    CastResult r = acquire(deadline);
+    if (!r.ok) return r;
+    HapIdentity me;
+    HapPeer peer;
+    const Airplay2Pairing p = airplay2FindPairing(dev_, me, peer);
+    if (p == Airplay2Pairing::NotReady) return CastResult::Fail("pairing store not ready, try again");
+    if (p == Airplay2Pairing::None)
+    {
+        sess_->acquireIO();
+        r = sess_->startPin(deadline);
+        sess_->releaseIO();
+        if (!stillBusy(r)) last_image_ = false;
+        return r;
+    }
+    r = sess_->stop(deadline); // our own video or picture would stay in front
+    if (r.ok)
+    {
+        last_image_ = false;
+        r = CastResult::Fail(COMPANION_NOT_OPENED);
+        for (int attempt = 0; attempt < 2 && nowMs() < deadline; attempt++)
+        {
+            const uint16_t port = companionPort(dev_.ip, deadline);
+            if (!port) break;
+            CompanionLink link(dev_.ip, port);
+            std::string err;
+            if (link.open(me, peer, err, deadline))
+            {
+                r = link.openYouTube(id, deadline);
+                break;
+            }
+            // A refusal here never touches the stored pairing: only AirPlay's own verify drops it.
+            r = CastResult::Fail(err);
+            forgetCompanionPort(dev_.ip);
+            if (link.connected()) break; // not a stale port; another lookup waits for the next play
+        }
+    }
+    wipeIdentity(me);
+    return r;
+}
+
 CastResult AppleTvOsDriver::play(const CastMedia &m)
 {
     notice_.clear();
-    if (m.kind == CastMedia::YouTube) return CastResult::Fail("youtube not supported on airplay");
+    if (m.kind == CastMedia::YouTube) return playYouTube(m.value);
     if (m.media == CastKind::Image) return showPhoto(m);
     const int64_t deadline = nowMs() + AP2_PLAY_MS;
     CastResult r = acquire(deadline);

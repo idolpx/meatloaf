@@ -111,6 +111,40 @@ static std::string castResolveHost(std::string host)
     return buf;
 }
 
+uint16_t castFindServicePort(const char *service, const std::string &ip, uint32_t wait_ms)
+{
+    auto mdns = SessionBroker::obtain<MDNSMSession>("mdns", 0); // initializes the mDNS stack
+    if (!mdns) return 0;
+    const int64_t start = nowMs();
+    mdns_search_once_t *search = mdns_query_async_new(nullptr, service, "_tcp", MDNS_TYPE_PTR, wait_ms, 20, nullptr);
+    if (!search)
+    {
+        Debug_printv("cast: mdns search %s not started", service);
+        return 0;
+    }
+    mdns_result_t *results = nullptr;
+    uint8_t nres = 0;
+    if (!mdns_query_async_get_results(search, wait_ms + 1200, &results, &nres))
+    {
+        Debug_printv("cast: mdns search %s did not finish, leaked", service); // cannot delete it running
+        return 0;
+    }
+    uint16_t port = 0;
+    for (mdns_result_t *r = results; r && !port; r = r->next)
+    {
+        if (!r->instance_name || r->port == 0) continue; // the bare service-type answer
+        std::string a = mdnsIPv4(r);
+        if (a.empty() && r->hostname && nowMs() < start + wait_ms + CAST_NAME_LOOKUP_MS)
+            a = castResolveHost(r->hostname);
+        if (a == ip) port = r->port;
+    }
+    if (results) mdns_query_results_free(results);
+    mdns_query_async_delete(search);
+    Debug_printv("cast: %s of %s is port %u (%u answers, %lld ms)", service, ip.c_str(), port, nres,
+                 (long long)(nowMs() - start));
+    return port;
+}
+
 /********************************************************
  * CASTMSession
  ********************************************************/

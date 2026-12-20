@@ -31,6 +31,7 @@ enum class CompanionFrame : uint8_t { PVStart = 5, PVNext = 6, Opack = 8 };
 
 class CompanionCodec {
 public:
+    ~CompanionCodec();
     // HKDF-SHA512, salt "", infos "ClientEncrypt-main" (write), "ServerEncrypt-main" (read).
     void enableEncryption(const uint8_t shared[32]);
     // Same, with the two infos swapped: the peer's side, for tests.

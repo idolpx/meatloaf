@@ -21,6 +21,10 @@
 #include <cstdint>
 #include <string>
 
+// TCP port a device announces for an mDNS service ("_companion-link"), matched by IPv4; 0 = not
+// found. Blocks for wait_ms, and up to 2 s more when the mDNS task is slow. Defined in cast.cpp.
+uint16_t castFindServicePort(const char *service, const std::string &ip, uint32_t wait_ms);
+
 // What the errno of a failed open says about a stored key file: only ENOENT means there is none.
 // After any other failure the file may be fine, so it must not be replaced.
 inline bool castKeyFileMissing(int err) { return err == ENOENT; }

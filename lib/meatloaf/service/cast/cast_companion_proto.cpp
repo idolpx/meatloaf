@@ -20,6 +20,7 @@
 #include "cast_hap_crypto.h"
 #include "cast_opack.h"
 #include <cstring>
+#include "monocypher.h"
 
 namespace {
 const size_t CC_BUF_CAP = 64 * 1024;
@@ -30,6 +31,12 @@ void ccCounterNonce(uint64_t c, uint8_t n[12])
     for (int i = 0; i < 8; i++) n[i] = (uint8_t)(c >> (8 * i));
 }
 } // namespace
+
+CompanionCodec::~CompanionCodec()
+{
+    crypto_wipe(wkey_, sizeof(wkey_));
+    crypto_wipe(rkey_, sizeof(rkey_));
+}
 
 void CompanionCodec::setKeys(const uint8_t shared[32], const char *wr, const char *rd)
 {

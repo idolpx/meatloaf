@@ -23,6 +23,7 @@
 #if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 #pragma once
 #include "cast_driver.h"
+#include "cast_hap.h"
 #include "network/tcp.h"
 
 #include <freertos/FreeRTOS.h>
@@ -33,9 +34,11 @@
 #include <utility>
 #include <vector>
 
-class HapCipher;
-class HapPairVerify;
 class MStream;
+
+// The stored pairing of a TV, for the other connections to it. The caller wipes me.seed.
+enum class Airplay2Pairing { Found, None, NotReady };
+Airplay2Pairing airplay2FindPairing(const CastDevice &dev, HapIdentity &me, HapPeer &peer);
 
 // One receiver. Commands run on the IEC (or console) task, keep_alive()/disconnect() on the broker
 // task, so everything that touches a socket or the state below takes the session's RECURSIVE
@@ -167,6 +170,7 @@ private:
     static CastResult noSeek() { return CastResult::Fail("seek not supported on this apple tv"); }
     CastResult acquire(int64_t deadline_ms);
     CastResult showPhoto(const CastMedia &m);
+    CastResult playYouTube(const std::string &id);
 
     CastDevice dev_;
     std::shared_ptr<AirPlay2MSession> sess_; // held while this driver lives
