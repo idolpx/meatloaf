@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 
 #include <unity.h>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -22,6 +23,8 @@
 #include "cast_bplist.h"
 #include "cast_opack.h"
 #include "cast_companion_proto.h"
+#include "cast_airplay2_proto.h"
+#include "cast_mrp_proto.h"
 
 static std::string unhex(const char *h)
 {
@@ -305,6 +308,378 @@ void test_companion_has_app()
     TEST_ASSERT_FALSE(companionHasApp(BValue(), "com.netflix"));
 }
 
+// --- MRP ---
+
+static const char *TV_AIRPLAY = "com.apple.TVAirPlay";
+static const char *TV_YOUTUBE = "com.google.ios.youtube";
+
+static std::string fixture(const char *name)
+{
+    std::string f = __FILE__;
+    f = f.substr(0, f.find_last_of('/')) + "/fixtures/mrp_" + name + ".bin";
+    FILE *fp = fopen(f.c_str(), "rb");
+    TEST_ASSERT_NOT_NULL_MESSAGE(fp, f.c_str());
+    std::string o;
+    int c;
+    while ((c = fgetc(fp)) != EOF) o += (char)c;
+    fclose(fp);
+    return o;
+}
+
+// A "sync" frame around data that already has its length prefixes.
+static std::string frameOf(const std::string &data)
+{
+    BValue p = BValue::dictionary(), d = BValue::dictionary();
+    d.dict.emplace_back("data", BValue::data(data));
+    p.dict.emplace_back("params", d);
+    std::string body = bplistEncode(p);
+    uint32_t n = 32 + body.size();
+    std::string h(32, '\0');
+    for (int i = 0; i < 4; i++) h[i] = (char)(n >> (24 - 8 * i));
+    memcpy(&h[4], "sync", 4);
+    memcpy(&h[16], "comm", 4);
+    h[27] = 9;
+    return h + body;
+}
+static std::vector<std::string> messages(const std::string &data)
+{
+    std::string buf = frameOf(data);
+    std::vector<std::string> m;
+    bool sync; uint64_t seq;
+    TEST_ASSERT_TRUE(mrpNextFrame(buf, m, sync, seq) == MrpNext::Frame);
+    return m;
+}
+static void feedFixture(MrpModel &m, const char *name, int64_t now_ms)
+{
+    std::vector<std::string> v = messages(fixture(name));
+    TEST_ASSERT_TRUE(v.size() > 0);
+    for (auto &s : v) m.message(s, now_ms);
+}
+
+// Protobuf by hand
+static std::string pvar(uint64_t v)
+{
+    std::string o;
+    for (; v > 127; v >>= 7) o += (char)(v | 128);
+    return o + (char)v;
+}
+static std::string pint(int f, uint64_t v) { return pvar(f << 3) + pvar(v); }
+static std::string pstr(int f, const std::string &s) { return pvar(f << 3 | 2) + pvar(s.size()) + s; }
+static std::string pdbl(int f, double d) { return pvar(f << 3 | 1) + std::string((const char *)&d, 8); }
+static std::string pflt(int f, float d) { return pvar(f << 3 | 5) + std::string((const char *)&d, 4); }
+static std::string path(const char *app, const std::string &player)
+{
+    return pstr(2, pstr(2, app)) + pstr(3, pstr(1, player));
+}
+static std::string setClient(const char *app) { return pint(1, 46) + pstr(50, pstr(1, pstr(2, app))); }
+static std::string setPlayer(const char *app, const std::string &pl) { return pint(1, 47) + pstr(51, pstr(1, path(app, pl))); }
+static std::string setState(const char *app, const std::string &pl, int state, const std::string &queue)
+{
+    return pint(1, 4) + pstr(9, (queue.empty() ? "" : pstr(3, queue)) + pint(6, state) + pstr(9, path(app, pl)));
+}
+static std::string item(const char *id, const std::string &meta) { return pstr(1, id) + pstr(2, meta); }
+
+void test_mrp_connect_to_a_playing_tv()
+{
+    MrpModel m;
+    feedFixture(m, "connect_playing", 1000);
+    MrpPlaying p = m.playing(1000);
+    TEST_ASSERT_EQUAL_STRING(TV_AIRPLAY, p.app.c_str());
+    TEST_ASSERT_TRUE(p.state == CastState::Playing);
+    TEST_ASSERT_EQUAL_FLOAT(600, p.duration);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 10.5, p.position);
+    TEST_ASSERT_TRUE(p.hasItem());
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 15.5, m.playing(6000).position);
+    TEST_ASSERT_EQUAL_FLOAT(600, m.playing(3600 * 1000).position); // not past the end
+}
+
+void test_mrp_youtube_seen_behind_airplay()
+{
+    MrpModel m;
+    feedFixture(m, "connect_playing", 1000);
+    MrpPlaying p = m.app(TV_YOUTUBE, 1000);
+    TEST_ASSERT_EQUAL_STRING(TV_YOUTUBE, p.app.c_str());
+    TEST_ASSERT_TRUE(p.state == CastState::Paused);
+    TEST_ASSERT_FALSE(p.hasItem());
+    TEST_ASSERT_TRUE(m.app("com.netflix", 1000).state == CastState::Idle);
+}
+
+void test_mrp_pause_play_seek()
+{
+    // local times as they were on the TV's clock, plus a little delay
+    MrpModel m;
+    feedFixture(m, "connect_playing", 1000);
+    feedFixture(m, "paused", 4650);
+    MrpPlaying p = m.playing(4650);
+    TEST_ASSERT_TRUE(p.state == CastState::Paused);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 13.6, p.position);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 13.6, m.playing(14650).position);
+    feedFixture(m, "playing", 6850);
+    p = m.playing(6850);
+    TEST_ASSERT_TRUE(p.state == CastState::Playing);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 14.2, p.position);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 16.2, m.playing(8850).position);
+    feedFixture(m, "seek120", 8860);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 120.5, m.playing(8860).position);
+}
+
+void test_mrp_command_result()
+{
+    MrpModel m;
+    feedFixture(m, "result_pause", 0);
+    MrpModel::Result r;
+    TEST_ASSERT_FALSE(m.takeResult("nope", r));
+    TEST_ASSERT_FALSE(r.got);
+    TEST_ASSERT_TRUE(m.takeResult("FCEEB82A-2DF6-4B37-B710-E25DCC7AB9A1", r));
+    TEST_ASSERT_TRUE(r.got);
+    TEST_ASSERT_EQUAL(0, r.error);
+    TEST_ASSERT_FALSE(m.takeResult("FCEEB82A-2DF6-4B37-B710-E25DCC7AB9A1", r));
+    m.message(pint(1, 2) + pstr(2, "a") + pstr(7, pint(1, 8)), 0);
+    m.message(pint(1, 2) + pstr(2, "b") + pstr(7, pint(1, 0) + pint(2, 107)), 0);
+    m.message(pint(1, 2) + pstr(2, "c") + pstr(7, pint(1, 1ull << 32)), 0);
+    TEST_ASSERT_TRUE(m.takeResult("a", r));
+    TEST_ASSERT_EQUAL(8, r.error);
+    TEST_ASSERT_TRUE(m.takeResult("b", r));
+    TEST_ASSERT_EQUAL(107, r.error);
+    TEST_ASSERT_TRUE(m.takeResult("c", r));
+    TEST_ASSERT_NOT_EQUAL(0, r.error);
+}
+
+void test_mrp_removed_client_is_idle()
+{
+    MrpModel m;
+    feedFixture(m, "connect_playing", 1000);
+    m.message(pint(1, 53) + pstr(57, pstr(1, pstr(2, TV_AIRPLAY))), 2000);
+    MrpPlaying p = m.playing(2000);
+    TEST_ASSERT_TRUE(p.state == CastState::Idle);
+    TEST_ASSERT_EQUAL_STRING("", p.app.c_str());
+    TEST_ASSERT_FALSE(p.hasItem());
+    TEST_ASSERT_TRUE(m.app(TV_AIRPLAY, 2000).state == CastState::Idle);
+    TEST_ASSERT_TRUE(m.app(TV_YOUTUBE, 2000).state == CastState::Paused);
+}
+
+void test_mrp_live_stream_has_no_duration()
+{
+    MrpModel m;
+    m.message(setClient("live"), 0);
+    std::string meta = pstr(1, "News") + pdbl(35, 5) + pflt(39, 1) + pdbl(74, 1000);
+    m.message(setState("live", "p", 1, pint(1, 0) + pstr(2, item("i", meta))), 0);
+    MrpPlaying p = m.playing(2000);
+    TEST_ASSERT_EQUAL_FLOAT(-1, p.duration); // not told
+    TEST_ASSERT_EQUAL_FLOAT(7, p.position);
+    TEST_ASSERT_TRUE(p.hasItem());
+    m.message(setState("live", "p", 1, pstr(2, item("i", meta + pdbl(14, 0)))), 0);
+    TEST_ASSERT_EQUAL_FLOAT(0, m.playing(2000).duration);
+    TEST_ASSERT_EQUAL_FLOAT(7, m.playing(2000).position);
+    m.message(setState("live", "p", 1, pstr(2, item("i", meta + pdbl(14, INFINITY)))), 0);
+    TEST_ASSERT_TRUE(std::isinf(m.playing(2000).duration));
+    TEST_ASSERT_EQUAL_FLOAT(7, m.playing(2000).position);
+    // nonsense numbers are unknown
+    m.message(setState("live", "p", 1, pstr(2, item("i", pdbl(14, NAN) + pdbl(35, INFINITY) + pdbl(74, 1000)))), 0);
+    TEST_ASSERT_EQUAL_FLOAT(-1, m.playing(2000).duration);
+    TEST_ASSERT_EQUAL_FLOAT(-1, m.playing(2000).position);
+    m.message(setState("live", "p", 1, pstr(2, item("i", pdbl(14, -3) + pdbl(35, -3) + pflt(39, NAN)))), 0);
+    TEST_ASSERT_EQUAL_FLOAT(-1, m.playing(2000).duration);
+    TEST_ASSERT_EQUAL_FLOAT(-1, m.playing(2000).position);
+}
+
+void test_mrp_states_players_and_items()
+{
+    MrpModel m;
+    TEST_ASSERT_TRUE(m.playing(0).state == CastState::Idle);
+    TEST_ASSERT_EQUAL_STRING("", m.playing(0).app.c_str());
+    const CastState want[] = {CastState::Idle, CastState::Playing, CastState::Paused,
+                              CastState::Idle, CastState::Paused, CastState::Playing, CastState::Idle};
+    for (int i = 0; i < 7; i++) {
+        m.message(setState("a", "p1", i, ""), 0);
+        TEST_ASSERT_TRUE(m.app("a", 0).state == want[i]);
+    }
+    // none announced: the most recent, then the default player, then the announced one
+    m.message(setState("a", "p1", 1, ""), 0);
+    m.message(setState("a", "p2", 2, ""), 0);
+    TEST_ASSERT_TRUE(m.app("a", 0).state == CastState::Paused);
+    m.message(setState("a", "MediaRemote-DefaultPlayer", 3, ""), 0);
+    m.message(setState("a", "p2", 2, ""), 0);
+    TEST_ASSERT_TRUE(m.app("a", 0).state == CastState::Idle);
+    m.message(setPlayer("a", "p1"), 0);
+    TEST_ASSERT_TRUE(m.app("a", 0).state == CastState::Playing);
+    m.message(setPlayer("a", "p2"), 0);
+    TEST_ASSERT_TRUE(m.app("a", 0).state == CastState::Paused);
+    m.message(pint(1, 54) + pstr(58, pstr(1, path("a", "p2"))), 0);
+    TEST_ASSERT_TRUE(m.app("a", 0).state == CastState::Idle);
+
+    // location picks the item; an update merges by identifier
+    std::string q = pint(1, 1) + pstr(2, item("x", pstr(1, "X"))) + pstr(2, item("y", pstr(1, "Y") + pdbl(14, 50)));
+    m.message(setState("b", "p", 2, q), 0);
+    TEST_ASSERT_EQUAL_STRING("Y", m.app("b", 0).title.c_str());
+    auto update = [&](const char *id, const std::string &meta) {
+        m.message(pint(1, 56) + pstr(60, pstr(1, item(id, meta)) + pstr(2, path("b", "p"))), 0);
+    };
+    update("x", pstr(1, "no"));
+    update("y", pdbl(35, 4));
+    MrpPlaying p = m.app("b", 0);
+    TEST_ASSERT_EQUAL_STRING("Y", p.title.c_str());
+    TEST_ASSERT_EQUAL_FLOAT(50, p.duration);
+    TEST_ASSERT_EQUAL_FLOAT(4, p.position);
+    m.message(setState("b", "p", 2, pint(1, 9) + pstr(2, item("x", pstr(1, "X")))), 0);
+    TEST_ASSERT_FALSE(m.app("b", 0).hasItem());
+
+    // a long title is cut between characters: 255 bytes, then a 2-byte one
+    m.message(setState("b", "p", 2, pstr(2, item("x", pstr(1, std::string(255, 'a') + "\xC3\xA9z")))), 0);
+    TEST_ASSERT_EQUAL(255, (int)m.app("b", 0).title.size());
+
+    // 16 players: the one longest without news goes
+    MrpModel n;
+    for (int i = 0; i < 16; i++) n.message(setState(("c" + std::to_string(i)).c_str(), "p", 1, ""), 0);
+    n.message(setState("c0", "p", 1, ""), 0);
+    n.message(setState("new", "p", 1, ""), 0);
+    TEST_ASSERT_TRUE(n.app("c0", 0).state == CastState::Playing);
+    TEST_ASSERT_TRUE(n.app("c1", 0).state == CastState::Idle);
+    TEST_ASSERT_TRUE(n.app("c2", 0).state == CastState::Playing);
+    TEST_ASSERT_TRUE(n.app("new", 0).state == CastState::Playing);
+    n.message(pint(1, 54) + pstr(58, pstr(1, path("unknown", "p"))), 0); // costs nobody their place
+    TEST_ASSERT_TRUE(n.app("c2", 0).state == CastState::Playing);
+}
+
+void test_mrp_clock_ignores_distant_dates()
+{
+    MrpModel m;
+    m.message(setState("a", "p", 1, pstr(2, item("i", pdbl(14, 600) + pdbl(35, 1) + pflt(39, 1) + pdbl(74, 1000)))), 0);
+    for (double t : {-63114076800.0, 63113904000.0, 1e300, (double)INFINITY, (double)NAN})
+        m.message(pint(1, 105) + pstr(87, pdbl(1, t)), 0);
+    TEST_ASSERT_EQUAL_FLOAT(3, m.app("a", 2000).position);
+}
+
+void test_mrp_builders_wire_bytes()
+{
+    // pyatv's own encoding, without its errorCode 0
+    TEST_ASSERT_EQUAL_STRING(
+        "080f12024944aa05024944a201640a0343494412084d6561746c6f61661a066950686f6e65220531384738322a12636f6d2e"
+        "6170706c652e545652656d6f746532063334342e32383801406c480150016211636f6d2e6170706c652e54564d7573696368"
+        "0170017801880102a80101b00101",
+        hex(mrpDeviceInfo("CID", "ID")).c_str());
+    TEST_ASSERT_EQUAL_STRING("081012024944aa05024944aa010a08001000180020002800", hex(mrpUpdatesConfig("ID")).c_str());
+    TEST_ASSERT_EQUAL_STRING("0826d202020802", hex(mrpConnected()).c_str());
+    TEST_ASSERT_EQUAL_STRING("080112024944aa05024944320d082d1209490000000000005e40",
+                             hex(mrpCommand(MrpCommand::SeekTo, "ID", 120)).c_str());
+    TEST_ASSERT_EQUAL_STRING("080112024944aa0502494432020802", hex(mrpCommand(MrpCommand::Pause, "ID")).c_str());
+}
+
+void test_mrp_frames_split_and_merged()
+{
+    std::string msg = mrpCommand(MrpCommand::Pause, std::string(200, 'i')); // 2-byte length
+    std::string f = mrpFrame(msg, 0x100000002ull);
+    TEST_ASSERT_EQUAL((int)f.size(), (uint8_t)f[2] * 256 + (uint8_t)f[3]);
+    TEST_ASSERT_EQUAL_STRING("73796e630000000000000000" "636f6d6d" "0000000100000002" "00000000", hex(f.substr(4, 28)).c_str());
+    std::string rep = mrpFrameReply(7);
+    TEST_ASSERT_EQUAL_STRING("00000020" "72706c790000000000000000" "00000000" "0000000000000007" "00000000", hex(rep).c_str());
+
+    std::string all = f + rep + frameOf(fixture("connect_playing")), buf;
+    std::vector<std::string> m;
+    bool sync = false; uint64_t seq = 0;
+    int got = 0;
+    for (char c : all) {
+        buf += c;
+        while (mrpNextFrame(buf, m, sync, seq) == MrpNext::Frame) {
+            if (got == 0) {
+                TEST_ASSERT_TRUE(sync);
+                TEST_ASSERT_TRUE(seq == 0x100000002ull);
+                TEST_ASSERT_EQUAL(1, (int)m.size());
+                TEST_ASSERT_EQUAL_STRING(hex(msg).c_str(), hex(m[0]).c_str());
+            } else if (got == 1) {
+                TEST_ASSERT_FALSE(sync);
+                TEST_ASSERT_TRUE(seq == 7);
+                TEST_ASSERT_EQUAL(0, (int)m.size());
+            } else
+                TEST_ASSERT_EQUAL(10, (int)m.size());
+            got++;
+        }
+    }
+    TEST_ASSERT_EQUAL(3, got);
+    TEST_ASSERT_EQUAL(0, (int)buf.size());
+    buf = all;
+    for (int i = 0; i < 3; i++) TEST_ASSERT_TRUE(mrpNextFrame(buf, m, sync, seq) == MrpNext::Frame);
+    TEST_ASSERT_TRUE(mrpNextFrame(buf, m, sync, seq) == MrpNext::None);
+    // a lone message without a length
+    m = messages(msg);
+    TEST_ASSERT_EQUAL(1, (int)m.size());
+    TEST_ASSERT_TRUE(m[0] == msg);
+}
+
+void test_mrp_frame_too_big_fails()
+{
+    std::vector<std::string> m;
+    bool sync; uint64_t seq;
+    for (const char *h : {"00010001", "0000001f", "00000000", "ffffffff"}) {
+        std::string buf = unhex(h);
+        TEST_ASSERT_TRUE(mrpNextFrame(buf, m, sync, seq) == MrpNext::Failed);
+        TEST_ASSERT_TRUE(mrpNextFrame(buf, m, sync, seq) == MrpNext::Failed);
+    }
+    std::string buf = unhex("00010000");
+    TEST_ASSERT_TRUE(mrpNextFrame(buf, m, sync, seq) == MrpNext::None);
+    buf = unhex("00010000") + std::string(65532, '\0');
+    TEST_ASSERT_TRUE(mrpNextFrame(buf, m, sync, seq) == MrpNext::Frame);
+    TEST_ASSERT_EQUAL(0, (int)m.size());
+}
+
+void test_mrp_survives_damage()
+{
+    const std::string good = fixture("connect_playing");
+    auto run = [](std::string frame) {
+        std::vector<std::string> v;
+        bool sync; uint64_t seq;
+        MrpModel m;
+        if (mrpNextFrame(frame, v, sync, seq) == MrpNext::Frame)
+            for (auto &s : v) m.message(s, 1000);
+        MrpPlaying p = m.playing(2000), y = m.app(TV_YOUTUBE, 2000);
+        TEST_ASSERT_FALSE(std::isnan(p.position) || std::isinf(p.position) || std::isnan(p.duration));
+        TEST_ASSERT_FALSE(std::isnan(y.position) || std::isinf(y.position) || std::isnan(y.duration));
+    };
+    for (size_t n = 0; n < good.size(); n++) run(frameOf(good.substr(0, n)));
+    for (size_t i = 0; i < good.size(); i++)
+        for (uint8_t x : {0x01, 0x80, 0xff}) {
+            std::string bad = good;
+            bad[i] ^= x;
+            run(frameOf(bad));
+        }
+    const std::string frame = frameOf(good);
+    for (size_t i = 0; i < frame.size(); i++) {
+        std::string bad = frame;
+        bad[i] ^= 0xff;
+        run(bad);
+    }
+    // Each message alone, so its end is the end of the buffer
+    MrpModel m;
+    for (auto &s : messages(good))
+        for (size_t n = 0; n < s.size(); n++) m.message(s.substr(0, n), 1000);
+    m.message(pint(1, 105) + std::string(11, '\xff'), 0);                        // endless varint
+    m.message(pint(1, 105) + pvar(87 << 3 | 2) + pvar(0xffffffffffffffffull), 0); // length past 2^32
+}
+
+void test_setup_remote_bodies()
+{
+    BValue v;
+    TEST_ASSERT_TRUE(bplistDecode(airplay2SetupRemoteBody("AA:BB:CC:DD:EE:FF", "SESS"), v));
+    TEST_ASSERT_TRUE(v.get("isRemoteControlOnly")->b);
+    TEST_ASSERT_EQUAL_STRING("None", v.get("timingProtocol")->s.c_str());
+    TEST_ASSERT_NULL(v.get("timingPort"));
+    TEST_ASSERT_EQUAL_STRING("SESS", v.get("sessionUUID")->s.c_str());
+    TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:FF", v.get("deviceID")->s.c_str());
+    TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:FF", v.get("macAddress")->s.c_str());
+    TEST_ASSERT_EQUAL_STRING("Meatloaf", v.get("name")->s.c_str());
+
+    TEST_ASSERT_TRUE(bplistDecode(airplay2SetupDataStreamBody("CHAN", "CLI", 0x7000000000000001), v));
+    TEST_ASSERT_EQUAL(1, (int)v.get("streams")->arr.size());
+    const BValue &s = v.get("streams")->arr[0];
+    TEST_ASSERT_EQUAL_INT64(130, s.get("type")->i);
+    TEST_ASSERT_EQUAL_INT64(2, s.get("controlType")->i);
+    TEST_ASSERT_TRUE(s.get("wantsDedicatedSocket")->b);
+    TEST_ASSERT_EQUAL_INT64(0x7000000000000001, s.get("seed")->i);
+    TEST_ASSERT_EQUAL_STRING("CHAN", s.get("channelID")->s.c_str());
+    TEST_ASSERT_EQUAL_STRING("CLI", s.get("clientUUID")->s.c_str());
+    TEST_ASSERT_EQUAL_STRING("1910A70F-DBC0-4242-AF95-115DB30604E1", s.get("clientTypeUUID")->s.c_str());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -320,5 +695,18 @@ int main()
     RUN_TEST(test_companion_reply_matching);
     RUN_TEST(test_companion_messages);
     RUN_TEST(test_companion_has_app);
+    RUN_TEST(test_mrp_connect_to_a_playing_tv);
+    RUN_TEST(test_mrp_youtube_seen_behind_airplay);
+    RUN_TEST(test_mrp_pause_play_seek);
+    RUN_TEST(test_mrp_command_result);
+    RUN_TEST(test_mrp_removed_client_is_idle);
+    RUN_TEST(test_mrp_live_stream_has_no_duration);
+    RUN_TEST(test_mrp_states_players_and_items);
+    RUN_TEST(test_mrp_clock_ignores_distant_dates);
+    RUN_TEST(test_mrp_builders_wire_bytes);
+    RUN_TEST(test_mrp_frames_split_and_merged);
+    RUN_TEST(test_mrp_frame_too_big_fails);
+    RUN_TEST(test_mrp_survives_damage);
+    RUN_TEST(test_setup_remote_bodies);
     return UNITY_END();
 }

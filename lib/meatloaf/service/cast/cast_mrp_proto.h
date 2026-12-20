@@ -1,0 +1,88 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2026 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
+// MRP (MediaRemote) over the AirPlay 2 data channel: framing, the messages
+// Meatloaf sends and a model of what the TV says is playing. After pyatv
+// (MIT), protocols/mrp and protocols/airplay/channels.py. Pure, no I/O.
+#if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+#pragma once
+
+#include "cast_driver.h"
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Frame: [size BE32, with this 32-byte header]["sync"|"rply" + 8 zero][command 4][seqno BE64][0 x4][bplist]
+std::string mrpFrame(const std::string &protobuf, uint64_t seqno);
+std::string mrpFrameReply(uint64_t seqno);
+
+enum class MrpNext { None, Frame, Failed };
+// Takes one frame off buf; messages = its protobuf messages (none when the
+// payload is not understood). A sync wants mrpFrameReply(seqno). Failed leaves
+// buf as it is: the channel is out of step and has to be closed.
+MrpNext mrpNextFrame(std::string &buf, std::vector<std::string> &messages, bool &is_sync, uint64_t &seqno);
+
+// id: the message's identifier, which the TV's answer repeats.
+std::string mrpDeviceInfo(const std::string &client_id, const std::string &id);
+std::string mrpConnected();
+std::string mrpUpdatesConfig(const std::string &id); // no updates: now playing comes anyway
+enum class MrpCommand { Play = 1, Pause = 2, Stop = 4, SeekTo = 45 };
+std::string mrpCommand(MrpCommand c, const std::string &id, double position = -1);
+
+struct MrpPlaying {
+    std::string app, title;
+    CastState state = CastState::Idle;
+    double position = -1, duration = -1; // seconds, -1 unknown; duration 0 or INFINITY = live
+    bool hasItem() const { return !title.empty() || duration > 0; }
+};
+
+class MrpModel {
+public:
+    struct Result { bool got = false; int error = 0; }; // sendError or handlerReturnStatus, 0 = ok
+    void message(const std::string &protobuf, int64_t now_ms);
+    MrpPlaying playing(int64_t now_ms) const; // the active app
+    // That app's announced player, else its default one, else the last one heard of.
+    MrpPlaying app(const char *bundle_id, int64_t now_ms) const;
+    bool takeResult(const std::string &id, Result &r);
+
+private:
+    // Only the queue's current item: the others never show, since the place
+    // in the queue moves only with a new queue.
+    struct Item {
+        std::string id, title;
+        double duration = -1, elapsed = -1, stamp = -1, rate = 0;
+    };
+    struct Player {
+        std::string app, id;
+        bool announced = false, has_item = false;
+        CastState state = CastState::Idle;
+        Item item;
+    };
+    struct Pb;
+    Player &touch(const std::string &app, const std::string &id);
+    Player &touch(Pb path);
+    void merge(Item &item, Pb metadata, int64_t now_ms);
+    void clock(double tv_time, int64_t now_ms);
+
+    std::vector<Player> players_; // the one heard of last is at the end
+    std::string active_;
+    std::vector<std::pair<std::string, int>> results_;
+    bool clock_set_ = false;
+    double clock_ = 0; // TV time (seconds since 2001) minus local time, at least
+};
+#endif // MEATLOAF-GATE

@@ -23,3 +23,5 @@ extern "C" {
 #include "../../../lib/meatloaf/service/cast/cast_bplist.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_opack.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_companion_proto.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_airplay2_proto.cpp"
+#include "../../../lib/meatloaf/service/cast/cast_mrp_proto.cpp"
