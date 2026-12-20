@@ -288,8 +288,14 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByte)(uint8_t numData)
   JDEBUG1();
   if( numData==1 )
     {
-      writePinDATA(HIGH);   // make sure DATA is released after signaling EOI
-      timer_wait_until(65); // give it time to settle
+      // A VIC bad line can hold the receiver up for 40-43 cycles just before
+      // it reads the status: keep signaling EOI that long. With DATA released
+      // at 61us the receiver then read CLK=HIGH and DATA=HIGH ("error", ST $42),
+      // threw the byte away, and we took its "done" for a byte delivered.
+      // The receiver's "done" is DATA low too, so holding DATA does not hide it.
+      timer_wait_until(110);
+      writePinDATA(HIGH);    // make sure DATA is released after signaling EOI
+      timer_wait_until(114); // give it time to settle
     }
 
   // receiver signals "done" by pulling DATA low (FBF2)
