@@ -233,8 +233,8 @@ std::string mrpConnected()
 
 std::string mrpUpdatesConfig(const std::string &id)
 {
-    std::string b;
-    for (int i = 1; i <= 5; i++) b += pbInt(i, 0);
+    std::string b = pbInt(1, 1);
+    for (int i = 2; i <= 5; i++) b += pbInt(i, 0);
     return pbMessage(16, id, 21, b);
 }
 
@@ -471,7 +471,8 @@ CastStatus YouTubeWatch::status(const MrpPlaying *p, int64_t now_ms)
     CastStatus st;
     if (!active_) return st;
     if (!seen_) {
-        bool fresh = p && shows(*p);
+        // An app that was closed first says paused without a title, while it loads.
+        bool fresh = p && shows(*p) && (p->state == CastState::Playing || !p->title.empty());
         if (fresh && shows(before_) && p->title == before_.title && now_ms - begun_ < 5000 &&
             !(p->position >= 0 && before_.position >= 0 && p->position < before_.position - 1))
             fresh = false; // still the old video

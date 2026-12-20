@@ -15,9 +15,11 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-// Derived from pyatv (MIT), pyatv/protocols/companion.
+// Derived from pyatv (MIT), pyatv/protocols/companion, mrp and airplay.
 #if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 #include "cast_airplay2_remote.h"
+#include "cast_airplay2_proto.h"
+#include "cast_bplist.h"
 
 #include "../../../../include/debug.h"
 #include "fnWiFi.h"
@@ -32,7 +34,6 @@
 #define CL_REPLY_MS 3000   // one reply
 #define CL_LAUNCH_MS 6000  // a waking TV refuses links this long
 #define CL_RETRY_MS 1000
-#define YOUTUBE_APP "com.google.ios.youtube"
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
@@ -207,5 +208,228 @@ CastResult CompanionLink::openYouTube(const std::string &id, int64_t deadline_ms
         if (!has) return CastResult::Fail("youtube app not installed");
     }
     return CastResult::Fail(COMPANION_NOT_OPENED);
+}
+
+/********************************************************
+ * AirPlay2RemoteSession
+ ********************************************************/
+
+struct AirPlay2RemoteSession::Use
+{
+    AirPlay2RemoteSession &s;
+    const bool ok;
+    Use(AirPlay2RemoteSession &session, int64_t deadline_ms) : s(session), ok(session.lock(leftMs(deadline_ms)))
+    {
+        if (ok) s.acquireIO();
+    }
+    ~Use()
+    {
+        if (!ok) return;
+        s.releaseIO();
+        s.unlock();
+    }
+};
+
+AirPlay2RemoteSession::~AirPlay2RemoteSession()
+{
+    const bool locked = lock(UINT32_MAX);
+    closeAll();
+    if (locked) unlock();
+}
+
+void AirPlay2RemoteSession::closeAll()
+{
+    if (data_.isOpen()) data_.close();
+    datac_.reset();
+    databuf_.clear();
+    model_ = MrpModel();
+    started_ = false; // an event may have set it, and no playback of ours ends here
+    AirPlay2MSession::closeAll();
+}
+
+bool AirPlay2RemoteSession::sendData(const std::string &frame, int64_t deadline_ms)
+{
+    if (!datac_ || !data_.isOpen() || nowMs() >= deadline_ms) return false;
+    const std::string f = datac_->seal(frame);
+    data_.setPlainWriteTimeout(leftMs(deadline_ms));
+    return data_.write(f.data(), f.size()) == f.size();
+}
+
+int AirPlay2RemoteSession::readData(int64_t deadline_ms)
+{
+    if (!datac_ || !data_.isOpen()) return -1;
+    int got = 0;
+    for (int i = 0; i < 16; i++)
+    {
+        uint8_t buf[512];
+        errno = 0;
+        int n = data_.read(buf, sizeof(buf));
+        int e = errno;
+        if (n > 0)
+        {
+            got = 1;
+            if (!datac_->open(buf, (size_t)n, databuf_) || databuf_.size() > AP2_BUF_MAX) return -1;
+            continue;
+        }
+        if (n == (int)_MEAT_NO_DATA_AVAIL && (e == 0 || e == EAGAIN || e == EWOULDBLOCK || e == EINTR)) break;
+        return -1; // closed by the TV or reset
+    }
+    std::vector<std::string> messages;
+    bool sync = false;
+    uint64_t seqno = 0;
+    for (;;)
+    {
+        const MrpNext next = mrpNextFrame(databuf_, messages, sync, seqno);
+        if (next == MrpNext::Failed) return -1;
+        if (next == MrpNext::None) return got;
+        for (auto &m : messages)
+        {
+            model_.message(m, nowMs());
+            if (!wait_id_.empty() && m.find(wait_id_) != std::string::npos) answered_ = true;
+        }
+        if (sync && !sendData(mrpFrameReply(seqno), std::min<int64_t>(deadline_ms, nowMs() + AP2_REPLY_MS))) return -1;
+    }
+}
+
+bool AirPlay2RemoteSession::drain(int64_t deadline_ms)
+{
+    int r = 1;
+    if (!pumpEvents(deadline_ms) || !events_.isOpen()) r = -1;
+    while (r > 0 && nowMs() < deadline_ms) r = readData(deadline_ms);
+    if (r < 0)
+    {
+        Debug_printv("airplay2 %s: mrp connection lost", host.c_str());
+        closeAll();
+        return false;
+    }
+    return heartbeat(std::min<int64_t>(deadline_ms, nowMs() + AP2_REPLY_MS)); // closes it too when it fails
+}
+
+bool AirPlay2RemoteSession::exchange(const std::string &protobuf, const std::string &id, std::string &err,
+                                     int64_t deadline_ms)
+{
+    wait_id_ = id;
+    answered_ = false;
+    bool up = sendData(mrpFrame(protobuf, seqno_), deadline_ms);
+    while (up && !answered_ && nowMs() < deadline_ms)
+    {
+        up = drain(deadline_ms);
+        if (up && !answered_) vTaskDelay(1);
+    }
+    wait_id_.clear();
+    if (answered_ && up) return true;
+    if (!up) closeAll();
+    err = up ? "no response" : "apple tv connection lost";
+    return false;
+}
+
+CastResult AirPlay2RemoteSession::setupData(int64_t deadline_ms)
+{
+    CastResult r = setupSession(true, deadline_ms);
+    if (!r.ok) return r;
+    std::string err, resp;
+    int code = 0;
+    if (!request("RECORD", rtsp_uri_, "RTSP/1.0", {}, "", "", code, resp, err, deadline_ms)) return CastResult::Fail(err);
+    if (code / 100 != 2) return CastResult::Fail("apple tv refused record (http " + std::to_string(code) + ")");
+
+    int64_t seed = 0;
+    esp_fill_random(&seed, sizeof(seed));
+    seed &= INT64_MAX;
+    if (!request("SETUP", rtsp_uri_, "RTSP/1.0", {}, airplay2SetupDataStreamBody(makeUuid(), makeUuid(), seed),
+                 AP2_BPLIST, code, resp, err, deadline_ms))
+        return CastResult::Fail(err);
+    BValue v;
+    const BValue *streams = nullptr, *port = nullptr;
+    if (code / 100 == 2 && bplistDecode(resp, v)) streams = v.get("streams");
+    if (streams && streams->type == BValue::Array && !streams->arr.empty()) port = streams->arr[0].get("dataPort");
+    if (!port || port->type != BValue::Int || port->i < 1 || port->i > 65535)
+        return CastResult::Fail("apple tv gave no data port");
+    datac_.reset(new (std::nothrow) HapCipher(shared_, ("DataStream-Salt" + std::to_string(seed)).c_str(),
+                                              "DataStream-Output-Encryption-Key", "DataStream-Input-Encryption-Key",
+                                              AP2_BUF_MAX));
+    if (!datac_) return CastResult::Fail("out of memory");
+    if (!data_.open(host.c_str(), (u16_t)port->i, std::min<uint32_t>(leftMs(deadline_ms), AP2_REPLY_MS)))
+        return CastResult::Fail("cannot reach the apple tv data port");
+    stream_id_ = "mrp"; // the heartbeat runs from here
+    last_feedback_ = nowMs();
+    seqno_ = 0x100000000ULL + esp_random();
+
+    HapIdentity me;
+    HapPeer peer;
+    CastDevice dev;
+    dev.ip = host;
+    dev.id = device_id_;
+    const bool known = airplay2FindPairing(dev, me, peer) == Airplay2Pairing::Found;
+    volatile uint8_t *s = me.seed;
+    for (size_t i = 0; i < sizeof(me.seed); i++) s[i] = 0;
+    if (!known) return CastResult::Fail("pairing store not ready, try again");
+
+    // What is playing comes before the answer to the last of these.
+    std::string id = makeUuid();
+    if (!exchange(mrpDeviceInfo(me.id, id), id, err, deadline_ms)) return CastResult::Fail(err);
+    if (!sendData(mrpFrame(mrpConnected(), seqno_), deadline_ms)) return CastResult::Fail("apple tv connection lost");
+    id = makeUuid();
+    if (!exchange(mrpUpdatesConfig(id), id, err, deadline_ms)) return CastResult::Fail(err);
+    return CastResult::Ok();
+}
+
+CastResult AirPlay2RemoteSession::openRemote(int64_t deadline_ms)
+{
+    Use use(*this, deadline_ms);
+    if (!use.ok) return CastResult::Fail("busy");
+    if (!stream_id_.empty() && drain(deadline_ms)) return CastResult::Ok();
+    closeAll();
+    const int64_t t0 = nowMs();
+    std::string err;
+    CastResult r;
+    switch (verify(err, deadline_ms))
+    {
+    case Verify::Ok: r = setupData(deadline_ms); break;
+    case Verify::NeedPin: r = CastResult::Fail(AP2_UNPAIRED); break;
+    case Verify::Failed: r = CastResult::Fail(err); break;
+    }
+    if (!r.ok) closeAll();
+    Debug_printv("airplay2 %s: mrp %s in %d ms", host.c_str(), r.ok ? "open" : r.error.c_str(), (int)(nowMs() - t0));
+    return r;
+}
+
+CastResult AirPlay2RemoteSession::send(MrpCommand c, double position, int64_t deadline_ms)
+{
+    Use use(*this, deadline_ms);
+    if (!use.ok) return CastResult::Fail("busy");
+    const std::string id = makeUuid();
+    std::string err;
+    if (!exchange(mrpCommand(c, id, position), id, err, deadline_ms))
+    {
+        closeAll(); // the next command opens a new one
+        return CastResult::Fail(err);
+    }
+    MrpModel::Result result;
+    if (model_.takeResult(id, result) && result.error == 0) return CastResult::Ok();
+    Debug_printv("airplay2 %s: mrp command %d refused (%d)", host.c_str(), (int)c, result.error);
+    return CastResult::Fail(MRP_REFUSED);
+}
+
+MrpPlaying AirPlay2RemoteSession::playing(int64_t deadline_ms)
+{
+    Use use(*this, deadline_ms);
+    if (!use.ok || stream_id_.empty() || !drain(deadline_ms)) return MrpPlaying();
+    return model_.playing(nowMs());
+}
+
+MrpPlaying AirPlay2RemoteSession::app(const char *bundle_id, int64_t deadline_ms)
+{
+    Use use(*this, deadline_ms);
+    if (!use.ok || stream_id_.empty() || !drain(deadline_ms)) return MrpPlaying();
+    return model_.app(bundle_id, nowMs());
+}
+
+bool AirPlay2RemoteSession::keep_alive()
+{
+    if (!lock(0)) return true; // a command is using it
+    // Never reopened here: that needs pair-verify, too much for the broker task.
+    if (!stream_id_.empty()) drain(nowMs() + AP2_REPLY_MS);
+    unlock();
+    return true;
 }
 #endif // MEATLOAF-GATE

@@ -78,9 +78,11 @@ private:
 };
 
 // One direction pair of a connection: ≤1024-byte frames, [len LE16][data][tag].
+// maxFrame: the largest to accept; the MRP data channel gets whole messages in one frame.
 class HapCipher {
 public:
-    HapCipher(const uint8_t *shared, const char *salt, const char *writeInfo, const char *readInfo);
+    HapCipher(const uint8_t *shared, const char *salt, const char *writeInfo, const char *readInfo,
+              size_t maxFrame = 1024);
     ~HapCipher();
     std::string seal(const std::string &plain);
     // Appends decrypted bytes to out and keeps any partial frame inside. False on
@@ -88,6 +90,7 @@ public:
     bool open(const uint8_t *data, size_t n, std::string &out);
 private:
     uint8_t wkey_[32], rkey_[32];
+    const size_t maxFrame_;
     uint64_t wcount_ = 0, rcount_ = 0;
     std::string pending_;
     bool failed_ = false;

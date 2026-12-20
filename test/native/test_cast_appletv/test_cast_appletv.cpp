@@ -615,7 +615,7 @@ void test_mrp_builders_wire_bytes()
         "6170706c652e545652656d6f746532063334342e32383801406c480150016211636f6d2e6170706c652e54564d7573696368"
         "0170017801880102a80101b00101",
         hex(mrpDeviceInfo("CID", "ID")).c_str());
-    TEST_ASSERT_EQUAL_STRING("081012024944aa05024944aa010a08001000180020002800", hex(mrpUpdatesConfig("ID")).c_str());
+    TEST_ASSERT_EQUAL_STRING("081012024944aa05024944aa010a08011000180020002800", hex(mrpUpdatesConfig("ID")).c_str());
     TEST_ASSERT_EQUAL_STRING("0826d202020802", hex(mrpConnected()).c_str());
     TEST_ASSERT_EQUAL_STRING("080112024944aa05024944320d082d1209490000000000005e40",
                              hex(mrpCommand(MrpCommand::SeekTo, "ID", 120)).c_str());
@@ -782,6 +782,38 @@ void test_watch_reports_the_video()
     TEST_ASSERT_TRUE(w.active());
 }
 
+void test_watch_waits_while_the_app_loads()
+{
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    MrpPlaying p = mk(YT, "", CastState::Paused, 0, 634); // an app that was closed says this first
+    CastStatus s = w.status(&p, 1000);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("pick a profile on the tv", s.source.c_str());
+    p.state = CastState::Playing; // the title comes a second later
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)w.status(&p, 2000).state);
+    p.state = CastState::Paused;
+    TEST_ASSERT_EQUAL((int)CastState::Paused, (int)w.status(&p, 3000).state);
+}
+
+void test_mrp_youtube_playing()
+{
+    MrpModel m;
+    std::vector<std::string> v = messages(fixture("youtube_playing"));
+    TEST_ASSERT_EQUAL(2, v.size());
+    m.message(v[0], 1000); // no title yet
+    MrpPlaying p = m.app(YT, 1000);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)p.state);
+    TEST_ASSERT_TRUE(p.title.empty());
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 634.59, p.duration);
+    m.message(v[1], 2049); // the new queue alone, without a state
+    p = m.app(YT, 2049);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)p.state);
+    TEST_ASSERT_EQUAL_STRING("Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film", p.title.c_str());
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 634.59, p.duration);
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 10.8, m.app(YT, 12049).position);
+}
+
 void test_watch_live_has_no_times()
 {
     YouTubeWatch w;
@@ -941,6 +973,8 @@ int main()
     RUN_TEST(test_watch_waits_for_a_profile);
     RUN_TEST(test_watch_reports_the_video);
     RUN_TEST(test_watch_live_has_no_times);
+    RUN_TEST(test_watch_waits_while_the_app_loads);
+    RUN_TEST(test_mrp_youtube_playing);
     RUN_TEST(test_watch_ignores_the_old_video);
     RUN_TEST(test_watch_without_mrp);
     RUN_TEST(test_watch_title_is_one_line);

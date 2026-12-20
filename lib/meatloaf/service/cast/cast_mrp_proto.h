@@ -40,7 +40,9 @@ MrpNext mrpNextFrame(std::string &buf, std::vector<std::string> &messages, bool 
 // id: the message's identifier, which the TV's answer repeats.
 std::string mrpDeviceInfo(const std::string &client_id, const std::string &id);
 std::string mrpConnected();
-std::string mrpUpdatesConfig(const std::string &id); // no updates: now playing comes anyway
+// Artwork updates on, the rest off. tvOS 27.4 tells nothing of what is playing without that one;
+// the pictures themselves come only when asked for.
+std::string mrpUpdatesConfig(const std::string &id);
 enum class MrpCommand { Play = 1, Pause = 2, Stop = 4, SeekTo = 45 };
 std::string mrpCommand(MrpCommand c, const std::string &id, double position = -1);
 
