@@ -126,11 +126,9 @@ struct OpDec {
             if (e.kind == kind && same(e.v, v)) return;
         refs.push_back({kind, v});
     }
-    bool value(BValue &out, int depth)
+    // Everything but containers, kept out of value() so the recursion frame stays small.
+    __attribute__((noinline)) bool scalar(uint8_t t, BValue &out)
     {
-        if (++values > OP_MAX_VALUES) return false;
-        if (remaining() < 1) return false;
-        uint8_t t = p[pos++];
         uint64_t x;
         std::string s;
         if (t == 0x01 || t == 0x02) { out = BValue::boolean(t == 1); return true; }
@@ -185,6 +183,13 @@ struct OpDec {
             out = r;
             return true;
         }
+        return false;
+    }
+    bool value(BValue &out, int depth)
+    {
+        if (++values > OP_MAX_VALUES) return false;
+        if (remaining() < 1) return false;
+        uint8_t t = p[pos++];
         if ((t & 0xF0) == 0xD0 || (t & 0xF0) == 0xE0) {
             if (++depth > OP_MAX_DEPTH) return false;
             bool dict = (t & 0xF0) == 0xE0;
@@ -196,19 +201,21 @@ struct OpDec {
                     if (remaining() < 1) return false;
                     if (p[pos] == 0x03) { pos++; return true; }
                 }
-                BValue k, e;
                 if (dict) {
-                    if (!value(k, depth) || k.type != BValue::String) return false;
-                    if (!value(e, depth)) return false;
-                    out.dict.emplace_back(k.s, std::move(e));
+                    out.dict.emplace_back();
+                    BValue &slot = out.dict.back().second;
+                    if (!value(slot, depth) || slot.type != BValue::String) return false;
+                    out.dict.back().first = std::move(slot.s);
+                    slot = BValue();
+                    if (!value(slot, depth)) return false;
                 } else {
-                    if (!value(e, depth)) return false;
-                    out.arr.push_back(std::move(e));
+                    out.arr.emplace_back();
+                    if (!value(out.arr.back(), depth)) return false;
                 }
             }
             return true;
         }
-        return false;
+        return scalar(t, out);
     }
 };
 } // namespace
