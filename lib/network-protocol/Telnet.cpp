@@ -110,8 +110,9 @@ bool NetworkProtocolTELNET::read(unsigned short len)
 
     if (receiveBuffer->length() == 0)
     {
-        // Check for client connection
-        if (!client.connected())
+        // Check for client connection. Bytes that available() already took
+        // from the socket are still readable after the peer has closed.
+        if (!client.connected() && client.available() == 0)
         {
             error = NETWORK_ERROR_NOT_CONNECTED;
             return true; // error
