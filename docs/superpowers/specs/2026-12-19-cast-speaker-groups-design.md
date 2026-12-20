@@ -116,5 +116,6 @@ A clip is a short sound that should not stop what is playing.
 
 ## Risk
 
-Searching for players already leaves only 1-3 KB of internal RAM (see `docs/planned-features.md`).
-The new request starts after the mDNS search has finished, but fixing that first is safer.
+Searching for players used to leave only about 5 KB of internal RAM. That was fixed on 2026-12-19 by
+moving the mDNS library's data to PSRAM; a search now leaves about 24 KB. Boards without PSRAM are
+not helped by it.

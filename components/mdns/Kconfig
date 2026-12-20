@@ -82,6 +82,8 @@ menu "mDNS"
 
         choice MDNS_MEMORY_ALLOC_FROM
             prompt "Select mDNS memory allocation type"
+            # MEATLOAF: search results took 21 KB of internal RAM and fragmented it
+            default MDNS_MEMORY_ALLOC_SPIRAM if (SPIRAM_USE_CAPS_ALLOC || SPIRAM_USE_MALLOC)
             default MDNS_MEMORY_ALLOC_INTERNAL
 
             config MDNS_MEMORY_ALLOC_SPIRAM

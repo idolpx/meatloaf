@@ -6,8 +6,7 @@ where it belongs (a guide in `docs/`, or `AGENTS.md`).
 
 ## Features
 
-Order agreed 2026-12-19: use less RAM when finding players (see Improvements), then YouTube on Apple TV,
-then speaker groups.
+Order agreed 2026-12-19: YouTube on Apple TV, then speaker groups.
 
 | Feature | Status |
 |---|---|
@@ -25,7 +24,7 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 | Improvement | Why | Where to start |
 |---|---|---|
 | Keep trying to reconnect to WiFi | Seen 2026-12-19: after a short outage the board made 4 attempts and one scan in about 13 s, then stayed offline until it was reset | `lib/hardware/fnWiFi.cpp`, `_wifi_event_handler()`; `FNWIFI_RECONNECT_RETRIES` |
-| Use less internal RAM when finding players | Seen 2026-12-19: one `cast://` discovery leaves 1-3 KB free, mDNS logs `Cannot allocate memory`, and a player was once missing from the list | `CASTMSession::discover()` in `lib/meatloaf/service/cast.cpp`, `components/mdns` |
+| Find the Sonos every time | Seen 2026-12-19: the Sonos Play:1 was missing from all five searches after one restart of the board, and found in every search after others. Rokus were found each time by the same method (SSDP), which sends its request only once | `ssdpSearch()` in `lib/meatloaf/service/cast/cast_ssdp.cpp` |
 | Test Sonos on a real speaker | Never tried on hardware. A Sonos Play:1 is on the network now; Meatloaf finds it and reads its status | `lib/meatloaf/service/cast/cast_sonos*`, `docs/cast-sonos.md` |
 | Drive AirPlay 2 from a C64 | Tested only from the Meatloaf console | `docs/cast-appletv.md` has a BASIC example |
 
