@@ -34,7 +34,7 @@ void http_set_insecure(bool v);
 #include "meat_session.h"
 #include "service/mdns.h"
 #if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
-#include "html_query.h"
+#include "http/html_query.h"
 #endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
 
 #include <esp_http_client.h>

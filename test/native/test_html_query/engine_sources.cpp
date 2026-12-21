@@ -27,4 +27,4 @@
 #include "../../../components/gumbo-query/Selection.cpp"
 #include "../../../components/gumbo-query/Selector.cpp"
 
-#include "../../../lib/meatloaf/network/html_query.cpp"
+#include "../../../lib/meatloaf/network/http/html_query.cpp"

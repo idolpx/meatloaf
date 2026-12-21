@@ -18,7 +18,7 @@
 #include <unity.h>
 #include <cstring>
 #include <string>
-#include "network/html_query.h"
+#include "network/http/html_query.h"
 
 void setUp() {}
 void tearDown() {}

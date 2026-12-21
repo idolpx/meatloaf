@@ -21,8 +21,11 @@
 
 #include <Document.h>
 #include <Node.h>
-#include <Parser.h>
 #include <Selection.h>
+// <Parser.h> collides with gumbo's parser.h on case-insensitive filesystems
+// (macOS): the preprocessor opens components/gumbo/parser.h and CParser /
+// CSelector never appear. Include gumbo-query's header by path instead.
+#include "../../../../components/gumbo-query/Parser.h"
 
 #include <cctype>
 #include <limits>
