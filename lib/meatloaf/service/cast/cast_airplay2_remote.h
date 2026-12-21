@@ -33,7 +33,6 @@
 
 #define COMPANION_NOT_OPENED "apple tv did not open this link"
 #define MRP_REFUSED "apple tv refused the command"
-#define YOUTUBE_APP "com.google.ios.youtube"
 
 // One command's worth of a Companion connection; lives on the calling task. Deadlines are
 // absolute, in esp_timer milliseconds.

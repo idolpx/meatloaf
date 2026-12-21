@@ -577,6 +577,7 @@ namespace ESP32Console
         // The channel commands move data through whatever stream the channel
         // holds, and `write 2 play youtu.be/<id>` has no scheme at all yet a
         // cold YouTube play on a tvOS Apple TV used ~11.9 KB.
+        // `run` executes a script of such lines on this same stack.
         if (line != nullptr)
         {
             const char *w = line;
@@ -584,7 +585,7 @@ namespace ESP32Console
             size_t n = 0;
             while (w[n] && w[n] != ' ' && w[n] != '\t') n++;
             auto is = [&](const char *v) { return strlen(v) == n && strncmp(w, v, n) == 0; };
-            if (is("write") || is("read") || is("open") || is("close"))
+            if (is("write") || is("read") || is("open") || is("close") || is("run"))
                 return EXEC_STACK_DEEP;
         }
 

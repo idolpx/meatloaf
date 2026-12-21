@@ -27,6 +27,8 @@
 #include <utility>
 #include <vector>
 
+#define YOUTUBE_APP "com.google.ios.youtube" // the YouTube app on tvOS
+
 // Frame: [size BE32, with this 32-byte header]["sync"|"rply" + 8 zero][command 4][seqno BE64][0 x4][bplist]
 std::string mrpFrame(const std::string &protobuf, uint64_t seqno);
 std::string mrpFrameReply(uint64_t seqno);

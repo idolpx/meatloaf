@@ -529,7 +529,10 @@ CastStatus YouTubeWatch::status(const MrpPlaying *p, int64_t now_ms)
 
 int32_t mrpSeekTarget(const MrpPlaying &p, const char *mine, int32_t offset, bool relative, std::string &err)
 {
-    if ((p.state != CastState::Playing && p.state != CastState::Paused) || p.app != mine || !p.hasItem()) {
+    // YouTube in front with no video is at its profile picker or still loading. A live
+    // AirPlay stream also has no title or length, but it is playing: not this rule.
+    const bool youtube_empty = strcmp(mine, YOUTUBE_APP) == 0 && !p.hasItem();
+    if ((p.state != CastState::Playing && p.state != CastState::Paused) || p.app != mine || youtube_empty) {
         err = "nothing playing";
         return -1;
     }

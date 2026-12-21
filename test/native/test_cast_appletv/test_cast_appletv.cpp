@@ -936,6 +936,11 @@ void test_seek_target()
     TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(p, YT, 5, true, err));
     TEST_ASSERT_EQUAL_STRING("cannot seek this stream", err.c_str());
     TEST_ASSERT_EQUAL_INT32(5, mrpSeekTarget(p, YT, 5, false, err));
+    // A live AirPlay stream has no title and no length: it is playing, not missing.
+    MrpPlaying live = mk("com.apple.TVAirPlay", "", CastState::Playing, 13, -1);
+    err.clear();
+    TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(live, "com.apple.TVAirPlay", 5, true, err));
+    TEST_ASSERT_EQUAL_STRING("cannot seek this stream", err.c_str());
     MrpPlaying idle = mk(YT, "", CastState::Idle, -1, -1);
     err.clear();
     TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(idle, YT, 5, false, err));
