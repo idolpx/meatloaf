@@ -149,11 +149,14 @@ class IECBusHandler
   bool inTransaction();
 
   // True if the RESET pin currently reads idle (not asserted), or if this
-  // board has no RESET pin wired at all. NOT declared inline (unlike the
-  // private readPin* helpers) so it reliably links when called from other
-  // translation units, e.g. IECHost.
+  // board has no RESET pin wired at all. Defined inline in
+  // IECBusHandlerInternal.h, which every caller must include.
   bool isResetPinIdle();
   void sendSRQ();
+  // Send one byte to the computer as SRQ pulses (IECSrqTx.h). Blocks for
+  // 2-4 ms; false when the board has no SRQ output or the byte could not be
+  // sent on time.
+  bool sendSRQByte(uint8_t data);
   void setATNInterruptEnabled(bool enable);
   bool isATNInterruptEnabled() const { return m_atnInterruptEnabled; }
   void setHostMode(bool enable) { m_hostMode = enable; }
@@ -174,6 +177,34 @@ class IECBusHandler
   volatile uint8_t  m_dbgLastWaitCond = 0;
   void debugState(char *buf, int len);
   void debugReset();      // zero the counters, release the lines ("iec reset")
+
+  // Probe for endATNSequenceReceiveHost(): last and worst time in microseconds
+  // from the ATN release to the CLK release, the delay part of the last one,
+  // and how many hand-overs took more than 60us.
+  uint32_t handLastUs()  const { return m_handLastUs; }
+  uint32_t handDelayUs() const { return m_handDelayUs; }
+  uint32_t handMaxUs()   const { return m_handMaxUs; }
+  uint32_t handCount()   const { return m_handCount; }
+  uint32_t handSlow()    const { return m_handSlow; }
+
+  // Did the last transmitIECByteHost(detectJiffy=true) get the JiffyDOS answer?
+  // This one is cleared by beginATNSequenceHost(), so it only holds inside the
+  // transaction that asked. Use jiffyAnswered() to read the answer afterwards.
+  bool jiffyDetected() const { return m_jiffyDetected; }
+
+  // The answer of the last JiffyDOS detection. It survives the ATN sequences
+  // that follow the TALK, so a console command can report it after a read.
+  bool jiffyAnswered() const { return m_jiffyAnswered; }
+
+  // JiffyDOS host byte counters, zeroed by debugReset() ("iec state reset").
+  // rxAnchorMiss: a receive found the talker no longer "ready" at the Go, or
+  // read the idle-bus pattern as the EOI flag. txNoAck: a send got no
+  // acknowledge from the listener. Counted so failures are measured, not guessed.
+  // rxLate/txLate: bytes during which the host itself ran late (a stall of a
+  // few us with interrupts off) at a point the other side samples without a
+  // handshake. Such a byte may be wrong; the block mover repeats the block.
+  struct JiffyStats { uint32_t rxBytes, txBytes, rxAnchorMiss, txNoAck, rxLate, txLate, stdTxLate; };
+  const JiffyStats &jiffyStats() const { return m_jiffyStats; }
 
   IECDevice *m_currentDevice;
   IECDevice *m_devices[IEC_MAX_DEVICES];
@@ -198,6 +229,9 @@ class IECBusHandler
   // pin control, wait, and timing methods.
   friend class IECHost;
 
+  // The SRQ byte sender (IECSrqTx.h) drives SRQ through writePinSRQ().
+  friend class IECSrqTx;
+
  protected:
   virtual void currentDeviceSelected(IECDevice *) {}
 
@@ -206,15 +240,25 @@ class IECBusHandler
   bool readPinATN();
   bool readPinCLK();
   bool readPinDATA();
+  bool readPinSRQ();
   bool readPinRESET();
+  
+  void writePinATN(bool v); // ATN is an input in device mode; only the bus master drives it.
   void writePinCLK(bool v);
   void writePinDATA(bool v);
+  void writePinSRQ(bool v);
+  bool writePinRESET(bool v);   // false when the line is input only, so nothing was driven
   void writePinCTRL(bool v);
+
   bool atnHostReady();
   bool waitTimeout(uint16_t timeout, uint8_t cond = 0);
-  bool waitPinDATA(bool state, uint16_t timeout = 1000);
-  bool waitPinCLK(bool state, uint16_t timeout = 1000);
+
   void waitPinATN(bool state);
+  bool waitPinCLK(bool state, uint16_t timeout = 1000);
+  bool waitPinDATA(bool state, uint16_t timeout = 1000);
+  bool waitPinSRQ(bool state, uint16_t timeout = 1000);
+  bool waitPinRESET(bool state, uint16_t timeout = 1000);
+
   void attachATNInterrupt();
   void atnRequest();
   bool receiveIECByteATN(uint8_t &data, uint8_t bytenum);
@@ -222,6 +266,43 @@ class IECBusHandler
   bool transmitIECByte(uint8_t numData);
   void handleFastLoadProtocols();
   void handleATNSequence();
+
+  // ------------------------------------------------------------------
+  // Host mode (this board is the bus master), called by IECHost.
+  //
+  // These are the mirror of atnRequest/handleATNSequence,
+  // receiveIECByteATN, receiveIECByte, transmitIECByte pair above.
+  // There the device reads what the computer drives; here we
+  // drive what a device reads, so one routine cannot serve both roles.
+  // ------------------------------------------------------------------
+  bool beginATNSequenceHost();
+
+  // Free a bus that a device left mid-handshake (ATN high, CLK held low) with
+  // one short ATN pulse. Does nothing when another master holds ATN low.
+  void clearBusHold();
+  void endATNSequenceHost();
+  // Release ATN with this side as listener. waitTalkerUs: also wait that long
+  // (interrupts off) for the talker's CLK-low turn-around and report whether
+  // it came; 0 = no wait, returns false.
+  bool endATNSequenceReceiveHost(uint16_t waitTalkerUs = 0);
+  // detectJiffy: add the JiffyDOS detection delay to the last bit of this byte
+  // (only the first command byte of a transaction needs it) and report the
+  // answer through jiffyDetected().
+  bool transmitIECByteHost(uint8_t data, bool eoi, bool detectJiffy = false);
+  bool receiveIECByteHost(uint8_t &data, bool &eoi);
+
+
+  // Why the last host-mode transaction failed, and the line levels at that
+  // moment (bit 0 = ATN low, bit 1 = CLK low, bit 2 = DATA low).
+  void fail(const char *why);
+  void clearLastError() { m_lastError = 0; }
+  bool hasLastError() const { return m_lastError != 0; }
+  const char *lastError() const { return m_lastError ? m_lastError : "none"; }
+  uint8_t lastLevels() const { return m_lastLevels; }
+  uint32_t lastAtnAckUs() const { return m_atnAckUs; }
+
+  void clearHandProbe() { m_handLastUs = m_handDelayUs = m_handMaxUs = m_handCount = m_handSlow = 0; }
+
 
   volatile uint16_t m_timeoutDuration;
   volatile uint32_t m_timeoutStart;
@@ -232,6 +313,23 @@ class IECBusHandler
   volatile uint8_t m_flags;
   uint8_t m_primary, m_secondary;
 
+  const char *m_lastError;
+  uint8_t m_lastLevels;
+  uint32_t m_atnAckUs;
+  uint32_t m_handLastUs, m_handDelayUs, m_handMaxUs, m_handCount, m_handSlow;
+  // When ATN was released by endATNSequenceReceiveHost(); the first standard
+  // byte after it is not accepted before IEC_HOST_FIRST_BYTE_US (see there).
+  uint32_t m_atnReleaseStamp = 0;
+  bool m_atnReleaseGuard = false;
+  volatile bool m_jiffyDetected;
+  volatile bool m_jiffyAnswered;
+  JiffyStats m_jiffyStats;
+
+  // A JiffyDOS LOAD block already showed its "next block ready" signal, so
+  // the next receiveJiffyBlockHost() must not wait for it again. Set by
+  // receiveJiffyBlockHost() and cleared when that block is taken.
+  volatile bool m_jiffyBlockPending;
+
   // Dedicated enable/disable latch for end()/begin(), checked by task() before
   // touching anything else.
   volatile bool m_enabled;
@@ -241,8 +339,11 @@ class IECBusHandler
 
 #ifdef IOREG_TYPE
   volatile IOREG_TYPE *m_regCLKwrite, *m_regCLKmode, *m_regDATAwrite, *m_regDATAmode;
-  volatile const IOREG_TYPE *m_regATNread, *m_regCLKread, *m_regDATAread, *m_regRESETread;
-  IOREG_TYPE m_bitATN, m_bitCLK, m_bitDATA, m_bitRESET;
+  // ATN mode/output registers: host mode asserts ATN through these, as it
+  // does CLK and DATA. pinMode() costs ~130 us there (gpio_config()).
+  volatile IOREG_TYPE *m_regATNmode, *m_regATNwrite;
+  volatile const IOREG_TYPE *m_regATNread, *m_regCLKread, *m_regDATAread, *m_regRESETread, *m_regSRQread;
+  IOREG_TYPE m_bitATN, m_bitCLK, m_bitDATA, m_bitRESET, m_bitSRQ;
 #ifdef IEC_USE_LINE_DRIVERS
   IOREG_TYPE m_bitCLKout, m_bitDATAout;
 #endif
@@ -252,6 +353,15 @@ class IECBusHandler
   bool receiveJiffyByte(bool canWriteOk);
   bool transmitJiffyByte(uint8_t numData);
   bool transmitJiffyBlock(uint8_t *buffer, uint8_t numBytes);
+
+  // JiffyDOS LOAD block transfer, host side: one block from a talking device,
+  // at most maxBytes (256). numBytes is the block length. eoi is set when the
+  // escape sequence after the block says there is no more data.
+  bool receiveJiffyBlockHost(uint8_t *buffer, uint16_t &numBytes, uint16_t maxBytes, bool &eoi);
+
+  // JiffyDOS, host-mode functions for sending and receiving bytes.
+  bool transmitJiffyByteHost(uint8_t data, bool eoi);
+  bool receiveJiffyByteHost(uint8_t &data, bool &eoi);
 #endif
 
 #ifdef IEC_FP_SPEEDDOS
