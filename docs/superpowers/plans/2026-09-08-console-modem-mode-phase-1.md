@@ -43,14 +43,14 @@
 |---|---|
 | `lib/modem/modem_port.h/.cpp` | StreamBuffer pair joining one shell task to the modem task. |
 | `lib/modem/modem.h/.cpp` | `Modem` class: state machine, dial, stream pump, task, mlConfig glue. |
-| `lib/meatloaf/network/telnet.h/.cpp` | `TelnetMStream` / `TelnetMFile` / `TelnetMFileSystem` over `TelnetFilter`. |
+| `lib/meatloaf/network/telnet.h/.cpp` | `TELNETMStream` / `TELNETMFile` / `TELNETMFileSystem` over `TelnetFilter`. |
 
 **Modified:**
 
 | File | Change |
 |---|---|
 | `lib/meatloaf/meatloaf.h` | Declare `virtual bool waitReadable(uint32_t timeout_ms);` on `MStream`. |
-| `lib/meatloaf/meatloaf.cpp` | Default polled implementation; register `TelnetMFileSystem`. |
+| `lib/meatloaf/meatloaf.cpp` | Default polled implementation; register `TELNETMFileSystem`. |
 | `lib/console/Console.cpp` | `at` raw-line intercept in `repl_task()` and `Console::execute()`. |
 | `lib/console/tcpsvr.cpp` | Feed received bytes to the modem while a remote session is in modem mode. |
 | `src/main.cpp` | Create the modem task at boot under `ENABLE_MODEM`. |
@@ -109,7 +109,7 @@ Create `test/native/test_modem_at/test_modem_at.cpp`:
 // lib/modem deliberately depends on neither -- so the parser, settings, result
 // codes, escape detector, phonebook and telnet filter are all reachable here.
 // What is NOT reachable is anything touching MStream, sockets or FreeRTOS: the
-// dial path, TelnetMStream, ModemPort and the modem task are verified on
+// dial path, TELNETMStream, ModemPort and the modem task are verified on
 // hardware.
 //
 //   pio test -e native -f native/test_modem_at
@@ -2230,7 +2230,7 @@ typing the port each time is friction. strtol, not std::stoi, for the
 
 ### Task 6: Telnet negotiation filter
 
-`TelnetFilter` deliberately does **not** inherit `MStream`. It is a pure byte-in/byte-out unit over two sinks, which is what makes libtelnet's option negotiation reachable from the native suite. `TelnetMStream` (Task 8) is a thin wrapper over it.
+`TelnetFilter` deliberately does **not** inherit `MStream`. It is a pure byte-in/byte-out unit over two sinks, which is what makes libtelnet's option negotiation reachable from the native suite. `TELNETMStream` (Task 8) is a thin wrapper over it.
 
 **Files:**
 - Create: `lib/modem/telnet_filter.h`
@@ -2403,7 +2403,7 @@ Create `lib/modem/telnet_filter.h` (GPL header first, then):
 //
 // This deliberately does NOT inherit MStream. It is a byte-in/byte-out unit
 // over two sinks, which is what makes libtelnet's negotiation reachable from
-// test/native/test_modem_at. TelnetMStream in lib/meatloaf/network/telnet.h is
+// test/native/test_modem_at. TELNETMStream in lib/meatloaf/network/telnet.h is
 // a thin wrapper over it.
 //
 // Without this, a BBS that negotiates sprays IAC bytes onto the user's screen.
@@ -2589,7 +2589,7 @@ git add lib/modem/telnet_filter.h lib/modem/telnet_filter.cpp \
 git commit -m "feat(modem): telnet negotiation filter over libtelnet
 
 Deliberately not an MStream - a byte-in/byte-out unit over two sinks, so
-libtelnet's negotiation is reachable from the native suite. TelnetMStream
+libtelnet's negotiation is reachable from the native suite. TELNETMStream
 wraps it.
 
 Offers BINARY and SGA both ways so 8-bit ANSI art survives and a
@@ -2826,9 +2826,9 @@ would otherwise spin until its own deadline."
 **Interfaces:**
 - Consumes: `TelnetFilter` (Task 6), `MStream::waitReadable()` (Task 7), `TCPMFile`/`TCPMStream` from `lib/meatloaf/network/tcp.h`.
 - Produces:
-  - `class TelnetMStream : public MStream` — `TelnetMStream(std::string url, std::shared_ptr<MStream> inner)`
-  - `class TelnetMFile : public MFile`
-  - `class TelnetMFileSystem : public MFileSystem` — `handles("telnet:")`
+  - `class TELNETMStream : public MStream` — `TELNETMStream(std::string url, std::shared_ptr<MStream> inner)`
+  - `class TELNETMFile : public MFile`
+  - `class TELNETMFileSystem : public MFileSystem` — `handles("telnet:")`
 
 **No native test.** This depends on `MStream` and a live socket; `MFSOwner::File()` aborts under the native stubs. The negotiation logic underneath is already covered by Task 6. Verification is by build plus the hardware run in Task 12.
 
@@ -2868,13 +2868,13 @@ Replace `lib/meatloaf/network/telnet.h` with (GPL header first, then):
 
 #include "../../../include/debug.h"
 
-class TelnetMStream : public MStream
+class TELNETMStream : public MStream
 {
 public:
     // inner is an already-constructed (not necessarily open) byte stream,
     // normally a TCPMStream over the same host and port.
-    TelnetMStream(std::string url, std::shared_ptr<MStream> inner);
-    ~TelnetMStream() override;
+    TELNETMStream(std::string url, std::shared_ptr<MStream> inner);
+    ~TELNETMStream() override;
 
     bool isOpen() override;
     bool isNetwork() override { return true; }
@@ -2912,11 +2912,11 @@ private:
     bool                     open_ = false;
 };
 
-class TelnetMFile : public MFile
+class TELNETMFile : public MFile
 {
 public:
-    TelnetMFile(std::string path) : MFile(path) {}
-    ~TelnetMFile() override = default;
+    TELNETMFile(std::string path) : MFile(path) {}
+    ~TELNETMFile() override = default;
 
     // Like tcp://, a telnet URL is a connection, not a file, so it is never
     // wrapped in a decoder.
@@ -2946,17 +2946,17 @@ public:
     bool mkDir() override { return false; }
 };
 
-class TelnetMFileSystem : public MFileSystem
+class TELNETMFileSystem : public MFileSystem
 {
 public:
-    TelnetMFileSystem() : MFileSystem("telnet") { isRootFS = true; }
+    TELNETMFileSystem() : MFileSystem("telnet") { isRootFS = true; }
 
     bool handles(std::string name) override
     {
         return mstr::startsWith(name, (char *)"telnet:", false);
     }
 
-    MFile *getFile(std::string path) override { return new TelnetMFile(path); }
+    MFile *getFile(std::string path) override { return new TELNETMFile(path); }
 };
 
 #endif // ENABLE_MODEM
@@ -2978,22 +2978,22 @@ Create `lib/meatloaf/network/telnet.cpp` (GPL header first, then):
 
 #include "tcp.h"
 
-TelnetMStream::TelnetMStream(std::string url, std::shared_ptr<MStream> inner)
+TELNETMStream::TELNETMStream(std::string url, std::shared_ptr<MStream> inner)
     : MStream(url), inner_(inner)
 {
 }
 
-TelnetMStream::~TelnetMStream()
+TELNETMStream::~TELNETMStream()
 {
     close();
 }
 
-bool TelnetMStream::isOpen()
+bool TELNETMStream::isOpen()
 {
     return open_ && inner_ != nullptr && inner_->isOpen();
 }
 
-bool TelnetMStream::open(std::ios_base::openmode m)
+bool TELNETMStream::open(std::ios_base::openmode m)
 {
     if (inner_ == nullptr)
         return false;
@@ -3033,7 +3033,7 @@ bool TelnetMStream::open(std::ios_base::openmode m)
     return true;
 }
 
-void TelnetMStream::close()
+void TELNETMStream::close()
 {
     filter_.end();
     rx_.clear();
@@ -3042,7 +3042,7 @@ void TelnetMStream::close()
     open_ = false;
 }
 
-bool TelnetMStream::pump()
+bool TELNETMStream::pump()
 {
     if (inner_ == nullptr || !inner_->isOpen())
         return false;
@@ -3057,7 +3057,7 @@ bool TelnetMStream::pump()
     return true;
 }
 
-uint32_t TelnetMStream::read(uint8_t *buf, uint32_t size)
+uint32_t TELNETMStream::read(uint8_t *buf, uint32_t size)
 {
     if (buf == nullptr || size == 0)
         return 0;
@@ -3074,7 +3074,7 @@ uint32_t TelnetMStream::read(uint8_t *buf, uint32_t size)
     return n;
 }
 
-uint32_t TelnetMStream::write(const uint8_t *buf, uint32_t size)
+uint32_t TELNETMStream::write(const uint8_t *buf, uint32_t size)
 {
     if (!isOpen() || buf == nullptr || size == 0)
         return 0;
@@ -3088,7 +3088,7 @@ uint32_t TelnetMStream::write(const uint8_t *buf, uint32_t size)
     return size;
 }
 
-uint32_t TelnetMStream::available()
+uint32_t TELNETMStream::available()
 {
     uint32_t n = (uint32_t)rx_.size();
     if (inner_ != nullptr)
@@ -3096,7 +3096,7 @@ uint32_t TelnetMStream::available()
     return n;
 }
 
-bool TelnetMStream::waitReadable(uint32_t timeout_ms)
+bool TELNETMStream::waitReadable(uint32_t timeout_ms)
 {
     // Decoded payload already waiting.
     if (!rx_.empty())
@@ -3130,7 +3130,7 @@ bool TelnetMStream::waitReadable(uint32_t timeout_ms)
     }
 }
 
-std::shared_ptr<MStream> TelnetMFile::createStream(std::ios_base::openmode mode)
+std::shared_ptr<MStream> TELNETMFile::createStream(std::ios_base::openmode mode)
 {
     // Reuse tcp:// verbatim for the transport. Building a TCPMFile from the
     // rewritten URL rather than a TCPMStream directly keeps the SessionBroker
@@ -3153,7 +3153,7 @@ std::shared_ptr<MStream> TelnetMFile::createStream(std::ios_base::openmode mode)
         return nullptr;
     }
 
-    return std::make_shared<TelnetMStream>(url, inner);
+    return std::make_shared<TELNETMStream>(url, inner);
 }
 
 #endif // ENABLE_MODEM
@@ -3165,7 +3165,7 @@ In `lib/meatloaf/meatloaf.cpp`, find the initializer for `MFSOwner::availableFS`
 
 ```cpp
 #ifdef ENABLE_MODEM
-    new TelnetMFileSystem(),
+    new TELNETMFileSystem(),
 #endif
 ```
 
@@ -4615,7 +4615,7 @@ internal-DRAM only and can fail from fragmentation."
 
 ### Task 12: Hardware verification
 
-Nothing below the pure units has a regression test: the dial path, `TelnetMStream`, `ModemPort` and the task model need ESP-IDF and a real socket. This task is the evidence for all of it.
+Nothing below the pure units has a regression test: the dial path, `TELNETMStream`, `ModemPort` and the task model need ESP-IDF and a real socket. This task is the evidence for all of it.
 
 **Files:**
 - Modify: `AGENTS.md` (Recent Changes entry)
@@ -4707,7 +4707,7 @@ Add a `## Recent Changes (September 8, 2026)` section covering:
 
 - What phase 1 delivers and what it explicitly does not (phases 2–5: connection registry, listeners, SSH, transfers).
 - The measured numbers from Step 7: flash percentage, free internal heap idle and with a session, modem task high-water mark.
-- Exactly what was verified and what was not. State plainly that the dial path, `TelnetMStream`, `ModemPort` and the task model have **no** native regression test and are hardware-verified only, and that nothing has been driven from a real C64 — this is a console feature by design.
+- Exactly what was verified and what was not. State plainly that the dial path, `TELNETMStream`, `ModemPort` and the task model have **no** native regression test and are hardware-verified only, and that nothing has been driven from a real C64 — this is a console feature by design.
 - The durable rules worth keeping in Important Notes:
   - The modem task never touches a console fd; shells pump through `ModemPort` StreamBuffers. Two tasks on one socket is the NFS `0x6400` condition.
   - `+++` yields ONLINE_COMMAND with the connection still up, not OFFLINE — that is what makes `ATO` meaningful, and NO CARRIER must fire from that state too.
@@ -4728,7 +4728,7 @@ ONLINE_COMMAND state. Phases 2-5 (connection registry, listeners, SSH,
 transfers) are not present.
 
 States what the native suite covers and what is hardware-verified only:
-the dial path, TelnetMStream, ModemPort and the task model have no
+the dial path, TELNETMStream, ModemPort and the task model have no
 regression test under them."
 ```
 

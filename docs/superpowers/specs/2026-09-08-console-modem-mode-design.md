@@ -69,13 +69,13 @@ back an `MStream`; a transfer moves bytes between two `MStream`s.
 | Modem concept | Meatloaf class | Status |
 |---|---|---|
 | `ATD"host:port"` | `MFSOwner::File("tcp://host:port")->getSourceStream(in\|out)` | exists |
-| `ATDT"host:port"` | `telnet://` — `TelnetMStream` decorating `TCPMStream`, running `lib/telnet/libtelnet.c` | fills the 3-line stub in `network/telnet.h` |
+| `ATDT"host:port"` | `telnet://` — `TELNETMStream` decorating `TCPMStream`, running `lib/telnet/libtelnet.c` | fills the 3-line stub in `network/telnet.h` |
 | `ATDS"user:pass@host:port"` | `ssh://` — `SSHMSession` extracted out of `SFTPMSession`, plus a shell-channel `SSHMStream` | fills the empty `network/ssh.h` (phases 3.5 and 4) |
 | Connection lifetime | `MSession` + `SessionBroker` — refcounting, idle disposal, `addIO()`/`releaseIO()` | exists |
 | Transfer file end | `MFSOwner::File("/sd/...")->getSourceStream(out)` | exists |
 | Listener | `MeatSocketServer`, generalized off its `iecPort` assumption | partial (phase 3) |
 
-`TelnetMStream` as a decorator over `TCPMStream` is the same pattern the media layer uses
+`TELNETMStream` as a decorator over `TCPMStream` is the same pattern the media layer uses
 for decoder streams. It also means `ATD`, `ATDT` and `ATDS` are one dial path with three
 URL schemes rather than three code paths.
 
@@ -229,7 +229,7 @@ lib/modem/
   escape.h/.cpp        +++ detector, injectable clock
 
 lib/meatloaf/network/
-  telnet.h/.cpp        TelnetMStream / TelnetMFile / TelnetMFileSystem, registered in MFSOwner
+  telnet.h/.cpp        TELNETMStream / TELNETMFile / TELNETMFileSystem, registered in MFSOwner
 ```
 
 `lib/modem/` includes nothing from `lib/console` or `device/iec`. `lib/console` is not
@@ -341,7 +341,7 @@ Native suite `test/native/test_modem_at/`:
   characters with no leading guard, and three characters followed immediately by data.
 - Settings: round-trip through mlConfig.
 
-Not reachable natively: the dial path, `TelnetMStream`, the port pumps and the task model.
+Not reachable natively: the dial path, `TELNETMStream`, the port pumps and the task model.
 `MFSOwner::File()` aborts under the native stubs and there are no sockets. These are
 hardware-verified on `esp32-s3-devkitc-1`, and that limit is stated rather than implied.
 

@@ -34,7 +34,7 @@
 ### Task 1: Pure WebSocket protocol layer
 
 **Files:**
-- Create: `lib/meatloaf/network/ws_proto.h`, `lib/meatloaf/network/ws_proto.cpp`
+- Create: `lib/meatloaf/network/ws/ws_proto.h`, `lib/meatloaf/network/ws_proto.cpp`
 - Create: `test/native/test_ws/test_ws.cpp`, `test/native/test_ws/engine_sources.cpp` (includes `../../../lib/meatloaf/network/ws_proto.cpp`; Task 2 adds more)
 
 **Interfaces:**
@@ -77,7 +77,7 @@
 - [ ] **Step 4: Run to verify they pass** — same command; Expected: all `test_ws` cases succeed.
 
 - [ ] **Step 5: Commit**
-  `git add lib/meatloaf/network/ws_proto.h lib/meatloaf/network/ws_proto.cpp test/native/test_ws/` then `git commit -m "feat(ws): RFC 6455 protocol layer (handshake, frames) with native tests"`
+  `git add lib/meatloaf/network/ws/ws_proto.h lib/meatloaf/network/ws_proto.cpp test/native/test_ws/` then `git commit -m "feat(ws): RFC 6455 protocol layer (handshake, frames) with native tests"`
 
 ---
 
