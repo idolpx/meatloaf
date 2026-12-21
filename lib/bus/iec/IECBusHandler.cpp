@@ -2619,6 +2619,16 @@ void IECBusHandler::task()
         // check if we can read (also gives devices a chance to
         // execute time-consuming tasks while bus master waits for ready-to-send)
         m_inTask = false;
+
+        // An ATN edge that arrived since task() last looked was taken by the
+        // interrupt handler while m_inTask was set, so it did nothing, and the
+        // edge will not interrupt again. canRead() can take milliseconds: if we
+        // are not holding CLK low (after EOI) the host starts its command byte
+        // without us and our late "I am here" (DATA low) lands in the middle of
+        // it. JiffyDOS takes DATA low before the last bit as a device answering
+        // and waits for DATA high with no timeout while we wait for CLK high.
+        if( m_atnInterrupt!=NOT_AN_INTERRUPT && !readPinATN() && !(m_flags & P_ATN) ) { noInterrupts(); atnRequest(); interrupts(); }
+
         m_dbgStage = 6;
         int8_t numData = m_currentDevice->canRead();
         m_dbgStage = 0;
