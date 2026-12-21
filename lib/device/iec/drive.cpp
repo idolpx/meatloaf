@@ -1497,7 +1497,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                 // the ImageBroker instance a directory listing is using.
                 std::unique_ptr<MFile> image(MFSOwner::File(m_cwd->url));
                 std::shared_ptr<MStream> stream = nullptr;
-                if( image && image->isWritable )
+                if( image && image->isWritable && !m_writeProtected )
                     stream = image->getSourceStream(std::ios_base::in | std::ios_base::out);
                 if( (stream == nullptr || !stream->isOpen()) && image )
                 {
@@ -1535,6 +1535,13 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                 Debug_printv("Direct access channel[%d] on [%s] block size[%lu]",
                              channel, m_cwd->url.c_str(), (unsigned long) stream->block_size);
                 return true;
+            }
+
+            if ( m_writeProtected && (mode & std::ios_base::out) )
+            {
+                Debug_printv("Error: drive write protected [%s]", name.c_str());
+                setStatusCode(ST_WRITE_PROTECT_ON);
+                return false;
             }
 
             // "0:" and "1:" select a drive inside a Commodore DOS device;
@@ -2142,6 +2149,12 @@ uint8_t iecDrive::write(uint8_t channel, uint8_t *data, uint8_t dataLen, bool eo
     }
 #endif
 
+    if ( m_writeProtected )
+    {
+        setStatusCode(ST_WRITE_PROTECT_ON);
+        return 0;
+    }
+
 //#ifdef USE_VDRIVE
     if( Meatloaf.use_vdrive && m_vdrive!=nullptr )
     {
@@ -2345,9 +2358,9 @@ bool iecDrive::blockTransfer(uint8_t channel_num, uint8_t track, uint8_t sector,
     }
 
     auto stream = block->getStream();
-    if( for_write && !(stream->mode & std::ios_base::out) )
+    if( for_write && (m_writeProtected || !(stream->mode & std::ios_base::out)) )
     {
-        // Opened read-only: OPEN <ch>,8,<sa>,"#,S,W" gets a writable one.
+        // Protected drive, or opened read-only: OPEN <ch>,8,<sa>,"#,S,W" gets a writable one.
         setStatusCode(ST_WRITE_PROTECT_ON, track, sector);
         return false;
     }
@@ -3071,6 +3084,8 @@ bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
 // where it is. Only a bus RESET returns it to the image root.
 void iecDrive::dosReset() { reset(); m_resetCwdPending = false; }
 uint8_t iecDrive::dosDeviceNumber() { return m_devnr; }
+bool iecDrive::dosWriteProtected() { return m_writeProtected; }
+void iecDrive::dosSetWriteProtected(bool enable) { m_writeProtected = enable; }
 
 void iecDrive::dosSleepDevice(uint8_t devnr)
 {
@@ -3540,6 +3555,9 @@ bool iecDrive::epyxReadSector(uint8_t track, uint8_t sector, uint8_t *buffer)
 
 bool iecDrive::epyxWriteSector(uint8_t track, uint8_t sector, uint8_t *buffer)
 {
+    if ( m_writeProtected )
+        return false;
+
     if ( m_vdrive != nullptr )
         return m_vdrive->writeSector(track, sector, buffer);
 
@@ -3603,10 +3621,16 @@ uint8_t iecDrive::imageType()
 bool iecDrive::startFastLoader(uint8_t variant, uint8_t param, uint8_t rxtx, const uint8_t *cmd, uint8_t cmdLen, uint16_t crc)
 {
     uint16_t address = cmdLen>=5 ? (cmd[3] | (cmd[4]<<8)) : 0;
+    if( cmdLen>=2 && (cmd[0]=='U' || cmd[0]=='u') )
+      {
+        char u = cmd[1];
+        if( u>='3' && u<='8' ) address = 0x0500 + (u-'3')*3;
+        else if( u>='C' && u<='H' ) address = 0x0500 + (u-'C')*3;
+      }
 
     // variant is IEC_FLV_NONE here only for a catch-all row matched on the
-    // address alone; an M-E that matched nothing goes to fastLoaderNotMatched().
-    Debug_printv("M-E address[%04X] crc[%04X] - %s", address, crc, iecFastLoadName(variant));
+    // address alone; an M-E/U that matched nothing goes to fastLoaderNotMatched().
+    Debug_printv("M-E/U address[%04X] crc[%04X] - %s", address, crc, iecFastLoadName(variant));
 
     bool started = SystemFileDevice::startFastLoader(variant, param, rxtx, cmd, cmdLen, crc);
     if( variant != IEC_FLV_NONE && !started )

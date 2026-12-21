@@ -34,14 +34,33 @@
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
+#if defined(ESP_PLATFORM)
+#include "esp_timer.h"
+static inline uint32_t mmzakMillis() { return (uint32_t)(esp_timer_get_time() / 1000); }
+#else
+static inline uint32_t mmzakMillis() { return millis(); }
+#endif
 
 #if defined(IEC_FP_MMZAK) && defined(IEC_IMPL_SOFTLOAD)
+
+// A floating or noisy RESET input must not end the session mid-transfer. Only
+// treat RESET as asserted after the line stays low for 2 ms.
+bool RAMFUNC(IECBusHandler::mmzakResetHeld)()
+{
+  if( isResetPinIdle() ) return false;
+  uint32_t t0 = mmzakMillis();
+  while( !isResetPinIdle() )
+  {
+    if( mmzakMillis() - t0 > 2 ) return true;
+  }
+  return false;
+}
 
 bool RAMFUNC(IECBusHandler::mmzakWaitCLK)(bool state)
 {
   while( readPinCLK()!=state )
     {
-      if( !isResetPinIdle() ) return false;
+      if( !isResetPinIdle() && mmzakResetHeld() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -109,7 +128,8 @@ bool RAMFUNC(IECBusHandler::transmitMMZakError)()
 
 bool IECBusHandler::mmzakReadSector(uint8_t track, uint8_t sector)
 {
-  if( !m_currentDevice->epyxReadSector(track, sector, m_buffer) )
+  bool readOk = m_currentDevice->epyxReadSector(track, sector, m_buffer);
+  if( !readOk )
     {
       noInterrupts();
       bool ok = transmitMMZakError();
@@ -188,7 +208,9 @@ bool IECBusHandler::runMMZakLoader()
 
   // wait for the computer to release both lines
   while( !readPinCLK() || !readPinDATA() )
-    if( !isResetPinIdle() ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }
+  {
+    if( mmzakResetHeld() ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }
+  }
 
   bool done = false;
   while( !done )
@@ -198,13 +220,17 @@ bool IECBusHandler::runMMZakLoader()
       writePinDATA(HIGH);
       delayMicrosecondsISafe(3);
 
+      // The computer can pause a long time between sectors (title screen,
+      // cutscenes), so this wait stays open until the next command or reset.
       while( readPinDATA() )
-        if( !isResetPinIdle() ) { done = true; break; }
+      {
+        if( mmzakResetHeld() ) { done = true; break; }
+      }
       if( done ) break;
 
       writePinCLK(HIGH);
 
-      uint8_t track, sector, command;
+      uint8_t track = 0, sector = 0, command = 0;
       noInterrupts();
       bool ok = receiveMMZakByte(track) && receiveMMZakByte(sector)
              && receiveMMZakByte(command);

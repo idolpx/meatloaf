@@ -474,6 +474,8 @@ protected:
   bool     dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx) override;
   void     dosReset() override;
   uint8_t  dosDeviceNumber() override;
+  bool     dosWriteProtected() override;
+  void     dosSetWriteProtected(bool enable) override;
   void     dosSleepDevice(uint8_t devnr) override;
   void     dosWakeDevice(uint8_t devnr) override;
   bool     dosUseVDrive() override;
@@ -489,6 +491,7 @@ protected:
   uint8_t m_statusCode, m_statusTrk, m_statusSec, m_numOpenChannels;
   std::string m_statusMessage;   // when non-empty, replaces getStatus()'s canned text
   bool m_utf8Mode = false;       // runtime-only per-drive UTF-8 passthrough
+  bool m_writeProtected = false; // runtime-only per-drive write protect (W-1)
 //#ifdef USE_VDRIVE
   VDrive   *m_vdrive;
 //#endif

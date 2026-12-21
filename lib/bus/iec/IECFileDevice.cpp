@@ -858,6 +858,27 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
       if( flVariant!=IEC_FLV_NONE && !isFastLoaderEnabled(iecFastLoadFamily(flVariant)) )
         { flDisabled = flVariant; flVariant = IEC_FLV_NONE; flMatched = false; }
     }
+  else if( m_writeBufferLen>=2 && cmd[0]=='U' )
+    {
+      // U3..U8 / UC..UH jump to $0500+3*n in drive RAM. sd2iec runs the
+      // fastloader handler lookup for these just like an M-E (Maniac Mansion
+      // starts its loader with U3).
+      char u = cmd[1];
+      uint8_t n = 0xFF;
+      if( u>='3' && u<='8' ) n = u - '3';
+      else if( u>='C' && u<='H' ) n = u - 'C';
+      if( n!=0xFF )
+        {
+          flIsExec  = true;
+          flAddress = 0x0500 + n*3;
+          flCrc     = m_fastload.crc();
+          flRxtx    = m_fastload.rxtx();
+          flVariant = m_fastload.memExec(flAddress, &flParam, &flMatched);
+
+          if( flVariant!=IEC_FLV_NONE && !isFastLoaderEnabled(iecFastLoadFamily(flVariant)) )
+            { flDisabled = flVariant; flVariant = IEC_FLV_NONE; flMatched = false; }
+        }
+    }
 #endif
 
   // --------------------------- EPYX FastLoad ----------------------------
