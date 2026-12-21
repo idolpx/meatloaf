@@ -20,8 +20,8 @@
 #include <unity.h>
 #include <string>
 #include <vector>
-#include "network/ws_proto.h"
-#include "network/ws_stream.h"
+#include "network/ws/ws_proto.h"
+#include "network/ws/ws_stream.h"
 #include "string_utils.h"
 #include <algorithm>
 #include <deque>

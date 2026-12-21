@@ -19,7 +19,7 @@
 //
 // lib/console and lib/device are not compiled in the native environment, and
 // lib/modem deliberately depends on neither -- so the parser, settings, result
-// codes, escape detector and phonebook are all reachable here. TelnetMStream
+// codes, escape detector and phonebook are all reachable here. TELNETMStream
 // (lib/meatloaf/network/telnet.cpp) is reachable too, via a FakeMStream
 // standing in for the tcp:// transport -- see the telnet_stream section below
 // for why that is safe (createStream(), the one thing that actually dials
@@ -950,7 +950,7 @@ void test_phonebook_lists_in_numeric_order(void)
     TEST_ASSERT_EQUAL_STRING("10", all[2].number.c_str());
 }
 
-#include "telnet_filter.h"
+#include "../../../lib/meatloaf/network/telnet/telnet_filter.cpp"
 
 // ------------------------------------------------------------- telnet_filter
 
@@ -1064,13 +1064,13 @@ void test_telnet_calls_after_end_are_inert(void)
 
 // ------------------------------------------------------------- telnet_stream
 //
-// TelnetMStream (lib/meatloaf/network/telnet.cpp) decorates an inner
+// TELNETMStream (lib/meatloaf/network/telnet.cpp) decorates an inner
 // MStream -- normally TCPMStream -- with the filter tested above. FakeMStream
 // stands in for that inner transport with a scripted read() queue, so the
 // EOF/idle distinction, lazy open and waitReadable's timing can be driven
 // deterministically with no real socket. createStream() (the one thing that
 // touches MFSOwner, to dial tcp://) is deliberately never called from here --
-// every test below constructs TelnetMStream directly, as Task 9-11's dial
+// every test below constructs TELNETMStream directly, as Task 9-11's dial
 // code and iecChannelHandlerFile both do once they hold a stream.
 
 #include "network/telnet.h"
@@ -1143,7 +1143,7 @@ public:
         // records that in its own eof_ and answers isOpen() false from then
         // on -- the local descriptor stays valid after a remote FIN, so
         // read() is the only place the hangup is observable. Model that here
-        // or every assertion about a drained-EOF TelnetMStream is made
+        // or every assertion about a drained-EOF TELNETMStream is made
         // against an inner stream that behaves as no real one does.
         if (n == 0 && !ev.is_no_data)
             closed = true;
@@ -1190,7 +1190,7 @@ void test_telnet_stream_drains_buffered_bytes_before_isopen_goes_false(void)
     push_bytes(*fake, "HELLO");
     push_eof(*fake);
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     uint8_t buf[8];
 
     // First read: opens lazily, pumps "HELLO" into rx_, hands back 2 bytes.
@@ -1231,7 +1231,7 @@ void test_telnet_stream_buffered_bytes_outlive_a_closed_inner_stream(void)
     auto fake = std::make_shared<FakeMStream>();
     push_bytes(*fake, "HELLO");
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     uint8_t buf[8];
 
     // Opens lazily, pumps "HELLO" into rx_, hands back 2. rx_ holds "LLO".
@@ -1262,7 +1262,7 @@ void test_telnet_stream_lazy_opens_on_first_read(void)
     auto fake = std::make_shared<FakeMStream>();
     push_eof(*fake);  // so the pump the lazy open triggers returns quickly
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     TEST_ASSERT_FALSE(fake->opened);
 
     uint8_t buf[8];
@@ -1283,7 +1283,7 @@ void test_telnet_stream_drained_eof_does_not_resurrect_or_clear_error(void)
 {
     auto fake = std::make_shared<FakeMStream>();
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     uint8_t buf[8];
 
     // Open the stream on a live (not yet EOF) connection, so the failing
@@ -1328,7 +1328,7 @@ void test_telnet_stream_eos_is_false_while_idle_true_once_finished(void)
     auto fake = std::make_shared<FakeMStream>();
     // Queue left empty: every read() returns the idle sentinel.
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     uint8_t buf[8];
     TEST_ASSERT_EQUAL_UINT32(0, ts.read(buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_UINT32(0, ts.available());
@@ -1346,7 +1346,7 @@ void test_telnet_stream_write_reports_a_transmit_failure(void)
     auto fake = std::make_shared<FakeMStream>();
     fake->write_should_fail = true;
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     const uint8_t data[] = { 'a', 'b', 'c' };
     TEST_ASSERT_EQUAL_UINT32(0, ts.write(data, sizeof(data)));
     TEST_ASSERT_EQUAL_UINT(1, ts.error());
@@ -1359,7 +1359,7 @@ void test_telnet_stream_waitreadable_returns_promptly_once_eof_is_discovered(voi
     auto fake = std::make_shared<FakeMStream>();
     push_eof(*fake);  // queued, not yet read
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
 
     // Open via write() rather than read(), so the queued EOF event is still
     // untouched going into the wait below.
@@ -1390,7 +1390,7 @@ void test_telnet_stream_waitreadable_measures_real_elapsed_time(void)
     auto fake = std::make_shared<FakeMStream>();
     // Queue left empty (idle sentinel) so the opening read does not set eof_.
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     uint8_t buf[8];
     ts.read(buf, sizeof(buf));
     TEST_ASSERT_TRUE(ts.isOpen());
@@ -1420,7 +1420,7 @@ void test_telnet_stream_write_side_drained_eof_does_not_clear_pending_error(void
 {
     auto fake = std::make_shared<FakeMStream>();
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     uint8_t buf[8];
 
     // Open via write(), not read() -- the discriminator this test needs.
@@ -1458,8 +1458,8 @@ void test_telnet_stream_write_side_drained_eof_does_not_clear_pending_error(void
 // (fix round 3, FINDING 1) Covers the `inner_->isOpen() == false` branch in
 // open() -- calling inner_->open() again to redial. No existing test reached
 // it past the very first open() of a fresh pair: FakeMStream never closes
-// itself on EOF, and nothing called TelnetMStream::close() before this.
-// An explicit close() DOES close the inner transport (TelnetMStream::close()
+// itself on EOF, and nothing called TELNETMStream::close() before this.
+// An explicit close() DOES close the inner transport (TELNETMStream::close()
 // calls inner_->close()), so the next lazy-open genuinely finds
 // inner_->isOpen() false and must redial.
 void test_telnet_stream_explicit_close_then_reopen_redials_inner(void)
@@ -1467,7 +1467,7 @@ void test_telnet_stream_explicit_close_then_reopen_redials_inner(void)
     auto fake = std::make_shared<FakeMStream>();
     // Idle sentinel: opens cleanly without reaching EOF.
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     uint8_t buf[8];
 
     TEST_ASSERT_EQUAL_UINT32(0, ts.read(buf, sizeof(buf)));  // lazy-opens
@@ -1497,7 +1497,7 @@ void test_telnet_stream_eos_lazy_opens_a_fresh_stream(void)
     auto fake = std::make_shared<FakeMStream>();
     push_bytes(*fake, "HI");
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     TEST_ASSERT_FALSE(fake->opened);  // exactly what createStream() hands back
 
     TEST_ASSERT_FALSE(ts.eos());
@@ -1512,7 +1512,7 @@ void test_telnet_stream_waitreadable_lazy_opens_a_fresh_stream(void)
     auto fake = std::make_shared<FakeMStream>();
     push_bytes(*fake, "HI");
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     TEST_ASSERT_FALSE(fake->opened);
 
     TEST_ASSERT_TRUE(ts.waitReadable(1000));
@@ -1534,7 +1534,7 @@ void test_telnet_stream_waitreadable_does_not_hot_spin_on_an_instant_inner(void)
     auto fake = std::make_shared<FakeMStream>();
     fake->instant_wait = true;   // returns false without blocking
 
-    TelnetMStream ts("telnet://test:23", fake);
+    TELNETMStream ts("telnet://test:23", fake);
     uint8_t buf[8];
     TEST_ASSERT_EQUAL_UINT32(0, ts.read(buf, sizeof(buf)));  // lazy-open, no data
     fake->wait_call_count = 0;                               // count the loop only

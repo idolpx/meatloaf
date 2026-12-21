@@ -34,20 +34,20 @@
 #include "../../../lib/modem/at_result.cpp"
 #include "../../../lib/modem/escape.cpp"
 #include "../../../lib/modem/phonebook.cpp"
-#include "../../../lib/modem/telnet_filter.cpp"
+#include "../../../lib/meatloaf/network/telnet/telnet_filter.cpp"
 
-// TelnetMStream (Task 8 fix round 2). telnet.cpp is a decorator over
+// TELNETMStream (Task 8 fix round 2). telnet.cpp is a decorator over
 // lib/meatloaf/meatloaf.h's MStream/MFile -- unlike everything above, this
 // one line DOES pull MFile/MFSOwner into this suite. It is safe: the only
-// thing telnet.cpp calls that touches MFSOwner is TelnetMFile::createStream()
+// thing telnet.cpp calls that touches MFSOwner is TELNETMFile::createStream()
 // (a live TCP dial, deliberately never exercised here -- see
-// test_modem_at.cpp's telnet_stream tests, which construct TelnetMStream
-// directly against a FakeMStream and never build a TelnetMFile). The three
+// test_modem_at.cpp's telnet_stream tests, which construct TELNETMStream
+// directly against a FakeMStream and never build a TELNETMFile). The three
 // lib/utils files below have nothing to do with sockets; they are pulled in
-// because TelnetMFile::createStream() is telnet.cpp's one out-of-line virtual
+// because TELNETMFile::createStream() is telnet.cpp's one out-of-line virtual
 // method, which under the Itanium C++ ABI makes telnet.cpp the "key function"
-// translation unit that must emit TelnetMFile's full vtable -- including the
-// MFile default virtuals (isText(), fullUrl()) that TelnetMFile does not
+// translation unit that must emit TELNETMFile's full vtable -- including the
+// MFile default virtuals (isText(), fullUrl()) that TELNETMFile does not
 // override, which call mstr::isText()/startsWith()/endsWith(). Exactly the
 // same trio, for exactly the same underlying reason (a concrete MStream/MFile
 // subclass drags in its inherited virtuals' default bodies), is already
