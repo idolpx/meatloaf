@@ -275,8 +275,10 @@ void HTTPMStream::performJsonQuery(const std::string& pointer) {
     }
     cJSON_Delete(root);
 
-    // Convert result to PETSCII for C64 display
-    _queryResult = mstr::toPETSCII2(_queryResult);
+    // Convert result to PETSCII for C64 display unless drive is in UTF8:1 mode
+    if (!_utf8Mode) {
+        _queryResult = mstr::toPETSCII2(_queryResult);
+    }
 
     _queryRequested = true;
     Debug_printv("JSON query: %s -> %zu bytes", pointer.c_str(), _queryResult.size());
@@ -296,11 +298,15 @@ void HTTPMStream::performHtmlQuery(const std::string& cmd) {
         return;
     }
 
+    auto encodeOut = [this](const std::string& s) -> std::string {
+        return _utf8Mode ? s : mstr::toPETSCII2(s);
+    };
+
     HtmlQuerySpec spec;
     std::string err;
     if (!parseHtmlQueryCommand(cmd, spec, err)) {
         ctx.responseStatus = -99;
-        _queryResult = mstr::toPETSCII2(err);
+        _queryResult = encodeOut(err);
         _queryRequested = true;
         Debug_printv("HTML query: syntax error (%s) for '%s'", err.c_str(), cmd.c_str());
         return;
@@ -310,7 +316,7 @@ void HTTPMStream::performHtmlQuery(const std::string& cmd) {
         _htmlEngine = std::unique_ptr<HtmlQueryEngine>(new (std::nothrow) HtmlQueryEngine());
         if (!_htmlEngine) {
             ctx.responseStatus = -99;
-            _queryResult = mstr::toPETSCII2("HTML parse error");
+            _queryResult = encodeOut("HTML parse error");
             _queryRequested = true;
             return;
         }
@@ -319,7 +325,7 @@ void HTTPMStream::performHtmlQuery(const std::string& cmd) {
     if (!_htmlEngine->isParsed()) {
         if (!_htmlEngine->parse(reinterpret_cast<const char*>(_bodyCapture.data()), _bodyCapture.size(), err)) {
             ctx.responseStatus = -99;
-            _queryResult = mstr::toPETSCII2(err);
+            _queryResult = encodeOut(err);
             _queryRequested = true;
             Debug_printv("HTML query: parse failed (%s)", err.c_str());
             return;
@@ -329,7 +335,7 @@ void HTTPMStream::performHtmlQuery(const std::string& cmd) {
     std::string rawResult;
     if (!_htmlEngine->query(spec, rawResult, err)) {
         ctx.responseStatus = -99;
-        _queryResult = mstr::toPETSCII2(err);
+        _queryResult = encodeOut(err);
         _queryRequested = true;
         Debug_printv("HTML query: query failed (%s) for '%s'", err.c_str(), cmd.c_str());
         return;
@@ -343,10 +349,10 @@ void HTTPMStream::performHtmlQuery(const std::string& cmd) {
         return;
     }
 
-    // Convert result to PETSCII for C64 display (matches 'j' encoding)
-    _queryResult = mstr::toPETSCII2(rawResult);
+    // Return raw UTF-8 when drive is in UTF8:1 mode, or PETSCII for classic C64 clients
+    _queryResult = encodeOut(rawResult);
     _queryRequested = true;
-    Debug_printv("HTML query: '%s' -> %zu bytes", cmd.c_str(), _queryResult.size());
+    Debug_printv("HTML query: '%s' -> %zu bytes (utf8=%d)", cmd.c_str(), _queryResult.size(), _utf8Mode);
 }
 #endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
 
@@ -371,17 +377,23 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
     // U8Char utf8map maps these to ASCII lowercase 0x61-0x7A. So toUTF8()
     // already lowercases as a natural consequence of the PETSCII→ASCII
     // mapping — no separate toLower() needed here.
-    c = mstr::toUTF8(c);
+    if (!_utf8Mode) {
+        c = mstr::toUTF8(c);
+    }
 
     // 'r-h' / 'r-b' -- reposition cursor in response buffer
     if (c.size() >= 3 && (c[0] == 'r' || c[0] == 'R') && c[1] == '-') {
         switch (c[2]) {
             case 'h': case 'H':
+                _statusRequested = false;
+                _headersRequested = true;
                 _responseBufPos = _statusEnd;
                 _position = _responseBufPos;
-                _size = (uint32_t)_responseBuffer.size();
+                _size = _headersEnd;
                 return true;
             case 'b': case 'B':
+                _statusRequested = false;
+                _headersRequested = false;
                 _responseBufPos = _headersEnd;
                 _position = _responseBufPos;
                 _size = (uint32_t)_responseBuffer.size();
@@ -394,6 +406,8 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
     if (c == "s" || c == "S") {
         fullMode = FullModeState::RESPONSE_HEADERS;
         _queuedSend = true;
+        _statusRequested = false;
+        _headersRequested = false;
 #if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
         if (_htmlEngine) _htmlEngine->reset();
         _pendingHtmlQuery.clear();
@@ -416,6 +430,7 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
         _headersEnd = 0;
         fullMode = FullModeState::BUILDING_REQUEST;
         _statusRequested = false;
+        _headersRequested = false;
         _queuedSend = false;
         _queryRequested = false;
         _queryResult.clear();
@@ -436,6 +451,7 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
         mstr::toLower(lower);
         if (lower == "status") {
             _statusRequested = true;
+            _headersRequested = false;
             _responseBufPos = 0;
             _position = 0;  // sync for available()/eos()
             return true;
@@ -449,6 +465,8 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
     // buffer content (e.g. "Co" from "Content-Type") that would appear
     // before the JSON result.
     if (c.size() >= 2 && (c[0] == 'j' || c[0] == 'J') && c[1] == ' ') {
+        _statusRequested = false;
+        _headersRequested = false;
         _pendingJsonPointer = c.substr(2);
         mstr::trim(_pendingJsonPointer);
 #if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
@@ -475,6 +493,8 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
     // Must be checked BEFORE the 'h' request-header rule because CSS selectors
     // commonly contain ':' (e.g. li:first-child) and 'hq:mode' uses ':'.
     if (isHtmlQueryCommand(c)) {
+        _statusRequested = false;
+        _headersRequested = false;
         _pendingJsonPointer.clear();
         _pendingHtmlQuery = c;
         Debug_printv("HQCMD: '%s' body=%zu", _pendingHtmlQuery.c_str(), _bodyCapture.size());
@@ -1068,6 +1088,7 @@ uint32_t HTTPMStream::read(uint8_t* buf, uint32_t size) {
         if (_responseBufPos >= _responseBuffer.size()) {
             _position = _size = (uint32_t)_responseBuffer.size();
             _statusRequested = false;
+            _headersRequested = false;
             return 0;
         }
         if (_statusRequested) {
@@ -1081,6 +1102,23 @@ uint32_t HTTPMStream::read(uint8_t* buf, uint32_t size) {
                 return 0;
             }
             uint32_t remaining = _statusEnd - _responseBufPos;
+            uint32_t toCopy = std::min(remaining, size);
+            memcpy(buf, _responseBuffer.data() + _responseBufPos, toCopy);
+            _responseBufPos += toCopy;
+            _position = _responseBufPos;
+            _error = 0;
+            return toCopy;
+        }
+        if (_headersRequested) {
+            if (_responseBufPos >= _headersEnd) {
+                // Headers section fully served — stop at blank-line terminator
+                // instead of streaming the entire HTML body during `r-h`.
+                _responseBufPos = (uint32_t)_responseBuffer.size();
+                _position = _responseBufPos;
+                _headersRequested = false;
+                return 0;
+            }
+            uint32_t remaining = _headersEnd - _responseBufPos;
             uint32_t toCopy = std::min(remaining, size);
             memcpy(buf, _responseBuffer.data() + _responseBufPos, toCopy);
             _responseBufPos += toCopy;

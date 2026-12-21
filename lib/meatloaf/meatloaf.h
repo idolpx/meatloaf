@@ -179,6 +179,10 @@ public:
     // anything correctly ignore it.
     virtual void setConnectTimeout(uint32_t ms) { (void)ms; };
 
+    // Enable native UTF-8 passthrough (no PETSCII conversion) for command/query
+    // streams opened by an IEC drive with UTF8:1 active.
+    virtual void setUtf8Mode(bool on) { (void)on; };
+
     // Relative-file access. A stream whose selected entry is a CBM REL file
     // reports its record length and hands out the storage RELMStream layers
     // its record semantics on; everything else answers 0 / nullptr.
