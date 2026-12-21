@@ -75,10 +75,11 @@ cleared on the Meatloaf side.
   `(mp4 links may need hls on this apple tv)`. A dead or refused link gives the same message.
 - `pause`, `resume`, `stop` and the status line (state, position, length, link) work. When an item
   ends the status reports `idle`.
-- `seek`, `ff` and `rew` answer `seek not supported on this apple tv`. Volume, mute, `next` and
-  `prev` are not supported.
+- `seek <n>`, `seek +n` / `seek -n`, `ff [n]` and `rew [n]` (default 30 seconds) work. The TV
+  reports the new position about 2 seconds late, so a status read right after a seek can still show
+  the old time for a moment. Volume, mute, `next` and `prev` are not supported.
 - Pictures answer `not supported on this apple tv`.
-- YouTube links are refused.
+- **YouTube links play** in the YouTube app on the TV (see the next section).
 
 **Apple TV 2nd and 3rd generation** (the Apple TV 3 is from 2012, and what it plays is narrow):
 
@@ -97,6 +98,29 @@ cleared on the Meatloaf side.
 - A picture shows as `playing` with no time; `pause` and `seek` answer `not supported for images`.
   Meatloaf streams the picture to the Apple TV as it reads it, so it is never stored on Meatloaf; a
   picture must arrive within about 15 seconds of being opened.
+
+## YouTube on an Apple TV HD or 4K
+
+`play <YouTube link>` (or `cast://<name>#<YouTube link>`) wakes the Apple TV if it is asleep, opens
+the YouTube app and starts the video. Meatloaf talks to the TV a second way for this (the Companion
+and remote-control links), using the same pairing as ordinary links: no second PIN.
+
+- **The TV set may stay off.** Meatloaf wakes the Apple TV box, but the TV only follows if HDMI-CEC
+  is on: turn on **Settings > Remotes and Devices > Control TVs and Receivers** on the Apple TV, and
+  the CEC option of the TV itself (LG calls it SimpLink). Otherwise turn the TV on by hand.
+- **Profile picker.** YouTube may ask who is watching before it plays, in particular after the box
+  has slept. Meatloaf cannot choose for you: pick a profile with the Apple TV remote and the video
+  starts by itself. Until then the status line reads like `buffering` with a note that the TV is
+  waiting. If nobody picks within 5 minutes the status goes back to `idle`.
+- **"Open in YouTube?"** The first time ever, tvOS asks this. Meatloaf never answers it: press
+  Open on the remote.
+- `pause`, `resume`, `seek`, `ff`, `rew` and the status line (title, time, length) work like for
+  any other link. Playing another link replaces the video; so does another YouTube link.
+- **`stop` pauses.** YouTube refuses the TV's stop command, so `stop` pauses the video, which stays
+  frozen on the screen, and the status reads `idle`. Playing something else, or leaving the app,
+  clears it.
+- During a YouTube seek the TV reports `paused` for a few seconds while the new spot loads.
+- If the YouTube app is missing the answer says so.
 
 ## Keeping the video playing
 

@@ -27,6 +27,10 @@ What the user saw:
 | Closed | the profile picker only |
 | Already playing | nothing, it switches at once |
 
+**Correction (2026-12-20, built firmware):** the picker does not always show for a closed app. It
+was seen after the box had slept; with the app swiped closed and the box awake, and from a C64 with
+the app open, the video started at once. The picker depends on more than whether the app is open.
+
 After a profile is picked the linked video starts by itself. "Accepted" therefore does not mean
 playing: the driver must wait for now-playing status and say what the TV is waiting for.
 

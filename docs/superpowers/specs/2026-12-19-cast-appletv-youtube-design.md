@@ -1,6 +1,6 @@
 # YouTube and seek on tvOS Apple TVs
 
-Date: 2026-12-19. Status: approved by the user 2026-12-19.
+Date: 2026-12-19. Status: built and hardware-verified 2026-12-20 (see AGENTS.md, December 2026).
 Changed while planning: ordinary links already show their time, so MRP is used only for YouTube and
 for seeking; the time is worked out on the TV's clock.
 Measurements: [findings](../findings/2026-12-19-youtube-on-apple-tv-findings.md).
@@ -70,11 +70,13 @@ Two services on the TV, each with its own encrypted connection, both using the A
 
 ### `play` with a YouTube link
 
-1. Stop Meatloaf's own video, if it has one running on this TV.
-2. Find the Companion port: an mDNS lookup when the first YouTube link is played, matched by IP
+1. Find the Companion port: an mDNS lookup when the first YouTube link is played, matched by IP
    address and remembered. `ls cast://` does not get slower.
-3. Connect, pair-verify, `_systemInfo`, `_sessionStart`.
-4. Open MRP, so no status is missed.
+2. Connect, pair-verify, `_systemInfo`, `_sessionStart`.
+3. Open MRP, so no status is missed.
+4. Only now stop Meatloaf's own video, if it has one running on this TV (as built, 2026-12-20: a
+   failed YouTube play must not cost the user the running video; playing YouTube over an ordinary
+   video also switches by itself with no sound from the old one).
 5. Send the wake command, then `_launchApp` with `youtube://www.youtube.com/watch?v=<id>`. On
    `Open URL failed` try again each second, for up to 6 s, because a TV that is waking refuses.
 6. Still refused: ask for the app list, to choose between the two messages above.
