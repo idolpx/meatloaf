@@ -6,7 +6,9 @@
 #include "../Helpers/PWDHelpers.h"
 #include "../../www/ws/activity.h"
 #include "../../device/iec/meatloaf.h"
+#include "../../config-ml/mlConfig.h"
 #include "../console_cancel.h"
+#include "IECDiskCommands.h"
 #include "../dos_encode.h"
 #include "../dos_transfer.h"
 #include "string_utils.h"
@@ -15,7 +17,14 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
+#include <esp_rom_crc.h>
+#endif
 
 #ifdef BUILD_IEC
 static const char *deviceTypeLabel(uint8_t devnr)
@@ -28,25 +37,148 @@ static const char *deviceTypeLabel(uint8_t devnr)
     return "meatloaf";
 }
 
+// What a probe found, in one word. A device at a printer address is never sent
+// a command (it would print it), so that is all that can be said about it.
+static const char *deviceKindLabel(uint8_t kind)
+{
+    switch (kind)
+    {
+    case IEC_KIND_DRIVE:   return "drive";
+    case IEC_KIND_PRINTER: return "printer";
+    default:               return "unknown";
+    }
+}
+
+// Switch a virtual device off at an ID where a physical device answered, and
+// record it in devices.iec.<id>.enabled. Written straight into mlConfig rather
+// than through iecDrive::persistConfig() because a clash can be with a printer,
+// a network device or the Meatloaf drive itself, and only iecDrive has one.
+static void recordVirtualDisabled(uint8_t devnr)
+{
+    auto &iec = json_object_at(json_object_at(mlConfig.data(), "devices"), "iec");
+    auto &entry = json_object_at(iec, std::to_string(devnr).c_str());
+    entry["enabled"] = 0;
+}
+
+// Physical devices the last "iec scan" found are kept in devices.json, on
+// that ID's entry: devices.iec.<id>.physical = true, .type = the device kind
+// ("drive", "printer") and .model = the drive model ("1571", "SD2IEC"); .name
+// is the user's and is left alone. So the
+// list survives a reboot. The bus cannot be probed for a status listing (the
+// computer may be using it), so "iec" reports what the scan saw.
+static const psram_json *iecEntry(uint8_t devnr)
+{
+    const psram_json &root = mlConfig.data();
+    if (!root.is_object() || !root.contains("devices")) return nullptr;
+    const psram_json &devices = root.at("devices");
+    if (!devices.is_object() || !devices.contains("iec")) return nullptr;
+    const psram_json &iec = devices.at("iec");
+    std::string id = std::to_string(devnr);
+    if (!iec.is_object() || !iec.contains(id)) return nullptr;
+    const psram_json &entry = iec.at(id);
+    return entry.is_object() ? &entry : nullptr;
+}
+
+static bool isPhysical(uint8_t devnr)
+{
+    const psram_json *entry = iecEntry(devnr);
+    return entry != nullptr && json_int(*entry, "physical", 0) != 0;
+}
+
+static void recordPhysical(uint8_t devnr, const char *kind, const char *model)
+{
+    auto &iec = json_object_at(json_object_at(mlConfig.data(), "devices"), "iec");
+    auto &entry = json_object_at(iec, std::to_string(devnr).c_str());
+    entry["physical"] = true;
+    entry["type"] = kind;
+    entry["model"] = model;    // "" when the model is not known (a printer)
+}
+
+// Nothing answered at this ID: keep the entry, mark it virtual (no model).
+static void forgetPhysical(uint8_t devnr)
+{
+    if (!isPhysical(devnr)) return;
+    auto &iec = json_object_at(json_object_at(mlConfig.data(), "devices"), "iec");
+    auto &entry = json_object_at(iec, std::to_string(devnr).c_str());
+    entry["physical"] = false;
+    entry.erase("model");
+}
+
+static bool anyPhysical()
+{
+    for (uint8_t devnr = 0; devnr <= 30; devnr++)
+        if (isPhysical(devnr)) return true;
+    return false;
+}
+
+// One device ID: the physical device the last scan found there, else the
+// virtual device (active or inactive). A physical device owns its ID, so the
+// virtual one behind it is not listed. Returns false when there is neither.
+static bool printDeviceLines(uint8_t devnr)
+{
+    if (isPhysical(devnr))
+    {
+        const psram_json *entry = iecEntry(devnr);
+        Serial.printf(" #%-2u: %-8s  physical  %s\r\n", devnr,
+                      json_str(*entry, "type", "unknown").c_str(),
+                      json_str(*entry, "model").c_str());
+        return true;
+    }
+    IECDevice *dev = IEC.findDevice(devnr, true);
+    if (dev == nullptr)
+        return false;
+    Serial.printf(" #%-2u: %-8s  %s\r\n", devnr, deviceTypeLabel(devnr),
+                  dev->isActive() ? "active" : "inactive");
+    return true;
+}
+
 static void iecStatus()
 {
     Serial.printf("IEC bus: %s\r\n", IEC.isEnabled() ? "enabled" : "disabled");
 
-    if (IEC.m_numDevices == 0)
-    {
+    bool any = false;
+    for (uint8_t devnr = 0; devnr <= 30; devnr++)
+        any |= printDeviceLines(devnr);
+
+    if (!any)
         Serial.printf("No devices attached.\r\n");
-        return;
+    if (!anyPhysical())
+        Serial.printf("(physical devices are listed after \"iec scan\")\r\n");
+}
+
+static iecDrive *findDrive(uint8_t devnr);
+
+// "iec <id>": one device's line from iecStatus(), plus where a drive is and
+// how many channels it has open. The DOS status is not shown: reading it
+// would consume what the computer reads next on channel 15.
+static int iecDeviceStatus(const char *arg)
+{
+    int value = atoi(arg);
+    if (value < 0 || value > 30)
+    {
+        Serial.printf("Invalid device ID. Must be 0-30.\r\n");
+        return EXIT_FAILURE;
+    }
+    uint8_t devnr = static_cast<uint8_t>(value);
+
+    if (IEC.findDevice(devnr, true) == nullptr && !isPhysical(devnr))
+    {
+        Serial.printf("No device #%u attached%s.\r\n", devnr,
+                      anyPhysical() ? "" : " (physical devices are known after \"iec scan\")");
+        return EXIT_FAILURE;
     }
 
-    Serial.printf("Attached devices:\r\n");
-    for (uint8_t i = 0; i < IEC.m_numDevices; i++)
+    if (!IEC.isEnabled())
+        Serial.printf("IEC bus: disabled\r\n");
+    printDeviceLines(devnr);
+
+    iecDrive *drive = isPhysical(devnr) ? nullptr : findDrive(devnr);
+    if (drive != nullptr)
     {
-        IECDevice *dev = IEC.m_devices[i];
-        Serial.printf(" #%-2d: %-8s  %s\r\n",
-                      dev->getDeviceNumber(),
-                      deviceTypeLabel(dev->getDeviceNumber()),
-                      dev->isActive() ? "active" : "inactive");
+        Serial.printf("  directory: %s\r\n", drive->getCWD().c_str());
+        Serial.printf("  open channels: %u\r\n", (unsigned) drive->getNumOpenChannels());
     }
+    return EXIT_SUCCESS;
 }
 
 static int iecScan(int argc, char **argv)
@@ -85,7 +217,8 @@ static int iecScan(int argc, char **argv)
     Serial.printf("Scanning IEC devices in range %u-%u ...\r\n", first, last);
 
     IECHost host(IEC);
-    int found = host.scanBus(first, last);
+    bool truncated = false;
+    int found = host.scanBus(first, last, &truncated);
 
     if (found < 0)
     {
@@ -93,15 +226,30 @@ static int iecScan(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    if (found == 0)
+    // Forget what an earlier scan found in this range; record what this one finds.
+    for (uint8_t devnr = first; devnr <= last && devnr <= 30; devnr++)
+        forgetPhysical(devnr);
+
+    if (found == 0 && !truncated)
     {
         Serial.printf("No physical IEC devices discovered.\r\n");
+        Serial.printf("Last host error: %s. Lines then: ATN%s CLK%s DATA%s\r\n",
+                      host.lastError(),
+                      (host.lastLevels() & 1) ? "[0]" : "[1]",
+                      (host.lastLevels() & 2) ? "[0]" : "[1]",
+                      (host.lastLevels() & 4) ? "[0]" : "[1]");
+        Serial.printf("ATN ack %lu us. DATA trace 0x%02X (bit 0 = 300 us after ATN, then every 150 us; 1 = DATA low).\r\n",
+                      (unsigned long)host.lastAtnAckUs(), host.lastDataTrace());
+        mlConfig.save();    // drops devices an earlier scan found here
         return EXIT_SUCCESS;
     }
 
     // scanBus() pre-populates an entry for every ID in the scanned range, whether
     // or not anything responded, so only entries with present==true are real.
-    Serial.printf("Discovered %d physical IEC device(s):\r\n", found);
+    if (found > 0)
+        Serial.printf("Discovered %d physical IEC device(s):\r\n", found);
+
+    bool disabledAny = false;
     for (const auto &entry : host.getDevices())
     {
         if (!entry.second.present)
@@ -109,21 +257,537 @@ static int iecScan(int argc, char **argv)
 
         uint8_t devnr = entry.first;
         const auto &device = entry.second;
-        Serial.printf(" #%-2d:  %s\r\n", devnr, device.status);
+        Serial.printf(" #%-2d:  %-8s %s\r\n", devnr, deviceKindLabel(device.kind), device.status);
+        // The device's own failure, recorded by scanBus(). host.lastError()
+        // would be the last ID probed, usually an empty one. How it was found
+        // only matters next to a failure: many drives (a JiffyDOS 1541, a
+        // 1571) never hold DATA after LISTEN and are found by TALK as normal.
+        if (device.error[0] != '\0' && device.byTalk)
+            Serial.printf("          found by the talker turn-around; it did not keep DATA low after LISTEN\r\n");
+        if (device.error[0] != '\0')
+            Serial.printf("          %s. Lines at the failure: ATN%s CLK%s DATA%s\r\n",
+                          device.error,
+                          (device.errorLevels & 1) ? "[0]" : "[1]",
+                          (device.errorLevels & 2) ? "[0]" : "[1]",
+                          (device.errorLevels & 4) ? "[0]" : "[1]");
+
+        // After the error report above: detection runs its own transactions.
+        const char *type = "";
+        if (device.kind == IEC_KIND_DRIVE)
+        {
+            type = iecDriveName(host.detectDrive(devnr));
+            Serial.printf("          type[%s]\r\n", type);
+        }
+        if (devnr <= 30)
+            recordPhysical(devnr, deviceKindLabel(device.kind), type);
 
         // Only disable a virtual device if a physical device with the same ID
         // actually responded on the wire.
         IECDevice *virt = IEC.findDevice(devnr);
-        if (virt != nullptr)
+        if (virt != nullptr && virt->isActive())
         {
             virt->setActive(false);
             notify_activity("device" + std::to_string(devnr), "disabled", "conflicting physical device detected");
             Serial.printf(" #%-2d: disabled conflicting virtual %s device\r\n", devnr, deviceTypeLabel(devnr));
+            recordVirtualDisabled(devnr);
+            disabledAny = true;
         }
+    }
+
+    // The physical devices found, and any virtual device disabled for them:
+    // restoreActiveFromConfig() reads devices.iec.<id>.enabled back on every
+    // bus RESET, so a disable that is not saved lasts only until the C64
+    // resets. save() writes only when something changed.
+    mlConfig.save();
+    if (disabledAny)
+        Serial.printf("Conflict fix saved to devices.json.\r\n");
+
+    if (truncated)
+    {
+        Serial.printf("Scan stopped early: the bus became busy. Results are partial.\r\n");
+        return EXIT_FAILURE;
     }
 
     return EXIT_SUCCESS;
 }
+
+static int iecAtnTest(int argc, char **argv)
+{
+    uint32_t ms = 500;
+    if (argc >= 3)
+    {
+        int value = atoi(argv[2]);
+        if (value < 10 || value > 5000)
+        {
+            Serial.printf("Hold time must be 10-5000 ms.\r\n");
+            return EXIT_FAILURE;
+        }
+        ms = static_cast<uint32_t>(value);
+    }
+
+    IECHost host(IEC);
+    IECLineLevels levels = host.atnTest(ms);
+
+    Serial.printf("Held ATN for %u ms. Lines as read back:\r\n", (unsigned) ms);
+    Serial.printf("  ATN  %s\r\n", levels.atn ? "low" : "high");
+    Serial.printf("  CLK  %s\r\n", levels.clk ? "low" : "high");
+    Serial.printf("  DATA %s\r\n", levels.data ? "low" : "high");
+
+    if (levels.ackUs == 0xFFFFFFFFu)
+        Serial.printf("  No device acknowledged ATN within %u ms.\r\n", (unsigned) ms);
+    else
+        Serial.printf("  A device acknowledged ATN after %u us.\r\n", (unsigned) levels.ackUs);
+
+    if (!levels.idle)
+        Serial.printf("The bus was not idle before the test, so these levels are not certain.\r\n");
+
+    if (levels.atn)
+        Serial.printf("ATN works: the board pulls the line low.\r\n");
+    else
+        Serial.printf("ATN stayed high: this board cannot pull ATN low.\r\n");
+
+    return levels.atn ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+// Test the JiffyDOS host byte receive against one device: read the status line
+// with the JiffyDOS detection answer and the Jiffy byte receive, then read the
+// same line again with the standard protocol as the reference.
+// The transfer passes only when the drive answered the detection, the line
+// ended with EOI, it has the status shape "NN,message,NN,NN", and the standard
+// read returns the same bytes. The old reference read came back empty because
+// the Jiffy read uses the status line up; resetStatusChannel() fixes that, and
+// the Jiffy result cannot change after the fact.
+// Set in receiveJiffyByteHost()'s file (lib/bus/iec/protocol/jiffydos.cpp).
+extern uint8_t iecJiffyTraceOn;
+extern void iecJiffyTraceDump();
+
+// A status line is "NN,message,NN,NN": two digits, a message, then the track
+// and sector, two digits each. Checking the whole shape, not only the first
+// two digits, means a cut or shifted line cannot report PASS.
+static bool looksLikeStatusLine(const char *s, uint8_t n)
+{
+    if (n < 10) return false;
+
+    uint8_t commas = 0;
+    for (uint8_t i = 0; i < n; i++)
+        if (s[i] == ',') commas++;
+
+    return commas >= 3 &&
+           isdigit((unsigned char)s[0]) && isdigit((unsigned char)s[1]) &&
+           s[2] == ',' &&
+           s[n - 3] == ',' &&
+           isdigit((unsigned char)s[n - 2]) && isdigit((unsigned char)s[n - 1]);
+}
+
+static int iecJiffyTest(int argc, char **argv)
+{
+    // "iec jiffy disable" / "iec jiffy enable": the automatic use of the Jiffy
+    // byte protocol. It is on at boot, and every read asks for the drive's
+    // detection answer while it is on.
+    if (argc >= 3 &&
+        (strcmp(argv[2], "disable") == 0 || strcmp(argv[2], "enable") == 0))
+    {
+        bool on = strcmp(argv[2], "enable") == 0;
+        IECHost::setJiffyEnabled(on);
+        Serial.printf("JiffyDOS protocol %s\r\n", on ? "enabled" : "disabled");
+        return EXIT_SUCCESS;
+    }
+
+    // The test below forces a Jiffy read, so it cannot run while the protocol
+    // is off. Say so instead of showing a PASS that the setting forbids.
+    if (!IECHost::jiffyEnabled())
+    {
+        Serial.printf("JiffyDOS protocol is disabled: \"iec jiffy enable\"\r\n");
+        return EXIT_FAILURE;
+    }
+
+    uint8_t devnr = BUS_DEVICEID_SYSTEM;
+    if (argc >= 3)
+    {
+        int value = atoi(argv[2]);
+        if (value < 0 || value > 30)
+        {
+            Serial.printf("Invalid device ID. Must be 0-30.\r\n");
+            return EXIT_FAILURE;
+        }
+        devnr = static_cast<uint8_t>(value);
+    }
+
+    // "iec jiffy <id> t" turns the per-byte trace on or off. The receive
+    // timing is fixed in code: lib/bus/iec/protocol/jiffydos.cpp.
+    if (argc >= 4)
+    {
+        if (strcmp(argv[3], "t") == 0)
+            iecJiffyTraceOn = iecJiffyTraceOn ? 0 : 1;
+        else
+            Serial.printf("  timing is fixed in code; only \"t\" is taken here\r\n");
+    }
+
+    IECHost host(IEC);
+    char jiffy[64] = { 0 };
+    char reference[64] = { 0 };
+
+    // The Jiffy read goes first. The reference read comes after it, on a
+    // channel 15 reset the C64 way: the Jiffy bytes are already in the buffer,
+    // so the extra traffic cannot change the Jiffy result.
+    uint8_t nJiffy = host.readStatus(devnr, jiffy, sizeof(jiffy), true);
+    iecJiffyTraceDump();   // after the read, never between two bytes
+
+    bool answered = IEC.jiffyAnswered();
+    bool complete = host.lastStatusComplete();
+    bool shaped   = looksLikeStatusLine(jiffy, nJiffy);
+    const char *jiffyError = host.lastError();
+
+    // The truth about the Jiffy read: what the same line looks like when it is
+    // read again with the standard protocol. A corrupted Jiffy byte cannot
+    // match it, so a false PASS is impossible.
+    host.resetStatusChannel(devnr);
+    uint8_t nRef = host.readStatus(devnr, reference, sizeof(reference));
+    bool refOk = (nRef == nJiffy) && (strcmp(reference, jiffy) == 0);
+
+    bool pass = answered && complete && shaped && refOk;
+
+    char jiffyState[192];
+    IEC.debugState(jiffyState, sizeof(jiffyState));
+
+    Serial.printf("jiffy [%u] \"%s\"\r\n", (unsigned)nJiffy, jiffy);
+    Serial.printf("  crc32 jiffy %08lX\r\n",
+                  (unsigned long)esp_rom_crc32_le(0, (const uint8_t *)jiffy, nJiffy));
+    Serial.printf("iec   [%u] \"%s\"\r\n", (unsigned)nRef, reference);
+    Serial.printf("  crc32 std %08lX\r\n",
+                  (unsigned long)esp_rom_crc32_le(0, (const uint8_t *)reference, nRef));
+    Serial.printf("  state %s\r\n", jiffyState);
+    Serial.printf("detection answered %s\r\n", answered ? "yes" : "no");
+
+    // Say which check failed, so a FAIL is a finding and not a guess.
+    if (nJiffy == 0)
+        Serial.printf("  no status line: %s\r\n", jiffyError);
+    else
+    {
+        if (!complete)
+            Serial.printf("  the line stopped before EOI: %s\r\n", jiffyError);
+        if (!shaped)
+            Serial.printf("  not a status line shape: want \"NN,message,NN,NN\"\r\n");
+    }
+    if (!refOk)
+        Serial.printf("  the standard read does not match: [%u] \"%s\"\r\n",
+                      (unsigned)nRef, reference);
+
+    Serial.printf("Jiffy byte transfer: %s\r\n", pass ? "PASS" : "FAIL");
+
+    return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+// ---------------------------------------------------------------------------
+// "iec dir [id]" and "iec load [id] {filename}" -- the C64's open and read.
+//
+// Opening is the C64's OPEN:  LISTEN|id, OPEN|channel, filename, UNLISTEN.
+// Reading is the C64's INPUT#: TALK|id, REOPEN|channel, then the data bytes
+// until the drive sends EOI. The TALK byte carries the JiffyDOS detection, so
+// a drive that answers it is read with the Jiffy byte protocol and any other
+// drive falls back to standard IEC.
+// ---------------------------------------------------------------------------
+
+// Read the whole open stream and return the byte count, or -1 on an error.
+// showText prints the bytes as a listing (CR starts a new line) and drops the
+// two-byte load address that BASIC files start with.
+static long iecReadStream(uint8_t devnr, uint8_t channel, const char *filename,
+                          bool showText, char *why, size_t whyLen)
+{
+    IECHost host(IEC);
+
+    // 10 minutes: a whole file is read in one talk session at ~400 bytes/s.
+    host.setTimeout(600000);
+
+    if (!host.openForRead(devnr, channel, filename))
+    {
+        snprintf(why, whyLen, "OPEN \"%s\" failed: %s", filename, host.lastError());
+        return -1;
+    }
+
+    // A drive that has just opened a file holds the bus while it searches the
+    // disk, and a TALK sent during that search is never answered ("talker never
+    // released CLK"). It needs about a second to find the file.
+    //
+    // Do NOT read the status channel here to fill that time: after such a read
+    // the drive answers the status read that follows the FILE with a single
+    // junk byte flagged EOI, so the line is lost. Measured on 2026-12-13
+    // against a 1541 with a 75-byte file: the read after the file came back
+    // wrong in 4 of the 5 loads that had read the status after OPEN, and right
+    // in all 20 that had not.
+    vTaskDelay(pdMS_TO_TICKS(1000));
+
+    // Byte protocol, with the JiffyDOS variant when the drive answers the
+    // detection on TALK: measured faster than stock and proven on a 1541.
+    //
+    // The JiffyDOS LOAD block transfer (receiveJiffyBlockHost) is NOT used here.
+    // A 1541 with JiffyDOS 5.0/6.01 stays on the byte protocol after TALK 0x61,
+    // also with the detection on that byte and with the load address read
+    // first: measured on 2026-12-14, CLK low + DATA high for ~550us and then a
+    // byte, which is the byte protocol's "ready". The drive's block sender is
+    // a separate routine that the command sequence did not reach, so the block
+    // reader stays unused until its trigger is known.
+    uint32_t total = 0;
+    uint8_t *data = host.readFileToPsram(devnr, channel, total, true);
+    Serial.printf("  protocol: %s\r\n",
+                  host.lastReadUsedJiffy() ? "JiffyDOS" : "standard");
+
+    host.closeChannel(devnr, channel);
+
+    // The status channel says why a read stopped: 00, OK on a clean end.
+    char status[64] = { 0 };
+    if (host.readStatus(devnr, status, sizeof(status)) > 0)
+        Serial.printf("  status: %s\r\n", status);
+
+    if (data == nullptr)
+    {
+        // A drive that has nothing to send reports it on the status channel
+        // ("62, FILE NOT FOUND"); the bus error only says where the read
+        // stopped. Prefer the drive's own answer.
+        const char *reason = (status[0] != '\0' && strncmp(status, "00,", 3) != 0)
+                                 ? status
+                                 : host.lastError();
+        snprintf(why, whyLen, "read stopped after %lu bytes: %s",
+                 (unsigned long)total, reason);
+        return -1;
+    }
+
+    if (showText)
+    {
+        // the two-byte load address comes first, then the listing
+        for (uint32_t i = 2; i < total; i++)
+        {
+            uint8_t c = data[i];
+            if (c == 0x0D) Serial.printf("\r\n");
+            else if (c >= 0x20 && c < 0x7F) Serial.printf("%c", (char)c);
+            else Serial.printf(".");
+        }
+        Serial.printf("\r\n");
+    }
+
+    // The same file must give the same CRC on every run: that is the check
+    // that no byte was lost or repeated. The heap tag shows where the buffer
+    // lives - PSRAM on every board that has it.
+    Serial.printf("  crc32 %08lX in %s\r\n",
+                  (unsigned long)esp_rom_crc32_le(0, data, total),
+                  esp_ptr_external_ram(data) ? "PSRAM" : "internal RAM");
+
+    heap_caps_free(data);
+    return (long)total;
+}
+
+
+// ---------------------------------------------------------------------------
+// "iec save", "iec dump" and "iec write" -- moving files between the console's
+// own filesystem and a physical drive.
+// ---------------------------------------------------------------------------
+
+
+// Resolve a console path to an MFSOwner URL, as "cp" does: a relative name is
+// taken from the console's current path, a URL or an absolute path as written.
+std::string iecLocalPath(const char *arg)
+{
+    if (strstr(arg, "://") != nullptr) return arg;
+    if (arg[0] == '/' && arg[1] != '/') return arg;
+    std::string dir = ESP32Console::getCurrentPathUrl();
+    // The root path is "/": it must not become "//name", which is a
+    // directory, not a file.
+    if (!dir.empty() && dir.back() == '/') return dir + arg;
+    return dir + "/" + arg;
+}
+
+// The last path component: the name a saved file gets on the drive.
+static std::string iecBaseName(const char *path)
+{
+    std::string s(path);
+    size_t slash = s.find_last_of('/');
+    return (slash == std::string::npos) ? s : s.substr(slash + 1);
+}
+
+// A clean CBM status starts with "00": 00, OK,00,00. Anything else is the
+// drive's own reason for a failure.
+static bool iecIsOkStatus(const char *status)
+{
+    return status[0] == '0' && status[1] == '0';
+}
+
+
+static bool iecParseDevice(int argc, char **argv, uint8_t *devnr, int argIdx)
+{
+    *devnr = BUS_DEVICEID_SYSTEM;
+    if (argc <= argIdx) return true;
+
+    int value = atoi(argv[argIdx]);
+    if (value < 0 || value > 30)
+    {
+        Serial.printf("Invalid device ID. Must be 0-30.\r\n");
+        return false;
+    }
+    *devnr = static_cast<uint8_t>(value);
+    return true;
+}
+
+
+static int iecDir(int argc, char **argv)
+{
+    uint8_t devnr = 0;
+    if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
+
+    Serial.printf("directory of #%u ($):\r\n", (unsigned) devnr);
+
+    char why[96] = { 0 };
+    long bytes = iecReadStream(devnr, IEC_CHANNEL_LOAD, "$", true, why, sizeof(why));
+
+    // The listing ends with CR, so only add a line break if the last one is open
+    Serial.printf("\r\n%s: %ld bytes%s%s\r\n",
+                  bytes < 0 ? "FAIL" : "PASS",
+                  bytes < 0 ? 0L : bytes,
+                  why[0] ? " -- " : "", why);
+    return bytes < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
+
+static int iecLoad(int argc, char **argv)
+{
+    uint8_t devnr = 0;
+    if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
+
+    if (argc < 4)
+    {
+        Serial.printf("Usage: iec load [id] {filename}\r\n");
+        return EXIT_FAILURE;
+    }
+
+    const char *filename = argv[3];
+    Serial.printf("load \"%s\" from #%u:\r\n", filename, (unsigned) devnr);
+
+    char why[96] = { 0 };
+    long bytes = iecReadStream(devnr, IEC_CHANNEL_LOAD, filename, false, why, sizeof(why));
+
+    // 0 bytes is never a good answer: the drive sends nothing when it has no
+    // such file, and reporting that as a pass hides the failure.
+    bool pass = (bytes > 0);
+    if (bytes == 0 && why[0] == '\0')
+        snprintf(why, sizeof(why), "the drive sent no data");
+
+    Serial.printf("%s: %ld bytes%s%s\r\n",
+                  pass ? "PASS" : "FAIL",
+                  bytes < 0 ? 0L : bytes,
+                  why[0] ? " -- " : "", why);
+    return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+// "iec save {id} {file}": read a file from the console's current directory and
+// SAVE it to the drive: OPEN 1,<name>, then the bytes, EOI on the last one.
+static int iecSave(int argc, char **argv)
+{
+    ESP32Console::cancel_begin();
+    uint8_t devnr = 0;
+    if (!iecParseDevice(argc, argv, &devnr, 2)) return EXIT_FAILURE;
+
+    if (argc < 4)
+    {
+        Serial.printf("Usage: iec save [id] {file}\r\n");
+        return EXIT_FAILURE;
+    }
+
+    const char *filename = argv[3];
+    std::unique_ptr<MFile> src(ESP32Console::resolveConsolePath(filename));
+    if (src == nullptr || !src->exists() || src->isDirectory())
+    {
+        Serial.printf("save: cannot read '%s'\r\n", filename);
+        return EXIT_FAILURE;
+    }
+
+    auto in = src->getSourceStream(std::ios_base::in);
+    if (!in || !in->isOpen())
+    {
+        Serial.printf("save: cannot open '%s'\r\n", filename);
+        return EXIT_FAILURE;
+    }
+
+    // CBM DOS names are 16 characters, and a C64 letter goes out as PETSCII
+    // $41-$5A, which the map makes from lower-case text.
+    std::string base = iecBaseName(filename);
+    if (base.empty())
+    {
+        Serial.printf("save: cannot derive a name from '%s'\r\n", filename);
+        return EXIT_FAILURE;
+    }
+    if (base.size() > 16) base.resize(16);
+    mstr::toLower(base);
+    std::string name = mstr::toPETSCII2(base);
+
+    Serial.printf("save \"%s\" to #%u:\r\n", base.c_str(), (unsigned) devnr);
+
+    IECHost host(IEC);
+    host.setTimeout(600000);
+
+    if (!host.openForWrite(devnr, IEC_CHANNEL_SAVE, name.c_str()))
+    {
+        Serial.printf("FAIL: OPEN failed: %s\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
+    Serial.printf("  protocol: %s\r\n",
+                  host.lastWriteUsedJiffy() ? "JiffyDOS" : "standard");
+
+    // One chunk of look-ahead: only the last chunk of the file may carry EOI,
+    // and a stream does not always report its size.
+    uint8_t cur[256];
+    uint8_t next[256];
+    uint32_t curLen = in->read(cur, sizeof(cur));
+    uint32_t written = 0;
+    bool ok = true;
+    bool cancelled = false;
+
+    while (curLen > 0)
+    {
+        uint32_t nextLen = in->read(next, sizeof(next));
+        bool last = (nextLen == 0);
+
+        if (!host.writeChannel(devnr, IEC_CHANNEL_SAVE, cur, (uint16_t) curLen, last))
+        {
+            Serial.printf("FAIL: write stopped after %lu bytes: %s\r\n",
+                          (unsigned long) written, host.lastError());
+            ok = false;
+            break;
+        }
+
+        written += curLen;
+        memcpy(cur, next, nextLen);
+        curLen = nextLen;
+
+        if (ESP32Console::cancel_requested())
+        {
+            cancelled = true;
+            ok = false;
+            break;
+        }
+    }
+
+    host.closeChannel(devnr, IEC_CHANNEL_SAVE);
+
+    char status[64] = { 0 };
+    if (host.readStatus(devnr, status, sizeof(status)) > 0)
+        Serial.printf("  status: %s\r\n", status);
+
+    if (cancelled)
+    {
+        Serial.printf("FAIL: cancelled after %lu bytes\r\n", (unsigned long) written);
+        return EXIT_FAILURE;
+    }
+
+    bool pass = ok && iecIsOkStatus(status);
+    Serial.printf("%s: %lu bytes saved as \"%s\"\r\n",
+                  pass ? "PASS" : "FAIL", (unsigned long) written, base.c_str());
+    return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+
+
+
+static std::string joinArgs(int argc, char **argv, int from);
 
 static int iec(int argc, char **argv)
 {
@@ -133,7 +797,11 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    if (strcmp(argv[1], "sleep") == 0)
+    if (mstr::isNumeric(argv[1]))
+    {
+        return iecDeviceStatus(argv[1]);
+    }
+    else if (strcmp(argv[1], "sleep") == 0)
     {
         if (argc >= 3)
         {
@@ -191,23 +859,101 @@ static int iec(int argc, char **argv)
     {
         return iecScan(argc, argv);
     }
+    else if (strcmp(argv[1], "jiffy") == 0)
+    {
+        return iecJiffyTest(argc, argv);
+    }
+    else if (strcmp(argv[1], "dir") == 0)
+    {
+        return iecDir(argc, argv);
+    }
+    else if (strcmp(argv[1], "load") == 0)
+    {
+        return iecLoad(argc, argv);
+    }
+    else if (strcmp(argv[1], "save") == 0)
+    {
+        return iecSave(argc, argv);
+    }
+    else if (strcmp(argv[1], "dump") == 0)
+    {
+        return iecDiskDump(argc, argv);
+    }
+    else if (strcmp(argv[1], "write") == 0)
+    {
+        return iecDiskWrite(argc, argv);
+    }
+    else if (strcmp(argv[1], "copy") == 0)
+    {
+        return iecDiskCopy(argc, argv);
+    }
+    else if (strcmp(argv[1], "atn") == 0)
+    {
+        return iecAtnTest(argc, argv);
+    }
     else if (strcmp(argv[1], "state") == 0)
     {
+        // "iec state reset" zeroes the counters before it prints them
+        if (argc > 2 && strcmp(argv[2], "reset") == 0)
+            IEC.debugReset();
+
         char buf[256];
         IEC.debugState(buf, sizeof(buf));
         Serial.printf("%s\r\n", buf);
+        Serial.printf("hand[last %lu us, delay %lu us, max %lu us, %lu of %lu over 60 us]\r\n",
+                      (unsigned long)IEC.handLastUs(), (unsigned long)IEC.handDelayUs(),
+                      (unsigned long)IEC.handMaxUs(), (unsigned long)IEC.handSlow(),
+                      (unsigned long)IEC.handCount());
+        const auto &js = IEC.jiffyStats();
+        Serial.printf("jiffy[rx %lu, tx %lu, rx anchor miss %lu, tx no ack %lu, rx late %lu, tx late %lu] standard tx late %lu\r\n",
+                      (unsigned long)js.rxBytes, (unsigned long)js.txBytes,
+                      (unsigned long)js.rxAnchorMiss, (unsigned long)js.txNoAck,
+                      (unsigned long)js.rxLate, (unsigned long)js.txLate,
+                      (unsigned long)js.stdTxLate);
+        return EXIT_SUCCESS;
+    }
+    else if (strcmp(argv[1], "progress") == 0)
+    {
+        if (argc >= 3)
+            iecSetSrqProgress(strcmp(argv[2], "on") == 0);
+        Serial.printf("dump/write/copy progress over SRQ: %s\r\n", iecSrqProgressOn() ? "on" : "off");
+        return EXIT_SUCCESS;
+    }
+    else if (strcmp(argv[1], "send") == 0)
+    {
+        // Send bytes to the computer as SRQ pulses (IECSrqTx.h). Text is
+        // PETSCII-encoded as "exec" does (type it lowercase); 0x.. runs are
+        // raw bytes.
+        if (argc < 3)
+        {
+            Serial.printf("Usage: iec send {text or 0xXX bytes}\r\n");
+            return EXIT_FAILURE;
+        }
+        std::string data = ESP32Console::encodeDosCommand(joinArgs(argc, argv, 2));
+        for (size_t i = 0; i < data.size(); i++)
+        {
+            if (!IEC.sendSRQByte((uint8_t) data[i]))
+            {
+                Serial.printf("FAIL: could not queue byte %u (no SRQ output, or queue full)\r\n", (unsigned) i);
+                return EXIT_FAILURE;
+            }
+        }
+        Serial.printf("queued %u byte(s)\r\n", (unsigned) data.size());
         return EXIT_SUCCESS;
     }
     else if (strcmp(argv[1], "reset") == 0)
     {
-        IEC.debugReset();
-        char buf[256];
-        IEC.debugState(buf, sizeof(buf));
-        Serial.printf("%s\r\n", buf);
+        // Reset the drives with the RESET line. On a board where that line is
+        // input only there is nothing to pulse, so the bus is freed instead.
+        IECHost host(IEC);
+        if (host.resetBus())
+            Serial.printf("RESET line pulsed.\r\n");
+        else
+            Serial.printf("RESET line is input only on this board; freed a held bus instead.\r\n");
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [sleep|wake [id]|scan [start] [end]|state|reset]\r\n");
+    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|send {text|0xXX}|progress [on|off]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -762,7 +1508,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [sleep|wake|exclusive [id]|scan [start] [end]|state|reset]");
+            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|send {text|0xXX}|progress [on|off]|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {

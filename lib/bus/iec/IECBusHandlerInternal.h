@@ -190,7 +190,11 @@ IEC_GLOBAL DRAM_ATTR esp_cpu_cycle_count_t timer_start_cycles, timer_cycles_per_
     while( (esp_cpu_get_cycle_count()-timer_start_cycles) < to ); }
 
 // interval in which we need to feed the interrupt WDT to stop it from re-booting the system
-#define IWDT_FEED_TIME ((CONFIG_ESP_INT_WDT_TIMEOUT_MS-50)*1000)
+#if defined(CONFIG_ESP_INT_WDT_TIMEOUT_MS) && CONFIG_ESP_INT_WDT_TIMEOUT_MS < 600
+  #define IWDT_FEED_TIME ((CONFIG_ESP_INT_WDT_TIMEOUT_MS-50)*1000)
+#else
+  #define IWDT_FEED_TIME (500*1000) // Default to 500ms maximum interrupt-disabled interval
+#endif
 
 // keep track whether interrupts are enabled or not (see comments in waitPinDATA/waitPinCLK)
 #ifdef IEC_BUSHANDLER_DEFINE_GLOBALS
@@ -315,14 +319,27 @@ void RAMFUNC(delayMicrosecondsISafe)(uint16_t t);
 #define TC_DATA_HIGH 2
 #define TC_CLK_LOW   3
 #define TC_CLK_HIGH  4
+#define TC_SRQ_LOW   5
+#define TC_SRQ_HIGH  6
+#define TC_RESET_LOW 7
+#define TC_RESET_HIGH 8
 
 // -----------------------------------------------------------------------------
-// pin accessors -- inline so a loader's bit loop pays no call per edge
+// pin accessors -- defined here so every unit sees them, and always inlined
+//
+// A loader's bit loop sets CLK and DATA at microsecond-resolution absolute
+// times, so a call per pin access is not free. always_inline costs IRAM
+// (~7.4 KB on lolin-d32-pro, 2026-12-16), which is paid for by keeping
+// newlib's time functions in flash (CONFIG_SPIRAM_CACHE_LIBTIME_IN_IRAM off).
+// Do not drop to plain inline: at -Og that also leaves an out-of-line copy
+// per translation unit in IRAM.
 // -----------------------------------------------------------------------------
+
+#define IEC_PIN_INLINE inline __attribute__((always_inline))
 
 #ifdef IEC_USE_LINE_DRIVERS
 
-inline void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
+IEC_PIN_INLINE void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
 {
 #ifdef IEC_USE_INVERTED_LINE_DRIVERS
   digitalWriteFastExt(m_pinCLKout, m_regCLKwrite, m_bitCLKout, !v);
@@ -331,7 +348,7 @@ inline void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
 #endif
 }
 
-inline void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
+IEC_PIN_INLINE void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
 {
 #ifdef IEC_USE_INVERTED_LINE_DRIVERS
   digitalWriteFastExt(m_pinDATAout, m_regDATAwrite, m_bitDATAout, !v);
@@ -342,7 +359,7 @@ inline void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
 
 #else
 
-inline void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
+IEC_PIN_INLINE void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
 {
   // Emulate open collector behavior: 
   // - switch pin to INPUT  mode (high-Z output) for true
@@ -351,7 +368,7 @@ inline void RAMFUNC(IECBusHandler::writePinCLK)(bool v)
 }
 
 
-inline void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
+IEC_PIN_INLINE void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
 {
   // Emulate open collector behavior: 
   // - switch pin to INPUT  mode (high-Z output) for true
@@ -359,28 +376,40 @@ inline void RAMFUNC(IECBusHandler::writePinDATA)(bool v)
   pinModeFastExt(m_pinDATA, m_regDATAmode, m_bitDATA, v ? INPUT : OUTPUT);
 }
 #endif
-inline bool RAMFUNC(IECBusHandler::readPinATN)()
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinATN)()
 {
   return digitalReadFastExtIEC(m_pinATN, m_regATNread, m_bitATN)!=0;
 }
 
 
-inline bool RAMFUNC(IECBusHandler::readPinCLK)()
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinCLK)()
 {
   return digitalReadFastExtIEC(m_pinCLK, m_regCLKread, m_bitCLK)!=0;
 }
 
 
-inline bool RAMFUNC(IECBusHandler::readPinDATA)()
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinDATA)()
 {
   return digitalReadFastExtIEC(m_pinDATA, m_regDATAread, m_bitDATA)!=0;
 }
 
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinSRQ)()
+{
+  if( m_pinSRQ==0xFF ) return true;
+  return digitalReadFastExtIEC(m_pinSRQ, m_regSRQread, m_bitSRQ)!=0;
+}
 
-inline bool RAMFUNC(IECBusHandler::readPinRESET)()
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinRESET)()
 {
   if( m_pinRESET==0xFF ) return true;
   return digitalReadFastExtIEC(m_pinRESET, m_regRESETread, m_bitRESET)!=0;
+}
+
+// The fast loaders' edge-wait loops call this on every iteration with
+// interrupts off, so it is inlined like the other accessors.
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::isResetPinIdle)()
+{
+  return readPinRESET();
 }
 
 #endif /* IECBUSHANDLERINTERNAL_H */

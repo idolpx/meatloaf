@@ -3178,9 +3178,11 @@ void iecDrive::unmount()
 }
 
 
-// Persist this drive's settings to mlConfig (devices.iec.<id>).
-// Only writes the keys the drive owns; other keys in the entry
-// (mode, media_stack, ...) are preserved.
+// Persist this drive's settings to mlConfig (devices.iec.<id>). Every field
+// the web UI reads is present afterwards: enabled, type, name, url, physical,
+// and model while a physical device holds the ID. "physical" and "model" are
+// owned by "iec scan" (IECCommands.cpp) and are only defaulted here; name and
+// type are kept as set. Other keys (mode, media_stack, ...) are preserved.
 void iecDrive::persistConfig()
 {
     // json_object_at, not operator[]: indexing through a stale non-object
@@ -3190,7 +3192,14 @@ void iecDrive::persistConfig()
     entry["enabled"] = isActive() ? 1 : 0;
     if (!entry.contains("type"))
         entry["type"] = "drive";  // don't clobber subclass types (e.g. "meatloaf")
+    if (!entry.contains("name"))
+        entry["name"] = "";
     entry["url"] = m_cwd ? m_cwd->url : "/";
+    if (json_int(entry, "physical", 0) == 0)
+    {
+        entry["physical"] = false;
+        entry.erase("model");     // a virtual device has no model
+    }
 }
 
 

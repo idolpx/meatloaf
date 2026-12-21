@@ -50,6 +50,11 @@ void IECDevice::sendSRQ()
   if( m_handler ) m_handler->sendSRQ();
 }
 
+bool IECDevice::sendSRQByte(uint8_t data)
+{
+  return m_handler ? m_handler->sendSRQByte(data) : false;
+}
+
 bool IECDevice::enableFastLoader(uint8_t loader, bool enable)
 {
   // cancel any current fast-load activities

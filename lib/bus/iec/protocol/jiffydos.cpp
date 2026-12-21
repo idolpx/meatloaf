@@ -456,5 +456,517 @@ bool RAMFUNC(IECBusHandler::transmitJiffyBlock)(uint8_t *buffer, uint8_t numByte
 }
 
 
+// ---- host side: the bus master as master of the same protocol ----
+
+// JiffyDOS, host sends to a listening device. The reference is the C64's own
+// send routine, the one receiveJiffyByte() above already cites: bits 4+5 are
+// set 11 cycles after CLK HIGH (FC51), 6+7 at 24 (FC5A), 3+1 at 35 (FC62),
+// 2+0 at 48 (FC6B) and the EOI status at 61 (FC76). The 1541's receive
+// routine samples at 14, 27, 38, 51 and 64us, 3us after each write, so those
+// are the host's write times. The receiver reads "line LOW = 1"; each level is
+// inverted here.
+enum : uint8_t
+{
+  JS_SETTLE_US = 4,    // DATA released -> Go: the 1541 needs 4us here
+  JS_P0_US     = 11,   // pair 0, bits 4+5
+  JS_P1_US     = 24,   // pair 1, bits 6+7
+  JS_P2_US     = 35,   // pair 2, bits 3+1
+  JS_P3_US     = 48,   // pair 3, bits 2+0
+  JS_EOI_US    = 61,   // EOI/!EOI on CLK, read at 64us
+  JS_ACK_US    = 64,   // status sample is over
+  JS_HOLD_US   = 80,   // EOI level held past the sample window (C64: 20us)
+  JS_LATE_US   = 2,    // a write later than its time + this counts the byte as late
+};
+
+bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
+{
+  timer_init();
+
+  // The device signals "ready for data" by releasing DATA. A 1541 can take
+  // its time here after a sector it just wrote, so poll for up to 1s, in 1ms
+  // slices with interrupts OFF so that seeing "ready" and the Go below happen
+  // in one critical section (interrupts are on for a moment between slices for
+  // the watchdog). With the poll's interrupts on, a task switch under WiFi load
+  // put milliseconds between "ready" and the Go, and the drive misread the
+  // command now and then (30,SYNTAX ERROR during an HTTP transfer, 2026-12-14).
+  bool ready = false;
+  for( uint16_t i=0; i<1000 && !ready; i++ )
+    {
+      noInterrupts();
+      ready = waitPinDATA(HIGH, 1000);
+      if( !ready ) interrupts();
+    }
+  if( !ready )
+    return false;
+
+  // Let DATA settle before the Go; the 1541 needs 4us here.
+  timer_reset();
+  timer_wait_until(JS_SETTLE_US);
+
+  // Go: release CLK. The 1541 sees this within a few microseconds and starts
+  // its own timer, then samples the four pairs and the EOI flag.
+  //
+  // Nothing tells the host whether the drive sampled a pair before or after it
+  // was written, and noInterrupts() does not stop everything: something still
+  // stalls this core for up to ~9us with interrupts off. Measured 2026-12-15
+  // over a 683-block write (about 1M timing points): 224 points late by 1-8us,
+  // evenly spread, none later. A 2 MHz capture showed pairs written 8us late
+  // (pair 0 at 19us, pair 3 at 56.5us) reaching the disk with the previous
+  // pair's bits, 5 bytes per disk; one 5us late was still read right. So the
+  // host checks its own clock after the Go and after each pair and counts the
+  // byte as late (txLate) from 2us on; the block mover then sends the block
+  // again before the U2.
+  timer_reset();
+  writePinCLK(true);
+  bool late = !timer_less_than(JS_LATE_US);
+
+  timer_wait_until(JS_P0_US);
+  writePinCLK(((data >> 4) & 1)==0);
+  writePinDATA(((data >> 5) & 1)==0);
+  late |= !timer_less_than(JS_P0_US + JS_LATE_US);
+
+
+  timer_wait_until(JS_P1_US);
+  writePinCLK(((data >> 6) & 1)==0);
+  writePinDATA(((data >> 7) & 1)==0);
+  late |= !timer_less_than(JS_P1_US + JS_LATE_US);
+
+
+  timer_wait_until(JS_P2_US);
+  writePinCLK(((data >> 3) & 1)==0);
+  writePinDATA(((data >> 1) & 1)==0);
+  late |= !timer_less_than(JS_P2_US + JS_LATE_US);
+
+
+  timer_wait_until(JS_P3_US);
+  writePinCLK(((data >> 2) & 1)==0);
+  writePinDATA(((data >> 0) & 1)==0);
+  late |= !timer_less_than(JS_P3_US + JS_LATE_US);
+
+
+  // EOI: CLK released (HIGH) and DATA pulled (LOW). No EOI: CLK pulled LOW
+  // and DATA released. A released DATA with a released CLK is the timeout
+  // error pattern, so DATA must be pulled here. Hold the level past the
+  // sample window (the C64 holds it 20us) and only then release DATA, so the
+  // acknowledge of the receiver can be seen below.
+  timer_wait_until(JS_EOI_US);
+  writePinCLK(eoi);
+  writePinDATA(!eoi);
+  late |= !timer_less_than(JS_EOI_US + JS_LATE_US);
+
+  if( late ) m_jiffyStats.txLate++;
+  timer_wait_until(eoi ? JS_HOLD_US : JS_ACK_US);
+  if( eoi ) writePinDATA(true);
+
+  // The 1541 acknowledges ~80us after the Go by pulling DATA LOW, and holds it
+  // only ~270us before it releases DATA again to ask for the next byte. Wait
+  // with interrupts still off: with them on, a task switch longer than that
+  // hid the whole acknowledge, the wait then ran out its 1ms on a released
+  // DATA, and the command was abandoned part way ("B-" then UNLISTEN, capture
+  // 2026-12-14; the drive answered 30,SYNTAX ERROR).
+  m_jiffyStats.txBytes++;
+  bool ack = waitPinDATA(LOW, 1000);
+
+  // After an EOI byte CLK is still released. Pull it LOW ("not ready") here,
+  // with interrupts still off: the drive releases DATA ~270us after its
+  // acknowledge to ask for the next byte, and a released CLK then is a Go. The
+  // CLK LOW in waitListenerIdle() came too late when the task was preempted:
+  // CLK stayed released 9.7ms, the drive clocked phantom bytes into its command
+  // buffer and the U1 answered 30,SYNTAX ERROR (2 MHz capture 2026-12-15).
+  if( eoi ) writePinCLK(false);
+  interrupts();
+  if( !ack ) m_jiffyStats.txNoAck++;
+  return ack;
+}
+
+
+// Four 2-bit bus states (bit 1 = CLK, bit 0 = DATA) to one byte: CLK carries
+// the even bit of each pair, DATA the odd one, pairs in the order the talker
+// sends them (bits 0+1 first). That is the mirror of transmitJiffyByte(),
+// which drives CLK from bit 0 and DATA from bit 1 of the same pair. Kept out
+// of the RAM function: IRAM has no room for it.
+__attribute__((noinline)) static uint8_t jrDecode(uint16_t p)
+{
+  uint8_t v = 0;
+  for (uint8_t i = 0; i < 4; i++)
+    {
+      uint8_t pv = (uint8_t)((p >> (8 - i * 2)) & 3);
+      if (pv & 2) v |= (uint8_t)(1 << (i * 2));
+      if (pv & 1) v |= (uint8_t)(1 << (i * 2 + 1));
+    }
+  return v;
+}
+
+
+// JiffyDOS receive timing, fixed in code. These were run-time values until
+// 2026-12-14; the numbers below are the ones this drive needs. All in us after
+// the Go unless marked:
+//   JR_GAP_US   wait after the talker says "ready" and before the Go
+//   JR_S1..S4   the four pair samples, counted from the start of pair 0
+//   JR_EOI_US   the EOI flag sample
+//   JR_ACK_US   DATA goes LOW again (R8) and stays until the next Go
+//   JR_CUT_US   a change later than this is not pair 0, so the grid stays
+//               nominal; without it a byte that starts 1,1 read a full pair late
+// Measured 2026-12-14: 11 of 11 plain reads gave "00, OK,00,00" and crc32
+// CF1B17F9 (8 with the trace on, 3 with it off). These are that set, fixed.
+enum : uint8_t
+{
+  JR_GAP_US    = 36,
+  JR_SETTLE_US = 3,    // after the Go, before pair 0 is first read
+  JR_GRID_US   = 14,   // nominal start of pair 0 when there is no change to see
+  JR_S1_US     = 2,
+  JR_S2_US     = 12,
+  JR_S3_US     = 22,
+  JR_S4_US     = 33,
+  JR_EOI_US    = 44,
+  JR_ACK_US    = 50,
+  JR_CUT_US    = 12,
+  JR_LATE_US   = 2,    // a sample later than its time + this counts the byte as late
+};
+
+
+// Receive trace. The console switch `iec jiffy <id> t` turns it on, and
+// iecJiffyTraceDump() prints what the read recorded - after the read, never
+// between two bytes, so the trace cannot land inside the handshake window.
+#define IEC_JIFFY_TRACE_MAX 16
+DRAM_ATTR uint8_t iecJiffyTraceOn = 0;
+DRAM_ATTR uint8_t iecJiffyTraceN = 0;
+DRAM_ATTR uint16_t iecJiffyTraceP[IEC_JIFFY_TRACE_MAX];
+DRAM_ATTR uint8_t iecJiffyTraceB[IEC_JIFFY_TRACE_MAX];
+DRAM_ATTR uint8_t iecJiffyTraceE[IEC_JIFFY_TRACE_MAX];   // bit 1 = edge, bit 0 = eoi
+
+// Called from the RAM function with interrupts back on. It only stores numbers:
+// no formatting and no serial write, so the next byte's window is untouched.
+// Kept out of the RAM function on purpose: IRAM has no room for it.
+__attribute__((noinline)) void iecJiffyTraceRecord(bool edged, uint16_t p, uint8_t b, bool eoi)
+{
+  if( !iecJiffyTraceOn || iecJiffyTraceN >= IEC_JIFFY_TRACE_MAX ) return;
+  iecJiffyTraceP[iecJiffyTraceN] = p;
+  iecJiffyTraceB[iecJiffyTraceN] = b;
+  iecJiffyTraceE[iecJiffyTraceN] = (uint8_t)((edged ? 2 : 0) | (eoi ? 1 : 0));
+  iecJiffyTraceN++;
+}
+
+// Print one line per received byte. Called by the console after the read.
+void iecJiffyTraceDump()
+{
+  if( !iecJiffyTraceOn ) return;
+  for( uint8_t i = 0; i < iecJiffyTraceN; i++ )
+    {
+      uint16_t p = iecJiffyTraceP[i];
+      Serial.printf("  jr %s p[%u,%u,%u,%u,%u] b[%02X] eoi[%u]\r\n",
+                    (iecJiffyTraceE[i] & 2) ? "edge" : "nom",
+                    (unsigned)((p >> 8) & 3), (unsigned)((p >> 6) & 3),
+                    (unsigned)((p >> 4) & 3), (unsigned)((p >> 2) & 3),
+                    (unsigned)(p & 3), (unsigned)iecJiffyTraceB[i],
+                    (unsigned)(iecJiffyTraceE[i] & 1));
+    }
+  iecJiffyTraceN = 0;
+}
+
+
+// JiffyDOS, host receives from a talking device. The reference is the 1541
+// JiffyDOS talk routine and the matching C64 receive routine in
+// .archive/jiffydos-timing.txt (C64 JIFFYDOS-LOAD):
+//   - the talker releases CLK when it is ready to send, the host releases DATA
+//     to say it is ready to receive, and there is no other handshake
+//     (MEGA65/open-roms doc/Protocol-JiffyDOS.md, "Receiving a byte"),
+//   - the bit pairs come without confirmation, two bits per step, bits 0+1 on
+//     CLK+DATA first (same document),
+//   - after the last pair CLK set means EOI, then the host pulls DATA.
+bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
+{
+  eoi = false;
+  data = 0;
+
+  timer_init();
+  noInterrupts();
+
+  // The talker shows "ready to send" by releasing CLK. It stays busy until the
+  // controller releases DATA, so a held ack leaves it here for ~438us before
+  // its own timeout moves it on (capture /tmp/ml_dp.raw). Between the blocks
+  // of a file a 1541 needs tens of milliseconds to fetch the next sector, and
+  // the KERNAL waits here with no timeout at all (jiffydos-load.txt, $fb57
+  // jumps back to this wait while the drive loads the next block), so poll in
+  // 5ms steps with interrupts on, the way receiveIECByteHost() does. 200 steps
+  // is 1s, which only a dead device reaches.
+  //
+  // Leave a gap before the Go (JR_GAP_US). A C64 with JiffyDOS waits
+  // 36us between the talker releasing CLK ("ready to send") and releasing DATA
+  // (capture /tmp/ml_c64u.raw); with 1us the drive answered 42us late instead
+  // of 13us (probe capture /tmp/ml_probe.raw).
+  //
+  // The "ready" may not be the talker's: right after the TALK turn-around CLK
+  // is HIGH because the host just released it, and the 1541 pulls it LOW only
+  // ~36us later; inside a file this drive also releases CLK in short pulses
+  // while it loads. So CLK must still be HIGH after the gap, and if it is not,
+  // wait for "ready" again and take the whole gap again. Waiting only for CLK
+  // HIGH instead gave a Go 1us after the drive's real "ready", the drive started
+  // 63us late, and block 15/0 read 0 bytes on every retry (capture 2026-12-14).
+  bool clkHigh = false;
+  for( uint8_t i=0; i<200 && !clkHigh; i++ )
+    {
+      interrupts();
+      if( !waitPinCLK(HIGH, 5000) ) continue;
+      noInterrupts();
+      timer_reset();
+      timer_wait_until(JR_GAP_US);
+      clkHigh = readPinCLK();
+    }
+  if( !clkHigh || !readPinATN() ) { interrupts(); m_jiffyStats.rxAnchorMiss++; return false; }
+
+  // In this direction the talker drives "line HIGH = 1" (transmitJiffyByte()
+  // does `writePinCLK(data & bit(0))`), the opposite of the send direction.
+#define JR_PAIR() ((uint8_t)((readPinCLK() ? 2 : 0) | (readPinDATA() ? 1 : 0)))
+
+  // Go: DATA is released (cbmbus_doc "7 JiffyDOS.md", step R2). The talker
+  // starts pair 0 7..14 cycles later, so its first change marks the pair grid
+  // and takes out the talker's Go-detection jitter. When bits 0 and 1 are both
+  // 1 the lines are already HIGH and there is no change: the grid then uses the
+  // nominal start of 14 cycles, which is what the C64 counts (R3 = 14).
+  // Anchoring on the change alone made " OK" of "00, OK,00,00" wrong (0x4F and
+  // 0x4B both start 1,1); anchoring on the Go alone broke bytes that start at
+  // 7 cycles. Both cases are handled here.
+  writePinDATA(true);
+  timer_reset();
+  bool edged;
+  {
+    // Let the DATA release settle before the first pair is read. One microsecond
+    // after the Go the line can still be rising, and that edge was taken for
+    // pair 0's change, which anchored the grid up to 13us early and misread the
+    // byte. Pair 0 cannot start before 7us, so 3us is free.
+    timer_wait_until(JR_SETTLE_US);
+    uint8_t first = JR_PAIR();
+    uint8_t now = first;
+    uint8_t lim = JR_CUT_US;
+    while( now == first && timer_less_than(lim) )       // pair 0 start
+      now = JR_PAIR();
+    edged = (now != first);
+    if( !edged ) timer_wait_until(JR_GRID_US);          // pair 0 is 1,1
+    timer_reset();
+  }
+
+  // cbmbus_doc timing table, receive direction, in cycles after the Go: pair 0
+  // at 14, pair 1 at 24, pair 2 at 34, pair 3 at 45, EOI at 55, and the
+  // controller's DATA change (R8) at 55-58. Measured on this drive: 13, 23,
+  // 34, 44 and 55. Every sample sits in the middle of its pair.
+  //
+  // The samples are 3us earlier than those centres on purpose: a byte that
+  // starts with two 1,1 pairs has no change to anchor on and uses the nominal
+  // 14, and this drive sometimes starts its grid at 7 instead (measured
+  // 2026-12-14 by misreading 'O'/'K' of "00, OK,00,00" a full pair late).
+  // Plain-read results on this drive, every sample set a full line with CRC
+  // CF1B17F9 unless noted:
+  //   5/15/26/37/45: 7 of 8, the miss was the 7us grid reading 'O'/'K' late
+  //   3/13/24/35/43: 8 of 8, then 7 of 8 with the samples on pair boundaries
+  //   2/12/22/33/44: 8 of 8, then 7 of 8 -- the miss was one extra leading byte,
+  //     which was our own early start, fixed by the "ready" check above; with
+  //     that check the same points gave 11 of 11.
+  uint16_t p = 0;   // 2-bit bus states, one per sample point
+
+  // A sample taken late may read the next pair (see transmitJiffyByteHost()):
+  // count the byte as late (rxLate) and let the block mover read it again.
+  bool late = false;
+  timer_wait_until(JR_S1_US); p |= (uint16_t)JR_PAIR() << 8; late |= !timer_less_than(JR_S1_US + JR_LATE_US);
+  timer_wait_until(JR_S2_US); p |= (uint16_t)JR_PAIR() << 6; late |= !timer_less_than(JR_S2_US + JR_LATE_US);
+  timer_wait_until(JR_S3_US); p |= (uint16_t)JR_PAIR() << 4; late |= !timer_less_than(JR_S3_US + JR_LATE_US);
+  timer_wait_until(JR_S4_US); p |= (uint16_t)JR_PAIR() << 2; late |= !timer_less_than(JR_S4_US + JR_LATE_US);
+  timer_wait_until(JR_EOI_US); p |= (uint16_t)JR_PAIR() << 0;   // EOI flag (R7)
+  late |= !timer_less_than(JR_EOI_US + JR_LATE_US);
+  if( late ) m_jiffyStats.rxLate++;
+#undef JR_PAIR
+
+  data = jrDecode(p);
+  eoi = ((p & 2) != 0) && ((p & 1) == 0);
+
+  // step R8: the controller pulls DATA LOW to say "busy, byte taken" and holds
+  // it until the next Go. A short pulse instead was measured on 2026-12-13 to
+  // leave the same 494us wait and to read 1 byte instead of 7 (/tmp/ml_p70.raw),
+  // so the width knob that used to sit here is gone.
+  timer_wait_until(JR_ACK_US);
+  writePinDATA(false);
+
+  interrupts();
+
+  iecJiffyTraceRecord(edged, p, data, eoi);
+
+  m_jiffyStats.rxBytes++;
+  if( (p & 3) == 3 ) { m_jiffyStats.rxAnchorMiss++; return false; }
+  return true;
+}
+
+
+// JiffyDOS LOAD, host side: one block from a talking device. The reference is
+// the C64's own LOAD receiver (JiffyDOS KERNAL $FB0C-$FB7A) and a drive's
+// transmitter (transmitJiffyBlock() above):
+//  - escape mode: a block starts with DATA low and CLK released; the end of
+//    the stream is DATA released with CLK released, then a CLK low pulse,
+//  - each byte: the host pulls DATA low (Go) and reads four inverted bit pairs
+//    that the talker writes 6, 17, 27 and 39us after it sees the Go. The host
+//    reads at 15, 25, 36 and 47us, the middle of each window, so a talker that
+//    detects the Go up to 7us late still lands inside it,
+//  - the last byte of a block is followed by CLK low with DATA released, and
+//    that flag is what the host samples 4us after the Go.
+// The one attempt before this rewrite (2026-12-14) read that flag BEFORE the
+// Go, so the talker never saw the next Go and the read stopped after one byte.
+// numBytes is the block length (0..256). eoi is set when the escape sequence
+// after the block says the file is complete; such a block is still valid.
+// Not RAMFUNC: IRAM overflowed by 20 bytes with it. A loader with no per-bit
+// handshake must run from SRAM once it is verified (see the fast loader notes
+// in AGENTS.md).
+bool IECBusHandler::receiveJiffyBlockHost(uint8_t *buffer, uint16_t &numBytes, uint16_t maxBytes, bool &eoi)
+{
+  numBytes = 0;
+  eoi      = false;
+
+  timer_init();
+
+  if( m_jiffyBlockPending )
+    {
+      // The escape of the previous block already saw the talker's "next block
+      // ready" signal. It releases DATA for its first byte and then waits for
+      // the Go, so there is nothing left to wait for but that release.
+      m_jiffyBlockPending = false;
+      if( !waitPinDATA(HIGH, 1000) )
+        {
+          fail("talker did not start the block");
+          return false;
+        }
+    }
+  else
+    {
+      writePinDATA(true);        // the receiver holds neither line
+      writePinCLK(true);
+
+      // Escape mode. A 1541 can need a second to find the first sector, so
+      // poll in 5ms steps with interrupts on.
+      bool ready = false;
+      for( uint8_t i=0; i<200 && !ready; i++ )
+        {
+          if( !readPinATN() )
+            {
+              fail("ATN went low while waiting for a block");
+              return false;
+            }
+          ready = waitPinDATA(LOW, 5000);
+        }
+      if( !ready )
+        {
+          fail("no JiffyDOS block started");
+          return false;
+        }
+      if( !waitPinCLK(HIGH, 5000) )
+        {
+          fail("talker held CLK low at the block start");
+          return false;
+        }
+      if( !waitPinDATA(HIGH, 1000) )
+        {
+          fail("talker held DATA low at the block start");
+          return false;
+        }
+    }
+
+  noInterrupts();
+
+  for( ;; )
+    {
+      // the talker releases DATA before every byte
+      if( !waitPinDATA(HIGH, 5000) )
+        {
+          interrupts();
+          fail("talker held DATA low inside the block");
+          return false;
+        }
+
+      // Go: a short DATA pulse. The talker marks the block's last byte by
+      // holding CLK low, and the C64 reads that 4us after this edge.
+      timer_reset();
+      writePinDATA(false);
+      timer_wait_until(4);
+      bool blockEnd = !readPinCLK();
+      writePinDATA(true);
+
+      if( blockEnd )
+        break;
+
+      uint8_t data = 0;
+      timer_wait_until(15);      // pair 0, written 6us after the Go
+      if( readPinCLK() )  data |= (1 << 0);
+      if( readPinDATA() ) data |= (1 << 1);
+
+      timer_wait_until(25);      // pair 1, written at 17us
+      if( readPinCLK() )  data |= (1 << 2);
+      if( readPinDATA() ) data |= (1 << 3);
+
+      timer_wait_until(36);      // pair 2, written at 27us
+      if( readPinCLK() )  data |= (1 << 4);
+      if( readPinDATA() ) data |= (1 << 5);
+
+      timer_wait_until(47);      // pair 3, written at 39us
+      if( readPinCLK() )  data |= (1 << 6);
+      if( readPinDATA() ) data |= (1 << 7);
+
+      // The talker ends the byte at 50us after ITS Go: it releases DATA,
+      // releases CLK and only then waits for the next Go. It can see the Go
+      // up to 7us late, so 57us is the latest that release can happen. A Go
+      // before it sampled an idle bus and cut the block after 6-9 bytes: CLK
+      // still held bit 6 of pair 3, so a 0 read as the block-end flag. 65us
+      // is past every case and still matches the C64's own slow byte loop.
+      timer_wait_until(65);
+
+      if( numBytes >= maxBytes )
+        {
+          interrupts();
+          fail("a JiffyDOS block was longer than the buffer");
+          return false;
+        }
+      buffer[numBytes++] = data;
+    }
+
+  interrupts();
+
+  // The talker holds CLK low after the block and waits for the Go to end.
+  // It then either starts the next block or ends the stream.
+  bool clkHigh = false;
+  for( uint8_t i=0; i<200 && !clkHigh; i++ )
+    {
+      if( !readPinATN() )
+        {
+          fail("ATN went low after a block");
+          return false;
+        }
+      clkHigh = waitPinCLK(HIGH, 5000);
+    }
+  if( !clkHigh )
+    {
+      fail("talker held CLK low after the block");
+      return false;
+    }
+
+  if( !readPinDATA() )
+    {
+      // Next block: DATA low with CLK released. The talker releases DATA to
+      // start its first byte, and the next call waits for that release.
+      m_jiffyBlockPending = true;
+      return true;
+    }
+
+  // End of the stream: the talker pulses CLK low within 1100us.
+  if( !waitPinCLK(LOW, 1200) )
+    {
+      fail("no JiffyDOS end-of-file signal after the block");
+      return false;
+    }
+  if( !waitPinCLK(HIGH, 5000) )
+    {
+      fail("talker held CLK low after the end signal");
+      return false;
+    }
+
+  eoi = true;
+  return true;
+}
+
 #endif // IEC_FP_JIFFY
 

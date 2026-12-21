@@ -49,3 +49,6 @@ include/version.h
 graphify-out/
 
 **/*.pyc
+
+# IEC logic-analyzer captures (raw, large)
+.captures/
