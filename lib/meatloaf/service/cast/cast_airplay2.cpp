@@ -25,6 +25,7 @@
 
 #include "cast_airplay2.h"
 #include "cast_airplay2_proto.h"
+#include "cast_airplay2_remote.h"
 #include "cast_airplay2_store.h"
 #include "cast_airplay_proto.h"
 #include "cast_bplist.h"
@@ -46,25 +47,30 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <new>
 
-#define AP2_REPLY_MS 3000        // one reply
 #define AP2_COMMAND_MS 5000      // a control or status command
 #define AP2_PLAY_MS 8000         // verify + setup + queue (and pin-start on an unpaired TV)
 #define AP2_START_MS 12000       // the TV reporting playing/paused after the queue is accepted
 #define AP2_PAIR_MS 15000        // pair-setup M1-M6 (two 3072-bit modexps)
 #define AP2_PIN_HOLD_MS 60000    // the connection a PIN was started on
-#define AP2_FEEDBACK_MS 2000     // heartbeat while a playback session lives
 #define AP2_TEARDOWN_MS 5000     // how long a TV may still be shutting down an ended session
 #define AP2_INFO_POLL_MS 2000    // playbackInfo while waiting for the start
 #define AP2_KEEPALIVE_MS 1000    // broker keep-alive interval (must be <= the heartbeat)
-#define AP2_BUF_MAX 65536        // control/event plaintext waiting to be parsed
 #define AP2_PHOTO_MS 15000
+#define AP2_YOUTUBE_MS 15000     // port lookup + connect + wake + launch
+#define AP2_MRP_MS 5000          // of which: opening MRP
+#define AP2_MRP_RETRY_MS 5000    // status polls after a failed one leave the TV alone
+#define AP2_PORT_LOOKUP_MS 1500
+#define AP2_PORT_WORST_MS 4000   // ... as long as such a lookup can take with slow answers
+#define AP2_WATCH_MAX 8          // TVs remembered for YouTube status
 #define AP2_PAIR_HEAP 65536      // free heap a pair-setup must find
 #define AP2_PHOTO_CHUNK 4096
 #define AP2_PIN_MSG "pair with the pin shown on the tv"
-#define AP2_BPLIST "application/x-apple-binary-plist"
+#define AP2_SEEK_SEND_MS 1500    // of a seek's budget: kept for sending it
+#define AIRPLAY_APP "com.apple.TVAirPlay"
 
 static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
@@ -92,7 +98,7 @@ static std::string hexBytes(const uint8_t *b, size_t n, const char *sep = "")
     return s;
 }
 
-static std::string makeUuid()
+std::string AirPlay2MSession::makeUuid()
 {
     uint8_t b[16];
     esp_fill_random(b, sizeof(b));
@@ -124,17 +130,26 @@ static bool storeReady()
     return true;
 }
 
-enum class StorePeer { Found, None, NotReady };
-
-static StorePeer storeFind(const std::string &key, HapIdentity &me, HapPeer &peer)
+static Airplay2Pairing storeFind(const std::string &key, HapIdentity &me, HapPeer &peer)
 {
     std::lock_guard<std::mutex> l(s_store_mutex);
-    if (!storeReady()) return StorePeer::NotReady;
+    if (!storeReady()) return Airplay2Pairing::NotReady;
     auto it = s_store.tvs.find(key);
-    if (it == s_store.tvs.end() || !s_store.have_me) return StorePeer::None;
+    if (it == s_store.tvs.end() || !s_store.have_me) return Airplay2Pairing::None;
     me = s_store.me;
     peer = it->second;
-    return StorePeer::Found;
+    return Airplay2Pairing::Found;
+}
+
+// TXT deviceid survives a DHCP change; the IP is only a fallback for a TV that has none.
+static std::string pairingKey(const std::string &device_id, const std::string &ip)
+{
+    return device_id.empty() ? "ip:" + ip : device_id;
+}
+
+Airplay2Pairing airplay2FindPairing(const CastDevice &dev, HapIdentity &me, HapPeer &peer)
+{
+    return storeFind(pairingKey(dev.id, dev.ip), me, peer);
 }
 
 // Our identity, made in RAM on first need. It reaches flash with the first pairing.
@@ -161,20 +176,21 @@ static void storeDrop(const std::string &key)
         Debug_printv("airplay2: could not save %s after dropping %s", "/.sys/airplay.json", key.c_str());
 }
 
-static void wipeIdentity(HapIdentity &me)
+static void wipe(volatile uint8_t *p, size_t n)
 {
-    volatile uint8_t *p = me.seed;
-    for (size_t i = 0; i < sizeof(me.seed); i++) p[i] = 0;
+    for (size_t i = 0; i < n; i++) p[i] = 0;
 }
+
+static void wipeIdentity(HapIdentity &me) { wipe(me.seed, sizeof(me.seed)); }
 
 /********************************************************
  * AirPlay2MSession
  ********************************************************/
 
-AirPlay2MSession::AirPlay2MSession(std::string host, uint16_t port) : TCPMSession(host, port)
+AirPlay2MSession::AirPlay2MSession(std::string host, uint16_t port, const std::string &scheme) : TCPMSession(host, port)
 {
     // Must be spelled exactly as SessionBroker::obtain() spells it.
-    key = getScheme() + "://" + host + ":" + std::to_string(port);
+    key = scheme + "://" + host + ":" + std::to_string(port);
     keep_alive_interval = AP2_KEEPALIVE_MS;
     connect_timeout_ms = AP2_REPLY_MS;
     mutex_ = xSemaphoreCreateRecursiveMutex();
@@ -224,8 +240,7 @@ bool AirPlay2MSession::setDevice(const CastDevice &dev, int64_t deadline_ms)
 
 std::string AirPlay2MSession::storeKey() const
 {
-    // TXT deviceid survives a DHCP change; the IP is only a fallback for a TV that has none.
-    return device_id_.empty() ? "ip:" + host : device_id_;
+    return pairingKey(device_id_, host);
 }
 
 bool AirPlay2MSession::open(int64_t deadline_ms)
@@ -234,6 +249,7 @@ bool AirPlay2MSession::open(int64_t deadline_ms)
     TCPMSession::disconnect();
     rx_.clear();
     ctl_.reset();
+    wipe(shared_, sizeof(shared_));
     connect_timeout_ms = std::min<uint32_t>(leftMs(deadline_ms), AP2_REPLY_MS);
     bool ok = TCPMSession::connect();
     connect_timeout_ms = AP2_REPLY_MS;
@@ -265,6 +281,7 @@ void AirPlay2MSession::closeAll()
     rx_.clear();
     ctl_.reset();
     evc_.reset();
+    wipe(shared_, sizeof(shared_));
     if (events_.isOpen()) events_.close();
     evbuf_.clear();
     if (timing_fd_ >= 0) closesocket(timing_fd_);
@@ -375,7 +392,7 @@ bool AirPlay2MSession::pairingPost(const std::string &path, const std::string &b
             Debug_printv("airplay2 %s: POST %s -> %d", host.c_str(), path.c_str(), code);
             err = "pairing refused (http " + std::to_string(code) + ")";
             // Refused as unauthorised before any TLV: the same answer as a TLV authentication error.
-            if (path == "/pair-verify" && (code == 401 || code == 403 || code == 470)) err = "tv no longer paired";
+            if (path == "/pair-verify" && (code == 401 || code == 403 || code == 470)) err = AP2_UNPAIRED;
             return false;
         }
         TCPMSession::disconnect();
@@ -446,9 +463,9 @@ AirPlay2MSession::Verify AirPlay2MSession::verify(std::string &err, int64_t dead
     HapPeer peer;
     switch (storeFind(storeKey(), me, peer))
     {
-    case StorePeer::NotReady: err = "pairing store not ready, try again"; return Verify::Failed;
-    case StorePeer::None: return Verify::NeedPin;
-    case StorePeer::Found: break;
+    case Airplay2Pairing::NotReady: err = "pairing store not ready, try again"; return Verify::Failed;
+    case Airplay2Pairing::None: return Verify::NeedPin;
+    case Airplay2Pairing::Found: break;
     }
     HapPairVerify *pv = new (std::nothrow) HapPairVerify(me, peer);
     wipeIdentity(me);
@@ -478,6 +495,8 @@ AirPlay2MSession::Verify AirPlay2MSession::verify(std::string &err, int64_t dead
             err = "out of memory";
             ok = false;
         }
+        else
+            memcpy(shared_, pv->shared(), sizeof(shared_));
     }
     delete pv;
     if (ok) return Verify::Ok;
@@ -485,7 +504,7 @@ AirPlay2MSession::Verify AirPlay2MSession::verify(std::string &err, int64_t dead
     rx_.clear();
     ctl_.reset();
     evc_.reset();
-    if (err == "tv no longer paired")
+    if (err == AP2_UNPAIRED)
     {
         Debug_printv("airplay2 %s: the tv no longer knows us, dropping its pairing", host.c_str());
         storeDrop(storeKey());
@@ -707,19 +726,19 @@ bool AirPlay2MSession::pumpEvents(int64_t deadline_ms)
     return true;
 }
 
-CastResult AirPlay2MSession::setupAndQueue(const std::string &url, int64_t deadline_ms)
+CastResult AirPlay2MSession::setupSession(bool remote_only, int64_t deadline_ms)
 {
     std::string err, resp;
     int code = 0;
-    if (!openTiming()) return CastResult::Fail("cannot open the timing port");
-    session_uuid_ = makeUuid();
     rtsp_uri_ = "rtsp://" + fnSystem.Net.get_ip4_address_str() + "/" + std::to_string(active_remote_);
     uint8_t m[6];
     esp_fill_random(m, sizeof(m));
     const std::string mac = hexBytes(m, 6, ":");
 
-    // 1. SETUP the session: the TV answers with its event port (and maybe its timing port).
-    if (!request("SETUP", rtsp_uri_, "RTSP/1.0", {}, airplay2SetupSessionBody(mac, makeUuid(), timing_port_),
+    // The TV answers with its event port (and maybe its timing port).
+    if (!request("SETUP", rtsp_uri_, "RTSP/1.0", {},
+                 remote_only ? airplay2SetupRemoteBody(mac, makeUuid())
+                             : airplay2SetupSessionBody(mac, makeUuid(), timing_port_),
                  AP2_BPLIST, code, resp, err, deadline_ms))
         return CastResult::Fail(err);
     BValue v;
@@ -729,9 +748,22 @@ CastResult AirPlay2MSession::setupAndQueue(const std::string &url, int64_t deadl
     if (!ep || ep->type != BValue::Int || ep->i < 1 || ep->i > 65535) return CastResult::Fail("bad apple tv setup reply");
     if (tp && tp->type == BValue::Int && tp->i >= 1 && tp->i <= 65535) tv_timing_port_ = (uint16_t)tp->i;
 
-    // 2. The event connection, encrypted from its first byte.
+    // The event connection is encrypted from its first byte.
     if (!events_.open(host.c_str(), (u16_t)ep->i, std::min<uint32_t>(leftMs(deadline_ms), AP2_REPLY_MS)))
         return CastResult::Fail("cannot reach the apple tv event port");
+    return CastResult::Ok();
+}
+
+CastResult AirPlay2MSession::setupAndQueue(const std::string &url, int64_t deadline_ms)
+{
+    std::string err, resp;
+    int code = 0;
+    if (!openTiming()) return CastResult::Fail("cannot open the timing port");
+    session_uuid_ = makeUuid();
+
+    // 1. SETUP the session, 2. the event connection.
+    CastResult r = setupSession(false, deadline_ms);
+    if (!r.ok) return r;
 
     // 3. /feedback, RECORD.
     if (!request("POST", "/feedback", "RTSP/1.0", {}, "", "", code, resp, err, deadline_ms)) return CastResult::Fail(err);
@@ -1008,6 +1040,14 @@ void AirPlay2MSession::setLastError(const std::string &e, int64_t deadline_ms)
     unlock();
 }
 
+bool AirPlay2MSession::ownPlayback(bool &yes, int64_t deadline_ms)
+{
+    if (!lock(leftMs(deadline_ms))) return false;
+    yes = !stream_id_.empty() && ctl_ && started_ && !ended_;
+    unlock();
+    return true;
+}
+
 CastResult AirPlay2MSession::stop(int64_t deadline_ms)
 {
     if (!lock(leftMs(deadline_ms))) return CastResult::Fail("busy");
@@ -1055,6 +1095,7 @@ bool AirPlay2MSession::keep_alive()
 AppleTvOsDriver::~AppleTvOsDriver()
 {
     if (sess_) sess_->unhold();
+    if (remote_) remote_->unhold();
 }
 
 CastResult AppleTvOsDriver::acquire(int64_t deadline_ms)
@@ -1118,11 +1159,272 @@ CastResult AppleTvOsDriver::showPhoto(const CastMedia &m)
     return r;
 }
 
+// What became of the YouTube link last opened on each TV. Kept here because a program may open one
+// channel for every command.
+static std::mutex s_watch_mutex;
+static std::map<std::string, YouTubeWatch> s_watches;
+
+static bool watching(const std::string &ip)
+{
+    std::lock_guard<std::mutex> l(s_watch_mutex);
+    auto it = s_watches.find(ip);
+    return it != s_watches.end() && it->second.active();
+}
+
+static void beginWatch(const std::string &ip, const MrpPlaying &before)
+{
+    std::lock_guard<std::mutex> l(s_watch_mutex);
+    if (!s_watches.count(ip) && s_watches.size() >= AP2_WATCH_MAX)
+    {
+        auto it = std::find_if(s_watches.begin(), s_watches.end(),
+                               [](const std::pair<const std::string, YouTubeWatch> &w) { return !w.second.active(); });
+        s_watches.erase(it == s_watches.end() ? s_watches.begin() : it);
+    }
+    s_watches[ip].begin(before, nowMs());
+}
+
+// True when its video had been seen.
+static bool endWatch(const std::string &ip)
+{
+    std::lock_guard<std::mutex> l(s_watch_mutex);
+    auto it = s_watches.find(ip);
+    if (it == s_watches.end()) return false;
+    const bool seen = it->second.seen();
+    s_watches.erase(it);
+    return seen;
+}
+
+// When the status may try again to reach a TV whose MRP connection could not be opened: a program
+// that polls would otherwise wait for a failing attempt every time.
+static std::map<std::string, int64_t> s_mrp_retry; // under s_watch_mutex
+
+static bool mrpWaits(const std::string &ip)
+{
+    std::lock_guard<std::mutex> l(s_watch_mutex);
+    auto it = s_mrp_retry.find(ip);
+    return it != s_mrp_retry.end() && nowMs() < it->second;
+}
+
+static void mrpOpened(const std::string &ip, const CastResult &r)
+{
+    if (stillBusy(r)) return;
+    std::lock_guard<std::mutex> l(s_watch_mutex);
+    if (r.ok) s_mrp_retry.erase(ip);
+    else s_mrp_retry[ip] = nowMs() + AP2_MRP_RETRY_MS;
+}
+
+static CastStatus watchStatus(const std::string &ip, const MrpPlaying *p)
+{
+    std::lock_guard<std::mutex> l(s_watch_mutex);
+    auto it = s_watches.find(ip);
+    return it == s_watches.end() ? CastStatus() : it->second.status(p, nowMs());
+}
+
+static bool youtubeInFront(const MrpPlaying &p)
+{
+    // At the profile picker the app says paused, with no video.
+    return p.app == YOUTUBE_APP && p.hasItem() && (p.state == CastState::Playing || p.state == CastState::Paused);
+}
+
+// The Companion port per TV. It changes when the TV restarts, so a failed connection drops it.
+static std::mutex s_port_mutex;
+static std::map<std::string, uint16_t> s_companion_ports;
+
+static uint16_t companionPort(const std::string &ip, int64_t deadline_ms)
+{
+    {
+        std::lock_guard<std::mutex> l(s_port_mutex);
+        auto it = s_companion_ports.find(ip);
+        if (it != s_companion_ports.end()) return it->second;
+    }
+    if (nowMs() + AP2_PORT_WORST_MS >= deadline_ms) return 0;
+    const uint16_t port = castFindServicePort("_companion-link", ip, AP2_PORT_LOOKUP_MS);
+    if (!port) return 0;
+    std::lock_guard<std::mutex> l(s_port_mutex);
+    s_companion_ports[ip] = port;
+    return port;
+}
+
+static void forgetCompanionPort(const std::string &ip)
+{
+    std::lock_guard<std::mutex> l(s_port_mutex);
+    s_companion_ports.erase(ip);
+}
+
+CastResult AppleTvOsDriver::openRemote(int64_t deadline_ms)
+{
+    auto s = SessionBroker::obtain<AirPlay2RemoteSession>(dev_.ip, dev_.port ? dev_.port : 7000,
+                                                          std::min<uint32_t>(leftMs(deadline_ms), AP2_REPLY_MS));
+    if (!s)
+    {
+        const CastResult r = CastResult::Fail("no response");
+        mrpOpened(dev_.ip, r);
+        return r;
+    }
+    if (s != remote_)
+    {
+        s->hold();
+        if (remote_) remote_->unhold();
+        remote_ = s;
+    }
+    if (!s->setDevice(dev_, deadline_ms)) return CastResult::Fail("busy");
+    const CastResult r = s->openRemote(deadline_ms);
+    mrpOpened(dev_.ip, r);
+    return r;
+}
+
+CastResult AppleTvOsDriver::playYouTube(const std::string &id)
+{
+    const int64_t deadline = nowMs() + AP2_YOUTUBE_MS;
+    CastResult r = acquire(deadline);
+    if (!r.ok) return r;
+    HapIdentity me;
+    HapPeer peer;
+    const Airplay2Pairing pairing = airplay2FindPairing(dev_, me, peer);
+    if (pairing == Airplay2Pairing::NotReady) return CastResult::Fail("pairing store not ready, try again");
+    bool paired = pairing == Airplay2Pairing::Found;
+    MrpPlaying before;
+    if (paired)
+    {
+        if (!companionPort(dev_.ip, deadline))
+        {
+            wipeIdentity(me);
+            return CastResult::Fail(COMPANION_NOT_OPENED);
+        }
+        // Open before the link is, so that no status is missed. Only its pair-verify can tell that
+        // the TV has forgotten us; without MRP for another reason the link opens all the same.
+        const int64_t by = std::min<int64_t>(deadline, nowMs() + AP2_MRP_MS);
+        r = openRemote(by);
+        paired = r.ok || r.error != AP2_UNPAIRED;
+        if (r.ok) remote_->app(YOUTUBE_APP, before, by);
+    }
+    if (!paired)
+    {
+        wipeIdentity(me);
+        sess_->acquireIO();
+        r = sess_->startPin(deadline);
+        sess_->releaseIO();
+        if (!stillBusy(r))
+        {
+            last_image_ = false;
+            endWatch(dev_.ip);
+        }
+        return r;
+    }
+    r = CastResult::Fail(COMPANION_NOT_OPENED);
+    for (int attempt = 0; attempt < 2 && nowMs() < deadline; attempt++)
+    {
+        const uint16_t port = companionPort(dev_.ip, deadline);
+        if (!port) break;
+        CompanionLink link(dev_.ip, port);
+        std::string err;
+        if (link.open(me, peer, err, deadline))
+        {
+            r = sess_->stop(deadline); // our own video or picture would stay in front
+            if (!r.ok) break;
+            last_image_ = false;
+            r = link.openYouTube(id, deadline);
+            if (r.ok) beginWatch(dev_.ip, before);
+            break;
+        }
+        // A refusal here never touches the stored pairing: only AirPlay's own verify drops it.
+        r = CastResult::Fail(err);
+        forgetCompanionPort(dev_.ip);
+        if (link.connected()) break; // not a stale port; another lookup waits for the next play
+    }
+    wipeIdentity(me);
+    return r;
+}
+
+CastResult AppleTvOsDriver::youtubeRate(bool play)
+{
+    const int64_t deadline = nowMs() + AP2_COMMAND_MS;
+    CastResult r = openRemote(deadline);
+    MrpPlaying p;
+    if (r.ok) r = remote_->playing(p, deadline);
+    if (!r.ok) return r;
+    // A command goes to the app in front, which may be another one by now.
+    if (!youtubeInFront(p)) return CastResult::Fail("nothing playing");
+    return remote_->send(play ? MrpCommand::Play : MrpCommand::Pause, -1, deadline);
+}
+
+CastResult AppleTvOsDriver::youtubeStop()
+{
+    const int64_t deadline = nowMs() + AP2_COMMAND_MS;
+    auto runs = [](const MrpPlaying &p) { return youtubeInFront(p) && p.state == CastState::Playing; };
+    MrpPlaying p;
+    CastResult r = openRemote(deadline);
+    if (r.ok) r = remote_->playing(p, deadline);
+    const bool ran = r.ok && runs(p);
+    // At the picker, or paused, there is nothing to stop.
+    if (ran)
+    {
+        // The YouTube app of tvOS 27.4 refuses Stop, so it is paused.
+        r = remote_->send(MrpCommand::Stop, -1, deadline);
+        const int64_t until = std::min<int64_t>(deadline, nowMs() + 1000);
+        while (r.ok && runs(p) && nowMs() < until)
+        {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            r = remote_->playing(p, deadline);
+        }
+        if (r.ok ? runs(p) : r.error == MRP_REFUSED) r = remote_->send(MrpCommand::Pause, -1, deadline);
+        if (!r.ok && r.error == MRP_REFUSED) return r;
+    }
+    if (stillBusy(r)) return r;
+    // Without a connection the watch ends too, or nothing could free the channel from it. The error
+    // says that a video may still play; when none was seen there is nothing to tell.
+    const bool seen = endWatch(dev_.ip) || ran;
+    return r.ok || seen ? r : CastResult::Ok();
+}
+
+CastResult AppleTvOsDriver::seek(int64_t offset, bool relative)
+{
+    if (last_image_) return CastResult::Fail("not supported for images");
+    const int64_t deadline = nowMs() + AP2_COMMAND_MS;
+    const char *mine = YOUTUBE_APP;
+    CastResult r;
+    if (!watching(dev_.ip))
+    {
+        r = acquire(deadline);
+        if (!r.ok) return r;
+        bool own = false;
+        if (!sess_->ownPlayback(own, deadline)) return CastResult::Fail("busy");
+        if (!own) return CastResult::Fail("nothing playing");
+        mine = AIRPLAY_APP;
+    }
+    r = openRemote(deadline);
+    MrpPlaying p;
+    if (r.ok) r = remote_->playing(p, deadline);
+    // A connection just opened may not have told the app's time yet.
+    const int64_t wait_until = deadline - AP2_SEEK_SEND_MS;
+    // An app in front with no video (profile picker, still loading) will not
+    // get one by waiting: answer "nothing playing" at once.
+    while (r.ok && nowMs() < wait_until && !(p.app == mine && strcmp(mine, YOUTUBE_APP) == 0 && !p.hasItem()) &&
+           !(p.app == mine && (p.state == CastState::Playing || p.state == CastState::Paused) && p.duration != -1 &&
+             (!relative || p.position >= 0)))
+    {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        r = remote_->playing(p, deadline);
+    }
+    if (!r.ok) return r;
+    std::string err;
+    const int32_t target = mrpSeekTarget(p, mine, (int32_t)std::max<int64_t>(INT32_MIN, std::min<int64_t>(INT32_MAX, offset)),
+                                         relative, err);
+    if (target < 0) return CastResult::Fail(err);
+    Debug_printv("airplay2 %s: seek %s to %d", dev_.ip.c_str(), mine, (int)target);
+    return remote_->send(MrpCommand::SeekTo, target, deadline);
+}
+
 CastResult AppleTvOsDriver::play(const CastMedia &m)
 {
     notice_.clear();
-    if (m.kind == CastMedia::YouTube) return CastResult::Fail("youtube not supported on airplay");
-    if (m.media == CastKind::Image) return showPhoto(m);
+    if (m.kind == CastMedia::YouTube) return playYouTube(m.value);
+    if (m.media == CastKind::Image)
+    {
+        CastResult r = showPhoto(m);
+        if (r.ok) endWatch(dev_.ip); // one that failed may not have reached the TV
+        return r;
+    }
     const int64_t deadline = nowMs() + AP2_PLAY_MS;
     CastResult r = acquire(deadline);
     if (r.ok)
@@ -1131,12 +1433,17 @@ CastResult AppleTvOsDriver::play(const CastMedia &m)
         r = sess_->play(m.value, deadline);
         sess_->releaseIO();
     }
-    if (!stillBusy(r)) last_image_ = false;
+    if (!stillBusy(r))
+    {
+        last_image_ = false;
+        endWatch(dev_.ip);
+    }
     return r;
 }
 
 CastResult AppleTvOsDriver::pause()
 {
+    if (watching(dev_.ip)) return youtubeRate(false);
     if (last_image_) return CastResult::Fail("not supported for images");
     const int64_t deadline = nowMs() + AP2_COMMAND_MS;
     CastResult r = acquire(deadline);
@@ -1149,6 +1456,7 @@ CastResult AppleTvOsDriver::pause()
 
 CastResult AppleTvOsDriver::resume()
 {
+    if (watching(dev_.ip)) return youtubeRate(true);
     if (last_image_) return CastResult::Fail("not supported for images");
     const int64_t deadline = nowMs() + AP2_COMMAND_MS;
     CastResult r = acquire(deadline);
@@ -1162,6 +1470,7 @@ CastResult AppleTvOsDriver::resume()
 CastResult AppleTvOsDriver::stop()
 {
     notice_.clear();
+    if (watching(dev_.ip)) return youtubeStop();
     const int64_t deadline = nowMs() + AP2_COMMAND_MS;
     CastResult r = acquire(deadline);
     if (r.ok) r = sess_->stop(deadline);
@@ -1176,6 +1485,16 @@ CastResult AppleTvOsDriver::status(CastStatus &st)
         st = CastStatus();
         st.source = notice_;
         notice_.clear();
+        return CastResult::Ok();
+    }
+    if (watching(dev_.ip))
+    {
+        const int64_t deadline = nowMs() + AP2_COMMAND_MS;
+        CastResult r = mrpWaits(dev_.ip) ? CastResult::Fail("no response") : openRemote(deadline);
+        MrpPlaying p;
+        if (r.ok) r = remote_->app(YOUTUBE_APP, p, deadline);
+        if (stillBusy(r)) return r;
+        st = watchStatus(dev_.ip, r.ok ? &p : nullptr);
         return CastResult::Ok();
     }
     if (last_image_)

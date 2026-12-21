@@ -56,6 +56,11 @@
 //   playbackInfo (answered on the event connection by messageID), stop = close the session. The
 //   start counts only once the TV reports playing/paused. A local UDP NTP responder answers the
 //   TV's 32-byte timing requests. Reference: node-appletv-remote src/airplay-playback.ts (MIT).
+//   YouTube links and seek (2026-12-20): a second route. Companion (OPACK frames, same pairing; wake,
+//   _launchApp youtube://www.youtube.com/watch?v=<id>) starts the video, MRP (protobuf tunnelled in
+//   the type-130 stream, artworkUpdates ON or no now-playing arrives) gives status and seek. Idle
+//   without a title means "waiting" (profile picker), YouTube refuses MRP Stop so stop = pause.
+//   See AGENTS.md (December 2026) and docs/cast-appletv.md.
 //
 // Fire TV (mDNS _amzn-wplay._tcp for discovery; control is ADB over TCP 5555, which the user turns
 //   on in Settings > My Fire TV > Developer options > ADB debugging):

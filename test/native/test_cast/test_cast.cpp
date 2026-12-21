@@ -116,6 +116,24 @@ void test_youtube_id_forms()
         TEST_ASSERT_EQUAL_STRING("dQw4w9WgXcQ", id.c_str());
     }
     TEST_ASSERT_FALSE(castYouTubeId("https://example.com/a.mp4", id));
+    TEST_ASSERT_FALSE(castYouTubeId("youtu.be/abc def", id));
+    TEST_ASSERT_FALSE(castYouTubeId("youtu.be/ab\"c", id));
+    TEST_ASSERT_FALSE(castYouTubeId("https://www.youtube.com/watch?v=a%20b", id));
+}
+void test_status_cut_lands_on_character_boundary()
+{
+    CastStatus s; s.state = CastState::Playing; s.position = 1; s.duration = 2;
+    for (int pad = 0; pad < 6; pad++)
+    {
+        s.source = std::string(pad, 'a');
+        for (int i = 0; i < 30; i++) s.source += "\xF0\x9F\x8E\xB5"; // music note emoji
+        std::string o = castFormatStatus(s);
+        TEST_ASSERT_TRUE(o.size() <= 88);
+        size_t q = o.find("...");
+        TEST_ASSERT_TRUE(q != std::string::npos);
+        unsigned char c = (unsigned char)o[q + 3];
+        TEST_ASSERT_TRUE((c & 0xC0) != 0x80); // not a continuation byte
+    }
 }
 void test_local_url_encodes_segments()
 {
@@ -1856,7 +1874,8 @@ int main(int, char **)
     RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_sonos_stream_without_extension_uses_radio_form); RUN_TEST(test_sonos_mdns_name); RUN_TEST(test_dedupe_sonos_beats_airplay);
     RUN_TEST(test_parse_play_keeps_case); RUN_TEST(test_parse_seek_forms);
     RUN_TEST(test_parse_ff_rew_default); RUN_TEST(test_parse_unknown_verb);
-    RUN_TEST(test_youtube_id_forms); RUN_TEST(test_local_url_encodes_segments);
+    RUN_TEST(test_youtube_id_forms);
+    RUN_TEST(test_status_cut_lands_on_character_boundary); RUN_TEST(test_local_url_encodes_segments);
     RUN_TEST(test_local_url_refuses_web_root); RUN_TEST(test_resolve_local_missing);
     RUN_TEST(test_resolve_kinds); RUN_TEST(test_local_url_rejects_dot_segments);
     RUN_TEST(test_local_url_collapses_slashes); RUN_TEST(test_status_control_chars_become_spaces);

@@ -276,7 +276,9 @@ bool HapPairVerify::m4(const std::string &body, std::string &err)
 
 // ---- frame cipher ----------------------------------------------------------
 
-HapCipher::HapCipher(const uint8_t *shared, const char *salt, const char *writeInfo, const char *readInfo)
+HapCipher::HapCipher(const uint8_t *shared, const char *salt, const char *writeInfo, const char *readInfo,
+                     size_t maxFrame)
+    : maxFrame_(maxFrame)
 {
     hapHkdfSha512(shared, 32, salt, writeInfo, wkey_, 32);
     hapHkdfSha512(shared, 32, salt, readInfo, rkey_, 32);
@@ -315,7 +317,7 @@ bool HapCipher::open(const uint8_t *data, size_t n, std::string &out)
     while (pending_.size() - used >= 2) {
         const uint8_t *p = (const uint8_t *)pending_.data() + used;
         size_t len = p[0] | (size_t)p[1] << 8;
-        if (len > 1024) { failed_ = true; pending_.clear(); return false; }
+        if (len > maxFrame_) { failed_ = true; pending_.clear(); return false; }
         if (pending_.size() - used < 2 + len + 16) break;
         uint8_t nonce[12];
         hapCounterNonce(rcount_, nonce);

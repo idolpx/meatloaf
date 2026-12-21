@@ -288,6 +288,60 @@ static void test_reconnect_failed_then_busy_is_kept()
     reconnectFailedSurvives([](FakeSession &s) { s.acquireIO(); });
 }
 
+// ---- disposeIfUnused(): the last user gives a session back at once
+
+static void test_dispose_if_unused_removes_it()
+{
+    Fake a = make(KEY_A);
+    a->age(0); // no grace period here
+    TEST_ASSERT_TRUE(SessionBroker::disposeIfUnused(a));
+    TEST_ASSERT_FALSE(inRepo(a));
+    TEST_ASSERT_EQUAL(1, a->disconnects);
+    TEST_ASSERT_FALSE(SessionBroker::disposeIfUnused(a)); // no longer there
+    TEST_ASSERT_EQUAL(1, a->disconnects);
+}
+
+static void disposeIfUnusedKeeps(std::function<void(Fake &)> work)
+{
+    Fake a = make(KEY_A);
+    work(a);
+    TEST_ASSERT_FALSE(SessionBroker::disposeIfUnused(a));
+    TEST_ASSERT_EQUAL(0, a->disconnects);
+    TEST_ASSERT_EQUAL(1, SessionBroker::count());
+}
+
+static void test_dispose_if_unused_keeps_one_with_another_owner()
+{
+    Fake other;
+    disposeIfUnusedKeeps([&](Fake &) { other = SessionBroker::find<FakeSession>(KEY_A); });
+}
+
+static void test_dispose_if_unused_keeps_a_busy_one()
+{
+    disposeIfUnusedKeeps([](Fake &a) { a->acquireIO(); });
+}
+
+static void test_dispose_if_unused_keeps_a_held_one()
+{
+    disposeIfUnusedKeeps([](Fake &a) { a->hold(); });
+}
+
+static void test_dispose_if_unused_keeps_one_a_drive_is_in()
+{
+    disposeIfUnusedKeeps([](Fake &) { Broker::setInUse(KEY_A); });
+}
+
+static void test_dispose_if_unused_keeps_the_one_that_replaced_it()
+{
+    Fake a = make(KEY_A);
+    SessionBroker::dispose(KEY_A);
+    Fake second = a; // two owners again, so only its identity tells
+    Fake b = make(KEY_A);
+    TEST_ASSERT_FALSE(SessionBroker::disposeIfUnused(a));
+    TEST_ASSERT_TRUE(inRepo(b));
+    TEST_ASSERT_EQUAL(0, b->disconnects);
+}
+
 // Another task can stamp the session between this one reading the clock and reading the stamp.
 static void test_idle_time_never_wraps_below_zero()
 {
@@ -319,6 +373,12 @@ int main()
     RUN_TEST(test_reconnect_failed_then_reconnected_is_kept);
     RUN_TEST(test_reconnect_failed_then_found_is_kept);
     RUN_TEST(test_reconnect_failed_then_busy_is_kept);
+    RUN_TEST(test_dispose_if_unused_removes_it);
+    RUN_TEST(test_dispose_if_unused_keeps_one_with_another_owner);
+    RUN_TEST(test_dispose_if_unused_keeps_a_busy_one);
+    RUN_TEST(test_dispose_if_unused_keeps_a_held_one);
+    RUN_TEST(test_dispose_if_unused_keeps_one_a_drive_is_in);
+    RUN_TEST(test_dispose_if_unused_keeps_the_one_that_replaced_it);
     RUN_TEST(test_idle_time_never_wraps_below_zero);
     return UNITY_END();
 }

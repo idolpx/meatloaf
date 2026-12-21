@@ -195,6 +195,9 @@ bool castYouTubeId(const std::string &link, std::string &id)
     rest = rest.substr(0, e);
     if (rest.empty())
         return false;
+    for (unsigned char c : rest)
+        if (!isalnum(c) && c != '_' && c != '-')
+            return false;
     id = rest;
     return true;
 }
@@ -358,7 +361,12 @@ std::string castFormatStatus(const CastStatus &st)
     if (q.size() > room)
     {
         if (room > 3)
-            q = "..." + q.substr(q.size() - (room - 3));
+        {
+            size_t from = q.size() - (room - 3);
+            while (from < q.size() && ((unsigned char)q[from] & 0xC0) == 0x80)
+                from++; // start on a character boundary, not inside a UTF-8 sequence
+            q = "..." + q.substr(from);
+        }
         else
             q.clear();
     }

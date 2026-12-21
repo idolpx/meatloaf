@@ -6,12 +6,11 @@ where it belongs (a guide in `docs/`, or `AGENTS.md`).
 
 ## Features
 
-Order agreed 2026-12-19: YouTube on Apple TV, then speaker groups.
+Order agreed 2026-12-19: YouTube on Apple TV (done 2026-12-20, see `docs/cast-appletv.md`), then speaker groups.
 
 | Feature | Status |
 |---|---|
 | [Console password](#console-password) | Proposed 2026-12-19, not designed |
-| [YouTube on Apple TV](#youtube-on-apple-tv) | Agreed 2026-12-19, feasibility proven, not designed |
 | [Casting to speaker groups](#casting-to-speaker-groups) | Requested 2026-12-19, [design](superpowers/specs/2026-12-19-cast-speaker-groups-design.md) approved, next step is a plan. Includes `clip` on groups and `cast://all` |
 | HomePod support | Put off 2026-12 until tvOS Apple TVs worked. HomePods answer `airplay pairing not supported yet`. They take audio only, so the Apple TV video route does not carry over |
 
@@ -37,6 +36,8 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 | AirPlay 1: clear the old photo when a second one fails | The status keeps saying the first photo is showing |
 | AirPlay 1: notice a photo refused during upload | It answers `image send failed`, and an Apple TV whose model is unknown is not switched to AirPlay 2 |
 | Add a line ending in the console's `write` | `write 2 play <url>` does nothing on a `cast://` channel until a `0x0D` is sent too, which is easy to miss |
+| YouTube on Apple TV: buffering reads as playing | While YouTube buffers, the TV reports Playing with rate 0 and the status reads `playing` with a frozen time. Playing with rate 0 should read `buffering` (seen on hardware 2026-12-20) |
+| A name that tells two Meatloaf boards apart | The TV's "Remote App and Devices" list would call both "Meatloaf" |
 | Native tests for the AirPlay 2 playback states | The rules that decide started, ended and stopped are only tested on hardware |
 | Chromecast: protect a reconnect in progress | `ChromecastDriver::acquire()` reconnects without marking the session busy, so the cleanup can drop it and the next command opens a second connection. Put `acquireIO()`/`releaseIO()` around that `connect()` |
 | Fire TV: say when the key cannot be read | It answers `generating adb key, try again` even when flash cannot be read. The guide should also say that deleting `/.sys/adbkey` makes a new key |
@@ -87,26 +88,6 @@ private key files are the exception: since 2026-12-19 the console cannot open or
 - Limit repeated wrong guesses without blocking the task that serves the connection.
 - Modem mode (`at`) and scripts that drive port 23 must still work, or have a documented way to log
   in.
-
-### YouTube on Apple TV
-
-**What:** `play <YouTube link>` opens the video in the YouTube app on an Apple TV HD or 4K.
-
-**Why:** YouTube links are refused on an Apple TV today, while Roku, Chromecast and Fire TV play
-them.
-
-**Known so far:** it works from a Mac, including pause, seek and status, and the AirPlay pairing was
-accepted, so a second PIN is probably not needed. Details and open questions:
-[feasibility findings](superpowers/findings/2026-12-19-youtube-on-apple-tv-findings.md).
-
-**To decide:**
-
-- How to tell the user that the TV is waiting for a profile to be picked.
-- Whether Meatloaf may answer the TV's "Open in YouTube?" prompt by itself. Not without the user
-  agreeing to it.
-- A name that tells two Meatloaf boards apart in the TV's "Remote App and Devices" list; today both
-  would be called "Meatloaf".
-- Whether the same route can add seek to ordinary video links on these models.
 
 ### Casting to speaker groups
 

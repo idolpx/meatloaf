@@ -34,6 +34,9 @@ std::string airplay2Request(const std::string &method, const std::string &uri, c
                             const std::string &body, const std::string &content_type);
 std::string airplay2SetupSessionBody(const std::string &mac, const std::string &session_uuid, uint16_t timing_port);
 std::string airplay2SetupStreamBody(const std::string &channel_uuid, const std::string &client_uuid);
+// A session for remote control alone (MRP), next to one that plays. Values as pyatv (MIT) sends them.
+std::string airplay2SetupRemoteBody(const std::string &mac, const std::string &session_uuid);
+std::string airplay2SetupDataStreamBody(const std::string &channel_uuid, const std::string &client_uuid, int64_t seed);
 // bplist of {params:{data:<bplist of data>}}
 std::string airplay2Command(const BValue &data);
 BValue airplay2InsertItem(const std::string &url, const std::string &item_uuid);

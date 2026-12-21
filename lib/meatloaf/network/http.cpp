@@ -1736,7 +1736,11 @@ uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
             uint32_t totalSize = (_range_size > 0) ? _range_size : ((_size > 0) ? _size : 0);
             bool rangeExhausted = (bytesRead > 0 && bytesRead < askedFor) ||
                                   (bytesRead == 0 && totalSize > 0 && _position < totalSize);
-            if (rangeExhausted && !esp_http_client_is_chunked_response(_http)) {
+            // Re-page only while a bounded 206 range is actually in force.
+            // A 200 full-body response can return a short read without that
+            // meaning the requested window ended; reopening then would issue
+            // a new Range against a server that already ignored the first one.
+            if (rangeExhausted && _rangeEnd != UINT32_MAX && !esp_http_client_is_chunked_response(_http)) {
                 if (totalSize == 0 || _position < totalSize)
                     // Re-page with the caller's requested size, NOT the default
                     // HTTP_BLOCK_SIZE. Bulk sequential readers (archive
@@ -1975,6 +1979,13 @@ int MeatHttpClient::openAndFetchHeaders(esp_http_client_method_t method, uint32_
             _size = (uint32_t)lengthResp;
             _position = position;
         }
+        // Range was requested before the status was known. A server may ignore
+        // it and answer 200 with the full body (RFC 9110); 416 retry without
+        // Range is also a full body. Leaving _rangeEnd bounded then caps the
+        // next read and re-pages mid-response, which on a Range-ignoring
+        // server restarts the file from byte 0 and duplicates the prefix.
+        if (status != 206)
+            _rangeEnd = UINT32_MAX;
         if (method != HTTP_METHOD_HEAD) {
             _is_open = true;
         }

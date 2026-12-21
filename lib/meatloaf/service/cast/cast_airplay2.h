@@ -23,6 +23,7 @@
 #if !defined(DISABLE_CAST) && !defined(DISABLE_AIRPLAY2) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 #pragma once
 #include "cast_driver.h"
+#include "cast_hap.h"
 #include "network/tcp.h"
 
 #include <freertos/FreeRTOS.h>
@@ -33,9 +34,18 @@
 #include <utility>
 #include <vector>
 
-class HapCipher;
-class HapPairVerify;
+#define AP2_REPLY_MS 3000          // one reply
+#define AP2_FEEDBACK_MS 2000       // heartbeat while a session lives
+#define AP2_BUF_MAX 65536          // plaintext of one connection waiting to be parsed
+#define AP2_BPLIST "application/x-apple-binary-plist"
+#define AP2_UNPAIRED "tv no longer paired"
+
+class AirPlay2RemoteSession;
 class MStream;
+
+// The stored pairing of a TV, for the other connections to it. The caller wipes me.seed.
+enum class Airplay2Pairing { Found, None, NotReady };
+Airplay2Pairing airplay2FindPairing(const CastDevice &dev, HapIdentity &me, HapPeer &peer);
 
 // One receiver. Commands run on the IEC (or console) task, keep_alive()/disconnect() on the broker
 // task, so everything that touches a socket or the state below takes the session's RECURSIVE
@@ -54,7 +64,8 @@ class MStream;
 class AirPlay2MSession : public TCPMSession
 {
 public:
-    AirPlay2MSession(std::string host, uint16_t port = 7000);
+    // scheme: the getScheme() of the class made, for the broker's key.
+    AirPlay2MSession(std::string host, uint16_t port = 7000, const std::string &scheme = getScheme());
     ~AirPlay2MSession() override;
 
     static std::string getScheme() { return "airplay2"; }
@@ -85,14 +96,17 @@ public:
     // Why the last playback ended badly, empty if it did not; reported by info() until a command.
     std::string lastError(int64_t deadline_ms);
     void setLastError(const std::string &e, int64_t deadline_ms);
+    // Whether a link of ours plays or is paused on the TV now; false when the session stayed busy.
+    bool ownPlayback(bool &yes, int64_t deadline_ms);
 
-private:
+protected:
     enum class Rx { Response, Timeout, Dead };
     enum class Verify { Ok, NeedPin, Failed };
 
     bool open(int64_t deadline_ms);
     // Every connection and cipher; releases the play and PIN holds. Keeps error_ for the next status.
-    void closeAll();
+    // Virtual calls do not reach a subclass from this class's destructor: its own closes first.
+    virtual void closeAll();
     bool request(const std::string &method, const std::string &uri, const char *proto,
                  const std::vector<std::pair<std::string, std::string>> &extra, const std::string &body,
                  const std::string &content_type, int &code, std::string &resp, std::string &err,
@@ -104,8 +118,10 @@ private:
     bool command(const std::string &plist, std::string &err, int64_t deadline_ms);
     bool sendRaw(const std::string &plain, int64_t deadline_ms);
     Rx receive(int &code, std::string &body, int64_t deadline_ms);
-    Verify verify(std::string &err, int64_t deadline_ms);
+    Verify verify(std::string &err, int64_t deadline_ms); // Ok leaves shared_ set
     CastResult startPinLocked(int64_t deadline_ms);
+    // The session SETUP and the event connection it answers with.
+    CastResult setupSession(bool remote_only, int64_t deadline_ms);
     CastResult setupAndQueue(const std::string &url, int64_t deadline_ms);
     bool openTiming();
     void serviceTiming();
@@ -113,6 +129,7 @@ private:
     bool heartbeat(int64_t deadline_ms);
     std::vector<std::pair<std::string, std::string>> headers() const;
     std::string storeKey() const;
+    static std::string makeUuid();
 
     SemaphoreHandle_t mutex_ = nullptr;
     std::string name_, model_, device_id_;
@@ -120,6 +137,7 @@ private:
     std::string rx_;                    // control plaintext not yet parsed
     std::unique_ptr<HapCipher> ctl_;    // control frames, after pair-verify
     std::unique_ptr<HapCipher> evc_;    // event frames
+    uint8_t shared_[32] = {0};          // pair-verify's secret; more connections derive keys from it
     MeatSocket events_;
     std::string evbuf_;                 // event plaintext not yet parsed (capped)
     int timing_fd_ = -1;
@@ -156,20 +174,26 @@ public:
     CastResult pause() override;
     CastResult resume() override;
     CastResult stop() override;
-    CastResult seekTo(int32_t) override { return noSeek(); }
-    CastResult seekBy(int32_t) override { return noSeek(); }
-    CastResult fastForward(int32_t) override { return noSeek(); }
-    CastResult rewind(int32_t) override { return noSeek(); }
+    CastResult seekTo(int32_t s) override { return seek(s, false); }
+    CastResult seekBy(int32_t s) override { return seek(s, true); }
+    CastResult fastForward(int32_t s) override { return seek(s, true); }
+    CastResult rewind(int32_t s) override { return seek(-(int64_t)s, true); }
     CastResult status(CastStatus &st) override;
     CastResult pair(const std::string &pin) override;
 
 private:
-    static CastResult noSeek() { return CastResult::Fail("seek not supported on this apple tv"); }
+    CastResult seek(int64_t offset, bool relative);
     CastResult acquire(int64_t deadline_ms);
     CastResult showPhoto(const CastMedia &m);
+    CastResult playYouTube(const std::string &id);
+    // MRP for this channel: held until the driver goes, reopened when the TV closed it.
+    CastResult openRemote(int64_t deadline_ms);
+    CastResult youtubeRate(bool play);
+    CastResult youtubeStop();
 
     CastDevice dev_;
     std::shared_ptr<AirPlay2MSession> sess_; // held while this driver lives
+    std::shared_ptr<AirPlay2RemoteSession> remote_; // the same, once YouTube needed it
     bool last_image_ = false;
     std::string last_image_src_;
     std::string notice_; // reported once by the next status ("paired")

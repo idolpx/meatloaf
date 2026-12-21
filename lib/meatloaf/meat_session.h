@@ -616,6 +616,21 @@ public:
         unlock();
     }
 
+    // Dispose of a session now instead of at the next service() passes, unless somebody else has or
+    // uses it. Tested under the lock, so no other task can obtain it in between.
+    // session is the caller's only reference; with the repo's own that makes two.
+    template<class T>
+    static bool disposeIfUnused(const std::shared_ptr<T>& session) {
+        lock();
+        const std::string key = session->getKey();
+        auto it = session_repo.find(key);
+        const bool due = it != session_repo.end() && it->second == session && session.use_count() == 2 &&
+                         !session->isBusy() && !is_wanted(key, *session);
+        if (due) disposeByKey(key);
+        unlock();
+        return due;
+    }
+
     // Process keep-alive for all sessions
     static void service() {
         auto now = std::chrono::steady_clock::now();

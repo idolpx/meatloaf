@@ -80,6 +80,38 @@ std::string airplay2SetupStreamBody(const std::string &channel_uuid, const std::
     return bplistEncode(kv(BValue::dictionary(), "streams", a));
 }
 
+std::string airplay2SetupRemoteBody(const std::string &mac, const std::string &session_uuid)
+{
+    BValue d = BValue::dictionary();
+    d = kv(d, "isRemoteControlOnly", BValue::boolean(true));
+    d = kv(d, "osName", BValue::str("iPhone OS"));
+    d = kv(d, "sourceVersion", BValue::str("550.10"));
+    d = kv(d, "timingProtocol", BValue::str("None"));
+    d = kv(d, "model", BValue::str("iPhone10,6"));
+    d = kv(d, "deviceID", BValue::str(mac));
+    d = kv(d, "osVersion", BValue::str("14.7.1"));
+    d = kv(d, "osBuildVersion", BValue::str("18G82"));
+    d = kv(d, "macAddress", BValue::str(mac));
+    d = kv(d, "sessionUUID", BValue::str(session_uuid));
+    d = kv(d, "name", BValue::str("Meatloaf"));
+    return bplistEncode(d);
+}
+
+std::string airplay2SetupDataStreamBody(const std::string &channel_uuid, const std::string &client_uuid, int64_t seed)
+{
+    BValue s = BValue::dictionary();
+    s = kv(s, "controlType", BValue::integer(2));
+    s = kv(s, "channelID", BValue::str(channel_uuid));
+    s = kv(s, "seed", BValue::integer(seed));
+    s = kv(s, "clientUUID", BValue::str(client_uuid));
+    s = kv(s, "type", BValue::integer(130));
+    s = kv(s, "wantsDedicatedSocket", BValue::boolean(true));
+    s = kv(s, "clientTypeUUID", BValue::str("1910A70F-DBC0-4242-AF95-115DB30604E1"));
+    BValue a = BValue::array();
+    a.arr.push_back(s);
+    return bplistEncode(kv(BValue::dictionary(), "streams", a));
+}
+
 std::string airplay2Command(const BValue &data)
 {
     BValue params = kv(BValue::dictionary(), "data", BValue::data(bplistEncode(data)));
