@@ -18,6 +18,7 @@
 #include "Commands/VFSCommands.h"
 #include "Commands/GPIOCommands.h"
 #include "Commands/XFERCommands.h"
+#include "Commands/GOCartCommands.h"
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
 #ifdef CONFIG_IDF_TARGET_ESP32S3
@@ -409,6 +410,9 @@ namespace ESP32Console
     {
         registerCommand(getRXCommand());
         registerCommand(getTXCommand());
+#ifdef PIN_GOCART_CS
+        registerCommand(getGOCartCommand());
+#endif
     }
 
 
