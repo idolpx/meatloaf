@@ -19,7 +19,7 @@
 // https://datatracker.ietf.org/doc/html/rfc854
 //
 // A decorator over tcp://. The transport is exactly TCPMStream; this layer
-// only runs libtelnet over the byte stream, via TelnetFilter (lib/modem), so
+// only runs libtelnet over the byte stream, via TelnetFilter, so
 // that IAC negotiation is answered instead of landing on the user's screen.
 //
 // Decorating rather than subclassing TCPMStream is the same pattern the
@@ -29,24 +29,22 @@
 #ifndef MEATLOAF_NETWORK_TELNET
 #define MEATLOAF_NETWORK_TELNET
 
-#ifdef ENABLE_MODEM
-
 #include <deque>
 #include <memory>
 #include <string>
 
 #include "meatloaf.h"
-#include "telnet_filter.h"
+#include "telnet/telnet_filter.h"
 
 #include "../../../include/debug.h"
 
-class TelnetMStream : public MStream
+class TELNETMStream : public MStream
 {
 public:
     // inner is an already-constructed (not necessarily open) byte stream,
     // normally a TCPMStream over the same host and port.
-    TelnetMStream(std::string url, std::shared_ptr<MStream> inner);
-    ~TelnetMStream() override;
+    TELNETMStream(std::string url, std::shared_ptr<MStream> inner);
+    ~TELNETMStream() override;
 
     bool isOpen() override;
     bool isNetwork() override { return true; }
@@ -116,11 +114,11 @@ private:
     bool tx_error_ = false;
 };
 
-class TelnetMFile : public MFile
+class TELNETMFile : public MFile
 {
 public:
-    TelnetMFile(std::string path) : MFile(path) {}
-    ~TelnetMFile() override = default;
+    TELNETMFile(std::string path) : MFile(path) {}
+    ~TELNETMFile() override = default;
 
     // Like tcp://, a telnet URL is a connection, not a file, so it is never
     // wrapped in a decoder.
@@ -150,18 +148,17 @@ public:
     bool mkDir() override { return false; }
 };
 
-class TelnetMFileSystem : public MFileSystem
+class TELNETMFileSystem : public MFileSystem
 {
 public:
-    TelnetMFileSystem() : MFileSystem("telnet") { isRootFS = true; }
+    TELNETMFileSystem() : MFileSystem("telnet") { isRootFS = true; }
 
     bool handles(std::string name) override
     {
         return mstr::startsWith(name, (char *)"telnet:", false);
     }
 
-    MFile *getFile(std::string path) override { return new TelnetMFile(path); }
+    MFile *getFile(std::string path) override { return new TELNETMFile(path); }
 };
 
-#endif // ENABLE_MODEM
 #endif // MEATLOAF_NETWORK_TELNET

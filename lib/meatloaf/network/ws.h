@@ -29,8 +29,8 @@
 
 #include "meatloaf.h"
 #include "tcp.h"
-#include "ws_proto.h"
-#include "ws_stream.h"
+#include "ws/ws_proto.h"
+#include "ws/ws_stream.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>

@@ -704,7 +704,7 @@ public:
         // re-obtain the session and re-connect -- an endless redial on a
         // connection the peer has finished with. open_ is true from the first
         // successful open until an explicit close(), which is exactly when
-        // lazy-opening is wanted. Same reasoning as TelnetMStream::read().
+        // lazy-opening is wanted. Same reasoning as TELNETMStream::read().
         if (open_) {
             return true;
         }

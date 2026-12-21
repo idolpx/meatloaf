@@ -17,22 +17,20 @@
 
 #include "telnet.h"
 
-#ifdef ENABLE_MODEM
-
 #include <chrono>
 #include <cstring>
 
-TelnetMStream::TelnetMStream(std::string url, std::shared_ptr<MStream> inner)
+TELNETMStream::TELNETMStream(std::string url, std::shared_ptr<MStream> inner)
     : MStream(url), inner_(inner)
 {
 }
 
-TelnetMStream::~TelnetMStream()
+TELNETMStream::~TELNETMStream()
 {
     close();
 }
 
-bool TelnetMStream::isOpen()
+bool TELNETMStream::isOpen()
 {
     if (!open_ || inner_ == nullptr)
         return false;
@@ -56,7 +54,7 @@ bool TelnetMStream::isOpen()
     return inner_->isOpen();
 }
 
-bool TelnetMStream::open(std::ios_base::openmode m)
+bool TELNETMStream::open(std::ios_base::openmode m)
 {
     if (inner_ == nullptr)
         return false;
@@ -105,7 +103,7 @@ bool TelnetMStream::open(std::ios_base::openmode m)
     return true;
 }
 
-void TelnetMStream::close()
+void TELNETMStream::close()
 {
     filter_.end();
     rx_.clear();
@@ -116,7 +114,7 @@ void TelnetMStream::close()
     tx_error_ = false;
 }
 
-bool TelnetMStream::pump()
+bool TELNETMStream::pump()
 {
     if (inner_ == nullptr || !inner_->isOpen())
         return false;
@@ -158,7 +156,7 @@ bool TelnetMStream::pump()
     return true;
 }
 
-uint32_t TelnetMStream::read(uint8_t *buf, uint32_t size)
+uint32_t TELNETMStream::read(uint8_t *buf, uint32_t size)
 {
     if (buf == nullptr || size == 0)
         return 0;
@@ -187,7 +185,7 @@ uint32_t TelnetMStream::read(uint8_t *buf, uint32_t size)
     return n;
 }
 
-uint32_t TelnetMStream::write(const uint8_t *buf, uint32_t size)
+uint32_t TELNETMStream::write(const uint8_t *buf, uint32_t size)
 {
     if (buf == nullptr || size == 0)
         return 0;
@@ -232,12 +230,12 @@ uint32_t TelnetMStream::write(const uint8_t *buf, uint32_t size)
     return size;
 }
 
-uint32_t TelnetMStream::available()
+uint32_t TELNETMStream::available()
 {
     return (uint32_t)rx_.size();
 }
 
-bool TelnetMStream::eos()
+bool TELNETMStream::eos()
 {
     // Mirrors read()/write()'s lazy-open guard (see the comment in read()).
     // A fresh, never-opened stream -- exactly what createStream() hands
@@ -253,7 +251,7 @@ bool TelnetMStream::eos()
     return !isOpen();
 }
 
-bool TelnetMStream::waitReadable(uint32_t timeout_ms)
+bool TELNETMStream::waitReadable(uint32_t timeout_ms)
 {
     // Mirrors read()/write()'s lazy-open guard (see the comment in read()).
     // A fresh, never-opened stream -- exactly what createStream() hands
@@ -348,7 +346,7 @@ bool TelnetMStream::waitReadable(uint32_t timeout_ms)
     }
 }
 
-std::shared_ptr<MStream> TelnetMFile::createStream(std::ios_base::openmode mode)
+std::shared_ptr<MStream> TELNETMFile::createStream(std::ios_base::openmode mode)
 {
     // Reuse tcp:// verbatim for the transport. Building a TCPMFile from the
     // rewritten URL rather than a TCPMStream directly keeps the SessionBroker
@@ -358,8 +356,8 @@ std::shared_ptr<MStream> TelnetMFile::createStream(std::ios_base::openmode mode)
         tcp_url = "tcp:" + tcp_url.substr(strlen("telnet:"));
 
     // If the rewrite did not change anything, MFSOwner::File() below would
-    // resolve THIS SAME "telnet:" URL again -- TelnetMFileSystem::handles()
-    // still matches it -- getting back another TelnetMFile, whose
+    // resolve THIS SAME "telnet:" URL again -- TELNETMFileSystem::handles()
+    // still matches it -- getting back another TELNETMFile, whose
     // getSourceStream() calls straight back into this function: infinite
     // recursion until the stack overflows, not a clean failure. Guard it
     // rather than trust startsWith() to always fire.
@@ -383,7 +381,5 @@ std::shared_ptr<MStream> TelnetMFile::createStream(std::ios_base::openmode mode)
         return nullptr;
     }
 
-    return std::make_shared<TelnetMStream>(url, inner);
+    return std::make_shared<TELNETMStream>(url, inner);
 }
-
-#endif // ENABLE_MODEM

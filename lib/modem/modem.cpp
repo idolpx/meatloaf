@@ -359,7 +359,7 @@ void Modem::serviceStreamMode()
     // _MEAT_NO_DATA_AVAIL (0xFFFFFFFE) on every idle poll, which is a huge
     // positive number. `n > 0` alone therefore passes it straight into
     // toAttached() as a length, streaming gigabytes out of a 512-byte stack
-    // buffer. TelnetMStream::read() normalises it away, which is why ATDT was
+    // buffer. TELNETMStream::read() normalises it away, which is why ATDT was
     // unaffected and plain ATD -- the tcp:// path -- was not.
     if (n > 0 && n <= sizeof(out))
         toAttached(out, n);
@@ -717,7 +717,7 @@ bool Modem::doDial(const AtCommand &cmd, bool &reported)
             stream->setConnectTimeout((uint32_t)s7 * 1000);
     }
 
-    // Open it, do not merely ask whether it is open. TelnetMStream is
+    // Open it, do not merely ask whether it is open. TELNETMStream is
     // constructed CLOSED and opens lazily on its first read()/write(), so a
     // freshly created one always answers isOpen() == false however well the
     // transport underneath it connected -- testing isOpen() here reported

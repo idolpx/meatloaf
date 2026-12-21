@@ -19,15 +19,13 @@
 //
 // This deliberately does NOT inherit MStream. It is a byte-in/byte-out unit
 // over two sinks, which is what makes libtelnet's negotiation reachable from
-// test/native/test_modem_at. TelnetMStream in lib/meatloaf/network/telnet.h is
+// test/native/test_modem_at. TELNETMStream in lib/meatloaf/network/telnet.h is
 // a thin wrapper over it.
 //
 // Without this, a BBS that negotiates sprays IAC bytes onto the user's screen.
 
 #ifndef MEATLOAF_MODEM_TELNET_FILTER
 #define MEATLOAF_MODEM_TELNET_FILTER
-
-#ifdef ENABLE_MODEM
 
 #include <cstddef>
 #include <cstdint>
@@ -75,5 +73,4 @@ private:
     Sink to_peer_;
 };
 
-#endif // ENABLE_MODEM
 #endif // MEATLOAF_MODEM_TELNET_FILTER

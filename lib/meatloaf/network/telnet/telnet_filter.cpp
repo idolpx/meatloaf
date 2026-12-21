@@ -17,8 +17,6 @@
 
 #include "telnet_filter.h"
 
-#ifdef ENABLE_MODEM
-
 namespace
 {
 
@@ -117,5 +115,3 @@ void TelnetFilter::transmit(const uint8_t *buf, size_t n)
     // translation, which corrupts ANSI cursor sequences.
     telnet_send(telnet_, (const char *)buf, n);
 }
-
-#endif // ENABLE_MODEM

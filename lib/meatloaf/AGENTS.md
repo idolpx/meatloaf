@@ -543,7 +543,7 @@ When implementing a new stream:
 
 ## WebSocket client (`ws://`, `wss://`)
 
-- `network/ws_proto.h/.cpp` - pure RFC 6455: SHA-1/base64 accept key, the upgrade request and its response check, frame encode/decode (masked client frames, 7/16/64-bit lengths), `WSMessageAssembler` (fragments, control frames), close payloads.
+- `network/ws/ws_proto.h/.cpp` - pure RFC 6455: SHA-1/base64 accept key, the upgrade request and its response check, frame encode/decode (masked client frames, 7/16/64-bit lengths), `WSMessageAssembler` (fragments, control frames), close payloads.
 - `network/ws_stream.h/.cpp` - `WSTransport` (the interface the stream needs: `sendText`, `receive`, `connected`, `close`) and `WSMStream`: one message per line ending in CR, an empty line after `WS_READ_WAIT_MS` (1 s) with nothing received, one line then a 0 per refill (the cast:// rule), `discardsReadAheadOnWrite()` false.
 - `network/ws.h/.cpp` - `WSMSession : TCPMSession, WSTransport` (handshake within `WS_HANDSHAKE_MS`, a recursive mutex around every socket use, PING answered, CLOSE replied to; key `<scheme>://host:port/path#<n>` so every OPEN is its own connection), `WSMFile` (`getSourceStream()` connects, registers and holds the session), `WSMFileSystem` (`handles()` sees ONE path component at a time, so it matches `ws:`/`wss:`, not a `ws://` prefix).
 - Native suite: `pio test -e native -f native/test_ws` (protocol layer and the stream over a fake transport). The session and its socket are hardware-verified only. Whole thing gated by `DISABLE_WS`.

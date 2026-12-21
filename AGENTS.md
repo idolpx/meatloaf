@@ -1681,7 +1681,7 @@ other consumer still gets - only the modem passes anything else.
   touch all of them.
 - **`MStream::setConnectTimeout()` is a no-op virtual**, not a cast at the call
   site: the dial path holds a `shared_ptr<MStream>` and this build has no RTTI,
-  so it cannot narrow to the concrete stream to ask. `TelnetMStream` forwards
+  so it cannot narrow to the concrete stream to ask. `TELNETMStream` forwards
   it to its inner stream; streams that connect to nothing ignore it correctly.
   It must be called BEFORE `open()`, since that is where the session is
   obtained and connected.
@@ -1699,7 +1699,7 @@ other consumer still gets - only the modem passes anything else.
   no errno 23, so the socket-leak fix holds through the new early returns.
 - **`ATDT` is bounded too, and was checked separately.** Every other leg above
   used `ATD`, which builds `tcp://`; `ATDT` builds `telnet://` and reaches the
-  socket only through `TelnetMStream`'s forward to its inner stream - the one
+  socket only through `TELNETMStream`'s forward to its inner stream - the one
   part of this with no evidence behind it until it was dialled. `ATS7=3` against
   the same black hole ends at 3.06 s with errno 116 on BOTH `ATDT` and `ATD`.
   Worth the extra dial: `ATDT` and `S62` are what terminal software actually
@@ -1820,7 +1820,7 @@ the latter and `cat` of it answers ENOENT. WebDAV is registered at `/`, so a PUT
 `http://<ip>/sd/.sys/config.json` is the way to install a test config.
 
 **Fixed here: `tcp://` never reported a peer hangup, while `telnet://` did.**
-`ATDT` builds a `telnet://` URL, whose `TelnetMStream` records the peer's FIN in
+`ATDT` builds a `telnet://` URL, whose `TELNETMStream` records the peer's FIN in
 its own `eof_` flag from `pump()`, so a remote hangup fired `NO CARRIER`
 correctly. `ATD` builds `tcp://`, and `TCPMStream::isOpen()` was
 `_session && _session->isConnected() && _session->socket()->isOpen()` - the local
@@ -1833,11 +1833,11 @@ keyed on `conn_->isOpen()`) never fired.
   for a would-block and -100 for not-open, so a 0 is the one unambiguous proof
   the peer is gone. `TCPMStream` now carries `eof_`, set there and cleared only
   by `open()`/`close()`, and `isOpen()` answers false once it is set - the same
-  shape `TelnetMStream` already had.
+  shape `TELNETMStream` already had.
 - **`read()`/`write()` must guard on a separate `open_` flag, not on `isOpen()`.**
   Once `eof_` makes `isOpen()` false, the old `if (!isOpen() && !open(...))` guard
   would re-obtain the session and re-connect on every later call: an endless
-  redial on a connection the peer has finished with. `TelnetMStream::read()`
+  redial on a connection the peer has finished with. `TELNETMStream::read()`
   documents the identical trap.
 - **There was a second symptom, worse than the missing `NO CARRIER`: `ATO`
   answered `CONNECT` on a dead socket.** `serviceCommandMode`'s `ONLINE_COMMAND`
@@ -1872,7 +1872,7 @@ keyed on `conn_->isOpen()`) never fired.
   second real HTTP response. The absence of the `created` line is what proves
   the window was hit; `After connect for socket` is what proves the socket is
   new.
-- **Hardened while confirming that: `TelnetMStream::isOpen()` tests `rx_` before
+- **Hardened while confirming that: `TELNETMStream::isOpen()` tests `rx_` before
   the inner stream.** Its drain grace ("keep answering true until rx_ has
   drained") was written against a `TCPMStream` that never reported a hangup, so
   the `!inner_->isOpen()` test in front of it short-circuited the grace the
@@ -2044,7 +2044,7 @@ up. Flash 4,249,905 = 81.1%, RAM 101,492 = 31.0%.
   unaffected only by luck - its idle path asks for 20 ms, which is 2 real ticks.
   Any idle delay under 10 ms anywhere in this codebase is a no-op; floor it at
   one tick.
-- **A lazily-opened stream cannot be probed with `isOpen()`.** `TelnetMStream` is
+- **A lazily-opened stream cannot be probed with `isOpen()`.** `TELNETMStream` is
   constructed CLOSED and opens on its first `read()`/`write()`, so a freshly
   created one always answers `isOpen() == false` however well the transport
   underneath it connected. `doDial()` tested that and reported `NO ANSWER` for
@@ -2069,7 +2069,7 @@ up. Flash 4,249,905 = 81.1%, RAM 101,492 = 31.0%.
   on `lolin-d32-pro` against 3.33 MB on the S3.
 - **Native coverage is the pure units only** - AT parser, S-registers, result
   codes, the `+++` escape detector, phonebook, the telnet filter, and
-  `TelnetMStream` itself through a `FakeMStream`: 77 cases in
+  `TELNETMStream` itself through a `FakeMStream`: 77 cases in
   `test/native/test_modem_at`. **The dial path, `ModemPort`, the modem task and
   both `at` intercepts have NO regression test** and are hardware-verified only -
   they need FreeRTOS, `MFSOwner`, `mlConfig` and a real socket. Both bugs above
