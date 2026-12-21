@@ -1746,6 +1746,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                         else
                         {
                             Debug_printv("Stream created for file [%s] pathInStream[%s]", f->url.c_str(), f->pathInStream.c_str());
+                            new_stream->setUtf8Mode(m_utf8Mode);
                             // new_stream will be deleted in iecChannelHandlerFile destructor
                             m_channels[channel] = new iecChannelHandlerFile(this, new_stream, is_dir ? 0x0801 : -1); // 0x0801 = overrides load address to start of basic for C64
                             // A file created in a disk image takes the type the OPEN
