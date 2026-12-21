@@ -357,6 +357,7 @@ static int iecDiskDumpBody(int argc, char **argv)
     uint8_t fatal = 0;
     for (uint16_t t = 1; ok && t <= g.tracks; t++)
     {
+        Serial.printf("%3u: ", (unsigned) t);
         uint16_t spt = iecSectorsPerTrack(fmt, t);
         for (uint16_t s = 0; ok && s < spt; s++, idx++)
         {
@@ -383,9 +384,9 @@ static int iecDiskDumpBody(int argc, char **argv)
                 break;
             }
             iecSrqProgress(idx + 1, g.blocks);
-            if (((idx + 1) % 32) == 0)
-                Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
-
+            // if (((idx + 1) % 32) == 0)
+            //     Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
+            Serial.printf("*"); // indicate progress with a star for each block
             if (ESP32Console::cancel_requested())
             {
                 snprintf(reason, sizeof(reason), "cancelled");
@@ -394,6 +395,7 @@ static int iecDiskDumpBody(int argc, char **argv)
                 break;
             }
         }
+        Serial.printf(" (%03u)\r\n", spt);
     }
 
     // D64/D71/D81 carry the error-info variant; a DNP has none.
@@ -406,7 +408,7 @@ static int iecDiskDumpBody(int argc, char **argv)
 
     mover.end();
     out->close();
-    Serial.printf("\r\n");
+    //Serial.printf("\r\n");
 
     if (!ok)
     {
@@ -717,6 +719,7 @@ static int iecDiskWriteBody(int argc, char **argv)
     char reason[128] = { 0 };
     for (uint16_t t = 1; ok && t <= g.tracks; t++)
     {
+        Serial.printf("%3u: ", (unsigned) t);
         uint16_t spt = iecSectorsPerTrack(fmt, t);
         for (uint16_t s = 0; ok && s < spt; s++, idx++)
         {
@@ -754,8 +757,9 @@ static int iecDiskWriteBody(int argc, char **argv)
             }
             if (!repaired) { ok = false; break; }
             iecSrqProgress(idx + 1, g.blocks);
-            if (((idx + 1) % 32) == 0)
-                Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
+            // if (((idx + 1) % 32) == 0)
+            //     Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
+            Serial.printf("*"); // indicate progress with a star for each block
             if (ESP32Console::cancel_requested())
             {
                 snprintf(reason, sizeof(reason), "cancelled");
@@ -764,10 +768,11 @@ static int iecDiskWriteBody(int argc, char **argv)
                 break;
             }
         }
+        Serial.printf(" (%03u)\r\n", spt);
     }
     mover.reinitialize();   // the drive's view of the disk follows the new BAM
     mover.end();
-    Serial.printf("\r\n");
+    //Serial.printf("\r\n");
 
     if (!ok)
     {
@@ -881,6 +886,7 @@ static int iecDiskCopyBody(int argc, char **argv)
     char reason[128] = { 0 };
     for (uint16_t t = 1; ok && t <= g.tracks; t++)
     {
+        Serial.printf("%3u: ", (unsigned) t);
         uint16_t spt = iecSectorsPerTrack(fmt, t);
         for (uint16_t s = 0; ok && s < spt; s++, idx++)
         {
@@ -924,8 +930,9 @@ static int iecDiskCopyBody(int argc, char **argv)
             }
             if (!repaired) { ok = false; break; }
             iecSrqProgress(idx + 1, g.blocks);
-            if (((idx + 1) % 32) == 0)
-                Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
+            // if (((idx + 1) % 32) == 0)
+            //     Serial.printf("\r  %lu/%lu blocks", (unsigned long)(idx + 1), (unsigned long) g.blocks);
+            Serial.printf("*"); // indicate progress with a star for each block
             if (ESP32Console::cancel_requested())
             {
                 snprintf(reason, sizeof(reason), "cancelled");
@@ -934,11 +941,12 @@ static int iecDiskCopyBody(int argc, char **argv)
                 break;
             }
         }
+        Serial.printf(" (%03u)\r\n", spt);
     }
     dst.reinitialize();      // the drive's view of the disk follows the new BAM
     src.end();
     dst.end();
-    Serial.printf("\r\n");
+    //Serial.printf("\r\n");
 
     if (!ok)
     {
