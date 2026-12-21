@@ -433,7 +433,7 @@ int8_t IECFileDevice::canWrite()
 #endif
 
   // see comment in IECFileDevice constructor
-  if( !m_canServeATN ) processPending();
+  processPending();
 
   if( m_channel == 15 || m_opening )
     {
@@ -669,7 +669,9 @@ void IECFileDevice::clearReadBuffer(uint8_t channel)
 // the channel the caller has selected because fileTask() clears m_channel.
 void IECFileDevice::processPending()
 {
-  if( m_cmd==IFD_NONE ) return;
+  // IFD_EXEC is the command that started this session: the bus task is still
+  // inside fileTask() for it, so running it again here would recurse.
+  if( m_cmd==IFD_NONE || m_cmd==IFD_EXEC ) return;
 
   uint8_t c = m_channel;
   fileTask();

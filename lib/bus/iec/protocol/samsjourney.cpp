@@ -227,10 +227,17 @@ bool IECBusHandler::samsWriteFile(uint8_t name, bool &aborted)
   if( !samsOpenByName(1, name, true) )
     { aborted = false; return transmitSamsBlock(0xFF, 0, NULL); }
 
-  // success marker: an empty block
-  if( !transmitSamsBlock(0, 0, NULL) ) return false;
+  // Select the data channel, then let the drive run the queued OPEN.
+  m_currentDevice->listen(0x61);
+  if( m_currentDevice->canWrite()<=0 )
+    {
+      m_currentDevice->unlisten();
+      aborted = false;
+      return transmitSamsBlock(0xFF, 0, NULL);
+    }
 
-  bool ok = true;
+  // success marker: an empty block
+  bool ok = transmitSamsBlock(0, 0, NULL);
   while( ok )
     {
       uint8_t length;
@@ -249,20 +256,14 @@ bool IECBusHandler::samsWriteFile(uint8_t name, bool &aborted)
           interrupts();
           if( !ok ) break;
 
-          m_currentDevice->listen(0xE1);
-          int8_t w;
-          while( (w = m_currentDevice->canWrite())<0 )
-            if( !isResetPinIdle() ) { ok = false; break; }
-
-          if( ok && w>0 )
-            m_currentDevice->write(b, false);
-          else
-            ok = false;
-          m_currentDevice->unlisten();
+          if( m_currentDevice->canWrite()<=0 ) { ok = false; break; }
+          m_currentDevice->write(b, false);
         }
     }
 
+  // Flush the channel's buffer and close it.
   m_currentDevice->listen(0xE1);
+  m_currentDevice->canWrite();
   m_currentDevice->unlisten();
   return ok;
 }
