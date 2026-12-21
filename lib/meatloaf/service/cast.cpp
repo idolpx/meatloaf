@@ -36,6 +36,7 @@
 #include <esp_http_client.h>
 #include <esp_timer.h>
 
+#include <algorithm>
 #include <cstring>
 
 #define CAST_CACHE_MS 60000
@@ -161,7 +162,7 @@ bool CASTMSession::discover(bool force)
             if (!q.search) Debug_printv("cast: mdns search %s not started", q.type);
         }
 
-    // One absolute deadline for SSDP collection plus all name lookups.
+    // One absolute deadline for SSDP collection and the mDNS hostname lookups.
     const int64_t name_deadline = nowMs() + CAST_MDNS_WINDOW_MS + CAST_NAME_LOOKUP_MS;
     std::vector<SsdpResponse> replies;
     ssdpSearch({ "roku:ecp", "urn:samsung.com:device:RemoteControlReceiver:1", SONOS_ST }, CAST_MDNS_WINDOW_MS, replies);
@@ -222,6 +223,10 @@ bool CASTMSession::discover(bool force)
         mdns_query_async_delete(q.search);
     }
 
+    // The SSDP players (Roku, Sonos, Tizen) are named by a description GET each. Collecting
+    // the mDNS results can run past name_deadline, which left these GETs no time at all and
+    // the players listed by IP: give them their own budget from here.
+    const int64_t ssdp_name_deadline = std::max(name_deadline, nowMs() + CAST_NAME_LOOKUP_MS);
     for (const auto &r : replies)
     {
         CastDevice d;
@@ -232,7 +237,7 @@ bool CASTMSession::discover(bool force)
             d.type = CastType::Roku;
             d.port = 8060;
             std::string xml;
-            if (castHttpGet("http://" + r.ip + ":8060/query/device-info", xml, (int)(name_deadline - nowMs())))
+            if (castHttpGet("http://" + r.ip + ":8060/query/device-info", xml, (int)(ssdp_name_deadline - nowMs())))
                 d.name = rokuParseDeviceName(xml);
         }
         else if (r.st == SONOS_ST)
@@ -240,7 +245,7 @@ bool CASTMSession::discover(bool force)
             d.type = CastType::Sonos;
             d.port = r.port ? r.port : 1400;
             std::string xml;
-            if (castHttpGet(r.location, xml, (int)(name_deadline - nowMs())))
+            if (castHttpGet(r.location, xml, (int)(ssdp_name_deadline - nowMs())))
                 d.name = sonosRoomName(xml);
         }
         else
@@ -248,9 +253,10 @@ bool CASTMSession::discover(bool force)
             d.type = CastType::Tizen;
             d.port = r.port;
             std::string xml;
-            if (castHttpGet(r.location, xml, (int)(name_deadline - nowMs())))
+            if (castHttpGet(r.location, xml, (int)(ssdp_name_deadline - nowMs())))
                 d.name = ssdpFriendlyName(xml);
         }
+        if (d.name.empty()) Debug_printv("cast: no name from %s, listed by its address", r.ip.c_str());
         found.push_back(d);
     }
 
