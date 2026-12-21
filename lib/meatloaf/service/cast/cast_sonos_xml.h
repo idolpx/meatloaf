@@ -46,5 +46,7 @@ int sonosFaultCode(const std::string &xml);
 std::string sonosFaultText(int code);
 // Room name from a device description (roomName, else friendlyName); "" when absent.
 std::string sonosRoomName(const std::string &description_xml);
+// The room in a _sonos._tcp mDNS instance name, "<uuid>@<room>"; "" if it has none.
+std::string sonosMdnsName(const std::string &instance);
 // The URI to hand SetAVTransportURI; false (err set) for media a Sonos cannot play.
 bool sonosPlayUri(const CastMedia &m, std::string &uri, std::string &err);

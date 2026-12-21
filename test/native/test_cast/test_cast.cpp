@@ -819,6 +819,14 @@ static void test_sonos_parse_status()
     sonosParsePositionInfo("<TrackDuration>0:00:00</TrackDuration><RelTime>0:00:10</RelTime>", live);
     TEST_ASSERT_EQUAL_INT32(-1, live.duration);
     TEST_ASSERT_EQUAL_INT32(10, live.position);
+
+    // A link sent in the radio form is reported as x-rincon-mp3radio://http://...
+    // (measured on a Play:1): show the link that was played.
+    CastStatus radio;
+    sonosParsePositionInfo("<TrackURI>x-rincon-mp3radio://http://relay3.slayradio.org:8000/</TrackURI>", radio);
+    TEST_ASSERT_EQUAL_STRING("http://relay3.slayradio.org:8000/", radio.source.c_str());
+    sonosParsePositionInfo("<TrackURI>x-rincon-mp3radio://h:8000/s</TrackURI>", radio);
+    TEST_ASSERT_EQUAL_STRING("http://h:8000/s", radio.source.c_str());
 }
 
 static void test_sonos_fault_and_names()
@@ -840,6 +848,35 @@ static void test_sonos_fault_and_names()
     TEST_ASSERT_TRUE(sonosPlayUri(m, uri, err));
     TEST_ASSERT_EQUAL_STRING("http://h/a.mp3", uri.c_str());
     TEST_ASSERT_EQUAL_STRING("sonos", castTypeTag(CastType::Sonos));
+}
+
+// A Sonos picks the format from the link's extension and answers 714 for a radio stream
+// that has none (measured on a Play:1, S2 27.5): such links go out in its radio form.
+static void test_sonos_stream_without_extension_uses_radio_form()
+{
+    CastMedia m; std::string uri, err;
+    m.kind = CastMedia::Url;
+    m.value = "http://relay3.slayradio.org:8000/";
+    TEST_ASSERT_TRUE(sonosPlayUri(m, uri, err));
+    TEST_ASSERT_EQUAL_STRING("x-rincon-mp3radio://relay3.slayradio.org:8000/", uri.c_str());
+    m.value = "https://stream.radioparadise.com/mp3-128";
+    TEST_ASSERT_TRUE(sonosPlayUri(m, uri, err));
+    TEST_ASSERT_EQUAL_STRING("x-rincon-mp3radio://stream.radioparadise.com/mp3-128", uri.c_str());
+    // A link whose type is known, or that is already a Sonos form, is sent as it is.
+    m.value = "http://listen.181fm.com/181-xmix_128k.mp3?x=1";
+    TEST_ASSERT_TRUE(sonosPlayUri(m, uri, err));
+    TEST_ASSERT_EQUAL_STRING("http://listen.181fm.com/181-xmix_128k.mp3?x=1", uri.c_str());
+    m.value = "x-rincon-mp3radio://h/s";
+    TEST_ASSERT_TRUE(sonosPlayUri(m, uri, err));
+    TEST_ASSERT_EQUAL_STRING("x-rincon-mp3radio://h/s", uri.c_str());
+}
+
+// A Sonos also announces itself over mDNS (_sonos._tcp) as "<uuid>@<room>".
+static void test_sonos_mdns_name()
+{
+    TEST_ASSERT_EQUAL_STRING("Main Bedroom", sonosMdnsName("RINCON_000E58C4193401400@Main Bedroom").c_str());
+    TEST_ASSERT_EQUAL_STRING("", sonosMdnsName("RINCON_000E58C4193401400").c_str());
+    TEST_ASSERT_EQUAL_STRING("Den @ Home", sonosMdnsName("RINCON_1@Den @ Home").c_str());
 }
 
 static void test_dedupe_sonos_beats_airplay()
@@ -1816,7 +1853,7 @@ int main(int, char **)
     RUN_TEST(test_adb_key_parse_malformed);
     RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
-    RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_dedupe_sonos_beats_airplay);
+    RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_sonos_stream_without_extension_uses_radio_form); RUN_TEST(test_sonos_mdns_name); RUN_TEST(test_dedupe_sonos_beats_airplay);
     RUN_TEST(test_parse_play_keeps_case); RUN_TEST(test_parse_seek_forms);
     RUN_TEST(test_parse_ff_rew_default); RUN_TEST(test_parse_unknown_verb);
     RUN_TEST(test_youtube_id_forms); RUN_TEST(test_local_url_encodes_segments);

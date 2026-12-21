@@ -19,6 +19,7 @@
 #if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
 #include "cast_sonos_xml.h"
+#include "cast_command.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -136,6 +137,14 @@ void sonosParsePositionInfo(const std::string &xml, CastStatus &out)
     out.duration = sonosTag(xml, "TrackDuration", t) ? sonosHmsToSeconds(t) : -1;
     if (out.duration == 0) out.duration = -1; // a live stream reports 0:00:00
     out.source = sonosTag(xml, "TrackURI", t) ? sonosXmlUnescape(t) : "";
+    // A link played in the radio form comes back as x-rincon-mp3radio://http://...:
+    // report the link itself.
+    static const std::string radio = "x-rincon-mp3radio://";
+    if (out.source.compare(0, radio.size(), radio) == 0)
+    {
+        std::string rest = out.source.substr(radio.size());
+        out.source = (rest.find("://") != std::string::npos) ? rest : "http://" + rest;
+    }
 }
 
 int sonosFaultCode(const std::string &xml)
@@ -168,6 +177,12 @@ std::string sonosRoomName(const std::string &xml)
     return "";
 }
 
+std::string sonosMdnsName(const std::string &instance)
+{
+    size_t at = instance.find('@');
+    return at == std::string::npos ? "" : instance.substr(at + 1);
+}
+
 bool sonosPlayUri(const CastMedia &m, std::string &uri, std::string &err)
 {
     if (m.value.empty())
@@ -186,6 +201,22 @@ bool sonosPlayUri(const CastMedia &m, std::string &uri, std::string &err)
         return false;
     }
     uri = m.value;
+    // A Sonos picks the format from the link's extension and refuses a radio stream that
+    // has none (UPnP 714): send such a link in its radio form, as SoCo does.
+    CastKind kind = CastKind::Unknown;
+    castContentType(uri.substr(0, uri.find_first_of("?#")), kind);
+    if (kind == CastKind::Unknown)
+    {
+        for (const char *scheme : { "http://", "https://" })
+        {
+            const size_t n = strlen(scheme);
+            if (uri.compare(0, n, scheme) == 0)
+            {
+                uri = "x-rincon-mp3radio://" + uri.substr(n);
+                break;
+            }
+        }
+    }
     return true;
 }
 
