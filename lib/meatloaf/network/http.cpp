@@ -221,8 +221,8 @@ void HTTPRequestContext::errorToIecStatus(int& errOut, std::string& msgOut) cons
  * Perform deferred JSON Pointer query on captured body
  ********************************************************/
 void HTTPMStream::performJsonQuery(const std::string& pointer) {
-    _jsonQueryResult.clear();
-    _jsonQueryRequested = false;
+    _queryResult.clear();
+    _queryRequested = false;
     _queryResultPos = 0;
 
     if (_bodyCapture.empty()) {
@@ -230,12 +230,12 @@ void HTTPMStream::performJsonQuery(const std::string& pointer) {
         return;
     }
 
-    // Parse body as JSON
-    cJSON *root = cJSON_Parse((const char *)_bodyCapture.data());
+    // Parse body as JSON (use length-bounded parse since _bodyCapture is not NUL-terminated)
+    cJSON *root = cJSON_ParseWithLength((const char *)_bodyCapture.data(), _bodyCapture.size());
     if (root == nullptr) {
         ctx.responseStatus = -99;
-        _jsonQueryResult = "JSON parse error";
-        _jsonQueryRequested = true;
+        _queryResult = "JSON parse error";
+        _queryRequested = true;
         Debug_printv("JSON query: parse failed for pointer %s", pointer.c_str());
         return;
     }
@@ -247,8 +247,8 @@ void HTTPMStream::performJsonQuery(const std::string& pointer) {
         // Clear result so the C64 sees end-of-stream (ml_j_get returns 0
         // and the calling loop breaks).  Do not populate an error string
         // here — it would be served as response data to the C64.
-        _jsonQueryResult.clear();
-        _jsonQueryRequested = false;
+        _queryResult.clear();
+        _queryRequested = false;
         Debug_printv("JSON query: pointer not found: %s", pointer.c_str());
         return;
     }
@@ -257,18 +257,18 @@ void HTTPMStream::performJsonQuery(const std::string& pointer) {
     if (cJSON_IsString(item)) {
         char *strVal = cJSON_GetStringValue(item);
         if (strVal != nullptr) {
-            _jsonQueryResult = strVal;
+            _queryResult = strVal;
         }
     } else {
         char *jsonStr = cJSON_PrintUnformatted(item);
         if (jsonStr != nullptr) {
-            _jsonQueryResult = jsonStr;
+            _queryResult = jsonStr;
             free(jsonStr);
         } else {
             cJSON_Delete(root);
             ctx.responseStatus = -99;
-            _jsonQueryResult = "JSON serialize error";
-            _jsonQueryRequested = true;
+            _queryResult = "JSON serialize error";
+            _queryRequested = true;
             Debug_printv("JSON query: cJSON_PrintUnformatted returned null for pointer %s", pointer.c_str());
             return;
         }
@@ -276,11 +276,79 @@ void HTTPMStream::performJsonQuery(const std::string& pointer) {
     cJSON_Delete(root);
 
     // Convert result to PETSCII for C64 display
-    _jsonQueryResult = mstr::toPETSCII2(_jsonQueryResult);
+    _queryResult = mstr::toPETSCII2(_queryResult);
 
-    _jsonQueryRequested = true;
-    Debug_printv("JSON query: %s -> %zu bytes", pointer.c_str(), _jsonQueryResult.size());
+    _queryRequested = true;
+    Debug_printv("JSON query: %s -> %zu bytes", pointer.c_str(), _queryResult.size());
 }
+
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+/********************************************************
+ * Perform CSS-selector HTML query on captured body
+ ********************************************************/
+void HTTPMStream::performHtmlQuery(const std::string& cmd) {
+    _queryResult.clear();
+    _queryRequested = false;
+    _queryResultPos = 0;
+
+    if (_bodyCapture.empty()) {
+        Debug_printv("HTML query: skipped, no body captured");
+        return;
+    }
+
+    HtmlQuerySpec spec;
+    std::string err;
+    if (!parseHtmlQueryCommand(cmd, spec, err)) {
+        ctx.responseStatus = -99;
+        _queryResult = mstr::toPETSCII2(err);
+        _queryRequested = true;
+        Debug_printv("HTML query: syntax error (%s) for '%s'", err.c_str(), cmd.c_str());
+        return;
+    }
+
+    if (!_htmlEngine) {
+        _htmlEngine = std::unique_ptr<HtmlQueryEngine>(new (std::nothrow) HtmlQueryEngine());
+        if (!_htmlEngine) {
+            ctx.responseStatus = -99;
+            _queryResult = mstr::toPETSCII2("HTML parse error");
+            _queryRequested = true;
+            return;
+        }
+    }
+
+    if (!_htmlEngine->isParsed()) {
+        if (!_htmlEngine->parse(reinterpret_cast<const char*>(_bodyCapture.data()), _bodyCapture.size(), err)) {
+            ctx.responseStatus = -99;
+            _queryResult = mstr::toPETSCII2(err);
+            _queryRequested = true;
+            Debug_printv("HTML query: parse failed (%s)", err.c_str());
+            return;
+        }
+    }
+
+    std::string rawResult;
+    if (!_htmlEngine->query(spec, rawResult, err)) {
+        ctx.responseStatus = -99;
+        _queryResult = mstr::toPETSCII2(err);
+        _queryRequested = true;
+        Debug_printv("HTML query: query failed (%s) for '%s'", err.c_str(), cmd.c_str());
+        return;
+    }
+
+    if (rawResult.empty()) {
+        // Valid query with 0 matches / out-of-range index / missing attr -> immediate EOI
+        _queryResult.clear();
+        _queryRequested = false;
+        Debug_printv("HTML query: no match for '%s'", cmd.c_str());
+        return;
+    }
+
+    // Convert result to PETSCII for C64 display (matches 'j' encoding)
+    _queryResult = mstr::toPETSCII2(rawResult);
+    _queryRequested = true;
+    Debug_printv("HTML query: '%s' -> %zu bytes", cmd.c_str(), _queryResult.size());
+}
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
 
 /********************************************************
  * Full-mode command handling
@@ -326,12 +394,20 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
     if (c == "s" || c == "S") {
         fullMode = FullModeState::RESPONSE_HEADERS;
         _queuedSend = true;
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+        if (_htmlEngine) _htmlEngine->reset();
+        _pendingHtmlQuery.clear();
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
         return true;
     }
 
     // 'c' — clear context, return to BUILDING_REQUEST for next request
     if (c == "c" || c == "C") {
         ctx.clear();
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+        _htmlEngine.reset();
+        _pendingHtmlQuery.clear();
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
         _bodyCapture.clear();
         _responseBuffer.clear();
         _responseBufPos = 0;
@@ -341,8 +417,8 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
         fullMode = FullModeState::BUILDING_REQUEST;
         _statusRequested = false;
         _queuedSend = false;
-        _jsonQueryRequested = false;
-        _jsonQueryResult.clear();
+        _queryRequested = false;
+        _queryResult.clear();
         _queryResultPos = 0;
         _pendingJsonPointer.clear();
         return true;
@@ -375,6 +451,9 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
     if (c.size() >= 2 && (c[0] == 'j' || c[0] == 'J') && c[1] == ' ') {
         _pendingJsonPointer = c.substr(2);
         mstr::trim(_pendingJsonPointer);
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+        _pendingHtmlQuery.clear();
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
         Debug_printv("JCMD: j='%s' body=%zu", _pendingJsonPointer.c_str(), _bodyCapture.size());
         if (!_bodyCapture.empty()) {
             performJsonQuery(_pendingJsonPointer);
@@ -390,6 +469,23 @@ bool HTTPMStream::handleCommand(const std::string& cmd) {
         }
         return true;
     }
+
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+    // 'hq...' — HTML CSS-selector query on captured response body.
+    // Must be checked BEFORE the 'h' request-header rule because CSS selectors
+    // commonly contain ':' (e.g. li:first-child) and 'hq:mode' uses ':'.
+    if (isHtmlQueryCommand(c)) {
+        _pendingJsonPointer.clear();
+        _pendingHtmlQuery = c;
+        Debug_printv("HQCMD: '%s' body=%zu", _pendingHtmlQuery.c_str(), _bodyCapture.size());
+        if (!_bodyCapture.empty()) {
+            performHtmlQuery(_pendingHtmlQuery);
+            _pendingHtmlQuery.clear();
+            _responseBufPos = (uint32_t)_responseBuffer.size();
+        }
+        return true;
+    }
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
 
     // Single-letter commands with arguments: 'm <method>', 'b <body>'
     if (c.size() >= 2 && c[1] == ' ') {
@@ -743,6 +839,11 @@ bool HTTPMStream::open(std::ios_base::openmode mode) {
 }
 
 void HTTPMStream::close() {
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+    _htmlEngine.reset();
+    _pendingHtmlQuery.clear();
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
+
     // Full mode: skip the auto-POST used by simple mode. User already sent 's'.
     if (fullMode != FullModeState::SIMPLE) {
         releaseSessionIO();
@@ -797,7 +898,7 @@ bool HTTPMStream::seek(uint32_t pos) {
     //
     // Only in the plain streaming path: in full mode _position indexes
     // _responseBuffer / the JSON result, which are not HTTP body offsets.
-    if ( _responseBuffer.empty() && !_jsonQueryRequested )
+    if ( _responseBuffer.empty() && !_queryRequested )
         _session->client->_position = _position;
 
     // Keep this stream's own _position in sync with the client's. Without
@@ -839,6 +940,9 @@ uint32_t HTTPMStream::read(uint8_t* buf, uint32_t size) {
             });
             ctx.sendRequest(_session);
             // Capture response body from the live connection or buffer
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+            if (_htmlEngine) _htmlEngine->reset();
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
             _bodyCapture.clear();
             if ((cl._performPending && !cl.postBuffer.empty()) ||
                 (cl._performPending && ctx.method == "GET")) {
@@ -910,31 +1014,40 @@ uint32_t HTTPMStream::read(uint8_t* buf, uint32_t size) {
         } // if (_session)
     } // if (_queuedSend)
 
-    // Phase 1.5: Deferred JSON pointer resolution (for T1 case:
-    // 'j' arrives before Phase 1 builds _bodyCapture).
+    // Phase 1.5: Deferred JSON Pointer / HTML CSS query resolution (when
+    // 'j' or 'hq' arrives before Phase 1 builds _bodyCapture).
     if (!_pendingJsonPointer.empty()) {
         if (!_bodyCapture.empty()) {
             performJsonQuery(_pendingJsonPointer);
         }
         _pendingJsonPointer.clear();
     }
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+    if (!_pendingHtmlQuery.empty()) {
+        if (!_bodyCapture.empty()) {
+            performHtmlQuery(_pendingHtmlQuery);
+            _responseBufPos = (uint32_t)_responseBuffer.size();
+        }
+        _pendingHtmlQuery.clear();
+    }
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
 
-    // Phase 2: JSON query result serving.
+    // Phase 2: Query result serving (JSON / HTML).
     // available() reports exact remaining bytes so the IEC bus handler
     // (and JiffyDOS on the C64 side) cannot over-read into stale buffer
     // content like "Co" from "Content-Type".  Must be checked BEFORE
     // _responseBuffer serving — both can be live at different times.
-    if (_jsonQueryRequested) {
-        if (_queryResultPos >= _jsonQueryResult.size()) {
-            _position = _size = (uint32_t)_jsonQueryResult.size();
-            _jsonQueryRequested = false;
-            _jsonQueryResult.clear();
+    if (_queryRequested) {
+        if (_queryResultPos >= _queryResult.size()) {
+            _position = _size = (uint32_t)_queryResult.size();
+            _queryRequested = false;
+            _queryResult.clear();
             _queryResultPos = 0;
             return 0;
         }
-        uint32_t remaining = (uint32_t)_jsonQueryResult.size() - _queryResultPos;
+        uint32_t remaining = (uint32_t)_queryResult.size() - _queryResultPos;
         uint32_t toCopy = std::min(remaining, size);
-        memcpy(buf, _jsonQueryResult.data() + _queryResultPos, toCopy);
+        memcpy(buf, _queryResult.data() + _queryResultPos, toCopy);
         _queryResultPos += toCopy;
         _position = _queryResultPos;
         _error = 0;

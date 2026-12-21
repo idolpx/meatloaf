@@ -227,6 +227,9 @@ build_flags =
     ;-D DISABLE_AIRPLAY2        ; Drops cast:// AirPlay 2 (tvOS Apple TV pairing
     ;                             and queue playback, Monocypher); those TVs then
     ;                             answer 'airplay pairing not supported yet'.
+    ;-D DISABLE_HTML_QUERY      ;  65,316 - gumbo + gumbo-query (+204 KB rodata).
+    ;                             Removes full-mode HTTP HTML CSS-selector querying
+    ;                             ('hq' commands).
     ;-D DISABLE_LOCATEDB        ; 406,890 - sqlite3. Removes the 'updatedb' and
     ;                             'locate' console commands. Sits inside
     ;                             #ifdef SD_CARD, so frees nothing on a board
@@ -307,6 +310,8 @@ build_flags =
     ; they're included directly instead of relying on PlatformIO's LDF).
     -I lib/meatloaf
     -I lib/utils
+    -I components/gumbo
+    -I components/gumbo-query
     ; test_archive_extract additionally compiles lib/utils/utils.cpp and
     ; lib/utils/peoples_url_parser.cpp, which need lib/compat and lib/sam.
     ; Its C dependencies (libarchive, zlib, bzip2, lz4) are built by the

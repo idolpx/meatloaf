@@ -141,7 +141,7 @@ idf_component_register(
     PRIV_REQUIRES ps2 led_strip esp_driver_uart esp_netif esp_driver_gpio fatfs vfs json 
     esp_wifi mbedtls console app_update spi_flash mlff esp_driver_ledc expat http_parser 
     esp-tls tcp_transport esp_driver_gptimer esp_driver_tsens esp_http_client 
-    libssh libiscsi hagl hagl_esp_mipi protobuf-c
+    libssh libiscsi hagl hagl_esp_mipi protobuf-c gumbo-query
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-value)

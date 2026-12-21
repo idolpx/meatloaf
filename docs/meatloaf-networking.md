@@ -34,6 +34,8 @@ WRITE "status" + CR/LF             ──►  positions read cursor
 READ  bytes until EOI               ◄──  "200\r"
 WRITE "j /path" + CR/LF            ──►  extracts JSON Pointer value
 READ  bytes until EOI               ◄──  extracted value (PETSCII-converted)
+WRITE "hq[0]@href a" + CR/LF       ──►  runs CSS selector on HTML body
+READ  bytes until EOI               ◄──  extracted value (PETSCII-converted)
 CLOSE                               ──►  resets
 ```
 
@@ -89,6 +91,7 @@ part of a CR/LF-terminated command line. Commands are case-insensitive;
 | `r-h`         | (none)            | Position read cursor on the response headers.               |
 | `r-b`         | (none)            | Position read cursor on the response body.                  |
 | `j <pointer>` | RFC 6901 path    | JSON Pointer query on the captured body.                    |
+| `hq[mod] <sel>` | CSS selector   | HTML CSS-selector query on the captured body (see below).   |
 | `c`           | (none)            | Clear request context (method, headers, body). Reuse channel for next request. |
 
 ### How `s` works
@@ -115,6 +118,43 @@ This is the **recommended** way to read JSON responses because:
 If the response isn't valid JSON or the pointer doesn't match, `j` returns `-99`
 in the status view.
 
+### How `hq` works
+
+`hq` is the HTML counterpart to `j`. It parses the captured HTML response body
+with Gumbo (HTML5 parser) and runs CSS selectors via `gumbo-query`, queuing
+the extracted result for PETSCII read-back just like `j`.
+
+All modifiers sit on the `hq` verb **before the first space**, so everything
+after the space is a raw CSS selector (with no escaping needed for `#id`,
+`.class`, `[attr=val]`, or `:pseudo`):
+
+| Command | Effect |
+|---------|--------|
+| `hq <sel>` | Normalized text of match `0` |
+| `hq? <sel>` | Number of matches as decimal digits (`0`, `30`, …) |
+| `hq[<n>] <sel>` | Normalized text of 0-based match `n` |
+| `hq@<attr> <sel>` / `hq[<n>]@<attr> <sel>` | HTML attribute `<attr>` of match `0` / `n` |
+| `hq:<mode> <sel>` / `hq[<n>]:<mode> <sel>` | Extractor mode: `text` (default), `raw`, `own`, `html`, `outer`, `tag` |
+| `hq[*] <sel>` / `hq[*]@<attr> <sel>` / `hq[*]:<mode> <sel>` | All matches joined by `CR` (`0x0D`) |
+
+Key behaviors:
+- **DOM & selector caching:** The HTML DOM is parsed lazily on the first `hq`
+  call (in PSRAM on ESP32) and kept until `c`, the next `s`, or `CLOSE`. The
+  last selector's match list is also cached, so loops reading `hq[i]` and
+  `hq[i]@href` with the same selector do not re-run CSS matching.
+- **Text normalization:** `text` and `own` modes normalize common UTF-8
+  punctuation (`U+00A0` NBSP, curly quotes, en/em-dashes, ellipsis, bullet)
+  and collapse/trim whitespace before PETSCII conversion.
+- **Zero matches vs. errors:** No match, out-of-range `[n]`, or missing
+  attribute returns 0 bytes (immediate EOI; `hq?` returns `0`). Syntax errors,
+  invalid CSS selectors, or bodies exceeding the cap (512 KB PSRAM / 32 KB
+  non-PSRAM) set status `-99` and return a short error message.
+- **cc65-friendly punctuation:** All `hq` modifiers (`[ ] @ : ? *`) are
+  identity-mapped by cc65's default PETSCII charmap — no `#pragma charmap`
+  needed for the command syntax itself.
+- **Build gate:** Enabled by default on standard builds; compile out with
+  `-D DISABLE_HTML_QUERY` (also excluded under `MIN_CONFIG` / `MEATLOAF_FS`).
+
 ### Reading the response
 
 The pattern is always the same:
@@ -124,7 +164,8 @@ The pattern is always the same:
 3. The end is **EOI**, not a special character.
 
 `status` and `r-h` are line-oriented (each line ends with `CR` `0x0D`).
-`r-b` is byte-oriented. `j` returns a single value (PETSCII-converted).
+`r-b` is byte-oriented. `j` and `hq` return PETSCII-converted values (`hq[*]`
+joins multiple matches with `CR`).
 
 ### Error codes
 
@@ -135,7 +176,7 @@ The pattern is always the same:
 | HTTP 5xx                          | `500`, …     |
 | Connection refused                | `-1`         |
 | DNS failure                       | `-2`         |
-| JSON Pointer error                | `-99`        |
+| JSON Pointer / HTML query error   | `-99`        |
 
 Any negative status means "transport or parse error" — close and retry.
 
@@ -147,9 +188,10 @@ Any negative status means "transport or parse error" — close and retry.
 | `r-h`    | Raw server headers (unchanged)    |
 | `r-b`    | Raw server body (unchanged)       |
 | `j`      | **PETSCII-converted** JSON value  |
+| `hq`     | **PETSCII-converted** HTML value  |
 
-`r-h` and `r-b` pass server bytes through unchanged. `j` converts the
-extracted value to PETSCII for C64 display.
+`r-h` and `r-b` pass server bytes through unchanged. `j` and `hq` convert
+extracted values to PETSCII for C64 display.
 
 On the **write path** (sending headers and bodies): command bytes are
 decoded from PETSCII to UTF-8 by the firmware before going on the wire.
