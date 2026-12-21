@@ -108,7 +108,7 @@ result is kept between 0 and the duration. The answer to the seek decides OK or 
 
 ### Closing the channel
 
-Closing the channel closes MRP. A YouTube video keeps playing, since the TV plays it by itself; an
+Closing the channel does not close MRP at once: the remote session stays up, kept alive by `keep_alive()`, until the broker disposes it (about 75 s). A YouTube video keeps playing, since the TV plays it by itself; an
 ordinary link keeps playing as today. Opening the channel again reads the real status.
 
 ### If MRP cannot be opened

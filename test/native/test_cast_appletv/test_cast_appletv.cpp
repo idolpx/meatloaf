@@ -944,6 +944,11 @@ void test_seek_target()
     err.clear();
     TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(nf, YT, 5, false, err));
     TEST_ASSERT_EQUAL_STRING("nothing playing", err.c_str());
+    // At the profile picker or still loading: paused, no title, no duration.
+    MrpPlaying pick = mk(YT, "", CastState::Paused, -1, -1);
+    err.clear();
+    TEST_ASSERT_EQUAL_INT32(-1, mrpSeekTarget(pick, YT, 5, false, err));
+    TEST_ASSERT_EQUAL_STRING("nothing playing", err.c_str());
 }
 
 void test_watch_late_first_status()

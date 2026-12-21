@@ -1397,7 +1397,9 @@ CastResult AppleTvOsDriver::seek(int64_t offset, bool relative)
     if (r.ok) r = remote_->playing(p, deadline);
     // A connection just opened may not have told the app's time yet.
     const int64_t wait_until = deadline - AP2_SEEK_SEND_MS;
-    while (r.ok && nowMs() < wait_until &&
+    // An app in front with no video (profile picker, still loading) will not
+    // get one by waiting: answer "nothing playing" at once.
+    while (r.ok && nowMs() < wait_until && !(p.app == mine && !p.hasItem()) &&
            !(p.app == mine && (p.state == CastState::Playing || p.state == CastState::Paused) && p.duration != -1 &&
              (!relative || p.position >= 0)))
     {

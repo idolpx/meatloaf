@@ -529,7 +529,7 @@ CastStatus YouTubeWatch::status(const MrpPlaying *p, int64_t now_ms)
 
 int32_t mrpSeekTarget(const MrpPlaying &p, const char *mine, int32_t offset, bool relative, std::string &err)
 {
-    if ((p.state != CastState::Playing && p.state != CastState::Paused) || p.app != mine) {
+    if ((p.state != CastState::Playing && p.state != CastState::Paused) || p.app != mine || !p.hasItem()) {
         err = "nothing playing";
         return -1;
     }

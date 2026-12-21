@@ -574,6 +574,20 @@ namespace ESP32Console
         if (line != nullptr && strstr(line, "://") != nullptr)
             return EXEC_STACK_DEEP;
 
+        // The channel commands move data through whatever stream the channel
+        // holds, and `write 2 play youtu.be/<id>` has no scheme at all yet a
+        // cold YouTube play on a tvOS Apple TV used ~11.9 KB.
+        if (line != nullptr)
+        {
+            const char *w = line;
+            while (*w == ' ' || *w == '\t') w++;
+            size_t n = 0;
+            while (w[n] && w[n] != ' ' && w[n] != '\t') n++;
+            auto is = [&](const char *v) { return strlen(v) == n && strncmp(w, v, n) == 0; };
+            if (is("write") || is("read") || is("open") || is("close"))
+                return EXEC_STACK_DEEP;
+        }
+
         // ...or already standing in one, e.g. a bare `ls` inside an AFP
         // volume, which is the same command at four times the depth.
         std::string cwd = getCurrentPathUrl();
