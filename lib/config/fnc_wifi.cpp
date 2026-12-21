@@ -9,40 +9,34 @@
 */
 void fnConfig::store_wifi_ssid(const char *ssid_octets, int num_octets)
 {
-    if (_wifi.ssid.compare(0, num_octets, ssid_octets) == 0)
+    // Compare whole strings. Comparing only the first num_octets characters
+    // of the stored SSID treated "Home" as equal to a stored "Home Guest",
+    // so the new SSID was silently not saved.
+    std::string ssid(ssid_octets, strnlen(ssid_octets, num_octets));
+    if (_wifi.ssid == ssid)
         return;
 
     Debug_println("new SSID provided");
 
     _dirty = true;
-    _wifi.ssid.clear();
-    for (int i = 0; i < num_octets; i++)
-    {
-        if (ssid_octets[i] == '\0')
-            break;
-        else
-            _wifi.ssid += ssid_octets[i];
-    }
+    _wifi.ssid = ssid;
 }
 
 /* Replaces stored passphrase with up to num_octets bytes, but stops if '\0' is reached
 */
 void fnConfig::store_wifi_passphrase(const char *passphrase_octets, int num_octets)
 {
-    if (_wifi.passphrase.compare(0, num_octets, passphrase_octets) == 0)
-        return;
-    _dirty = true;
-    _wifi.passphrase.clear();
-    for (int i = 0; i < num_octets; i++)
-    {
-        if (passphrase_octets[i] == '\0')
-            break;
-        else
-            _wifi.passphrase += passphrase_octets[i];
-    }
+    // Whole-string compare, as for the SSID: a new passphrase that was the
+    // start of the old one was not saved.
+    std::string passphrase(passphrase_octets, strnlen(passphrase_octets, num_octets));
     if (_general.encrypt_passphrase) {
-        _wifi.passphrase = crypto.crypt(_wifi.passphrase);
+        passphrase = crypto.crypt(passphrase);
     }
+    if (_wifi.passphrase == passphrase)
+        return;
+
+    _dirty = true;
+    _wifi.passphrase = passphrase;
 }
 
 /* Stores whether Wifi is enabled or not */
