@@ -22,17 +22,44 @@
 #ifndef MEATLOAF_SCHEME_TCP
 #define MEATLOAF_SCHEME_TCP
 
+#ifdef TEST_NATIVE
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <unistd.h>
+#include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <fcntl.h>
+#ifndef closesocket
+#define closesocket ::close
+#endif
+typedef uint16_t u16_t;
+static inline int64_t tcp_now_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+#else
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
 
 #include <fcntl.h>
 #include <esp_timer.h>
 #include <esp_tls.h>
+static inline int64_t tcp_now_us() { return esp_timer_get_time(); }
+#endif
+
+#include <atomic>
 
 #include "meatloaf.h"
 #include "meat_session.h"
 
 #include "../../include/debug.h"
+
+#define TCP_DEFAULT_CONNECT_TIMEOUT_MS 5000
+#define TCP_DEFAULT_WRITE_TIMEOUT_MS   5000
 
 //
 // This is a standard "reading socket" - i.e. if you connect to a remote server
@@ -47,6 +74,7 @@ class MeatSocket {
     // it, so it must never also be closesocket()'d here. tls_fd is a copy for
     // select() only.
     bool use_tls = false;
+#ifndef TEST_NATIVE
     esp_tls_t *tls = nullptr;
     int tls_fd = -1;
     // Bound on one TLS write (ms). Plain TCP writes are untouched by it.
@@ -117,7 +145,7 @@ class MeatSocket {
     // timeout or error.
     bool waitTLS(bool for_write, int64_t deadline)
     {
-        int64_t left = deadline - esp_timer_get_time();
+        int64_t left = deadline - tcp_now_us();
         if (left <= 0)
             return false;
         struct timeval tv;
@@ -135,7 +163,7 @@ class MeatSocket {
     {
         const uint8_t *p = (const uint8_t *)buffer;
         size_t done = 0;
-        int64_t deadline = esp_timer_get_time() + (int64_t)tls_write_timeout_ms * 1000;
+        int64_t deadline = tcp_now_us() + (int64_t)tls_write_timeout_ms * 1000;
         while (done < bufsize) {
             ssize_t n = esp_tls_conn_write(tls, p + done, bufsize - done);
             if (n > 0) {
@@ -189,6 +217,7 @@ class MeatSocket {
         dropTLS();
         return 0;
     }
+#endif
 
 private:
     // A connect bounded by timeout_ms. Returns 0 on success and -1 on failure
@@ -207,10 +236,10 @@ private:
         {
             // Cannot go non-blocking. Dial unbounded rather than refuse to dial
             // at all -- an unbounded connect is what this did before.
-            return connect(sock, (struct sockaddr *)&dest_addr, sizeof(struct sockaddr_in6));
+            return connect(sock, (struct sockaddr *)&dest_addr, sizeof(dest_addr));
         }
 
-        int err = connect(sock, (struct sockaddr *)&dest_addr, sizeof(struct sockaddr_in6));
+        int err = connect(sock, (struct sockaddr *)&dest_addr, sizeof(dest_addr));
         if (err == 0)
         {
             fcntl(sock, F_SETFL, flags);
@@ -232,10 +261,10 @@ private:
 
         // An ABSOLUTE deadline, because select() may return early: one call is
         // not the bound, it has to be re-armed with the time that is left.
-        int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+        int64_t deadline = tcp_now_us() + (int64_t)timeout_ms * 1000;
         for (;;)
         {
-            int64_t left = deadline - esp_timer_get_time();
+            int64_t left = deadline - tcp_now_us();
             if (left <= 0)
             {
                 fcntl(sock, F_SETFL, flags);
@@ -289,8 +318,13 @@ public:
     // on what S7=0 should mean, and preserving the old behaviour is the reading
     // that cannot regress anything. Only the modem passes a non-zero value.
     bool open(const char *address, u16_t port, uint32_t timeout_ms = 0) {
+#ifndef TEST_NATIVE
         if (use_tls)
             return openTLS(address, port, timeout_ms);
+#else
+        if (use_tls)
+            return false;
+#endif
 
         struct sockaddr_in dest_addr;
         memset(&dest_addr, 0, sizeof(dest_addr));
@@ -358,7 +392,7 @@ public:
         //Debug_printv("Socket created, connecting to %s:%d (%x)", address, port, dest_addr.sin_addr.s_addr);
 
         int err = (timeout_ms == 0)
-                      ? connect(sock, (struct sockaddr *)&dest_addr, sizeof(struct sockaddr_in6))
+                      ? connect(sock, (struct sockaddr *)&dest_addr, sizeof(dest_addr))
                       : connectBounded(dest_addr, timeout_ms);
 
         if (err != 0) {
@@ -391,11 +425,20 @@ public:
     // Bound the next TLS writes (default 10 s). A caller on the IEC task sets
     // what is left of its own command deadline so a stalled peer cannot hold
     // the bus for the full default.
-    void setTLSWriteTimeout(uint32_t ms) { tls_write_timeout_ms = ms ? ms : 1; }
+    void setTLSWriteTimeout(uint32_t ms) {
+#ifndef TEST_NATIVE
+        tls_write_timeout_ms = ms ? ms : 1;
+#else
+        (void)ms;
+#endif
+    }
     // Bound each plain (non-TLS) send() to ms (SO_SNDTIMEO); 0 = no bound, the default. A peer
     // that stops reading otherwise blocks send() until lwIP gives up retransmitting (minutes).
     void setPlainWriteTimeout(uint32_t ms) {
-        if (sock < 0 || tls != nullptr) return;
+        if (sock < 0) return;
+#ifndef TEST_NATIVE
+        if (tls != nullptr) return;
+#endif
         struct timeval tv;
         tv.tv_sec = ms / 1000;
         tv.tv_usec = (ms % 1000) * 1000;
@@ -403,48 +446,66 @@ public:
     }
 
     void close() {
+#ifndef TEST_NATIVE
         if (tls != nullptr) {
             dropTLS();
             return;
         }
-        closesocket(sock);
-        shutdown(sock, 0);
-
-        sock = -1;
+#endif
+        if (sock >= 0) {
+            shutdown(sock, SHUT_RDWR);
+            closesocket(sock);
+            sock = -1;
+        }
     }
 
     size_t write(const void* buffer, size_t bufsize) {
         if(!isOpen())
             return -1;
+#ifndef TEST_NATIVE
         if (tls != nullptr)
             return writeTLS(buffer, bufsize);
-        return send(sock, buffer, bufsize, 0);
+#endif
+#ifdef MSG_NOSIGNAL
+        int flags = MSG_NOSIGNAL;
+#else
+        int flags = 0;
+#endif
+        return send(sock, buffer, bufsize, flags);
     }
 
     int read(void* buffer, size_t bufsize) {
-        // might work in non-blocking mode. In this mode recv returns
-        // BSD_ERROR_WOULDBLOCK and then we can poll again, that's what we want
-        // TODO - check what's the value of BSD_ERROR_WOULDBLOCK and if recv returns
-        // error - mark this socket closed
         if(!isOpen()) {
             Debug_println("tcp read - NOT OPEN!\r\n");
             return -100;
         }
+#ifndef TEST_NATIVE
         if (tls != nullptr)
             return readTLS(buffer, bufsize);
-        //Debug_printv("tcp::read - calling recv, buff!=null:%d, buffsize=%d, blocking=%d", buffer!=nullptr, bufsize, blocking);
-        int byteCount = recv(sock, buffer, bufsize, (blocking) ? 0 : MSG_DONTWAIT); 
-        //Debug_printv("tcp::read - post recv");
-        if(!blocking && byteCount == -1) {
-            return _MEAT_NO_DATA_AVAIL;
+#endif
+        errno = 0;
+        int byteCount = recv(sock, buffer, bufsize, (blocking) ? 0 : MSG_DONTWAIT);
+        if (!blocking && byteCount == -1) {
+            int e = errno;
+            if (e == EAGAIN || e == EWOULDBLOCK || e == EINTR)
+                return _MEAT_NO_DATA_AVAIL;
+            // Real socket error (ECONNRESET, ETIMEDOUT, ENOTCONN, EPIPE, ECONNABORTED, ...):
+            // drop the dead descriptor and report error rather than "no data yet".
+            Debug_printv("tcp::read error: errno %d, closing socket", e);
+            closesocket(sock);
+            sock = -1;
+            errno = e;
+            return -1;
         }
 
         return byteCount;
     }
 
     bool isOpen() {
+#ifndef TEST_NATIVE
         if (tls != nullptr)
             return true;
+#endif
         return sock != -1;
     }
 };
@@ -459,6 +520,12 @@ public:
         : MSession("tcp://" + host + ":" + std::to_string(port), host, port)
     {
         Debug_printv("TCPMSession created for %s:%d", host.c_str(), port);
+    }
+    TCPMSession(std::string host, uint16_t port, std::string unique_key)
+        : MSession(std::move(unique_key), host, port)
+    {
+        keep_alive_interval = 0;
+        Debug_printv("TCPMSession created for %s:%d [%s]", host.c_str(), port, key.c_str());
     }
     ~TCPMSession() override {
         Debug_printv("TCPMSession destroyed for %s:%d", host.c_str(), port);
@@ -492,7 +559,7 @@ public:
     }
 
     void disconnect() override {
-        if (!connected) return;
+        if (!connected && !_socket.isOpen()) return;
         if (_socket.isOpen()) {
             _socket.close();
         }
@@ -538,6 +605,7 @@ public:
     bool useTLS() const override { return true; }
 };
 
+#ifndef TEST_NATIVE
 //
 // This is a local server socket
 // It waits for a connection and then opens a new "reading socket" for exclusive communication with anyone that connects to ML
@@ -651,6 +719,7 @@ class MeatSocketServer {
         vTaskDelete(NULL);
     }
 };
+#endif
 
 
 
@@ -659,12 +728,13 @@ class TCPMStream: public MStream {
 
 public:
     bool isNetwork() override { return true; };
+    bool discardsReadAheadOnWrite() override { return false; }
     TCPMStream(std::string path): MStream(path) {
         //url = path;
     };
 
     // Bounds the connect this stream is about to make. It has to be set
-    // BEFORE open(), because the session is obtained and connected inside it.
+    // BEFORE open(), because the session is created and connected inside it.
     void setConnectTimeout(uint32_t ms) override { connect_timeout_ms_ = ms; }
     ~TCPMStream() {
         close();
@@ -672,73 +742,89 @@ public:
 
     // MStream methods
     uint32_t size() override {
-        return -1;
+        return 0;
     }
     uint32_t available() override {
         return 0;
     }
     uint32_t position() override {
-        return 0;
+        return _position;
     }
     size_t error() override {
-        return 0;
+        return _error;
+    }
+    bool eos() override {
+        return !open_ || eof_ || _error != 0;
     }
 
-    virtual bool seek(uint32_t pos) {
+    virtual bool seek(uint32_t pos) override {
+        (void)pos;
         return false;
     }
 
     void close() override {
         if (_session) {
+            std::string k = _session->getKey();
             _session->releaseIO();
             _session->disconnect();
+            _session->unhold();
             _session.reset();
+            SessionBroker::dispose(k);
         }
         open_ = false;
         eof_ = false;
     }
 
-    bool open(std::ios_base::openmode mode) override {
+    bool open(std::ios_base::openmode m) override {
         // `open_`, not `isOpen()`. Once the remote has hung up isOpen() answers
         // false for good, and guarding on it here would make every later read()
-        // re-obtain the session and re-connect -- an endless redial on a
-        // connection the peer has finished with. open_ is true from the first
-        // successful open until an explicit close(), which is exactly when
-        // lazy-opening is wanted. Same reasoning as TELNETMStream::read().
+        // create and dial a new socket -- an endless redial on a connection the
+        // peer has finished with. open_ is true from the first successful open
+        // until an explicit close(), which is exactly when lazy-opening is
+        // wanted. Same reasoning as TELNETMStream::read().
         if (open_) {
             return true;
         }
 
         auto p = PeoplesUrlParser::parseURL(url);
-        if (!p) {
+        if (!p || p->host.empty()) {
             Debug_printv("TCPMStream: failed to parse URL [%s]", url.c_str());
+            _error = EINVAL;
             return false;
         }
 
         uint16_t tcp_port = p->getPort();
-        _session = SessionBroker::obtain<TCPMSession>(p->host, tcp_port,
-                                                      connect_timeout_ms_);
-        if (!_session) {
-            Debug_printv("TCPMStream: failed to obtain session for %s:%d", p->host.c_str(), tcp_port);
+        if (tcp_port == 0) {
+            Debug_printv("TCPMStream: missing/invalid port in URL [%s]", url.c_str());
+            _error = EINVAL;
             return false;
         }
 
-        // The session is shared per host:port, so this is set every time rather
-        // than once at construction: a later dial with a different S7 must get
-        // its own bound, not the one the first caller happened to leave.
-        // Also set on the session object itself. obtain() already applied it to
-        // a session it CREATED; this covers one it returned from the repo,
-        // which is already connected now but may reconnect later.
-        _session->connect_timeout_ms = connect_timeout_ms_;
+        // One dedicated socket per open: a serial suffix keeps concurrent opens
+        // to the same host:port separate in SessionBroker so closing one
+        // channel never tears down another.
+        static std::atomic<uint32_t> serial{0};
+        std::string unique_key = "tcp://" + p->host + ":" + std::to_string(tcp_port) +
+                                 "#" + std::to_string(++serial);
 
-        if (!_session->connect()) {
+        auto sess = std::make_shared<TCPMSession>(p->host, tcp_port, unique_key);
+        sess->connect_timeout_ms = connect_timeout_ms_;
+
+        if (!sess->connect()) {
             Debug_printv("TCPMStream: failed to connect to %s:%d", p->host.c_str(), tcp_port);
-            _session.reset();
+            _error = ECONNREFUSED;
             return false;
         }
 
-        _session->acquireIO();
+        sess->socket()->setPlainWriteTimeout(TCP_DEFAULT_WRITE_TIMEOUT_MS);
+        SessionBroker::add(sess->getKey(), sess);
+        sess->hold();
+        sess->acquireIO();
 
+        _session = std::move(sess);
+        mode = m;
+        _position = 0;
+        _error = 0;
         open_ = true;
         eof_ = false;
 
@@ -750,34 +836,82 @@ public:
         if (!open_ && !open(std::ios_base::in)) {
             return 0;
         }
-        if (eof_) {
+        if (size == 0) {
+            return 0;
+        }
+        if (eof_ || _error != 0 || !_session) {
             return 0;
         }
 
         int got = _session->socket()->read(buf, size);
+        if (got > 0) {
+            _session->updateActivity();
+            _position += (uint32_t)got;
+            return (uint32_t)got;
+        }
+        if (got == (int)_MEAT_NO_DATA_AVAIL) {
+            return _MEAT_NO_DATA_AVAIL;
+        }
 
         // recv(2) returning exactly 0 is an orderly shutdown by the remote --
-        // genuine EOF, not "no data right now", which comes back as
-        // _MEAT_NO_DATA_AVAIL instead. The local descriptor stays valid after a
-        // remote FIN, so isOpen() below cannot tell on its own: this is the only
-        // place the hangup is observable. Without it a dialled tcp:// connection
-        // never reported NO CARRIER and ATO answered CONNECT on a dead socket.
-        if (got == 0 && size > 0) {
+        // genuine EOF, not an error. The local descriptor stays valid after a
+        // remote FIN, so isOpen() below cannot tell on its own: this is the
+        // only place the hangup is observable.
+        if (got == 0) {
             eof_ = true;
-        }
-
-        return (uint32_t)got;
-    }
-    uint32_t write(const uint8_t *buf, uint32_t size) override {
-        if (!open_ && !open(std::ios_base::out)) {
             return 0;
         }
-        return _session->socket()->write(buf, size);
+
+        // Negative return: real socket error (RST, ETIMEDOUT, etc.).
+        int e = errno;
+        _error = (e > 0 && e <= 255) ? (uint8_t)e : (uint8_t)EIO;
+        eof_ = true;
+        return 0;
     }
 
-    bool isOpen() {
-        return open_ && !eof_ && _session && _session->isConnected() &&
-               _session->socket()->isOpen();
+    uint32_t write(const uint8_t *buf, uint32_t size) override {
+        if (size == 0) {
+            return 0;
+        }
+        if (!open_ && !open(std::ios_base::out)) {
+            if (_error == 0) _error = ENOTCONN;
+            return 0;
+        }
+        if (!isOpen()) {
+            if (_error == 0) _error = EPIPE;
+            return 0;
+        }
+
+        uint32_t total = 0;
+        while (total < size) {
+            errno = 0;
+            size_t sent = _session->socket()->write(buf + total, size - total);
+            if (sent == (size_t)-1 || sent == 0) {
+                int e = errno;
+                if (e == EINTR) {
+                    continue;
+                }
+                Debug_printv("TCPMStream: write failed after %lu/%lu bytes (errno %d)",
+                             (unsigned long)total, (unsigned long)size, e);
+                _session->disconnect();
+                eof_ = true;
+                _error = (e > 0 && e <= 255) ? (uint8_t)e : (uint8_t)EPIPE;
+                return total;
+            }
+            total += (uint32_t)sent;
+            _session->updateActivity();
+        }
+        _position += total;
+        return total;
+    }
+
+    bool isOpen() override {
+        return open_ && !eof_ && _error == 0 && _session &&
+               _session->isConnected() && _session->socket()->isOpen();
+    }
+
+    std::string sessionKey() const {
+        return _session ? _session->getKey() : "";
     }
 
 protected:
@@ -785,8 +919,8 @@ protected:
 
     // True from the first successful open() until close(); see open().
     bool open_ = false;
-    // The remote performed an orderly shutdown. Set by read() and never
-    // cleared except by open()/close() -- a closed TCP connection never
+    // The remote performed an orderly shutdown or the connection dropped.
+    // Never cleared except by open()/close() -- a closed TCP connection never
     // produces another byte.
     bool eof_ = false;
     // Bound for the connect open() makes. 0 = unbounded, which is what every
@@ -805,18 +939,42 @@ class TCPMFile: public MFile
 
 public:
     TCPMFile() {
+        type = MFILE_OTHER;
         Debug_printv("C++, if you try to call this, be damned!");
     };
     TCPMFile(std::string path): MFile(path) { 
+        type = MFILE_OTHER;
         Debug_printv("constructing tcp file from url [%s]", url.c_str());
     };
-    TCPMFile(std::string path, std::string filename): MFile(path) {};
+    TCPMFile(std::string path, std::string filename): MFile(path) {
+        type = MFILE_OTHER;
+    };
     ~TCPMFile() override {
     }
 
-    // We are overriding getSourceStream, because obviously - TCP scheme won't be wrapped in anything
+    bool isDirectory() override { return false; }
+    bool exists() override { return true; }
+    bool rewindDirectory() override { return false; }
+    MFile* getNextFileInDir() override { return nullptr; }
+    bool remove() override { return false; }
+    bool rename(std::string) override { return false; }
+    time_t getLastWrite() override { return 0; }
+    time_t getCreationTime() override { return 0; }
+    uint64_t getAvailableSpace() override { return 0; }
+    bool mkDir() override { return false; }
+
+    // Returns an OPENED stream with a bounded default connect timeout,
+    // matching MFile::getSourceStream()'s contract for iecDrive::open().
+    // Callers that configure a custom timeout before opening (modem S7,
+    // TELNETMFile) call createStream() directly.
     std::shared_ptr<MStream> getSourceStream(std::ios_base::openmode mode=std::ios_base::in) override {
-        return createStream(mode);
+        auto stream = createStream(mode);
+        if (!stream)
+            return nullptr;
+        stream->setConnectTimeout(TCP_DEFAULT_CONNECT_TIMEOUT_MS);
+        if (!stream->open(mode))
+            return nullptr;
+        return stream;
     } 
 
     std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src) override {
@@ -825,6 +983,7 @@ public:
 
     std::shared_ptr<MStream> createStream(std::ios_base::openmode mode) override
     {
+        (void)mode;
         return std::make_shared<TCPMStream>(url);
     }
 };
