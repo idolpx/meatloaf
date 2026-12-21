@@ -871,6 +871,14 @@ static void test_sonos_stream_without_extension_uses_radio_form()
     TEST_ASSERT_EQUAL_STRING("x-rincon-mp3radio://h/s", uri.c_str());
 }
 
+// A Sonos also announces itself over mDNS (_sonos._tcp) as "<uuid>@<room>".
+static void test_sonos_mdns_name()
+{
+    TEST_ASSERT_EQUAL_STRING("Main Bedroom", sonosMdnsName("RINCON_000E58C4193401400@Main Bedroom").c_str());
+    TEST_ASSERT_EQUAL_STRING("", sonosMdnsName("RINCON_000E58C4193401400").c_str());
+    TEST_ASSERT_EQUAL_STRING("Den @ Home", sonosMdnsName("RINCON_1@Den @ Home").c_str());
+}
+
 static void test_dedupe_sonos_beats_airplay()
 {
     std::vector<CastDevice> d(2);
@@ -1845,7 +1853,7 @@ int main(int, char **)
     RUN_TEST(test_adb_key_parse_malformed);
     RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
-    RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_sonos_stream_without_extension_uses_radio_form); RUN_TEST(test_dedupe_sonos_beats_airplay);
+    RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_sonos_stream_without_extension_uses_radio_form); RUN_TEST(test_sonos_mdns_name); RUN_TEST(test_dedupe_sonos_beats_airplay);
     RUN_TEST(test_parse_play_keeps_case); RUN_TEST(test_parse_seek_forms);
     RUN_TEST(test_parse_ff_rew_default); RUN_TEST(test_parse_unknown_verb);
     RUN_TEST(test_youtube_id_forms); RUN_TEST(test_local_url_encodes_segments);

@@ -177,6 +177,12 @@ std::string sonosRoomName(const std::string &xml)
     return "";
 }
 
+std::string sonosMdnsName(const std::string &instance)
+{
+    size_t at = instance.find('@');
+    return at == std::string::npos ? "" : instance.substr(at + 1);
+}
+
 bool sonosPlayUri(const CastMedia &m, std::string &uri, std::string &err)
 {
     if (m.value.empty())

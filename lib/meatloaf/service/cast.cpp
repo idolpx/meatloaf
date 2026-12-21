@@ -144,7 +144,7 @@ bool CASTMSession::discover(bool force)
     const int64_t start = nowMs();
     std::vector<CastDevice> found;
 
-    // mDNS (Chromecast, Apple TV, Fire TV) and SSDP (Roku, Samsung, Sonos) run at the same time:
+    // mDNS (Chromecast, Apple TV, Fire TV, Sonos) and SSDP (Roku, Samsung, Sonos) run at the same time:
     // the three PTR searches are started asynchronously and keep (re)sending their query - the
     // mDNS task repeats it every second - while SSDP collects. One sequential 650 ms query per
     // type missed a device whose single reply was lost (seen with a Google Home).
@@ -153,6 +153,8 @@ bool CASTMSession::discover(bool force)
         { "_googlecast", CastType::Chromecast, nullptr },
         { "_airplay", CastType::AppleTV, nullptr },
         { "_amzn-wplay", CastType::FireTV, nullptr },
+        // A Sonos answers SSDP too, but one reply in a search can be lost: ask both ways.
+        { "_sonos", CastType::Sonos, nullptr },
     };
     auto mdns = SessionBroker::obtain<MDNSMSession>("mdns", 0); // initializes the mDNS stack
     if (mdns)
@@ -211,6 +213,13 @@ bool CASTMSession::discover(bool force)
                 std::string n = mdnsTxt(r, "n");
                 if (!n.empty()) d.name = n;
                 d.id = mdnsTxt(r, "u");
+            }
+            else if (q.ct == CastType::Sonos)
+            {
+                // The mDNS port is the WebSocket API's; the driver speaks UPnP on 1400.
+                d.port = 1400;
+                d.name = sonosMdnsName(r->instance_name);
+                d.id = mdnsTxt(r, "uuid");
             }
             else if (q.ct == CastType::AppleTV)
             {
