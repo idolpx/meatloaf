@@ -33,6 +33,9 @@ void http_set_insecure(bool v);
 #include "meatloaf.h"
 #include "meat_session.h"
 #include "service/mdns.h"
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+#include "html_query.h"
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
 
 #include <esp_http_client.h>
 #include <functional>
@@ -306,11 +309,12 @@ public:
     // Return HTTP_BLOCK_SIZE as a hint when the connection is open but not yet complete.
     uint32_t available() override {
         if (_queuedSend) return 0;
-        // Phase 2 JSON: report exact remaining bytes so the IEC bus handler
-        // (and JiffyDOS read-ahead) cannot over-read into stale buffer content.
-        if (_jsonQueryRequested) {
-            if (_queryResultPos >= _jsonQueryResult.size()) return 0;
-            return (uint32_t)_jsonQueryResult.size() - _queryResultPos;
+        // Phase 2 query result (JSON / HTML): report exact remaining bytes so
+        // the IEC bus handler (and JiffyDOS read-ahead) cannot over-read into
+        // stale buffer content.
+        if (_queryRequested) {
+            if (_queryResultPos >= _queryResult.size()) return 0;
+            return (uint32_t)_queryResult.size() - _queryResultPos;
         }
         if (!_responseBuffer.empty()) {
             uint32_t cnt = (uint32_t)_responseBuffer.size();
@@ -347,6 +351,9 @@ public:
 
     bool handleCommand(const std::string& cmd);
     void performJsonQuery(const std::string& pointer);
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+    void performHtmlQuery(const std::string& cmd);
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
     bool isFullMode() const { return fullMode != FullModeState::SIMPLE; }
 
 protected:
@@ -375,11 +382,15 @@ private:
     std::string _statusBuffer;
     uint32_t _statusPos = 0;
 
-    bool _jsonQueryRequested = false;
-    std::string _jsonQueryResult;
+    bool _queryRequested = false;
+    std::string _queryResult;
     uint32_t _queryResultPos = 0;
     std::string _pendingJsonPointer;   // set by 'j' in handleCommand, executed in read()
     bool _jsonResultReady = false;     // true when JSON result is in _responseBuffer
+#if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
+    std::string _pendingHtmlQuery;     // set by 'hq' in handleCommand, executed in read()
+    std::unique_ptr<HtmlQueryEngine> _htmlEngine;
+#endif // !DISABLE_HTML_QUERY && !MIN_CONFIG && !MEATLOAF_FS  MEATLOAF-GATE
 
     std::string _cmdLine;
     bool _queuedSend = false;

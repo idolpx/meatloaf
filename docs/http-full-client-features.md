@@ -44,6 +44,7 @@ All commands are sent via `PRINT#` to the opened channel. They are **case-insens
 | `s` | Send the HTTP request | `s` |
 | `status` | Request the HTTP status code | `status` |
 | `j <pointer>` | JSON Pointer query on response body | `j /choices/0/message/content` |
+| `hq[mod] <selector>` | CSS-selector HTML query on response body | `hq[0]@href ul.stories a` |
 | `r-h` | Switch response reading to headers mode | `r-h` |
 | `r-b` | Switch response reading to body mode | `r-b` |
 | `c` | Clear the request context | `c` |
@@ -147,6 +148,45 @@ Serialized types:
 ```
 The status reader helper in this doc uses this pattern. See the SWAPI explorer (`test/http/swapi.bas`) for a complete working example.
 
+### `hq[mod] <css-selector>`
+Query the captured HTML response body using CSS selectors (powered by Gumbo HTML5 parser + `gumbo-query`). The result is converted to PETSCII and read via `GET#` on the next call, using the same EOI framing as `j`.
+
+All modifiers are attached directly to `hq` **before the first space**, so everything after the space is passed verbatim as a CSS selector (no escaping needed for `#id`, `.class`, `[attr=val]`, or `:pseudo`):
+
+| Command | Output (PETSCII) | Example |
+|---------|------------------|---------|
+| `hq <sel>` | Normalized text of match `0` | `hq title` |
+| `hq? <sel>` | Match count as decimal digits (`0`, `30`, ...) | `hq? ul.stories a` |
+| `hq[<n>] <sel>` | Normalized text of 0-based match `n` | `hq[2] ul.stories a` |
+| `hq@<attr> <sel>` | Attribute `<attr>` of match `0` | `hq@content meta[name=description]` |
+| `hq[<n>]@<attr> <sel>` | Attribute `<attr>` of match `n` | `hq[2]@href ul.stories a` |
+| `hq:<mode> <sel>` | Extractor on match `0` (see modes below) | `hq:own div.price` |
+| `hq[<n>]:<mode> <sel>` | Extractor on match `n` | `hq[0]:html p.lead` |
+| `hq[*] <sel>` | All matches' normalized text joined by `CR` | `hq[*] ul.menu li` |
+| `hq[*]@<attr> <sel>` | All matches' attribute `<attr>` joined by `CR` | `hq[*]@href nav a` |
+| `hq[*]:<mode> <sel>` | All matches' extracted values joined by `CR` | `hq[*]:tag #main > *` |
+
+Supported `:<mode>` extractors:
+
+| Mode | Meaning |
+|------|---------|
+| `text` | All descendant text with whitespace collapsed/trimmed and UTF-8 punctuation normalized (default) |
+| `raw` | Un-normalized descendant text (preserves newlines and indentation) |
+| `own` | Direct text children only, whitespace collapsed/trimmed |
+| `html` | Inner HTML slice from the response body |
+| `outer` | Outer HTML slice (for void elements like `<img>`, returns the opening tag) |
+| `tag` | Lowercase normalized HTML tag name |
+
+**Text normalization (`text` and `own` modes):** Common UTF-8 typography (`&nbsp;` / `U+00A0`, curly quotes `‘’` `“”`, en/em-dashes `–` `—`, ellipsis `…`, bullet `•`) is mapped to ASCII equivalents and consecutive whitespace/newlines are collapsed to single spaces before PETSCII conversion.
+
+**Caching & performance:** The HTML DOM is parsed lazily on the first `hq` command (in PSRAM on ESP32) and cached for the lifetime of the response, along with the last selector's match list. Calling `hq?`, `hq[0]`, `hq[0]@href`, `hq[1]`, `hq[1]@href` with the same selector in a loop does not re-parse the page or re-run the selector. The cached DOM is freed on `c`, the next `s`, or `CLOSE`.
+
+**Empty matches vs. errors:**
+- 0 matches, an out-of-range `[n]`, or a missing attribute returns 0 bytes (immediate EOI, `ST AND 64`), except `hq?` which returns `0`.
+- Malformed `hq` modifiers, an invalid CSS selector, or an HTML body exceeding the size cap (512 KB on PSRAM builds, 32 KB on non-PSRAM builds) sets `status` to `-99` and returns a short error message (`HTML query syntax error`, `HTML selector error`, `HTML too large`, `HTML parse error`).
+
+**Build option:** Enabled by default on standard builds; can be compiled out with `-D DISABLE_HTML_QUERY` (also excluded under `MIN_CONFIG` and `MEATLOAF_FS`).
+
 ### `r-h`
 Switch response reading to headers mode. The next `GET#` calls read response headers, one line at a time. Each header line ends with `CR`. An empty `CR`-only line marks the end of headers.
 
@@ -207,8 +247,8 @@ The response is read sequentially using `GET#`. After `s`, all response data is 
 
 **⚠️ Case when reading body bytes (`r-b`):** `asc(a$)` returns the **raw byte** straight
 from the HTTP server — no PETSCII conversion happens on the IEC read path.
-This applies only to `r-b` (raw body mode). The `j` command DOES convert to
-PETSCII — see its section below.
+This applies only to `r-b` (raw body mode). The `j` and `hq` commands DO convert
+to PETSCII — see their sections above.
 
 ---
 
@@ -496,6 +536,39 @@ The standard test suite (`test/http/http_full_client_test.bas`) exercises all fe
 110 print chr$(asc(a$));:goto 100
 120 print:print"---done---"
 130 close 1
+```
+
+---
+
+## Complete Example — HTML Query (Titles & Links)
+
+```basic
+10 open 1,8,2,"http://example.com/"
+20 print#1,"m get"
+30 print#1,"s"
+40 print#1,"status"
+50 gosub 500 : if val(r$)<>200 then print "http ";r$:close 1:end
+60 print#1,"hq title"
+70 gosub 500 : print "title: ";r$
+80 print#1,"hq? a[href]"
+90 gosub 500 : n=val(r$) : print "links: ";n
+100 if n=0 then 160
+110 for i=0 to n-1
+120 print#1,"hq[";mid$(str$(i),2);"] a[href]"
+130 gosub 500 : t$=r$
+140 print#1,"hq[";mid$(str$(i),2);"]@href a[href]"
+150 gosub 500 : print i;": ";t$;" -> ";r$
+155 next i
+160 close 1 : end
+
+500 rem --- read query/status value into r$ (appends final EOI byte) ---
+510 r$=""
+520 get#1,a$
+530 if st and 128 then r$="":return
+540 if a$<>"" and a$<>chr$(13) then if len(r$)<250 then r$=r$+a$
+550 if st and 64 then return
+560 if a$=chr$(13) then return
+570 goto 520
 ```
 
 ---
