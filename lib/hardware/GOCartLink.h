@@ -73,18 +73,23 @@ public:
 
     ~GOCartLink() { end(); }
 
-    // Take and release the SPI bus and the pins
+    // Take and release the SPI bus and the pins. Only one link at a time: begin()
+    // fails while another task is using it
     bool begin();
     void end();
+
+    // Quick check: false if there is no answer in timeout_ms
+    bool present(uint32_t timeout_ms = 300);
 
     // Current status of the cartridge
     bool status(Response &rsp);
 
     // Send a file. size is 0 if it is not known, name is the one on the SD card
     // of the cartridge (see makeName()). True if the file has been stored and,
-    // if requested, started
+    // if requested, started. Without wait_start it returns when the cartridge is
+    // about to start, before the reset of the C64
     bool send(const std::string &name, uint32_t size, bool start,
-              const Reader &read, const Progress &progress);
+              const Reader &read, const Progress &progress, bool wait_start = true);
 
     // Reason of the last failure
     const std::string &error() const { return _error; }
@@ -95,10 +100,14 @@ public:
     // File name accepted by the cartridge: no directory, ".crt" extension
     static std::string makeName(const std::string &name);
 
+    // The same from a path or a url
+    static std::string nameFromPath(const std::string &path);
+
     static const char *stateName(uint8_t state);
 
 private:
     spi_device_handle_t _spi = nullptr;
+    bool _owner = false;        // this object has the link
     bool _bus = false;
     uint8_t *_tx = nullptr;     // DMA buffers
     uint8_t *_rx = nullptr;
@@ -108,7 +117,8 @@ private:
     uint32_t _transactions = 0;
     uint32_t _lost = 0;         // transactions without a valid response
     uint32_t _lost_in_a_row = 0;
-    int64_t _last_valid = 0;
+    int64_t _lost_since = 0;
+    uint32_t _answer_timeout;   // us
     std::string _error;
 
     bool fail(const std::string &reason);

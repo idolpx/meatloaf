@@ -62,6 +62,12 @@
 #include "../../../include/cbm_defines.h"
 #include "Esp.h"
 #include "../../bus/iec/iec.h"
+#include "GOCartLink.h"
+#ifdef PIN_GOCART_CS
+#include <driver/gpio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
 
 // Buffering data when reading/writing streams because during regular (non-fastloader)
 // transmissions, the read/write functions are called for each single byte at a time and
@@ -1272,6 +1278,57 @@ void iecDrive::begin()
     // invoke reloadConfig() explicitly once WiFi is up (see main.cpp).
 }
 
+#ifdef PIN_GOCART_CS
+// LOAD of a CRT file with a GOCart.64 cartridge connected: the file is sent to
+// the cartridge, that stores and starts it. The C64 waits in the LOAD until the
+// cartridge resets it.
+// Returns false if there is no cartridge: the file is loaded as any other one.
+// Otherwise error is empty if the cartridge is starting
+static bool gocartLoad(MFile *f, const std::string &path, std::string &error)
+{
+    GOCartLink link;
+    if( !link.begin() || !link.present() )
+    {
+        Debug_printv("GOCart.64: %s", link.error().c_str());
+        return false;
+    }
+
+    auto stream = f->getSourceStream(std::ios_base::in);
+    if( stream==nullptr || !stream->isOpen() )
+    {
+        error = "CANNOT READ FILE";
+        return true;
+    }
+
+    std::string name = GOCartLink::nameFromPath(path);
+    Debug_printv("GOCart.64: sending [%s] size[%lu]", name.c_str(), (unsigned long) stream->size());
+
+    // Stop at STARTING: this task must be back on the bus to see the RESET
+    stream->setSequentialAccess(true);
+    bool ok = link.send(name, stream->size(), true,
+        [&](uint8_t *buf, uint32_t n) { return stream->read(buf, n); }, nullptr, false);
+    stream->setSequentialAccess(false);
+    stream->close();
+
+    Debug_printv("GOCart.64: %s, %lu transactions, %lu without answer", ok ? "starting" : link.error().c_str(),
+                 (unsigned long) link.transactions(), (unsigned long) link.lost());
+    if( !ok )
+    {
+        error = link.error();
+        for( auto &c : error ) c = toupper((unsigned char) c);
+        return true;
+    }
+
+#if defined(IEC_HAS_RESET) && !defined(IEC_SPLIT_RESET)
+    // Keep the C64 waiting until the RESET (some ms), or it would print an error
+    // before. IECBusHandler::task() handles the RESET as soon as open() returns
+    for( int i=0; i<100 && gpio_get_level(PIN_IEC_RESET)!=0; i++ )
+        vTaskDelay(1);
+#endif
+    return true;
+}
+#endif
+
 bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 {
     Debug_printv("iecDrive::open(#%d, %d, \"%s\")", m_devnr, channel, cname);
@@ -1622,6 +1679,21 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                         if ( f->pathInStream.size() ) {
                             full_path += '/'; full_path += f->pathInStream;
                         }
+
+#ifdef PIN_GOCART_CS
+                        // Channel 0 only (LOAD): copy programs still read the file
+                        if( channel==0 && mode==std::ios_base::in && mstr::endsWith(full_path, ".crt", false) )
+                        {
+                            std::string error;
+                            if( gocartLoad(f, full_path, error) )
+                            {
+                                if( !error.empty() )
+                                    setStatusCode(ST_DRIVE_NOT_READY, error);
+                                delete f;
+                                return false;
+                            }
+                        }
+#endif
 
                         //Debug_printv( ANSI_RED_BOLD_HIGH_INTENSITY "VDrive Opening file [%s] mode[%s]", full_path.c_str(), mode==std::ios_base::in ? "read" : "write");
                         if( Meatloaf.use_vdrive && !is_dir && (m_vdrive=VDrive::create(m_devnr-8, full_path.c_str()))!=nullptr )

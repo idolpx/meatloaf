@@ -20,6 +20,7 @@
 #ifdef PIN_GOCART_CS
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <strings.h>
@@ -32,6 +33,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#include "string_utils.h"
 
 #define PROTOCOL_VERSION    1
 
@@ -79,6 +82,9 @@ static const char *error_names[] = {
     "timeout",
 };
 
+// The console and the drive run on different tasks
+static std::atomic<bool> link_in_use{false};
+
 static uint16_t get16(const uint8_t *p) { return p[0] | (p[1] << 8); }
 static uint32_t get32(const uint8_t *p) { return get16(p) | ((uint32_t)get16(p + 2) << 16); }
 
@@ -125,6 +131,17 @@ std::string GOCartLink::makeName(const std::string &name)
     return base + ".crt";
 }
 
+std::string GOCartLink::nameFromPath(const std::string &path)
+{
+    std::string name = path;
+    if (name.find("://") != std::string::npos)
+    {
+        name = name.substr(0, name.find_first_of("?#"));
+        name = mstr::urlDecode(name, false);
+    }
+    return makeName(name.substr(name.find_last_of('/') + 1));
+}
+
 bool GOCartLink::fail(const std::string &reason)
 {
     _error = reason;
@@ -133,8 +150,12 @@ bool GOCartLink::fail(const std::string &reason)
 
 bool GOCartLink::begin()
 {
-    if (_spi)
+    if (_owner)
         return true;
+    if (link_in_use.exchange(true))
+        return fail("link already in use");
+    _owner = true;
+    _answer_timeout = NO_ANSWER_US;
 
     _tx = (uint8_t *)heap_caps_calloc(1, REQUEST_SIZE, MALLOC_CAP_DMA);
     _rx = (uint8_t *)heap_caps_calloc(1, REQUEST_SIZE, MALLOC_CAP_DMA);
@@ -188,13 +209,12 @@ bool GOCartLink::begin()
     spi_device_transmit(_spi, &t);
 
     _transactions = _lost = _lost_in_a_row = 0;
-    _last_valid = esp_timer_get_time();
     return true;
 }
 
 void GOCartLink::end()
 {
-    if (!_tx && !_rx)
+    if (!_owner)
         return;
 
     if (_spi)
@@ -213,6 +233,9 @@ void GOCartLink::end()
     heap_caps_free(_tx);
     heap_caps_free(_rx);
     _tx = _rx = nullptr;
+
+    _owner = false;
+    link_in_use = false;
 }
 
 bool GOCartLink::transfer()
@@ -256,7 +279,10 @@ bool GOCartLink::request(uint8_t cmd, uint32_t offset, const uint8_t *payload, u
     if (!valid)
     {
         _lost++;
-        if (esp_timer_get_time() - _last_valid > NO_ANSWER_US)
+        // the time spent reading the file does not count
+        if (_lost_in_a_row == 0)
+            _lost_since = esp_timer_get_time();
+        else if (esp_timer_get_time() - _lost_since > _answer_timeout)
             return fail("no answer from GOCart.64");
         if (++_lost_in_a_row > LOST_BEFORE_SLEEP)
             vTaskDelay(1);
@@ -264,7 +290,6 @@ bool GOCartLink::request(uint8_t cmd, uint32_t offset, const uint8_t *payload, u
     }
 
     _lost_in_a_row = 0;
-    _last_valid = esp_timer_get_time();
     rsp.version = _rx[1];
     rsp.ack_seq = get16(_rx + 2);
     rsp.next_offset = get32(_rx + 4);
@@ -274,6 +299,19 @@ bool GOCartLink::request(uint8_t cmd, uint32_t offset, const uint8_t *payload, u
     rsp.flags = get16(_rx + 12);
     rsp.max_size = get32(_rx + 14);
     return true;
+}
+
+bool GOCartLink::present(uint32_t timeout_ms)
+{
+    Response rsp;
+    if (!_spi)
+        return fail("link not started");
+
+    _answer_timeout = timeout_ms * 1000;
+    bool ok = status(rsp);
+    _answer_timeout = NO_ANSWER_US;
+    _lost_in_a_row = 0;
+    return ok;
 }
 
 bool GOCartLink::status(Response &rsp)
@@ -307,7 +345,7 @@ void GOCartLink::abort()
 }
 
 bool GOCartLink::send(const std::string &name, uint32_t size, bool start,
-                      const Reader &read, const Progress &progress)
+                      const Reader &read, const Progress &progress, bool wait_start)
 {
     Response rsp = {};
     bool valid = false;
@@ -423,6 +461,10 @@ bool GOCartLink::send(const std::string &name, uint32_t size, bool start,
         else
             offset = rsp.next_offset;
     }
+
+    // the cartridge starts now: it has received the request of this response
+    if (rsp.state == STARTING && !wait_start)
+        return true;
 
     while (!valid || rsp.state == STARTING)
     {

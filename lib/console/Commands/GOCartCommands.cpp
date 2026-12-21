@@ -72,16 +72,12 @@ static int gocart_send(const char *arg, bool start)
 
     // Name on the cartridge: the last part of the path, or the one given by the
     // server if the url does not end with a CRT file
-    std::string name = arg;
-    if (mstr::contains(name, "://"))
-    {
-        name = name.substr(0, name.find_first_of("?#"));
-        name = mstr::urlDecode(name, false);
-    }
-    name = name.substr(name.find_last_of('/') + 1);
-    if (!mstr::endsWith(name, ".crt", false))
-        name = file->getDownloadFilename();
-    name = GOCartLink::makeName(name);
+    std::string path = arg;
+    if (mstr::contains(path, "://"))
+        path = path.substr(0, path.find_first_of("?#"));
+    if (!mstr::endsWith(path, ".crt", false))
+        path = file->getDownloadFilename();
+    std::string name = GOCartLink::nameFromPath(path);
 
     GOCartLink link;
     if (!link.begin())
