@@ -496,6 +496,7 @@ class IECBusHandler
 #endif
 
 #if defined(IEC_FP_MMZAK) && defined(IEC_IMPL_SOFTLOAD)
+  bool mmzakResetHeld();
   bool mmzakWaitCLK(bool state);
   bool transmitMMZakByte(uint8_t value);
   bool receiveMMZakByte(uint8_t &data);

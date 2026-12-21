@@ -2394,15 +2394,14 @@ bool D64MStream::seekPath(std::string path)
         // Calculate file size
         uint8_t t = entry.start_track;
         uint8_t s = entry.start_sector;
-        //if (containerStream && containerStream->isNetwork()) {
-            // For network streams, skip the expensive block-chain walk (hundreds of RPCs).
-            // entry.blocks * (block_size-2) always >= actual byte size, so the chain-end
-            // marker (track=0) fires before _size is reached — safe upper bound.
+        // A protected disk can have a zero block count in the directory entry,
+        // while the chain still has data (the boot program checksums the exact
+        // file length). With _size 0 the growth in readFile() stops before the
+        // last block, so walk the chain to get the real size instead.
+        if ( entry.blocks == 0 )
+            _size = seekFileSize(t, s);
+        else
             _size = (uint32_t)entry.blocks * (block_size - 2);
-            //Debug_printv("Network stream: using blocks[%d] → size[%lu]", entry.blocks, _size);
-        //} else {
-        //    _size = seekFileSize(t, s);
-        //}
 
         // Set position to beginning of file
         bool r = seekSector(t, s);
