@@ -1,0 +1,22 @@
+    [
+        {
+            "filename": "bootloader.bin",
+            "offset": "0x0000"
+        },
+        {
+            "filename": "partitions.bin",
+            "offset": "0x8000"
+        },
+        {
+            "filename": "main.bin",
+            "offset": "0x10000"
+        },
+        {
+            "filename": "update.bin",
+            "offset": "0x1010000"
+        },
+        {
+            "filename": "storage.bin",
+            "offset": "0x1070000"
+        }
+    ]
