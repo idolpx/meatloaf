@@ -117,10 +117,9 @@ and remote-control links), using the same pairing as ordinary links: no second P
 - `pause`, `resume`, `seek`, `ff`, `rew` and the status line (title, time, length) work like for
   any other link. Playing another link replaces the video; so does another YouTube link.
 - **`stop` pauses.** YouTube refuses the TV's stop command, so `stop` pauses the video, which stays
-  frozen on the screen, and the status reads `idle`. Playing something else, or leaving the app,
-  clears it.
+  frozen on the screen, and the status reads `idle`. Playing something else replaces it.
 - During a YouTube seek the TV reports `paused` for a few seconds while the new spot loads.
-- If the YouTube app is missing the answer says so.
+- If the YouTube app is not installed the answer is `youtube app not installed` (not tried on a TV).
 
 ## Keeping the video playing
 
