@@ -73,6 +73,17 @@
 #define PIN_ETHERNET_INT        GPIO_NUM_9
 #define PIN_ETHERNET_RESET      GPIO_NUM_NC
 
+/* GOCart.64 cartridge (SPI, see lib/hardware/GOCartLink.h) */
+// Not with ENABLE_ETHERNET (same SPI host) or PARALLEL_BUS (GPIO 42)
+#if !defined(ENABLE_ETHERNET) && !defined(PARALLEL_BUS)
+#define GOCART_SPI_HOST         SPI3_HOST
+#define GOCART_SPI_CLOCK_MHZ    16
+#define PIN_GOCART_SCK          GPIO_NUM_21
+#define PIN_GOCART_MOSI         GPIO_NUM_47  // cartridge RX
+#define PIN_GOCART_MISO         GPIO_NUM_1   // cartridge TX
+#define PIN_GOCART_CS           GPIO_NUM_42
+#endif
+
 /* Commodore IEC Pins */
 // CLK & DATA lines in/out are split between two pins
 //#define IEC_SPLIT_LINES
