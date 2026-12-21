@@ -1162,16 +1162,19 @@ namespace ESP32Console
 
     size_t Console::write(uint8_t c)
     {
+        if (_quiet) return 0;
         return fwrite(&c, 1, 1, stdout);
     }
 
     size_t Console::write(const uint8_t *buffer, size_t size)
     {
+        if (_quiet) return 0;
         return fwrite(buffer, 1, size, stdout);
     }
 
     size_t Console::write(const char *str)
     {
+        if (_quiet) return 0;
         return fwrite(str, 1, strlen(str), stdout);
     }
 
@@ -1179,6 +1182,7 @@ namespace ESP32Console
     {
         if (!_initialized)
             return -1;
+        if (_quiet) return 0;
 
         size_t z = strlen(str);
         fwrite(str, 1, z, stdout);
@@ -1204,6 +1208,7 @@ namespace ESP32Console
     {
         if (!_initialized)
             return -1;
+        if (_quiet) return 0;
 
         va_list vargs;
         va_start(vargs, fmt);
@@ -1258,6 +1263,7 @@ namespace ESP32Console
     {
         if (!_initialized)
             return -1;
+        if (_quiet) return 0;
 
         return fwrite(str, 1, strlen(str), stdout);
     }

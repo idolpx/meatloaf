@@ -4,6 +4,6 @@ nvs,     data, nvs,      0x9000,   28K,
 # Main Application
 main,    app,  factory,  0x10000,  16M,
 # Update Application
-update,  app,  ota_0,    0xA10000, 384K,
+update,  app,  ota_0,    0x1010000, 384K,
 # Flash Storage
-storage, data, littlefs, 0xA70000, 16064K,
+storage, data, littlefs, 0x1070000, 15936K,

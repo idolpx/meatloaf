@@ -278,6 +278,9 @@ public:
     virtual bool isBrowsable() { return false; };
     virtual bool isRandomAccess() { return false; };
     virtual bool isNetwork() { return false; }; // Override to true in network stream classes
+    // A write on a read/write channel normally throws away the bytes IECFileDevice read ahead of the
+    // old reply (iecDrive::write). A stream whose replies are not rebuilt (ws://) answers false.
+    virtual bool discardsReadAheadOnWrite() { return true; }
 
     // Hint that the caller will read this stream sequentially in bulk (e.g.
     // archive extraction reading the whole container forward). Network streams
@@ -501,6 +504,9 @@ public:
     bool operator!=(nullptr_t ptr);
 
     // bool copyTo(MFile* dst);
+
+    // Free text the console ls prints after the name (a cast:// player's model); empty for most.
+    virtual std::string listNote() { return ""; }
 
     // has to return OPENED stream
     virtual std::shared_ptr<MStream> getSourceStream(std::ios_base::openmode mode=std::ios_base::in);

@@ -5,7 +5,7 @@
 [![Jaime Idolpx](https://www.youtube.com/s/desktop/513a5249/img/favicon_48x48.png)](https://yt.meatloaf.cc)
 
 ```diff
-*** Be sure to use an ESP32-S3-WROOM-1-N16R8 dev module for all new builds!!!
+*** Be sure to use an ESP32-S3-WROOM-1-N16R8 (or better) dev module for all new builds!!!
 *** The wiring is a little bit different but otherwise Deadline's video below is still great.
 *** You can also flash using the web flasher instead of compiling the firmware yourself.
 ```

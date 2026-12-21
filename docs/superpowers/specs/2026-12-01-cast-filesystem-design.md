@@ -108,9 +108,9 @@ the hand-encoded message.
 - **`CASTMStream`**: owns the command/status protocol below; holds a `std::shared_ptr<CastDriver>`.
 - **`CastDriver`** (interface):
   `play(const CastMedia&)`, `pause()`, `resume()`, `stop()`, `seekTo(sec)`, `seekBy(±sec)`,
-  `fastForward()`, `rewind()`, `status(CastStatus&)`, each returning a result + error text.
+  `fastForward()`, `rewind()`, `next()`, `previous()`, `status(CastStatus&)`, each returning a result + error text.
   `CastMedia` = { kind: youtube|url, youtube id or URL, content type guessed from extension }.
-  Stub drivers return "not supported" for everything.
+  Stub drivers return "not supported" for everything; `next()`/`previous()` default to that too.
 - **Per-device sessions**: a driver that needs a persistent connection (Chromecast) holds an
   `MSession` subclass from `SessionBroker`, keyed by device IP:port.
 
@@ -135,6 +135,7 @@ CBM wildcards (`cast://living*`). On a name collision the later device gets ` 2`
 | `pause` / `resume` / `stop` | as named |
 | `seek <n>` | absolute, seconds |
 | `seek +<n>` / `seek -<n>` | relative, seconds |
+| `next` / `prev` | next / previous item of the player's playlist (queue); no argument; `previous` is accepted as an alias |
 | `ff [n]` / `rew [n]` | fast-forward / rewind; default n = 30 s (my call) |
 
 `ff`/`rew` map to a relative seek where the player supports seeking (Chromecast) and to the
@@ -195,9 +196,11 @@ already discards the read-ahead and clears EOS (that is what full-mode HTTP reli
 3. `eos()` is false while open. `write()` discards any partially delivered line.
 
 Result: exactly one driver query per refill, never a latched EOS on an open channel, and a status
-read after a `PRINT#` reflects that command. Accepted staleness: `IECFileDevice` reads up to two
-bytes ahead, so a refill can be triggered just after the previous CR — a line may be one `INPUT#`
-older than the moment it is read. Status queries are bounded by the 3 s reply timeout.
+read after a `PRINT#` reflects that command. `IECFileDevice` reads up to two bytes ahead, so a
+refill can be triggered just after the previous CR; `iecDrive::write` therefore calls
+`clearReadBuffer(channel)` after a write on a read/write channel, discarding those bytes. Accepted
+staleness remains for repeated `INPUT#` with no write between: a line may be one `INPUT#` older
+than the moment it is read. Status lines are capped at 88 bytes (CR included). Status queries are bounded by the 3 s reply timeout.
 
 ### Roku driver (ECP, HTTP on :8060, no auth)
 
@@ -207,9 +210,11 @@ older than the moment it is read. Status queries are bounded by the 3 s reply ti
 - pause/resume: `POST /keypress/Play` toggles — the driver checks `/query/media-player` first and
   only sends it when the state actually needs to change. stop: `keypress/Back` then `Home`
   (my call). ff/rew: `keypress/Fwd`, `keypress/Rev`. `seek`: not supported (Roku ECP has no seek).
+  `next`/`prev`: not supported (ECP has no playlist control for the media player) - fail with
+  `next not supported on roku` / `prev not supported on roku`.
 - status: `GET /query/media-player` XML: `state`, `position` and `duration` (`"12345 ms"`).
   For apps that do not report them (YouTube on some firmware) the fields stay empty.
-- HTTP through `MeatHttpClient` (decided; it already handles the request/response cycle).
+- HTTP through a raw `esp_http_client` handle created per request (amended 2026-12-04; was `MeatHttpClient`). A fresh handle avoids `MeatHttpClient`'s sticky `_error` and range-paging state; each request has a 3 s socket timeout plus a 3 s absolute read deadline.
 
 ### Chromecast driver (CastV2)
 
@@ -238,6 +243,10 @@ older than the moment it is read. Status queries are bounded by the 3 s reply ti
   still controlled and reported in phase 1, since that uses the documented media namespace.
 - pause/resume/stop/seek: `PAUSE`, `PLAY`, `STOP`, `SEEK` on the media namespace with the
   `mediaSessionId` from the last `MEDIA_STATUS`. ff/rew = relative `SEEK`.
+- next/prev: `QUEUE_UPDATE` with `jump` +1 / -1 and the `mediaSessionId` on the media namespace,
+  after the same refresh-status-first step as pause/resume (so a queue started by another sender
+  works). No media session: `nothing playing`; a single LOADed item has no queue and the
+  receiver's `INVALID_REQUEST` reason is surfaced.
 - status: `GET_STATUS` on the media namespace → `playerState`, `currentTime`, `media.duration`,
   `media.contentId`.
 - **Media started by another sender** (a phone casting) is controllable and reported (my call,
@@ -251,7 +260,9 @@ older than the moment it is read. Status queries are bounded by the 3 s reply ti
   A dropped connection is re-established on the next command; the receiver keeps playing without
   a connected sender, so status is recovered by reconnecting and asking.
 - All waits for a reply are bounded (my call: 3 s), returning an error rather than blocking the bus
-  task indefinitely.
+  task indefinitely. As built: each reply wait 3 s, a whole control or status command 5 s, `play`
+  9 s (connect + LAUNCH + LOAD does not reliably fit 3 s); every loop checks its absolute deadline
+  itself so a frame flood cannot extend it.
 
 ### Build gate and registration
 

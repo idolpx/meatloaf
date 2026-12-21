@@ -184,6 +184,45 @@ int parseBlockParams(const std::string& command, int out[4])
     return n;
 }
 
+// --- UTF8 command ---------------------------------------------------------------
+
+static char utf8NormalizeByte(unsigned char c)
+{
+    c &= 0x7F;
+    if (c >= 'a' && c <= 'z') c -= ('a' - 'A');
+    return (char)c;
+}
+
+bool isUtf8Command(const std::string& command)
+{
+    if (command.size() < 4) return false;
+    return utf8NormalizeByte((unsigned char)command[0]) == 'U' &&
+           utf8NormalizeByte((unsigned char)command[1]) == 'T' &&
+           utf8NormalizeByte((unsigned char)command[2]) == 'F' &&
+           utf8NormalizeByte((unsigned char)command[3]) == '8';
+}
+
+int parseUtf8Command(const std::string& command, bool* enable)
+{
+    if (!isUtf8Command(command)) return 0;
+
+    std::string arg;
+    arg.reserve(command.size() - 4);
+    for (size_t i = 4; i < command.size(); i++)
+        arg += utf8NormalizeByte((unsigned char)command[i]);
+
+    if (arg.empty() || arg == "?") return 1;
+    if (arg == "+") { if (enable) *enable = true; return 2; }
+    if (arg == "-") { if (enable) *enable = false; return 2; }
+    if (arg.size() > 1 && arg[0] == ':')
+    {
+        const std::string v = arg.substr(1);
+        if (v == "1" || v == "ON") { if (enable) *enable = true; return 2; }
+        if (v == "0" || v == "OFF") { if (enable) *enable = false; return 2; }
+    }
+    return -1;
+}
+
 // --- CP / C<shift-P> / G-P ------------------------------------------------------
 
 bool isPartitionCommand(const uint8_t* data, int len)

@@ -326,12 +326,18 @@ uint8_t iecChannelHandlerFile::write(uint8_t *data, uint8_t n) {
         // refills from the stream's freshly-positioned cursor.
         // Mode-switch commands (r-h, r-b, status) reposition the stream's
         // internal _responseBufPos — stale m_data bytes must be discarded.
-        m_ptr = 0;
-        m_len = 0;
-        m_eos = false;
-        // Zero the buffer so stale "Co" bytes from a prior response
-        // can't leak into the next readBufferData refill.
-        memset(m_data, 0, BUFFER_SIZE);
+        // A stream whose read side is a separate flow of messages (ws://)
+        // opts out: what is buffered is data the server already sent, and
+        // dropping it would lose part of a line (see discardsReadAheadOnWrite).
+        if (m_stream->discardsReadAheadOnWrite())
+        {
+            m_ptr = 0;
+            m_len = 0;
+            m_eos = false;
+            // Zero the buffer so stale "Co" bytes from a prior response
+            // can't leak into the next readBufferData refill.
+            memset(m_data, 0, BUFFER_SIZE);
+        }
         return written;
     }
     return iecChannelHandler::write(data, n);
@@ -789,12 +795,15 @@ iecChannelHandlerDir::iecChannelHandlerDir(iecDrive *drive, MFile *dir) : iecCha
     }
     mstr::replaceAll(path, "//", "/");
 
-    scheme = mstr::toPETSCII2(scheme);
-    url = mstr::toPETSCII2(url);
-    path = mstr::toPETSCII2(path);
-    archive = mstr::toPETSCII2(archive);
-    image = mstr::toPETSCII2(image);
-    inImage = mstr::toPETSCII2(inImage);
+    if ( !m_drive->utf8Mode() )
+    {
+        scheme = mstr::toPETSCII2(scheme);
+        url = mstr::toPETSCII2(url);
+        path = mstr::toPETSCII2(path);
+        archive = mstr::toPETSCII2(archive);
+        image = mstr::toPETSCII2(image);
+        inImage = mstr::toPETSCII2(inImage);
+    }
 
     m_headers.clear();
     if( nfoHeaderEnabled() )
@@ -898,9 +907,12 @@ uint8_t iecChannelHandlerDir::readBufferData()
         // Not PRODUCT_ID: that is uppercase because the status channel and the
         // serial banner take it raw, and this path converts.
         std::string name = m_dir->media_header.size() ? m_dir->media_header : "meatloaf cbm";
-        if ( !m_dir->isCBM )
-            name = U8Char::encodeACE(name);
-        name = mstr::toPETSCII2( name );
+        if ( !m_drive->utf8Mode() )
+        {
+            if ( !m_dir->isCBM )
+                name = U8Char::encodeACE(name);
+            name = mstr::toPETSCII2( name );
+        }
         size_t n = std::min(16, (int) name.size());
         memcpy(m_data+8, name.data(), n);
         while( n<16 ) { m_data[8+n] = ' '; n++; }
@@ -910,12 +922,13 @@ uint8_t iecChannelHandlerDir::readBufferData()
         if ( m_dir->media_id.size() )
         {
             mstr::replaceAll(m_dir->media_id, "{{id}}", mstr::format("%02i", m_drive->id()));
-            id = mstr::toPETSCII2( m_dir->media_id );
+            id = m_drive->utf8Mode() ? m_dir->media_id : mstr::toPETSCII2( m_dir->media_id );
         }
         else
         {
             // Drive # as ID in browser mode. Lowercase for the same reason.
-            id = mstr::toPETSCII2( mstr::format("%02i 2a", m_drive->id()) );
+            std::string driveId = mstr::format("%02i 2a", m_drive->id());
+            id = m_drive->utf8Mode() ? driveId : mstr::toPETSCII2( driveId );
         }
         // Exactly 5 chars ("ID" + DOS version) to keep the browser line aligned
         if ( id.size() > 5 )
@@ -1048,7 +1061,10 @@ uint8_t iecChannelHandlerDir::readBufferData()
             }
             if ( ext[0] == '_' )
                 ext.clear();
-            if ( !m_dir->isCBM && !x00_letter && !m_ext_types && !isCbmTypeName(ext) )
+            // A cast:// entry's type is the kind of player (roku, sonos...), not a host file
+            // extension, so the extension_types setting does not hide it: programs pick
+            // commands by it.
+            if ( !m_dir->isCBM && !x00_letter && !m_ext_types && !isCbmTypeName(ext) && m_dir->scheme != "cast" )
                 ext.clear();   // DIR or PRG below
 
             // Set the extension, then convert to PETSCII. Only the EXTENSION
@@ -1057,15 +1073,18 @@ uint8_t iecChannelHandlerDir::readBufferData()
             if ( !m_dir->isCBM )
             {
                 Debug_printv("original name[%s] ext[%s]", name.c_str(), ext.c_str());
-                // A host filename can hold characters PETSCII has no code for;
-                // ACE keeps them typable. Never do this to a CBM name - see
-                // the isCBM comment in meatloaf.h.
-                // (a header name is already a CBM name: round-trips, no ACE)
-                if ( !x00_letter )
-                    name = U8Char::encodeACE(name);
+                if ( !m_drive->utf8Mode() )
+                {
+                    // A host filename can hold characters PETSCII has no code for;
+                    // ACE keeps them typable. Never do this to a CBM name - see
+                    // the isCBM comment in meatloaf.h.
+                    // (a header name is already a CBM name: round-trips, no ACE)
+                    if ( !x00_letter )
+                        name = U8Char::encodeACE(name);
 
-                ext  = U8Char::encodeACE(ext);
-                ext  = mstr::toPETSCII2( ext );
+                    ext  = U8Char::encodeACE(ext);
+                    ext  = mstr::toPETSCII2( ext );
+                }
                 if( ext.size() )  // Enhanced directory entries with real file extension
                 {
                     if( ext.size() >= 3 )
@@ -1105,7 +1124,8 @@ uint8_t iecChannelHandlerDir::readBufferData()
             // ASCII by now. Note UTF-8 LOWERCASE maps to the unshifted PETSCII
             // range the C64 renders as capitals - which is why literal strings
             // destined for a listing are written in lowercase.
-            name = mstr::toPETSCII2( name );
+            if ( !m_drive->utf8Mode() )
+                name = mstr::toPETSCII2( name );
             // Debug_printv("converted name[%s] ext[%s]", name.c_str(), ext.c_str());
 
 #if 0
@@ -1406,7 +1426,8 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
             // "$//OS/:*", "$*=P") is resolved and filtered here; a network
             // listing still hands it to its server below.
             if ( name[0] == '$' && m_cwd->scheme.empty() && parseDirectoryRequest(name, dirPath, dirPattern, dirType) ) {
-                dirPattern = mstr::toUTF8(dirPattern);
+                if ( !m_utf8Mode )
+                    dirPattern = mstr::toUTF8(dirPattern);
                 name = cmdPath(dirPath);       // "" lists the current directory
                 wasDirListing = true;
             }
@@ -1430,8 +1451,11 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 
             // get file
             Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "Changing directory to [%s][%s] hex[%s]", m_cwd->url.c_str(), name.c_str(), mstr::toHex(name).c_str());
-            name = mstr::toUTF8(name);
-            name = U8Char::decodeACE(name);
+            if ( !m_utf8Mode )
+            {
+                name = mstr::toUTF8(name);
+                name = U8Char::decodeACE(name);
+            }
             MFile *f;
             if ( name == "*" && !m_cwd->isDirectory() )
             {
@@ -1969,7 +1993,7 @@ uint8_t iecDrive::write(uint8_t channel, uint8_t *data, uint8_t dataLen, bool eo
         else if( eoi )
             m_vdrive->endOfWrite(channel);
 
-        if( (m_byteCount+n)/256 > m_byteCount/256 ) { printf("."); fflush(stdout); }
+        if( (m_byteCount+n)/256 > m_byteCount/256 ) { Serial.printf("."); fflush(stdout); }
         m_byteCount += n;
 
         return n;
@@ -1989,6 +2013,17 @@ uint8_t iecDrive::write(uint8_t channel, uint8_t *data, uint8_t dataLen, bool eo
             // The last byte of a PRINT# carries EOI: that ends a REL record.
             if( eoi )
                 handler->endOfWrite();
+            // A read/write stream (full-mode network, cast://) answers a write
+            // with fresh data, but IECFileDevice has already read up to two bytes
+            // AHEAD of the old reply; left alone they head the next INPUT#.
+            // REL and direct-access channels manage their own position.
+            if( n > 0 && handler->relStream()==nullptr && handler->blockChannel()==nullptr )
+            {
+                std::shared_ptr<MStream> s = handler->getStream();
+                const std::ios_base::openmode rw = std::ios_base::in | std::ios_base::out;
+                if( s != nullptr && (s->mode & rw) == rw && s->discardsReadAheadOnWrite() )
+                    clearReadBuffer(channel);
+            }
             return n;
         }
     }
@@ -2013,7 +2048,7 @@ uint8_t iecDrive::read(uint8_t channel, uint8_t *data, uint8_t maxDataLen, bool 
         if( !m_vdrive->read(channel, data, &n, eoi) )
             setStatusCode(ST_VDRIVE);
 
-        if( (m_byteCount+n)/256 > m_byteCount/256 ) { printf("."); fflush(stdout); }
+        if( (m_byteCount+n)/256 > m_byteCount/256 ) { Serial.printf("."); fflush(stdout); }
         m_byteCount += n;
     
         return n;
@@ -2215,13 +2250,13 @@ void iecDrive::executeData(const uint8_t *data, uint8_t dataLen)
     if( command=="VD+" || command=="VD-" )
     {
         Meatloaf.use_vdrive = (command[2]=='+');
-        printf("VDrive %sctivated!\r\n", Meatloaf.use_vdrive ? "A" : "Dea");
+        Serial.printf("VDrive %sctivated!\r\n", Meatloaf.use_vdrive ? "A" : "Dea");
         return;
     }
 
 //#ifdef USE_VDRIVE
     // check whether we are currently operating in "virtual drive" mode
-    if( Meatloaf.use_vdrive && m_vdrive!=nullptr )
+    if( Meatloaf.use_vdrive && m_vdrive!=nullptr && !isUtf8Command(command) )
     {
         if( (command=="CD_" || command=="CD:_" || command=="CD.." || command=="CD:.." || command=="CD^" || command=="CD:^") || 
             (mstr::startsWith(command, "CD:") && (mstr::contains(command, "ML:") || mstr::contains(command, "://"))) )
@@ -2475,7 +2510,7 @@ uint8_t iecDrive::getStatusData(char *buffer, uint8_t bufferSize, bool *eoi)
     Debug_printv("iecDrive::getStatus(#%d)", m_devnr);
 
     // if we have an active VDrive then just return its status
-    if( m_vdrive!=NULL )
+    if( m_vdrive!=NULL && m_statusMessage.empty() )
         {
         m_statusCode = ST_OK;
         res = m_vdrive->getStatusBuffer(buffer, bufferSize, eoi);
@@ -2577,6 +2612,7 @@ void iecDrive::getStatus(char *buffer, uint8_t bufferSize)
 void iecDrive::reset()
 {
     Debug_printv("iecDrive::reset(#%d)", m_devnr);
+    m_utf8Mode = false;
     setStatusCode(ST_DOSVERSION);
 
     // A C64-side RESET restores the bus's own end()/sleep state (see
@@ -2661,7 +2697,8 @@ void iecDrive::tapeCommand(std::string command)
         std::string arg = command.substr(3);
         if (!arg.empty() && (arg[0] == ':' || arg[0] == ' '))
             arg = arg.substr(1);
-        arg = mstr::toUTF8(arg);
+        if ( !m_utf8Mode )
+            arg = mstr::toUTF8(arg);
         mstr::trim(arg);
 
         auto image = ImageBroker::obtain<TAPMStream>("tap", container);
@@ -2801,9 +2838,10 @@ MFile *iecDrive::dosCwd() { return m_cwd.get(); }
 // Inside a container image a single leading '/' is CMD DOS's "descend from
 // the current directory" (CD/OS/, CD/OS/SETTINGS/, $/DIR/:* - C64 OS does this
 // on every boot); only '//' is the image root and "/" alone is "here".
-// MFile::cd() reads a single '/' on a local URL as an absolute host path, which
-// every non-DOS caller of set_cwd() (mount, reloadConfig, the console) depends
-// on, so the CBM meaning is applied at the DOS boundary only. A leading ':' or
+// MFile::cd() reads a single '/' on a local URL as an absolute host path, and
+// mount and reloadConfig resolve from "/" (set_cwd()'s fromRoot) so they get
+// that reading wherever the drive is; the CBM meaning is applied at the DOS
+// boundary only. A leading ':' or
 // space (CD:/OS/) is dropped first, as set_cwd() would.
 bool iecDrive::cwdInContainer() const
 {
@@ -2889,8 +2927,10 @@ void iecDrive::dosWakeDevice(uint8_t devnr)
 
 bool iecDrive::dosUseVDrive() { return Meatloaf.use_vdrive; }
 bool iecDrive::dosCreateDiskImage(const std::string &url, const std::string &diskname) { return VDrive::createDiskImage(url.c_str(), NULL, diskname.c_str(), false); }
+bool iecDrive::dosUtf8Mode() const { return m_utf8Mode; }
+void iecDrive::dosSetUtf8Mode(bool enable) { m_utf8Mode = enable; }
 
-void iecDrive::set_cwd(std::string path, bool verified)
+void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
 {
 #ifdef MEATLOAF_CARD_DETECT_HOTPLUG
     synchronizeSdMedia();
@@ -2947,7 +2987,9 @@ void iecDrive::set_cwd(std::string path, bool verified)
         return;
     }
 
-    MFile *n = m_cwd ? m_cwd->cd( path ) : nullptr;
+    std::unique_ptr<MFile> root(fromRoot ? MFSOwner::File("/", true) : nullptr);
+    MFile *from = fromRoot ? root.get() : m_cwd.get();
+    MFile *n = from ? from->cd( path ) : nullptr;
     if( n != nullptr )
     {
         // bug in HTTPMFile: must call isDirectory() before getSourceStream(), otherwise
@@ -3111,7 +3153,7 @@ mediatype_t iecDrive::mount(fnFile *f, const char *filename, uint32_t disksize, 
     //this->open( 0, url.c_str() );
     Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "Reset directory to [%s]", url.c_str());
     //m_cwd.reset(m_cwd->cd(url));
-    set_cwd(url);
+    set_cwd(url, false, true);
 
     return MediaType::discover_mediatype(filename); // MEDIATYPE_UNKNOWN
 }
@@ -3193,7 +3235,7 @@ bool iecDrive::reloadConfig()
         // reloadConfig() once WiFi actually connects.
         if (mstr::contains(url, "://") && !fnWiFi.connected())
             return true;
-        set_cwd(url);
+        set_cwd(url, false, true);
     }
     return false;
 }

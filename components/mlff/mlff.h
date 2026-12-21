@@ -14,7 +14,6 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with MLFF. If not, see <http://www.gnu.org/licenses/>.
-
 #ifndef MLFF_H
 #define MLFF_H
 
@@ -28,7 +27,6 @@ extern "C" {
 #include <stdbool.h>
 #include "esp_err.h"
 
-#define TAG "MLFF"
 #define BUFFER_SIZE 4096
 #define SD_MOUNT_POINT "/sd"
 #define FIRMWARE_PATH "/sd/.bin"
@@ -42,15 +40,17 @@ typedef struct {
     uint8_t gpio_miso;
     uint8_t gpio_mosi;
     uint8_t gpio_sck;
-    uint8_t gpio_cs;
+    uint8_t gpio_cs; // 0 selects 1-bit SDMMC mode
 } sdcard_pins_t;
 
-// static esp_err_t clear_nvs_update(void);
-// static esp_err_t mount_sdcard();
-static void get_partition_name_from_path(const char *path, char *out_name, size_t max_len);
-static esp_err_t get_file_sha256(FILE *file, size_t file_size, unsigned char *sha256, bool compare_stored);
-static esp_err_t flash_write_file(const char *sd_file_path, const char *partition_name);
+// Host app use. The SD card must already be mounted at SD_MOUNT_POINT.
+// Stores the pins and update flag in NVS, updates all partitions except main,
+// and restarts.
 void mlff_update(uint8_t sd_cs, uint8_t sd_miso, uint8_t sd_mosi, uint8_t sd_sck);
+
+// Update app use. Mounts the SD card with the pins in NVS, updates all
+// partitions except update, clears the NVS update flag, and restarts.
+void mlff_update_main(void);
 
 #ifdef __cplusplus
 }

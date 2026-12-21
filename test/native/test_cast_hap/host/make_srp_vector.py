@@ -1,0 +1,126 @@
+# Meatloaf - A Commodore 64/128 multi-device emulator
+# https://github.com/idolpx/meatloaf
+# Copyright(C) 2026 James Johnston
+#
+# Meatloaf is free software : you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Meatloaf is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
+# Writes fixtures/srp_vector.h: an SRP-6a (RFC 5054 3072-bit group, SHA-512,
+# user "Pair-Setup") exchange computed with srptools, driven the way pyatv's
+# auth/hap_srp.py drives it (SRPContext + SRPClientSession, hex in / hex out).
+#
+# Requirements: srptools==1.0.1 (2.0 changes behaviour and breaks pyatv).
+#   python -I make_srp_vector.py
+#
+# srptools quirks the C++ must match (this vector is the authority):
+#  - the salt is hashed as its 16 raw bytes;
+#  - integers other than the padded A/B in u and k are hashed as MINIMAL
+#    big-endian bytes (leading zeros stripped): S in K=H(S), H(N)^H(g), H(user),
+#    A and B inside M1, and A inside M2.
+import hashlib
+import os
+from srptools import SRPClientSession, SRPContext, SRPServerSession, constants
+from srptools.utils import int_from_hex
+
+PIN = "2598"
+SALT = bytes(range(0x10, 0x20))
+
+
+def fixed_secret(tag, i):
+    return hashlib.sha512(("meatloaf-srp-%s-%d" % (tag, i)).encode()).hexdigest()[:64]
+
+
+def ctx():
+    return SRPContext("Pair-Setup", PIN, prime=constants.PRIME_3072,
+                      generator=constants.PRIME_3072_GEN, hash_func=hashlib.sha512)
+
+
+def short_vectors(v_hex):
+    """One exchange each with a leading zero byte in A, in B and in S. The integers are hashed
+    without it, A and B are sent (and hashed in u) padded to 384 bytes."""
+    n = int_from_hex(constants.PRIME_3072)
+    want, out, i = ["A", "B", "S"], "", 0
+    rows = []
+    while want:
+        a_hex, b_hex = fixed_secret("sa", i), fixed_secret("sb", i)
+        i += 1
+        server = SRPServerSession(ctx(), v_hex, b_hex)
+        client = SRPClientSession(ctx(), a_hex)
+        A, B = int(client.public, 16), int(server.public, 16)
+        u = int.from_bytes(hashlib.sha512(A.to_bytes(384, "big") + B.to_bytes(384, "big")).digest(), "big")
+        S = pow(A * pow(int(v_hex, 16), u, n), int(b_hex, 16), n)
+        short = [k for k, x in (("A", A), ("B", B), ("S", S)) if x.bit_length() <= 3064]
+        hit = [k for k in short if k in want]
+        if not hit:
+            continue
+        for k in hit:
+            want.remove(k)
+        key, proof, m2 = client.process(server.public, SALT.hex())
+        assert client.verify_proof(client.key_proof_hash)
+        assert bytes.fromhex(key.decode() if isinstance(key, bytes) else key) == \
+            hashlib.sha512(S.to_bytes((S.bit_length() + 7) // 8, "big")).digest()
+
+        def c(hexs, n=64):
+            h = hexs.decode() if isinstance(hexs, bytes) else hexs
+            return "{" + ",".join("0x" + h.rjust(2 * n, "0")[j:j + 2] for j in range(0, 2 * n, 2)) + "}"
+        rows.append('    {"%s", %s,\n     %s,\n     %s,\n     %s,\n     %s,\n     %s},' % (
+            "".join(hit), c(a_hex, 32), c("%x" % A, 384), c("%x" % B, 384), c(proof), c(key), c(m2)))
+    out += "\n// Exchanges in which A, B or S starts with a zero byte; A and B are padded here.\n"
+    out += "struct SrpShortVector { const char *which; uint8_t a[32], A[384], B[384], M1[64], K[64], M2[64]; };\n"
+    out += "static const SrpShortVector SRP_SHORT[] = {\n" + "\n".join(rows) + "\n};\n"
+    return out
+
+
+def main():
+    c = ctx()
+    x = c.get_common_password_hash(SALT)
+    v = c.get_common_password_verifier(x)
+    i = 0
+    while True:  # pick secrets whose A and B are both full 384 bytes
+        a_hex, b_hex = fixed_secret("a", i), fixed_secret("b", i)
+        server = SRPServerSession(ctx(), "%x" % v, b_hex)
+        client = SRPClientSession(ctx(), a_hex)
+        if len(server.public) == 768 and len(client.public) == 768:
+            break
+        i += 1
+    key, proof, m2 = client.process(server.public, SALT.hex())
+    assert client.verify_proof(client.key_proof_hash)
+    # the server derives the same key from the client's A
+    server.process(client.public, SALT.hex())
+    assert server.key == client.key
+
+    def arr(name, hexs):
+        raw = bytes.fromhex(hexs.decode() if isinstance(hexs, bytes) else hexs)
+        lines = []
+        for j in range(0, len(raw), 16):
+            lines.append("    " + ", ".join("0x%02x" % b for b in raw[j:j + 16]) + ",")
+        return "static const uint8_t %s[%d] = {\n%s\n};\n" % (name, len(raw), "\n".join(lines))
+
+    out = "// Generated by host/make_srp_vector.py (srptools 1.0.1). Do not edit.\n#pragma once\n#include <cstdint>\n\n"
+    out += 'static const char SRP_PIN[] = "%s";\n' % PIN
+    out += arr("SRP_SALT", SALT.hex())
+    out += arr("SRP_N", "%x" % int_from_hex(constants.PRIME_3072))
+    out += arr("SRP_B", server.public)
+    out += arr("SRP_A_PRIV", a_hex)
+    out += arr("SRP_A", client.public)
+    out += arr("SRP_M1", proof)
+    out += arr("SRP_K", key)
+    out += arr("SRP_M2", m2)
+    out += short_vectors("%x" % v)
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "fixtures", "srp_vector.h"), "w") as f:
+        f.write(out)
+    print("ok, secrets index", i)
+
+
+main()

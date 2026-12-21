@@ -105,6 +105,13 @@ static std::unique_ptr<MFile> make_mfile(const std::string &path)
     return std::make_unique<FlashMFile>(path);
 }
 
+// What the file would really open is checked, not the request text: the URL
+// parser also drops a "//host" and a "scheme:" in front of a local path.
+static bool opensPrivateKey(MFile *mfile)
+{
+    return mfile && WebDav::isPrivateKeyPath(mfile->path + "/" + mfile->pathInStream);
+}
+
 bool exists(std::string path)
 {
     return make_mfile(path)->exists();
@@ -286,12 +293,12 @@ httpd_handle_t HttpServer::start_server(serverstate &state)
         httpd_register_uri_handler(state.hServer, &uri_post);
 
         s_server = state.hServer;
-        printf(ANSI_GREEN_BOLD "WWW/WS/WebDAV Server Started!" ANSI_RESET "\r\n");
+        Serial.printf(ANSI_GREEN_BOLD "WWW/WS/WebDAV Server Started!" ANSI_RESET "\r\n");
     }
     else
     {
         state.hServer = NULL;
-        printf(ANSI_RED_BOLD "WWW/WS/WebDAV Server FAILED to start!" ANSI_RESET
+        Serial.printf(ANSI_RED_BOLD "WWW/WS/WebDAV Server FAILED to start!" ANSI_RESET
                " err=%s free_internal=%u largest_internal_block=%u\r\n",
                esp_err_to_name(start_err),
                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -377,6 +384,9 @@ static void send_file(httpd_req_t *req, const char *filename)
 
     Debug_printv("fpath[%s]", fpath.c_str());
 
+    if (WebDav::isPrivateKeyPath(uri) || opensPrivateKey(make_mfile(fpath).get()))
+        return HttpServer::send_http_error(req, 403);
+
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "*");
@@ -399,7 +409,7 @@ static void send_file(httpd_req_t *req, const char *filename)
     if (!stream || !stream->isOpen())
     {
         auto mfile_net = std::unique_ptr<MFile>(MFSOwner::File(uri));
-        if (mfile_net) {
+        if (mfile_net && !opensPrivateKey(mfile_net.get())) {
             auto net_stream = mfile_net->getSourceStream(std::ios_base::in);
             if (net_stream && net_stream->isOpen()) {
                 mfile = std::move(mfile_net);
@@ -801,7 +811,7 @@ void HttpServer::startOnDemand()
 
     if (xTaskCreatePinnedToCore(lazy_task, "www_lazy", 6144, this, 5, &_lazy_task, 0) == pdTRUE)
     {
-        printf(ANSI_GREEN_BOLD "WWW/WS/WebDAV Server on standby (starts on first request)" ANSI_RESET "\r\n");
+        Serial.printf(ANSI_GREEN_BOLD "WWW/WS/WebDAV Server on standby (starts on first request)" ANSI_RESET "\r\n");
     }
     else
     {

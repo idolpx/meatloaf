@@ -352,6 +352,40 @@ void test_extension_mode_parse(void)
     TEST_ASSERT_EQUAL_STRING("E4+", extensionModeStatus(4, true).c_str());
 }
 
+// UTF8 command: case/bit7-insensitive command and argument.
+void test_utf8_command_parse(void)
+{
+    bool enable = false;
+    TEST_ASSERT_FALSE(isUtf8Command("CD"));
+    TEST_ASSERT_FALSE(isUtf8Command("UTF"));
+    TEST_ASSERT_EQUAL(0, parseUtf8Command("CD", &enable));
+
+    TEST_ASSERT_TRUE(isUtf8Command("UTF8"));
+    TEST_ASSERT_TRUE(isUtf8Command("utf8"));
+    TEST_ASSERT_TRUE(isUtf8Command(std::string("\xD5\xD4\xC6") + "8"));
+
+    TEST_ASSERT_EQUAL(1, parseUtf8Command("UTF8", &enable));
+    TEST_ASSERT_EQUAL(1, parseUtf8Command("UTF8?", &enable));
+    TEST_ASSERT_EQUAL(1, parseUtf8Command(std::string("\xD5\xD4\xC6") + "8?", &enable));
+
+    TEST_ASSERT_EQUAL(2, parseUtf8Command("UTF8:1", &enable)); TEST_ASSERT_TRUE(enable);
+    TEST_ASSERT_EQUAL(2, parseUtf8Command("utf8:on", &enable)); TEST_ASSERT_TRUE(enable);
+    TEST_ASSERT_EQUAL(2, parseUtf8Command("UTF8+", &enable)); TEST_ASSERT_TRUE(enable);
+
+    enable = true;
+    TEST_ASSERT_EQUAL(2, parseUtf8Command("UTF8:0", &enable)); TEST_ASSERT_FALSE(enable);
+    enable = true;
+    TEST_ASSERT_EQUAL(2, parseUtf8Command("UTF8:OFF", &enable)); TEST_ASSERT_FALSE(enable);
+    enable = true;
+    TEST_ASSERT_EQUAL(2, parseUtf8Command(std::string("\xD5\xD4\xC6") + "8-", &enable)); TEST_ASSERT_FALSE(enable);
+    enable = false;
+    TEST_ASSERT_EQUAL(2, parseUtf8Command(std::string("utf8:\xCF\xCE"), &enable)); TEST_ASSERT_TRUE(enable);
+
+    TEST_ASSERT_EQUAL(-1, parseUtf8Command("UTF8:9", &enable));
+    TEST_ASSERT_EQUAL(-1, parseUtf8Command("UTF8X", &enable));
+    TEST_ASSERT_EQUAL(-1, parseUtf8Command("UTF8:", &enable));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -372,5 +406,6 @@ int main(int, char **)
     RUN_TEST(test_build_partition_info);
     RUN_TEST(test_memory_identity_overlay_at_fea4);
     RUN_TEST(test_extension_mode_parse);
+    RUN_TEST(test_utf8_command_parse);
     return UNITY_END();
 }

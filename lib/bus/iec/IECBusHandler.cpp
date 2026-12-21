@@ -966,29 +966,29 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
 #else // !IEC_SUPPORT_PARALLEL_XRA1405
 #if defined(ESP_PLATFORM)
   // ESP32
-: m_pinParallelHandshakeTransmit(4),
-  m_pinParallelHandshakeReceive(36),
-  m_pinParallel{13,14,15,16,17,25,26,27}
+: m_pinParallel{13,14,15,16,17,25,26,27},
+  m_pinParallelHandshakeTransmit(4),
+  m_pinParallelHandshakeReceive(36)
 #elif defined(ARDUINO_ARCH_RP2040)
   // Raspberry Pi Pico
-: m_pinParallelHandshakeTransmit(6),
-  m_pinParallelHandshakeReceive(15),
-  m_pinParallel{7,8,9,10,11,12,13,14}
+: m_pinParallel{7,8,9,10,11,12,13,14},
+  m_pinParallelHandshakeTransmit(6),
+  m_pinParallelHandshakeReceive(15)
 #elif defined(__SAM3X8E__)
   // Arduino Due
-: m_pinParallelHandshakeTransmit(52),
-  m_pinParallelHandshakeReceive(53),
-  m_pinParallel{51,50,49,48,47,46,45,44}
+: m_pinParallel{51,50,49,48,47,46,45,44},
+  m_pinParallelHandshakeTransmit(52),
+  m_pinParallelHandshakeReceive(53)
 #elif defined(__AVR_ATmega328P__) || defined(ARDUINO_UNOR4)
   // Arduino UNO, Pro Mini, Nano
-: m_pinParallelHandshakeTransmit(7),
-  m_pinParallelHandshakeReceive(2),
-  m_pinParallel{A0,A1,A2,A3,A4,A5,8,9}
+: m_pinParallel{A0,A1,A2,A3,A4,A5,8,9},
+  m_pinParallelHandshakeTransmit(7),
+  m_pinParallelHandshakeReceive(2)
 #elif defined(__AVR_ATmega2560__)
   // Arduino Mega 2560
-: m_pinParallelHandshakeTransmit(30),
-  m_pinParallelHandshakeReceive(2),
-  m_pinParallel{22,23,24,25,26,27,28,29}
+: m_pinParallel{22,23,24,25,26,27,28,29},
+  m_pinParallelHandshakeTransmit(30),
+  m_pinParallelHandshakeReceive(2)
 #else
 #error "Parallel cable not supported on this platform"
 #endif
@@ -1335,6 +1335,13 @@ IECDevice *IECBusHandler::findDevice(uint8_t devnr, bool includeInactive)
 }
 
 
+void IECBusHandler::selectCurrentDevice(IECDevice *dev)
+{
+  m_currentDevice = dev;
+  if( dev!=NULL ) currentDeviceSelected(dev);
+}
+
+
 void RAMFUNC(IECBusHandler::atnInterruptFcn)(INTERRUPT_FCN_ARG)
 { 
   if( s_bushandler!=NULL && !s_bushandler->m_inTask && ((s_bushandler->m_flags & P_ATN)==0) )
@@ -1463,7 +1470,7 @@ bool IECBusHandler::enableFastLoader(IECDevice *dev, uint8_t loader, bool enable
 
 void IECBusHandler::fastLoadRequest(IECDevice *dev, uint8_t protocol, uint8_t request)
 {
-  m_currentDevice = dev;
+  selectCurrentDevice(dev);
 
   switch( protocol )
     {
@@ -1755,6 +1762,12 @@ bool RAMFUNC(IECBusHandler::transmitIECByte)(uint8_t numData)
 
   noInterrupts();
 
+  // ATN may have been asserted, and atnRequest() run, after task() last
+  // looked at P_ATN. atnRequest() pulls DATA low, and with P_ATN set the wait
+  // below no longer sees ATN as changed: it would wait for DATA high forever,
+  // with interrupts off, while the bus master waits for us.
+  if( m_flags & P_ATN ) { interrupts(); return false; }
+
   // signal "ready-to-send" (CLK=1)
   writePinCLK(HIGH);
   
@@ -2014,7 +2027,7 @@ void RAMFUNC(IECBusHandler::handleATNSequence)()
             {
               // we were told to listen - note that for CLOSE
               // (secondary=0xEx) the listen() call was aready made above
-              m_currentDevice = dev;
+              selectCurrentDevice(dev);
               if( (m_secondary & 0xF0)!=0xE0 ) m_currentDevice->listen(m_secondary);
               m_flags &= ~P_TALKING;
               m_flags |= P_LISTENING;
@@ -2032,7 +2045,7 @@ void RAMFUNC(IECBusHandler::handleATNSequence)()
           if( dev!=NULL  )
             {
               // we were told to talk
-              m_currentDevice = dev;
+              selectCurrentDevice(dev);
 #ifdef IEC_FP_JIFFY
               if( (m_currentDevice->m_flFlags & S_JIFFY_DETECTED)!=0 && m_secondary==0x61 )
                 {

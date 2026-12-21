@@ -13,8 +13,10 @@ description: |
   table / map file / VICE label file debugging, or any "unattended
   debug cycle" for the C64 → Meatloaf → API pipeline. Also trigger
   when the user talks about the Ultimate 64 REST API, serial capture
-  from an ESP32, automated C64 program testing, or uploading compiled
-  .prg files. This is the primary skill for anyone doing C64 HTTP
+  from an ESP32, automated C64 program testing, uploading compiled
+  .prg files, taking a C64 screenshot (text, bitmap, GEOS/Wheels), or
+  changing Ultimate 64 settings (REU/GeoRAM, cartridges, drives,
+  reboot). This is the primary skill for anyone doing C64 HTTP
   debugging with Meatloaf — do not defer to other skills for these
   scenarios.
 ---
@@ -58,12 +60,19 @@ The Ultimate 64 exposes a REST API on port 80. Key endpoints:
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
 | `/v1/machine:reset` | PUT | Hardware reset |
+| `/v1/machine:poweroff` | PUT | Power the machine off (U64 / C64 Ultimate only) |
 | `/v1/machine:writemem` | PUT | Write hex bytes (≤128 bytes) |
 | `/v1/machine:writemem` | POST | Write binary (unlimited, for BASIC programs) |
 | `/v1/machine:readmem` | GET | Read binary from memory |
 | `/v1/info` | GET | System info |
 | `/v1/machine:menu_button` | PUT | Toggle menu |
 | `/v1/machine:debugreg` | GET/PUT | Read/write debug register ($D7FF) |
+| `/v1/machine:reboot` | PUT | Full reboot — re-applies REU/cartridge settings (`reset` does not) |
+| `/v1/configs` | GET | List configuration categories |
+| `/v1/configs/<cat>[/<item>]` | GET | Settings; with an item: `current`, `values`, `default`. `*` wildcards work (`c64*/reu*`) |
+| `/v1/configs/<cat>/<item>?value=` | PUT | Change one setting (value spelled exactly as listed) |
+| `/v1/configs` | POST | Change several: `{"<cat>": {"<item>": "<value>"}}` |
+| `/v1/configs:save_to_flash` / `:load_from_flash` / `:reset_to_default` | PUT | Persist / discard / factory-reset the configuration |
 
 Memory locations used:
 - **$0277** — Keyboard buffer (10-byte FIFO). Key codes go here.
@@ -121,6 +130,7 @@ python3 scripts/meatloaf_debug.py config
   "mcu": "esp32",
   "flash_size": "16m",
   "u64_ip_address": "192.168.1.176",
+  "u64_mac_address": "",
   "upload_port": "/dev/cu.usbserial-14520",
   "serial_port": "/dev/cu.usbserial-14520",
   "monitor_speed": "2000000",
@@ -139,6 +149,7 @@ python3 scripts/meatloaf_debug.py config
 | Serial debug baud | `monitor_speed` |
 | Verbose flags | active `-D` flags in the env's `build_flags` (commented-out flags are correctly ignored) |
 | Ultimate 64 address | `[meatloaf] u64_ip_address` (debug tooling only — not compiled into firmware) |
+| Ultimate 64 WiFi MAC (magic packet) | `[meatloaf] u64_mac_address`, optional (debug tooling only) |
 
 `scripts/pio_config.py` does the parsing (`${section.key}` interpolation and
 `;` comments included) and is imported by both `meatloaf_debug.py` and
@@ -156,6 +167,64 @@ To target a different board or port for one run without editing
 
 ---
 
+## TeensyROM bench: Meatloaf on the TR's USB host port
+
+When the work is in the TeensyROM repo, the Meatloaf is wired through the
+TeensyROM, and most of this skill's serial tooling cannot reach it:
+
+```
+C64 Ultimate ── cartridge port ── TeensyROM ── USB host port ── Meatloaf (ESP32)
+     │ REST (u64_ip_address)          │ USB serial                  │ Wi-Fi
+     ▼                                ▼                             ▼
+                          this computer
+```
+
+- **The Meatloaf's serial port is not on this computer.** It is connected to the
+  TR's USB host port, and the TR opens it at 2,000,000 baud for `<Shift-M>`
+  (`Source/Teensy/MeatloafComm.ino` in the TeensyROM repo). The commands
+  `capture`, `send`, `serial_xfer.py` and `build --flash` all need that port, so
+  none of them work on this bench. The only USB serial port on this computer is
+  the TR's own (`/dev/cu.usbmodem*`).
+- **Control the Meatloaf through its TCP console instead:** host
+  `meatloaf.local`, port 23 (`TCP_SERVER_PORT`, `lib/server/tcpsvr.h`).
+  - It takes one client at a time.
+  - It shows the same commands, prompt (`hh:mm:ssa meatloaf[/path]# `) and
+    `Debug_printv` lines as the serial console.
+  - The TeensyROM repo's **teensyrom-bench** skill includes
+    `scripts/mlconsole.py`, which runs commands and prints each answer up to the
+    next prompt:
+
+    ```bash
+    MEATLOAF_HOST=meatloaf.local python3 .claude/skills/teensyrom-bench/scripts/mlconsole.py 'cd /sd' 'ls'
+    ```
+
+  - `nc meatloaf.local 23` works for poking around by hand.
+- **No byte-exact check is possible from here.**
+  - The console has no checksum command.
+  - An HTTP GET of `http://meatloaf.local/sd/<file>` returned 115,200 of 174,848
+    bytes (2026-12-16; see the GET stalls under "File Transfer").
+  - The TR's `rx` sends a CRC32, and the Meatloaf checks it before answering
+    `0 OK`. So after a transfer the TR reports as complete, all that is left to
+    check is the size, with `ls`.
+- **The C64 is a C64 Ultimate.** `diag` shows the product as `C64 Ultimate`.
+  - Its address is `[meatloaf] u64_ip_address` in the Meatloaf checkout's
+    `platformio.ini`.
+  - The TeensyROM repo has no `platformio.ini`, so `config` cannot find one.
+    Run `meatloaf_debug.py` from there with `MEATLOAF_DIR` set to the Meatloaf
+    checkout.
+- **The C64 runs the TR's menu.**
+  - On a TR (Fab 0.2/0.3) the TR has no DMA, so this skill's `screen`, `type`
+    and `write-mem 0277` / `write-mem 00C6` are the way to read and drive it.
+  - On a TR+, the TeensyROM repo's `tools/bench/` can do the same over the TR's
+    own serial link.
+  - The menu's key codes are in the teensyrom-bench skill: F3 for the SD card,
+    CRSR, RETURN, and `CD` for Shift-M.
+- **Make a fresh venv in the session's scratch folder.** A `/tmp/c64dbg` left
+  from an earlier session had a `python` but no `pip`. Create it with
+  `python3 -m venv <dir> && <dir>/bin/pip install requests pyserial`.
+
+---
+
 ## Skill Components
 
 ```
@@ -164,7 +233,8 @@ commodore64debugging/
 ├── scripts/
 │   ├── meatloaf_debug.py               ← Python automation + CLI
 │   ├── pio_config.py                   ← Reads build settings from platformio.ini
-│   └── serial_capture.py               ← Robust serial capture daemon
+│   ├── serial_capture.py               ← Robust serial capture daemon
+│   └── serial_xfer.py                  ← File transfer over the console (tx/rx)
 └── evals/
     └── evals.json                      ← Test cases
 
@@ -352,6 +422,97 @@ cat /tmp/meatloaf_serial.log
 
 ---
 
+## File Transfer over the Serial Console (`tx` / `rx`)
+
+The console's `tx <file>` and `rx <file>` commands
+(`lib/console/Commands/XFERCommands.cpp`) move a file between the board's
+flash or SD card and the host over the same serial port as the console. Use
+them when HTTP/WebDAV cannot: Wi-Fi down, or GETs stalling (seen 2026-12-16:
+every GET of a 175 KB image stopped at ~64 KB and timed out while RSSI read
+-53 dBm), or when a file must come off the board byte-exact for an md5.
+
+```bash
+X=.claude/skills/commodore64-debugging/scripts/serial_xfer.py
+python3 $X get /sd/dump.d64 ./dump.d64      # board -> host
+python3 $X put ./image.d64 /sd/image.d64    # host -> board
+```
+
+The script needs the port to itself: it stops the serial capture if it is
+running and starts it again afterwards. It opens the port exactly as the
+capture daemon does, DTR and RTS left at pyserial's defaults: that open does
+not reset a board with a USB-UART bridge and auto-reset circuit
+(lolin-d32-pro). Setting `dtr=False, rts=False` before `open()` DID reset it
+on macOS - the lines change one after the other, the circuit pulls EN - and
+the transfer then ran during boot, with the Wi-Fi services' `...Started!`
+lines in the data; if the script still sees a boot banner it waits for the
+board to settle. (A native-USB board is the opposite case: see the modem
+notes in AGENTS.md.) It waits for a real `]# ` prompt before the first
+command (the REPL can swallow the first byte after the port changes hands,
+and a garbled `rx` line sends the data to the REPL as commands).
+
+A file moves in segments (`--segment`, default 32 KB), each with its own
+CRC; only a damaged segment is sent again (`--retries` per segment, default
+5). **The link drops bytes**, which is why: on this Mac the board is on a
+CH340 under Apple's driver (`/dev/cu.usbserial-*`), and at 2 Mbps it loses
+runs of bytes whenever the board sends 8 or more back to back - a single
+2 KB burst lost 40-100 bytes with the host sending nothing. Bursts of 4 never
+did, so for `get` the board sends 4 bytes at a time at most `--rate`
+bytes/s (default 98304; `0` = line rate). Measured at 2 Mbps (2026-12-16,
+lolin-d32-pro, 800 KB random file): **put 79-90 KB/s**, clean; **get 35-55
+KB/s**, about one short segment per 800 KB, re-sent automatically. A
+segment that comes up short is noticed in 1.5 s (longer than one 16 KB SD
+write, which took 0.8 s on the freenove S3's card); the board, on any error,
+discards input until the line is quiet for 100 ms, so leftover data never
+reaches the shell as command lines. Before 2026-12-16 the same transfers ran
+at ~6 KB/s.
+
+On a native-USB board (USB-Serial/JTAG, e.g. freenove-esp32-s3-wroom-1 on
+`/dev/cu.usbmodem*`, pass `--port`) the board ignores `--rate`: USB has its
+own flow control on send, and `tx`/`rx` use `usb_serial_jtag_read_bytes()`/
+`write_bytes()` directly (through stdio it was 60-70 KB/s). Measured there
+(2026-12-16, no retries): **get 141-149 KB/s from SD, 286 KB/s from flash;
+put 18-19 KB/s to SD, 48-83 KB/s to flash** - uploads are bound by the
+storage (that SD card takes ~0.8 s per 16 KB write; reads run 135+ KB/s).
+Making the files unbuffered did not speed SD writes and broke SD reads into
+the PSRAM buffer, so do not retry it. Its RX path drops what does not fit in the driver's ring (the ISR
+copies each USB packet in, with no hold-off), so the ring is 4 KB on PSRAM
+boards, as on a UART console (`CONSOLE_RING`, `console_settings.c`).
+
+Protocol, for doing it by hand or from another tool:
+
+- **`tx <file> [offset [length [rate]]]`** (board -> host): the board prints
+  `<size>\r\n` for that range, then the raw bytes, keeping at most 4096
+  unacknowledged: the host sends `+` per 64 bytes and one for a final partial
+  chunk (`3 Error: Ack Timeout` after 2 s without). Once every ack is in,
+  `\r\n<crc32 %08x>\r\n`, then it reads a line and expects `0 OK`. With
+  `rate` it sends 4 bytes at a time, no faster than `rate` bytes/s.
+- **`rx <file> [offset]`** (host -> board): send `<size> <crc32 hex>\n`,
+  then the bytes; the board answers `+` per 64 (and the final partial chunk)
+  as it takes them out of its console RX ring - 4 KB on a PSRAM board, 256
+  bytes without, so keep fewer in flight (`--window`, default 3072; use 192
+  without PSRAM) - then `0 OK` or `<n> Error: ...` (`2` checksum or open
+  failure, `3` timeout). Offset 0 creates or truncates; any other offset
+  writes into the existing file.
+- On a UART console both read and write the driver directly
+  (`uart_read_bytes`/`uart_write_bytes`); through stdio every byte was its
+  own VFS and driver call, which held transfers to ~40 KB/s whatever the baud.
+- The console UART's RX FIFO threshold is 64 (`console_settings.c`), not the
+  driver's 120: with 8 bytes of slack an upload lost data whenever the ISR
+  ran late, reliably while `rx` opened its file on the SD card (which is now
+  done before the header is read).
+- The CRC is `esp_rom_crc32_le` from 0, i.e. zlib/Python `zlib.crc32`.
+- Both run in raw mode (`ConsoleRawIOGuard`), so CR/LF in the data survive.
+- Paths go through the local VFS: flash and `/sd` only - not network URLs,
+  not paths inside disk images.
+- While `tx`/`rx` run, the console is quiet (`Console::setQuiet()`):
+  `Debug_printv`/`Serial.printf` from every task and `ESP_LOG` output are
+  dropped, and the commands write their protocol straight to stdout. A bare
+  `printf()` from another task still lands in the data - every task shares
+  the console FILE - so runtime messages must use `Serial.printf`. The CRC
+  catches anything that gets through and the script retries.
+- Do not drive them through the capture daemon's `send`: it strips the CR
+  and cannot carry binary.
+
 ## Keystroke Injection (Keyboard Buffer)
 
 Sending keys to the C64 uses the **keyboard buffer at $0277**, a 10-byte
@@ -430,6 +591,26 @@ across a whole 8 s capture spanning a reset; the drives came back from the
 
 Check with `iec state` before blaming a drive.
 
+### Reading a drive's status from the C64: INPUT# needs a program
+
+`INPUT#` is illegal in direct mode (`?ILLEGAL DIRECT ERROR`), so a status
+read has to be a numbered program that is then `RUN`. Type each line
+separately (`type` drops characters from one long line):
+
+```
+NEW
+10 OPEN15,11,15,"UI"
+20 INPUT#15,A,B$,C,D
+30 ?A;B$;C;D
+40 CLOSE15
+RUN
+```
+
+A failed direct attempt can leave channel 15 open: the next `OPEN15` then
+answers `?FILE OPEN ERROR`. Type `CLOSE15` first. With JiffyDOS, `@` alone
+prints the status of the current device, which is a quick check that needs
+no program.
+
 ### Known limitations
 
 - **Blocking I/O blocks the IRQ** — if the C64 is stuck in KERNAL IEC
@@ -443,6 +624,89 @@ Check with `iec state` before blaming a drive.
 - **NMI/RESTORE not accessible** — the RESTORE key (CPU /NMI pin) could
   theoretically unstick even KERNAL-blocked I/O, but the U64 API has no
   mechanism to trigger it (no CIA or NMI endpoints).
+
+### `type` already presses RETURN
+
+`type "LOAD\"STARTER\",8"` types the line and presses RETURN. Do not add
+`\r` — it is typed literally (the C64 shows ` r` and runs `LOAD"STARTER",8 R`).
+
+### GEOS / Wheels cannot be driven
+
+GEOS and Wheels read the keyboard matrix and mouse themselves; the keyboard
+buffer at $0277 does nothing there. Dialogs ("Use this input driver?") need a
+person. Screenshots still work — see below.
+
+---
+
+## Screen Capture (PNG)
+
+`screen` returns text only. `screenshot` renders what the VIC shows to a PNG
+(needs `pip install pillow`):
+
+```bash
+python3 scripts/meatloaf_debug.py screenshot /tmp/c64.png           # auto
+python3 scripts/meatloaf_debug.py screenshot /tmp/c64.png --mode geos
+python3 scripts/meatloaf_debug.py screenshot /tmp/c64.png --bank 4000 --scale 3
+```
+
+It prints JSON naming what it decoded (VIC registers, bank, screen address,
+mode, charset). Then look at the PNG with the Read tool, or send it to the user.
+
+- **auto** follows the VIC registers: text (ROM or RAM charset, ECM,
+  multicolour) and hi-res or multicolour bitmap, with the border.
+- **GEOS/Wheels is detected automatically** and rendered from its fixed
+  screen (bitmap $A000, colours $8C00). GEOS banks I/O out, so over readmem
+  `$D011`/`$D018`/`$DD00` read as RAM and are garbage. Detection needs both
+  `"GEOS BOOT"` at $C006 and the KERNAL banked out (`$FFFC` ≠ `$FCE2`),
+  because the signature survives a C64 reset back to BASIC. `--mode geos`
+  forces it.
+- **The ROM character set cannot be read over readmem.** Text mode with the
+  ROM charset needs a chargen file: `$C64_CHARGEN`, else a VICE install
+  (`/usr/local/share/vice/C64/chargen-901225-01.bin`, Homebrew and Linux paths
+  are tried too). Without one, characters render as solid blocks and the JSON
+  says so. A RAM charset (custom fonts) is read from the C64.
+- A capture is 2-3 memory reads (~10 KB). Like any readmem it stalls the CPU
+  briefly — do not take one while an IEC transfer is running (see above).
+
+In Python: `U64Remote().screenshot(path, mode="auto")`, `U64Remote().in_geos()`.
+
+---
+
+## U64 Configuration (REU, cartridges, drives, …)
+
+```bash
+python3 scripts/meatloaf_debug.py u64-config list                       # categories
+python3 scripts/meatloaf_debug.py u64-config get "C64 and Cartridge Settings"
+python3 scripts/meatloaf_debug.py u64-config get "c64*" "reu*"          # wildcards
+python3 scripts/meatloaf_debug.py u64-config set "Drive A Settings" "Drive" "Disabled"
+python3 scripts/meatloaf_debug.py u64-config save                       # persist to flash
+python3 scripts/meatloaf_debug.py u64-config load                       # discard unsaved
+python3 scripts/meatloaf_debug.py u64-config defaults                   # factory (unsaved)
+
+python3 scripts/meatloaf_debug.py reu                                   # show REU settings
+python3 scripts/meatloaf_debug.py reu on --size "2 MB"                  # set + reboot
+python3 scripts/meatloaf_debug.py reu georam --size "512 KB"
+python3 scripts/meatloaf_debug.py reu off
+python3 scripts/meatloaf_debug.py reboot                                # full machine reboot
+```
+
+- **Values must be spelled exactly as `get` lists them** (`"2 MB"`, not
+  `2MB`). A bad value fails with the device's error and the allowed values.
+- **`set` is live but not saved**; `save` writes flash. Leave the user's
+  saved configuration alone unless they asked for a permanent change.
+- **REU and cartridge changes need `reboot`, not `reset`.** Measured
+  2026-11-28: with the REU enabled and only a C64 reset, Wheels still said
+  "Wheels requires ram expansion"; after `machine:reboot` it booted. `reu`
+  reboots for you. A reboot clears the C64, so re-mount/re-load afterwards.
+- Wheels and other GEOS setups need an REU; check `reu` before chasing a
+  "requires ram expansion" failure in the drive.
+- Drives A/B in the U64 can answer on the same IEC device number as
+  Meatloaf: check `get "Drive A Settings"` when a device number misbehaves.
+
+In Python (`U64Remote`): `config_categories()`, `config_get(cat, item)`,
+`config_set(cat, item, value)`, `config_set_many({cat: {item: value}})`,
+`config_save()`, `config_load()`, `config_defaults()`, `set_reu(mode, size)`,
+`reboot()`.
 
 ---
 
@@ -704,6 +968,21 @@ python3 scripts/meatloaf_debug.py stop
 # Hardware reset
 python3 scripts/meatloaf_debug.py reset
 
+# Power: on = magic packet to the WiFi MAC, off = REST poweroff, status = does the API answer
+python3 scripts/meatloaf_debug.py power status   # exit 0 = on; learns the MAC
+python3 scripts/meatloaf_debug.py power off      # waits until the API goes quiet; refuses (exit 3) if Ethernet is connected
+python3 scripts/meatloaf_debug.py power on       # waits up to 60 s for the API
+python3 scripts/meatloaf_debug.py power on --mac 00:1e:..:..:..:.. --broadcast 192.168.1.255
+# Full U64 reboot (re-applies REU/cartridge settings)
+python3 scripts/meatloaf_debug.py reboot
+
+# Screenshot to PNG (auto-detects GEOS/Wheels)
+python3 scripts/meatloaf_debug.py screenshot /tmp/c64.png
+
+# U64 configuration and REU
+python3 scripts/meatloaf_debug.py u64-config get "c64*" "reu*"
+python3 scripts/meatloaf_debug.py reu on --size "2 MB"
+
 # Inject a compiled .prg (cc65, KickAss) — full cycle:
 python3 scripts/meatloaf_debug.py reset
 sleep 4
@@ -836,6 +1115,57 @@ python3 scripts/meatloaf_debug.py cycle --basic my_test.bas
 # With firmware flash first
 python3 scripts/meatloaf_debug.py cycle --basic my_test.bas --firmware
 ```
+
+### Powering the Ultimate on and off
+
+`power on` sends a magic packet to the WiFi MAC (UDP 9 and 7, to
+`255.255.255.255` and the U64's /24 broadcast) and then polls `/v1/info`
+until it answers; `power off` sends `PUT /v1/machine:poweroff` and polls until
+the API stops answering. Both exit non-zero if the state never changes, so a
+script can tell "still booting" from "worked".
+
+- **A C64 Ultimate wakes on WiFi, not Ethernet.** The magic packet must
+  carry `wifi_mac` from `/v1/info`. The Ethernet MAC (what ARP shows for
+  `u64_ip_address`) never woke it.
+- **The MAC comes from**, in order: `--mac`, `U64_MAC_ADDRESS`,
+  `[meatloaf] u64_mac_address` in `platformio.ini`,
+  `~/.cache/meatloaf-debug/u64_mac.json`, and the host's ARP cache. The cache
+  file records `wifi_mac` whenever `power status`, `power on` or `power off`
+  sees the machine ON, so after it has been reached once nothing needs
+  configuring. A machine that is already off and was never seen on has no
+  MAC anywhere - pass `--mac` or set the key.
+- **Wake-on-WiFi is reliable only with the Ethernet cable UNPLUGGED.** The
+  setting is `Wake On Wi-Fi` under "U64 Specific Settings" (readable via
+  `GET /v1/configs/U64%20Specific%20Settings`). Measured on C64 Ultimate fw
+  1.2.1, 2026-12-08:
+  - Ethernet unplugged: 5 of 5 power cycles woke, in 6-7 s, to `READY.`
+    The REST API is then on the WiFi address, so point `u64_ip_address` /
+    `U64_IP_ADDRESS` there.
+  - Ethernet plugged in: 4 of 8 woke (8-9 s when it worked). Each failure
+    looked the same: after the REST poweroff the WiFi address stopped
+    answering ping, so the WiFi had left the network and nothing could wake
+    it until the power button was pressed. A cycle that worked was no
+    guarantee for the next one.
+  - Plugging Ethernet back in does not bring it up until the next boot.
+  - **A failed cycle is a HANG, not just a missed wake**: the power switch
+    does nothing either, and the only recovery is unplugging the C64
+    Ultimate's power supply and plugging it back in. Firmware issue.
+- **`power off` therefore refuses while the Ethernet is connected** (exit
+  3), naming the address it answers at; `--force` overrides. It checks the
+  address in use, every ARP entry carrying `ethernet_mac`, and the static IP
+  in "Ethernet Settings", each confirmed by ping + ARP. A DHCP Ethernet
+  address the host has never talked to can slip past it.
+- The packet is a broadcast (plus unicast to the IP): it does not cross a
+  router.
+- **`poweroff` may cut the connection before replying**; a dropped
+  connection after sending is expected and the poll is the real check. A 403
+  means the U64 has a password and `U64_PASSWORD` is not set.
+- **Power cycling is not a reset.** Use it to recover a hung Ultimate or to
+  start a session from cold, not in the normal cycle - `reset` is far faster.
+  Meatloaf stays powered either way; it is on its own supply.
+- **Turning the machine off is outward-facing**: if someone else may be using
+  the C64, ask before `power off` - and never pass `--force` unattended,
+  since a hang needs someone at the power supply.
 
 ### Diagnostics
 
@@ -1279,6 +1609,7 @@ exist to override it for a single run (a second board, a different port);
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `U64_IP_ADDRESS` | `[meatloaf] u64_ip_address`, else `192.168.1.176` | IP of the Ultimate 64 |
+| `U64_MAC_ADDRESS` | `[meatloaf] u64_mac_address`, else the remembered wifi_mac, else ARP | MAC for the magic packet (`power on`) |
 | `U64_PASSWORD` | (empty) | X-Password header if configured. Env var only — never put it in `platformio.ini`, which is shared with the sample file |
 | `MEATLOAF_DIR` | auto-detected (nearest ancestor with a `platformio.ini`) | Path to meatloaf firmware source |
 | `MEATLOAF_BUILD_ENV` | `[meatloaf] environment` | Build environment (e.g. fujiloaf-rev0); also selects which `[env:…]` section board/flags are read from |

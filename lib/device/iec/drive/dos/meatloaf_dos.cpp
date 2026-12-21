@@ -26,6 +26,7 @@
 #if defined(BUILD_IEC)
 
 #include "cbm_dos.h"
+#include "open_spec.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -62,9 +63,18 @@ static bool dosParseUint(const std::string &s, uint32_t *out)
 // and the tape commands T-C/T-I. Returns false for anything else.
 bool CbmDos::cmdMeatloafPrefix(std::string& command)
 {
-    if ( mstr::startsWith(command, "CD") )
+    if ( cmdUtf8Mode(command) )
+        return true;
+
+    bool isCd = mstr::startsWith(command, "CD");
+    if ( !isCd && m_host.dosUtf8Mode() && command.size() >= 2 &&
+         (command[0] == 'c' || command[0] == 'C') &&
+         (command[1] == 'd' || command[1] == 'D') )
+        isCd = true;
+    if ( isCd )
     {
-        command = mstr::toUTF8(command);
+        if ( !m_host.dosUtf8Mode() )
+            command = mstr::toUTF8(command);
         m_host.dosSetCwd(mstr::drop(command, 2));
         return true;
     }
@@ -106,6 +116,28 @@ bool CbmDos::cmdMeatloafPrefix(std::string& command)
 #endif
 
     return false;
+}
+
+// UTF8 / UTF8? query, UTF8+ / UTF8:1 / UTF8:ON enable, UTF8- / UTF8:0 /
+// UTF8:OFF disable; anything else that starts with UTF8 answers 30.
+bool CbmDos::cmdUtf8Mode(const std::string& command)
+{
+    bool enable = false;
+    int r = parseUtf8Command(command, &enable);
+    if ( r == 0 )
+        return false;
+
+    if ( r < 0 )
+    {
+        // MESSAGE form so the reply is used even while VDrive owns the status buffer.
+        m_host.dosSetStatusMessage(ST_SYNTAX_UNKNOWN, "SYNTAX ERROR");
+        return true;
+    }
+    if ( r == 2 )
+        m_host.dosSetUtf8Mode(enable);
+
+    m_host.dosSetStatusMessage(ST_OK, m_host.dosUtf8Mode() ? "UTF8 ON" : "UTF8 OFF");
+    return true;
 }
 
 // EJ+/- JiffyDOS, EE+/- Epyx, EA+/- Action Replay 6, EF+/- Final Cartridge 3,
@@ -208,7 +240,8 @@ void CbmDos::cmdHardReset(const std::string& command)
 void CbmDos::cmdMeatloafExtended(std::string& command)
 {
     // Meatloaf Extended Commands
-    command = mstr::toUTF8(command);
+    if ( !m_host.dosUtf8Mode() )
+        command = mstr::toUTF8(command);
     auto pt = util_tokenize(command, ':');
 
     // util_tokenize() yields NO tokens for an empty command, and the C64 does

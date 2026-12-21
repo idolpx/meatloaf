@@ -127,6 +127,7 @@ def load(start=None):
         "monitor_speed": "",
         "build_platform": "",
         "u64_ip_address": "",
+        "u64_mac_address": "",
         "defines": {},
         "verbose_flags": [],
     }
@@ -161,6 +162,7 @@ def load(start=None):
     settings["build_platform"] = _get(cp, ["meatloaf"], "build_platform")
     # Debug-tooling setting, not a firmware build flag.
     settings["u64_ip_address"] = _get(cp, ["meatloaf"], "u64_ip_address")
+    settings["u64_mac_address"] = _get(cp, ["meatloaf"], "u64_mac_address")
 
     defines = _parse_defines(_get(cp, sections, "build_flags"))
     settings["defines"] = defines

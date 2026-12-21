@@ -54,6 +54,8 @@ description = The internet is a massive floppy drive for your C64 with Meatloaf!
 ;environment = esp32-s3-makemagazin         ; Make Magazin Germany ESP32-S3-DevKitC-1     (ESP32-S3, 8M Flash, 8M PSRAM)
 ;environment = clauss-v1_1-n8r8             ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 8M Flash, 8M PSRAM)
 ;environment = clauss-v1_1-n16r8            ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 16M Flash, 8M PSRAM)
+;environment = clauss-v1_1-n32r16v          ; MeatLoaf Carrier Board ClausS V1.1     (ESP32-S3, 32M Flash, 16M PSRAM)
+;environment = bcd-s3-meatloaf              ; BCD-S3-Meatloaf (Beaupré Circuit Design)    (ESP32-S3, 16M Flash, 8M PSRAM)
 
 ; EXPERIMENTAL
 ; ESP32-C3
@@ -86,6 +88,9 @@ wifi_pass = "meatloaf"
 ; tooling in .claude/skills/commodore64-debugging. Not compiled into the
 ; firmware. The U64_IP_ADDRESS environment variable overrides it.
 u64_ip_address = 192.168.1.64
+; Its WiFi MAC (wifi_mac in /v1/info), for `meatloaf_debug.py power on`. Optional: the tooling
+; also learns it while the U64 is on. U64_MAC_ADDRESS overrides it.
+;u64_mac_address = 00:00:00:00:00:00
 
 ; Required flags, leave as is
 build_platform = BUILD_IEC
@@ -218,6 +223,10 @@ build_flags =
     ; they include the gated library AND the caller code that goes with it.
     ; The ten below free 1,067,152 bytes if all are set.
     ;
+    ;-D DISABLE_CAST            ; Disables cast:// support
+    ;-D DISABLE_AIRPLAY2        ; Drops cast:// AirPlay 2 (tvOS Apple TV pairing
+    ;                             and queue playback, Monocypher); those TVs then
+    ;                             answer 'airplay pairing not supported yet'.
     ;-D DISABLE_LOCATEDB        ; 406,890 - sqlite3. Removes the 'updatedb' and
     ;                             'locate' console commands. Sits inside
     ;                             #ifdef SD_CARD, so frees nothing on a board
@@ -289,6 +298,7 @@ lib_deps = throwtheswitch/Unity@^2.6.1
 extra_scripts =
     gen_coverage.py
     test/native/test_archive_extract/host/build_libarchive.py
+    pre:test/native/test_cast_hap/host/build_mbedtls_bignum.py
 build_flags =
     ${env.build_flags}
     -D TEST_NATIVE
@@ -317,6 +327,10 @@ build_flags =
     ; and libtelnet's header for the negotiation filter (Task 6).
     -I lib/modem
     -I lib/telnet
+    ; test_cast: cast:// pure core headers
+    -I lib/meatloaf/service/cast
+    ; test_cast_hap: Monocypher headers (components/monocypher)
+    -I components/monocypher
     ; test_modem_at also compiles lib/modem/modem.cpp itself, to cover
     ; executeLine()'s AT+IPR staging. It includes mlConfig.h (which includes
     ; <json.hpp>) and console_baud.h. These are the REAL headers on purpose:
@@ -346,6 +360,8 @@ build_flags =
     -D ENABLE_CONSOLE
     -D ENABLE_CONSOLE_TCP
     -D DISABLE_AFP          ; flash text: main + C64 OS work overflowed iram0_2_seg by 6,841 bytes (2026-11-30)
+    -D DISABLE_LOCATEDB     ; make room for cast (2026-12-04)
+    -D DISABLE_TAPE         ; make room for cast
     ;-D ENABLE_BLUETOOTH
     ;-D ENABLE_PS2
     ;-D PARALLEL_BUS
@@ -368,7 +384,10 @@ build_flags =
     ; with this flag, and the iram0_0_seg headroom on this board class is tight.
     ; Without it "baud" exists but AT+IPR and modem_shell_pump do not -- half
     ; the feature, with no build error to say so.
-    -D ENABLE_MODEM
+    ;-D ENABLE_MODEM
+    -D DISABLE_AFP          ; flash text: main + C64 OS work overflowed iram0_2_seg by 6,841 bytes (2026-11-30)
+    -D DISABLE_LOCATEDB     ; make room for cast (2026-12-04)
+    -D DISABLE_TAPE         ; make room for cast
 
 [env:iec-nugget]
 extends = esp32_base
@@ -381,6 +400,9 @@ build_flags =
     -D ENABLE_DISPLAY
     -D ENABLE_CONSOLE
     -D ENABLE_CONSOLE_TCP
+    -D DISABLE_AFP          ; flash text: main + C64 OS work overflowed iram0_2_seg by 6,841 bytes (2026-11-30)
+    -D DISABLE_LOCATEDB     ; make room for cast (2026-12-04)
+    -D DISABLE_TAPE         ; make room for cast
 
 [env:fujiapple-rev0]
 extends = esp32_base
@@ -553,6 +575,41 @@ extra_scripts = ${esp32_s3_carrier_clauss_v1_1.extra_scripts}
 build_flags =
     ${esp32_s3_carrier_clauss_v1_1.build_flags}
     -D FLASH_SIZE=16
+
+[env:clauss-v1_1-n32r16v]
+extends = esp32_base
+board = esp32-s3-wroom-2-n32r16v
+board_build.esp-idf.sdkconfig_path = sdkconfig.esp32-s3-carrier-clauss-v1_1-n32r16v
+custom_firmware_description = MeatLoaf Carrier Board ClausS V1.1 (N32R16V)
+custom_hardware_id = clauss-v1_1-n32r16v
+custom_data_flash_size = 16m
+monitor_speed = ${esp32_s3_carrier_clauss_v1_1.monitor_speed}
+build_unflags = ${esp32_s3_carrier_clauss_v1_1.build_unflags}
+platform_packages = ${esp32_s3_carrier_clauss_v1_1.platform_packages}
+extra_scripts = ${esp32_s3_carrier_clauss_v1_1.extra_scripts}
+build_flags =
+    ${esp32_s3_carrier_clauss_v1_1.build_flags}
+    -D FLASH_SIZE=32
+    -D PSRAM_SIZE=16
+
+; BCD-S3-Meatloaf by Beaupré Circuit Design: standalone IEC drive with two DIN-6
+; sockets, buffered 5V-safe bus lines, a parallel cable to the C64 user port
+; (Dolphin DOS / SpeedDOS), 4-bit SDMMC microSD and a CH343P USB-UART console.
+; Hardware design files to build your own (KiCad, Gerbers, JLCPCB BOM/CPL):
+; https://github.com/Beaupre-Circuit-Design/BCD-S3-Meatloaf
+[env:bcd-s3-meatloaf]
+extends = esp32_base
+board = esp32-s3-wroom-1-n16r8
+board_build.esp-idf.sdkconfig_path = sdkconfig.bcd-s3-meatloaf
+custom_firmware_description = BCD-S3-Meatloaf (N16R8)
+build_flags =
+    ${env.build_flags}
+    -D PINMAP_BCD_S3_MEATLOAF
+    -D SD_CARD
+    -D MEATLOAF_CARD_DETECT_HOTPLUG
+    -D ENABLE_PARALLEL
+    -D ENABLE_CONSOLE
+    -D ENABLE_CONSOLE_TCP
 
 [env:lolin-s3-pro]
 extends = esp32_base

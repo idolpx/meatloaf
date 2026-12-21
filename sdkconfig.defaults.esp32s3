@@ -71,3 +71,7 @@ CONFIG_WL_SECTOR_SIZE=512
 # bus servicing in the middle of a transaction. Core 1 belongs to IEC alone.
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY=0x0
+
+# cast:// talks TLS to Chromecasts without a CA bundle (see sdkconfig.defaults)
+CONFIG_ESP_TLS_INSECURE=y
+CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y

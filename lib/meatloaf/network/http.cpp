@@ -1831,6 +1831,14 @@ int MeatHttpClient::openAndFetchHeaders(esp_http_client_method_t method, uint32_
     esp_http_client_set_url(_http, url.c_str());
     esp_http_client_set_method(_http, method);
 
+    // A reused handle keeps the previous GET's Range. HEAD/POST/PUT never
+    // rewrite it, so an existence probe can inherit a range past the new
+    // file's end and the server answers 416 — treated as FILE NOT FOUND
+    // even though the file is there (LOAD "KERNEL" after a larger file on
+    // the same host). Drop it here; GET sets a fresh Range below, and a
+    // caller-supplied Range in `headers` is reapplied next.
+    esp_http_client_delete_header(_http, "Range");
+
     // Set Headers
     for (const auto& pair : headers) {
         Debug_printv("%s:%s", pair.first.c_str(), pair.second.c_str());

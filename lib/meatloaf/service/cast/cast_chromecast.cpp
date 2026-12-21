@@ -1,276 +1,795 @@
-// PROMPT:
-// I need an esp-idf app that will discover a chromecast device on the network.  
-// It will have functions for sending youtube video links to play on the device 
-// with the appropriate app and functions for controlling playback.
+// cast:// driver: Chromecast (CastV2 over TLS). Protocol notes are in cast_drivers.h.
+// MEATLOAF-GATE
+#if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
-// Note: This is a basic skeleton for the ESP-IDF app. You need to:
+#include "cast_chromecast.h"
+#include "cast_drivers.h"
+#include "cast_youtube_lounge.h"
 
-// 1. Add the nanopb component and generate cast_channel.pb.h and cast_channel.pb.c 
-//     rom the cast_channel.proto file using the nanopb generator.
-// 2. Implement the receive_task to read and parse responses, set transport_id from 
-//     RECEIVER_STATUS JSON (look for "transportId" in applications array).
-// 3. Handle errors, disconnections, and full protocol logic.
-// 4. Replace "YOUR_SSID" and "YOUR_PASSWORD" with your Wi-Fi credentials.
-// 5. For full control, explore more MDX message types if needed; the provided ones 
-//     are based on reverse-engineered info.
+#include "../../../../include/debug.h"
 
-// This app discovers the Chromecast, connects, launches YouTube, and provides 
-// functions to play videos and control playback.
-#if 0
-#include <string.h>
-#include <esp_wifi.h>
-#include <esp_event.h>
-#include <esp_log.h>
-#include <esp_system.h>
-#include <nvs_flash.h>
-#include <mdns.h>
-#include <esp_tls.h>
-#include <cJSON.h>
-#include <pb_encode.h>
-#include <pb_decode.h>
-#include "cast_channel.pb.h"  // Generated from cast_channel.proto using nanopb
+#include <esp_crt_bundle.h>
+#include <esp_http_client.h>
+#include <esp_timer.h>
 
-static const char *TAG = "chromecast_app";
+#include <algorithm>
 
-static esp_ip4_addr_t chromecast_ip;
-static uint16_t chromecast_port = 8008;  // Default port
+#define CC_PORT 8009
+#define CC_REPLY_MS 3000   // every wait for one reply
+#define CC_COMMAND_MS 5000 // a control or status command, all steps together
+#define CC_PLAY_MS 12000   // play: connect, launch the receiver app, load, settle
+#define CC_LOAD_SETTLE_MS 1500 // after a load starts, how long a late failure is still caught
+#define CC_YOUTUBE_MS 20000 // play a YouTube link: launch the YouTube app, then three HTTPS posts
+#define CC_YT_LAUNCH_MS 12000 // a cold YouTube app took 7.4 s to get a transport (2026-12-07)
+#define YT_REPLY_MAX 8192  // the bind reply is ~1.5 KB; the others are smaller
+#define CC_KEEPALIVE_MS 5000
+#define CC_SILENCE_MS 15000 // the receiver PINGs every 5 s; three missed means it is gone
 
-static esp_tls_t *tls;
-static char source_id[32] = "sender-0";
-static char receiver_id[32] = "receiver-0";
-static char transport_id[64];
-static int request_id = 1;
+static int64_t nowMs() { return esp_timer_get_time() / 1000; }
 
-static EventGroupHandle_t s_wifi_event_group;
-const int WIFI_CONNECTED_BIT = BIT0;
+// One reply wait: never past the command's deadline, never more than CC_REPLY_MS.
+static int64_t replyBy(int64_t deadline_ms) { return std::min(deadline_ms, nowMs() + CC_REPLY_MS); }
 
-// Function prototypes
-static void wifi_init_sta(void);
-static void mdns_discover_chromecast(void);
-static bool connect_tls(void);
-static void send_ping_task(void *arg);
-static bool send_cast_message(const char *namespace, const char *payload, const char *dest);
-static void launch_youtube_app(void);
-static void get_session_id(void);
-static void connect_to_session(void);
-static void play_youtube_video(const char *video_link);
-static void control_playback(const char *action);
+static uint32_t leftMs(int64_t deadline_ms)
+{
+    int64_t l = deadline_ms - nowMs();
+    return l < 100 ? 100 : (uint32_t)l;
+}
 
-// Parse video ID from YouTube link
-static char *parse_video_id(const char *link) {
-    const char *v = strstr(link, "v=");
-    if (v) {
-        v += 2;
-        static char id[12];
-        strncpy(id, v, 11);
-        id[11] = '\0';
-        return id;
+/********************************************************
+ * ChromecastMSession
+ ********************************************************/
+
+ChromecastMSession::ChromecastMSession(std::string host, uint16_t port) : TCPSMSession(host, port)
+{
+    // Must be spelled exactly as SessionBroker::obtain() spells it.
+    key = getScheme() + "://" + host + ":" + std::to_string(port);
+    keep_alive_interval = CC_KEEPALIVE_MS;
+    connect_timeout_ms = CC_REPLY_MS;
+    mutex_ = xSemaphoreCreateRecursiveMutex();
+}
+
+ChromecastMSession::~ChromecastMSession()
+{
+    // Nothing else can reach a session being destroyed, so the wait is immediate.
+    if (mutex_ && xSemaphoreTakeRecursive(mutex_, portMAX_DELAY) == pdTRUE)
+    {
+        drop();
+        xSemaphoreGiveRecursive(mutex_);
     }
-    return NULL;
+    else
+        drop();
+    if (mutex_) vSemaphoreDelete(mutex_);
+    mutex_ = nullptr;
 }
 
-// Send protobuf CastMessage
-static bool send_cast_message(const char *ns, const char *payload, const char *dest) {
-    CastMessage msg = CastMessage_init_zero;
-    msg.protocol_version = CastMessage_ProtocolVersion_CASTV2_1_0;
-    strncpy(msg.source_id, source_id, sizeof(msg.source_id));
-    strncpy(msg.destination_id, dest ? dest : receiver_id, sizeof(msg.destination_id));
-    strncpy(msg.namespace_, ns, sizeof(msg.namespace_));
-    msg.payload_type = CastMessage_PayloadType_STRING;
-    strncpy(msg.payload_utf8, payload, sizeof(msg.payload_utf8));
+bool ChromecastMSession::lock(uint32_t wait_ms)
+{
+    TickType_t t = wait_ms == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(wait_ms);
+    return mutex_ && xSemaphoreTakeRecursive(mutex_, t) == pdTRUE;
+}
 
-    uint8_t buffer[1024];
-    pb_ostream_t stream = pb_ostream_from_buffer(buffer + 4, sizeof(buffer) - 4);
-    if (!pb_encode(&stream, CastMessage_fields, &msg)) {
-        ESP_LOGE(TAG, "Encoding failed: %s", PB_GET_ERROR(&stream));
-        return false;
+void ChromecastMSession::unlock()
+{
+    if (mutex_) xSemaphoreGiveRecursive(mutex_);
+}
+
+void ChromecastMSession::resetProtocol()
+{
+    rx_.clear();
+    receiver_open_ = false;
+    joined_.clear();
+    last_rx_ms_ = nowMs();
+}
+
+void ChromecastMSession::drop()
+{
+    TCPMSession::disconnect();
+    resetProtocol();
+}
+
+bool ChromecastMSession::connect()
+{
+    if (!lock(CC_REPLY_MS)) return connected;
+    bool ok = connected;
+    if (!ok)
+    {
+        resetProtocol();
+        ok = TCPSMSession::connect();
+        last_rx_ms_ = nowMs();
+        // A command may have shortened the bound to what it had left; the broker's own
+        // reconnects (keep-alive failure) must not inherit that.
+        connect_timeout_ms = CC_REPLY_MS;
     }
+    unlock();
+    return ok;
+}
 
-    size_t len = stream.bytes_written;
-    buffer[0] = (len >> 24) & 0xFF;
-    buffer[1] = (len >> 16) & 0xFF;
-    buffer[2] = (len >> 8) & 0xFF;
-    buffer[3] = len & 0xFF;
+void ChromecastMSession::disconnect()
+{
+    // Called by the broker while it holds its own lock: do not wait long. A session this misses
+    // is closed by its destructor when the last holder lets go.
+    if (!lock(500)) return;
+    drop();
+    unlock();
+}
 
-    int written = esp_tls_conn_write(tls, buffer, len + 4);
-    if (written != len + 4) {
-        ESP_LOGE(TAG, "Failed to send message");
-        return false;
+bool ChromecastMSession::keep_alive()
+{
+    // A command is using the connection, which proves it alive.
+    if (!lock(0)) return true;
+    // A session that has dropped is NOT reconnected from here: this runs on the
+    // 8 KB broker task, which cannot hold a TLS handshake. Reporting it healthy
+    // lets the broker's next pass dispose it (!isConnected), and the next command
+    // obtains a fresh one on the IEC task.
+    if (!connected)
+    {
+        unlock();
+        return true;
     }
-    return true;
-}
-
-// To receive messages, you would need a task to read from TLS, decode, and handle responses like RECEIVER_STATUS
-static void receive_task(void *arg) {
-    // Implement reading 4 bytes length, then read payload, decode CastMessage, parse payload_utf8 as JSON
-    // For example, look for RECEIVER_STATUS to get transport_id
-    // This is placeholder; implement based on needs
-    vTaskDelete(NULL);
-}
-
-static void launch_youtube_app(void) {
-    cJSON *json = cJSON_CreateObject();
-    cJSON_AddStringToObject(json, "type", "LAUNCH");
-    cJSON_AddStringToObject(json, "appId", "233637DE");
-    cJSON_AddNumberToObject(json, "requestId", request_id++);
-    char *payload = cJSON_PrintUnformatted(json);
-    send_cast_message("urn:x-cast:com.google.cast.receiver", payload, NULL);
-    free(payload);
-    cJSON_Delete(json);
-}
-
-static void get_session_id(void) {
-    // Send GET_STATUS
-    cJSON *json = cJSON_CreateObject();
-    cJSON_AddStringToObject(json, "type", "GET_STATUS");
-    cJSON_AddNumberToObject(json, "requestId", request_id++);
-    char *payload = cJSON_PrintUnformatted(json);
-    send_cast_message("urn:x-cast:com.google.cast.receiver", payload, NULL);
-    free(payload);
-    cJSON_Delete(json);
-
-    // In receive_task, parse the response to set transport_id
-    // Assume it's set here
-}
-
-static void connect_to_session(void) {
-    cJSON *json = cJSON_CreateObject();
-    cJSON_AddStringToObject(json, "type", "CONNECT");
-    char *payload = cJSON_PrintUnformatted(json);
-    send_cast_message("urn:x-cast:com.google.cast.tp.connection", payload, transport_id);
-    free(payload);
-    cJSON_Delete(json);
-}
-
-static void play_youtube_video(const char *video_link) {
-    char *video_id = parse_video_id(video_link);
-    if (!video_id) {
-        ESP_LOGE(TAG, "Invalid YouTube link");
-        return;
+    bool ok = false;
+    if (connected && socket()->isOpen())
+    {
+        const int64_t until = nowMs() + 1000;
+        ok = true;
+        // After a (re)connect nothing has opened the virtual connection yet; a PING outside one
+        // is ignored and the receiver would go silent until the silence check drops us again.
+        if (!receiver_open_)
+        {
+            CastV2Message c{SENDER, RECEIVER, CC_NS_CONNECTION, ccTypePayload("CONNECT")};
+            ok = send(c, until);
+            receiver_open_ = ok;
+        }
+        CastV2Message ping{SENDER, RECEIVER, CC_NS_HEARTBEAT, ccTypePayload("PING")};
+        if (ok) ok = send(ping, until);
+        // Drain what is waiting, bounded even if frames keep arriving.
+        const int64_t drain_until = nowMs() + 200;
+        CastV2Message m;
+        while (ok && nowMs() < drain_until && receive(m, 0) == Rx::Frame) {}
+        if (connected && nowMs() - last_rx_ms_ > CC_SILENCE_MS)
+        {
+            Debug_printv("chromecast %s: no traffic for %lld ms, dropping", host.c_str(),
+                         (long long)(nowMs() - last_rx_ms_));
+            drop();
+        }
+        // Dropped above: still "healthy" to the broker (see top), which disposes it.
+        ok = true;
     }
-
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddStringToObject(data, "videoId", video_id);
-    cJSON_AddNumberToObject(data, "currentTime", 0);  // Start from beginning
-
-    cJSON *json = cJSON_CreateObject();
-    cJSON_AddStringToObject(json, "type", "flingVideo");
-    cJSON_AddItemToObject(json, "data", data);
-
-    char *payload = cJSON_PrintUnformatted(json);
-    send_cast_message("urn:x-cast:com.google.youtube.mdx", payload, transport_id);
-    free(payload);
-    cJSON_Delete(json);
-}
-
-static void control_playback(const char *action) {
-    // action: "play", "pause", "stop"
-    char type[32];
-    if (strcmp(action, "play") == 0) {
-        strcpy(type, "playVideo");
-    } else if (strcmp(action, "pause") == 0) {
-        strcpy(type, "pauseVideo");
-    } else if (strcmp(action, "stop") == 0) {
-        strcpy(type, "stopVideo");
-    } else {
-        return;
+    else
+    {
+        drop(); // socket gone behind our back; let the broker dispose it
+        ok = true;
     }
-
-    cJSON *json = cJSON_CreateObject();
-    cJSON_AddStringToObject(json, "type", type);
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddItemToObject(json, "data", data);  // Empty data or add if needed
-
-    char *payload = cJSON_PrintUnformatted(json);
-    send_cast_message("urn:x-cast:com.google.youtube.mdx", payload, transport_id);
-    free(payload);
-    cJSON_Delete(json);
+    if (ok && connected) updateActivity();
+    unlock();
+    return ok;
 }
 
-static void mdns_discover_chromecast(void) {
-    mdns_result_t *results = NULL;
-    mdns_search_once("_googlecast._tcp.local", 1000);
-    mdns_query_results(&results);
-    if (results) {
-        chromecast_ip = results->addr->addr.u_addr.ip4;
-        chromecast_port = results->port;
-        mdns_query_results_free(results);
+int32_t ChromecastMSession::nextRequestId()
+{
+    int32_t id = next_id_.load(std::memory_order_relaxed);
+    int32_t next;
+    do
+        next = id >= INT32_MAX - 1 ? 1 : id + 1;
+    while (!next_id_.compare_exchange_weak(id, next, std::memory_order_relaxed));
+    return id;
+}
+
+bool ChromecastMSession::send(const CastV2Message &msg, int64_t deadline_ms)
+{
+    if (!lock(leftMs(deadline_ms))) return false;
+    bool ok = false;
+    if (connected && socket()->isOpen())
+    {
+        std::string bytes = castV2Encode(msg);
+        socket()->setTLSWriteTimeout(leftMs(deadline_ms));
+        size_t n = socket()->write(bytes.data(), bytes.size());
+        ok = (n == bytes.size());
+        if (!ok) drop();
     }
+    unlock();
+    return ok;
 }
 
-static bool connect_tls(void) {
-    esp_tls_cfg_t cfg = { .skip_common_name = true };  // Skip cert validation for self-signed
-    char host[32];
-    sprintf(host, "%d.%d.%d.%d", IP2STR(&chromecast_ip));
-    tls = esp_tls_init();
-    if (esp_tls_conn_new_sync(host, strlen(host), chromecast_port, &cfg, tls) != 1) {
-        ESP_LOGE(TAG, "TLS connection failed");
-        return false;
+void ChromecastMSession::handle(const CastV2Message &m, int64_t deadline_ms)
+{
+    if (m.ns == CC_NS_HEARTBEAT)
+    {
+        if (ccMessageType(m.payload) == "PING")
+        {
+            CastV2Message pong{m.dest, m.source, CC_NS_HEARTBEAT, ccTypePayload("PONG")};
+            send(pong, std::min(nowMs() + 1000, deadline_ms));
+        }
     }
-    return true;
-}
-
-static void event_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
-    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
-    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
-        esp_wifi_connect();
-    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
-        xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+    else if (m.ns == CC_NS_CONNECTION)
+    {
+        if (ccMessageType(m.payload) == "CLOSE")
+        {
+            if (m.source == RECEIVER) receiver_open_ = false;
+            if (m.source == joined_) joined_.clear();
+        }
     }
 }
 
-static void wifi_init_sta(void) {
-    s_wifi_event_group = xEventGroupCreate();
-    esp_netif_init();
-    esp_event_loop_create_default();
-    esp_netif_create_default_wifi_sta();
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    esp_wifi_init(&cfg);
+ChromecastMSession::Rx ChromecastMSession::receive(CastV2Message &out, int64_t deadline_ms)
+{
+    if (!lock(leftMs(deadline_ms))) return Rx::Timeout;
+    Rx r = Rx::Timeout;
+    for (;;)
+    {
+        int f = castV2TakeFrame(rx_, out);
+        if (f < 0)
+        {
+            Debug_printv("chromecast %s: bad frame, dropping", host.c_str());
+            drop();
+            r = Rx::Dead;
+            break;
+        }
+        if (f == 1)
+        {
+            last_rx_ms_ = nowMs();
+            handle(out, deadline_ms);
+            r = Rx::Frame;
+            break;
+        }
+        if (!connected || !socket()->isOpen())
+        {
+            drop();
+            r = Rx::Dead;
+            break;
+        }
+        char buf[512];
+        int n = socket()->read(buf, sizeof(buf));
+        if (n > 0)
+        {
+            rx_.append(buf, (size_t)n);
+            continue;
+        }
+        if (n == (int)_MEAT_NO_DATA_AVAIL)
+        {
+            if (nowMs() >= deadline_ms) break; // Timeout
+            vTaskDelay(1);
+            continue;
+        }
+        drop(); // 0 = closed by the peer, anything else = not open
+        r = Rx::Dead;
+        break;
+    }
+    unlock();
+    return r;
+}
 
-    esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &event_handler, NULL, NULL);
-    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, NULL, NULL);
+bool ChromecastMSession::request(const CastV2Message &msg, int32_t request_id, std::string &reply,
+                                 int64_t deadline_ms)
+{
+    last_error_ = "no response";
+    if (!lock(leftMs(deadline_ms))) return false;
+    bool ok = send(msg, deadline_ms);
+    while (ok)
+    {
+        // Frames that are not the reply must not keep the wait going past its deadline.
+        if (nowMs() >= deadline_ms)
+        {
+            ok = false;
+            break;
+        }
+        CastV2Message m;
+        if (receive(m, deadline_ms) != Rx::Frame)
+        {
+            ok = false;
+            break;
+        }
+        int k = ccMatchReply(msg, request_id, m);
+        if (k < 0)
+        {
+            last_error_ = msg.dest == RECEIVER ? "receiver closed" : "app closed";
+            ok = false;
+            break;
+        }
+        if (k > 0)
+        {
+            reply = m.payload;
+            last_error_.clear();
+            break;
+        }
+    }
+    unlock();
+    return ok;
+}
 
-    wifi_config_t wifi_config = {
-        .sta = {
-            .ssid = "YOUR_SSID",
-            .password = "YOUR_PASSWORD",
-        },
+bool ChromecastMSession::ensureReceiver(int64_t deadline_ms)
+{
+    if (!lock(leftMs(deadline_ms))) return false;
+    bool ok = true;
+    if (!connected)
+    {
+        connect_timeout_ms = leftMs(deadline_ms);
+        ok = connect();
+    }
+    if (ok && !receiver_open_)
+    {
+        CastV2Message c{SENDER, RECEIVER, CC_NS_CONNECTION, ccTypePayload("CONNECT")};
+        ok = send(c, deadline_ms);
+        receiver_open_ = ok;
+    }
+    unlock();
+    return ok;
+}
+
+bool ChromecastMSession::join(const std::string &transport, int64_t deadline_ms)
+{
+    if (!lock(leftMs(deadline_ms))) return false;
+    bool ok = true;
+    if (joined_ != transport)
+    {
+        CastV2Message c{SENDER, transport, CC_NS_CONNECTION, ccTypePayload("CONNECT")};
+        ok = send(c, deadline_ms);
+        if (ok) joined_ = transport;
+    }
+    unlock();
+    return ok;
+}
+
+/********************************************************
+ * ChromecastDriver
+ ********************************************************/
+
+// Holds the session for one whole command: the lock (so the keep-alive drain cannot swallow a
+// reply this command waits for) and the I/O count (so the broker neither keep-alives nor
+// disconnects it meanwhile).
+class ChromecastDriver::Guard
+{
+public:
+    Guard(ChromecastMSession *s, int64_t deadline_ms) : s_(s)
+    {
+        if (s_)
+        {
+            s_->acquireIO();
+            ok_ = s_->lock(leftMs(deadline_ms));
+            if (!ok_) s_->releaseIO();
+        }
+    }
+    ~Guard()
+    {
+        if (ok_)
+        {
+            s_->unlock();
+            s_->releaseIO();
+        }
+    }
+    bool ok() const { return ok_; }
+
+private:
+    ChromecastMSession *s_;
+    bool ok_ = false;
+};
+
+ChromecastDriver::~ChromecastDriver()
+{
+    if (sess_) sess_->unhold();
+}
+
+CastResult ChromecastDriver::acquire(int64_t deadline_ms)
+{
+    auto s = SessionBroker::obtain<ChromecastMSession>(dev_.ip, dev_.port ? dev_.port : CC_PORT,
+                                                       std::min<uint32_t>(leftMs(deadline_ms), CC_REPLY_MS));
+    if (!s) return CastResult::Fail("no response");
+    // The broker may not have disposed a dropped session yet; bring it back here.
+    if (!s->isConnected())
+    {
+        s->connect_timeout_ms = std::min<uint32_t>(leftMs(deadline_ms), CC_REPLY_MS);
+        if (!s->connect()) return CastResult::Fail("no response");
+    }
+    if (s != sess_)
+    {
+        s->hold();
+        if (sess_) sess_->unhold();
+        sess_ = s;
+    }
+    return CastResult::Ok();
+}
+
+CastResult ChromecastDriver::receiverStatus(CcReceiver &r, int64_t deadline_ms)
+{
+    int32_t id = sess_->nextRequestId();
+    CastV2Message m{ChromecastMSession::SENDER, ChromecastMSession::RECEIVER, CC_NS_RECEIVER, ccGetStatusPayload(id)};
+    std::string reply;
+    if (!sess_->request(m, id, reply, replyBy(deadline_ms))) return CastResult::Fail(sess_->lastError());
+    std::string err = ccReplyError(reply);
+    if (!err.empty()) return CastResult::Fail(err);
+    if (!ccParseReceiverStatus(reply, r)) return CastResult::Fail("bad response");
+    return CastResult::Ok();
+}
+
+// Receiver status, then the running app's media status. A phone's cast is joined and reported
+// like our own; only a receiver with no media application reports idle.
+CastResult ChromecastDriver::mediaStatus(CastStatus &st, int64_t deadline_ms)
+{
+    CcReceiver r;
+    CastResult res = receiverStatus(r, deadline_ms);
+    if (!res.ok) return res;
+    // A picture is not playback: the default media receiver reports a shown picture as PAUSED at
+    // 0/0 (measured 2026-12-09, onn. 4k streaming box), or idle once its session is gone. While it
+    // still runs after our image play, report the picture as playing, with no time.
+    auto image = [&](CastStatus &s) {
+        if (last_image_ && (s.state == CastState::Idle || s.state == CastState::Paused) &&
+            r.app_id == CC_APP_DEFAULT_MEDIA)
+        {
+            s = CastStatus();
+            s.state = CastState::Playing;
+            s.source = last_image_src_;
+        }
     };
-    esp_wifi_set_mode(WIFI_MODE_STA);
-    esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
-    esp_wifi_start();
-
-    xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+    if (r.idle || !r.media || r.transport_id.empty())
+    {
+        transport_.clear();
+        media_session_id_ = -1;
+        st = CastStatus();
+        image(st);
+        return CastResult::Ok();
+    }
+    transport_ = r.transport_id;
+    if (!sess_->join(transport_, deadline_ms)) return CastResult::Fail("no response");
+    int32_t id = sess_->nextRequestId();
+    CastV2Message m{ChromecastMSession::SENDER, transport_, CC_NS_MEDIA, ccMediaPayload("GET_STATUS", id, -1)};
+    std::string reply;
+    if (!sess_->request(m, id, reply, replyBy(deadline_ms))) return CastResult::Fail(sess_->lastError());
+    std::string err = ccReplyError(reply);
+    if (!err.empty()) return CastResult::Fail(err);
+    CastStatus s;
+    if (!ccUpdateMedia(reply, s, media_session_id_)) return CastResult::Fail("bad response");
+    image(s);
+    st = s;
+    return CastResult::Ok();
 }
 
-void app_main(void) {
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        nvs_flash_erase();
-        nvs_flash_init();
-    }
-    wifi_init_sta();
-    mdns_init();
-    mdns_discover_chromecast();
-    if (connect_tls()) {
-        xTaskCreate(send_ping_task, "ping", 2048, NULL, 5, NULL);
-        xTaskCreate(receive_task, "receive", 4096, NULL, 5, NULL);
-        send_cast_message("urn:x-cast:com.google.cast.tp.connection", "{\"type\":\"CONNECT\"}", NULL);
-        launch_youtube_app();
-        get_session_id();
-        connect_to_session();
-        // Example usage
-        play_youtube_video("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-        vTaskDelay(10000 / portTICK_PERIOD_MS);
-        control_playback("pause");
-    }
+CastResult ChromecastDriver::status(CastStatus &st)
+{
+    const int64_t deadline = nowMs() + CC_COMMAND_MS;
+    CastResult r = acquire(deadline);
+    if (!r.ok) return r;
+    Guard g(sess_.get(), deadline);
+    if (!g.ok()) return CastResult::Fail("busy");
+    if (!sess_->ensureReceiver(deadline)) return CastResult::Fail("no response");
+    return mediaStatus(st, deadline);
 }
 
-static void send_ping_task(void *arg) {
-    while (1) {
-        send_cast_message("urn:x-cast:com.google.cast.tp.heartbeat", "{\"type\":\"PING\"}", NULL);
-        vTaskDelay(5000 / portTICK_PERIOD_MS);
+CastResult ChromecastDriver::control(const char *type, bool relative, int32_t sec)
+{
+    const bool stopping = std::string(type) == "STOP";
+    if (last_image_ && !stopping) return CastResult::Fail("not supported for images");
+    const int64_t deadline = nowMs() + CC_COMMAND_MS;
+    CastResult r = acquire(deadline);
+    if (!r.ok) return r;
+    Guard g(sess_.get(), deadline);
+    if (!g.ok()) return CastResult::Fail("busy");
+    if (!sess_->ensureReceiver(deadline)) return CastResult::Fail("no response");
+
+    // Always ask first: the media session may have ended or been replaced by another sender
+    // since the last command, and a relative seek needs the position as it is now.
+    CastStatus st;
+    r = mediaStatus(st, deadline);
+    if (!r.ok) return r;
+    if (stopping && last_image_ && media_session_id_ < 0)
+    {
+        // A picture keeps no media session: stop the receiver app that shows it.
+        last_image_ = false;
+        CcReceiver rc;
+        r = receiverStatus(rc, deadline);
+        if (!r.ok) return r;
+        if (rc.session_id.empty()) return CastResult::Ok();
+        int32_t sid = sess_->nextRequestId();
+        return receiverCommand(ccStopAppPayload(sid, rc.session_id), sid, deadline);
     }
+    if (stopping) last_image_ = false;
+    if (media_session_id_ < 0) return CastResult::Fail("nothing playing");
+
+    int32_t id = sess_->nextRequestId();
+    std::string payload;
+    if (relative)
+    {
+        if (st.position < 0) return CastResult::Fail("position unknown");
+        payload = ccSeekPayload(id, media_session_id_, ccSeekTarget(st.position, sec, st.duration));
+    }
+    else if (std::string(type) == "NEXT" || std::string(type) == "PREV")
+        payload = ccQueueJumpPayload(id, media_session_id_, std::string(type) == "NEXT" ? 1 : -1);
+    else if (std::string(type) == "SEEK")
+        payload = ccSeekPayload(id, media_session_id_, sec);
+    else
+        payload = ccMediaPayload(type, id, media_session_id_);
+
+    CastV2Message m{ChromecastMSession::SENDER, transport_, CC_NS_MEDIA, payload};
+    std::string reply;
+    if (!sess_->request(m, id, reply, replyBy(deadline))) return CastResult::Fail(sess_->lastError());
+    std::string err = ccReplyError(reply);
+    if (!err.empty()) return CastResult::Fail(err);
+    CastStatus after;
+    ccUpdateMedia(reply, after, media_session_id_);
+    return CastResult::Ok();
 }
-#endif
+
+// The receiver's volume is the device's own (not the media's), so it needs no media session.
+CastResult ChromecastDriver::receiverCommand(const std::string &payload, int32_t id, int64_t deadline_ms)
+{
+    CastV2Message m{ChromecastMSession::SENDER, ChromecastMSession::RECEIVER, CC_NS_RECEIVER, payload};
+    std::string reply;
+    if (!sess_->request(m, id, reply, replyBy(deadline_ms))) return CastResult::Fail(sess_->lastError());
+    std::string err = ccReplyError(reply);
+    return err.empty() ? CastResult::Ok() : CastResult::Fail(err);
+}
+
+CastResult ChromecastDriver::volume(bool relative, int32_t v)
+{
+    const int64_t deadline = nowMs() + CC_COMMAND_MS;
+    CastResult r = acquire(deadline);
+    if (!r.ok) return r;
+    Guard g(sess_.get(), deadline);
+    if (!g.ok()) return CastResult::Fail("busy");
+    if (!sess_->ensureReceiver(deadline)) return CastResult::Fail("no response");
+    int32_t level = v;
+    if (relative)
+    {
+        CcReceiver rs;
+        r = receiverStatus(rs, deadline);
+        if (!r.ok) return r;
+        if (rs.volume < 0) return CastResult::Fail("volume unknown");
+        level = rs.volume + v;
+    }
+    int32_t id = sess_->nextRequestId();
+    return receiverCommand(ccVolumePayload(id, level), id, deadline);
+}
+
+CastResult ChromecastDriver::setMuted(bool muted)
+{
+    const int64_t deadline = nowMs() + CC_COMMAND_MS;
+    CastResult r = acquire(deadline);
+    if (!r.ok) return r;
+    Guard g(sess_.get(), deadline);
+    if (!g.ok()) return CastResult::Fail("busy");
+    if (!sess_->ensureReceiver(deadline)) return CastResult::Fail("no response");
+    int32_t id = sess_->nextRequestId();
+    return receiverCommand(ccMutePayload(id, muted), id, deadline);
+}
+
+// Start `app_id` unless it is already the running app, and wait until it has a transport.
+CastResult ChromecastDriver::launchApp(const char *app_id, CcReceiver &r, int64_t deadline, uint32_t wait_ms)
+{
+    CastResult res = receiverStatus(r, deadline);
+    if (!res.ok) return res;
+    if (r.app_id == app_id && !r.transport_id.empty()) return CastResult::Ok();
+
+    // The launch, its reply and the wait for the transport share one bound (`wait_ms`), still
+    // inside the caller's budget: the default media receiver is up within a reply time, a cold
+    // YouTube app is not, and its LAUNCH reply may come only when it is.
+    const int64_t until = std::min(deadline, nowMs() + (int64_t)wait_ms);
+    int32_t id = sess_->nextRequestId();
+    CastV2Message m{ChromecastMSession::SENDER, ChromecastMSession::RECEIVER, CC_NS_RECEIVER,
+                    ccLaunchPayload(id, app_id)};
+    std::string reply;
+    if (!sess_->request(m, id, reply, until)) return CastResult::Fail(sess_->lastError());
+    std::string err = ccReplyError(reply);
+    if (!err.empty()) return CastResult::Fail(err);
+    if (!ccParseReceiverStatus(reply, r)) return CastResult::Fail("bad response");
+    // The reply can arrive before the app has a transport; later RECEIVER_STATUS
+    // broadcasts carry it.
+    while (r.app_id != app_id || r.transport_id.empty())
+    {
+        if (nowMs() >= until) return CastResult::Fail("launch failed");
+        CastV2Message f;
+        if (sess_->receive(f, until) != ChromecastMSession::Rx::Frame) return CastResult::Fail("launch failed");
+        if (f.ns == CC_NS_RECEIVER && ccMessageType(f.payload) == "RECEIVER_STATUS")
+        {
+            CcReceiver n;
+            if (ccParseReceiverStatus(f.payload, n)) r = n;
+        }
+    }
+    return CastResult::Ok();
+}
+
+CastResult ChromecastDriver::play(const CastMedia &media)
+{
+    last_image_ = false;
+    if (media.kind == CastMedia::YouTube) return playYouTube(media.value);
+
+    const int64_t deadline = nowMs() + CC_PLAY_MS;
+    CastResult res = acquire(deadline);
+    if (!res.ok) return res;
+    Guard g(sess_.get(), deadline);
+    if (!g.ok()) return CastResult::Fail("busy");
+    if (!sess_->ensureReceiver(replyBy(deadline))) return CastResult::Fail("no response");
+
+    CcReceiver r;
+    res = launchApp(CC_APP_DEFAULT_MEDIA, r, deadline);
+    if (!res.ok) return res;
+
+    transport_ = r.transport_id;
+    if (!sess_->join(transport_, deadline)) return CastResult::Fail("no response");
+
+    std::string ct = media.content_type;
+    if (ct.empty()) ct = media.audio ? "audio/mpeg" : "video/mp4";
+    int32_t id = sess_->nextRequestId();
+    CastV2Message m{ChromecastMSession::SENDER, transport_, CC_NS_MEDIA,
+                    ccLoadPayload(id, r.session_id, media.value, ct)};
+    std::string reply;
+    // The receiver answers LOAD only once the media has started or failed: 1.9-2.8 s for a remote
+    // mp4 on an onn. 4k streaming box (2026-12-08), so one reply time (3 s) is not enough. Wait for
+    // it within the play budget; if none comes on a live connection, the load was sent and is still
+    // going, and the status shows what becomes of it.
+    if (!sess_->request(m, id, reply, deadline))
+    {
+        if (sess_->lastError() == "no response" && sess_->isConnected()) return CastResult::Ok();
+        return CastResult::Fail(sess_->lastError());
+    }
+    std::string err = ccReplyError(reply);
+    if (!err.empty()) return CastResult::Fail(err);
+    CastStatus st;
+    const bool ok = ccUpdateMedia(reply, st, media_session_id_);
+    if (media.media == CastKind::Image)
+    {
+        // A picture has no playback to start or fail later; the reply is the outcome.
+        if (st.state == CastState::Error) return CastResult::Fail("load failed");
+        last_image_ = true;
+        last_image_src_ = media.value;
+        return CastResult::Ok();
+    }
+    if (!ok || media_session_id_ < 0)
+        return CastResult::Fail("load failed");
+    // The reply usually says LOADING; a fetch that fails (404, bad format) only shows up after it,
+    // and the receiver then drops the session, so a later status would just read idle. Wait for the
+    // outcome within the play budget; a load still running at the deadline counts as started.
+    int k = ccLoadProgress(reply, id, err);
+    while (k == 0 && nowMs() < deadline)
+    {
+        CastV2Message f;
+        if (sess_->receive(f, deadline) != ChromecastMSession::Rx::Frame) break;
+        if (f.ns == CC_NS_MEDIA) k = ccLoadProgress(f.payload, id, err);
+    }
+    // A file the receiver cannot decode is reported right AFTER a LOAD reply that said PLAYING
+    // (an ERROR frame, then IDLE/ERROR, ~50 ms later). The receiver then drops the session, so a
+    // later status would only read idle: listen a little longer before calling it started.
+    if (k > 0)
+    {
+        const int64_t until = std::min(deadline, nowMs() + CC_LOAD_SETTLE_MS);
+        while (k > 0 && nowMs() < until)
+        {
+            CastV2Message f;
+            if (sess_->receive(f, until) != ChromecastMSession::Rx::Frame) break;
+            if (f.ns == CC_NS_MEDIA && ccLoadProgress(f.payload, id, err) < 0) k = -1;
+        }
+    }
+    if (k < 0)
+    {
+        media_session_id_ = -1;
+        Debug_printv("chromecast: load failed: %s", err.c_str());
+        return CastResult::Fail(err);
+    }
+    return CastResult::Ok();
+}
+
+/********************************************************
+ * YouTube: the receiver's own YouTube app, driven through the lounge API
+ * (cast_youtube_lounge.h). Measured 2026-12-07 on a Chromecast with Google TV: a plain media
+ * LOAD of the video id to that app is ignored; the lounge exchange plays it.
+ ********************************************************/
+
+// One POST, reusing `c` (one TLS connection to www.youtube.com for the whole exchange).
+// 2xx: the body goes to `out` (capped) and true. Anything else: false, `err` says what.
+static bool ytPost(esp_http_client_handle_t c, const std::string &url, const std::string &body,
+                   const std::string &token, std::string &out, std::string &err, int64_t deadline_ms)
+{
+    out.clear();
+    if (nowMs() >= deadline_ms)
+    {
+        err = "no response";
+        return false;
+    }
+    esp_http_client_set_url(c, url.c_str());
+    esp_http_client_set_method(c, HTTP_METHOD_POST);
+    esp_http_client_set_timeout_ms(c, (int)leftMs(deadline_ms));
+    esp_http_client_set_header(c, "Content-Type", "application/x-www-form-urlencoded");
+    esp_http_client_set_header(c, "Origin", "https://www.youtube.com");
+    if (token.empty())
+        esp_http_client_delete_header(c, YT_LOUNGE_HEADER);
+    else
+        esp_http_client_set_header(c, YT_LOUNGE_HEADER, token.c_str());
+
+    bool ok = false;
+    if (esp_http_client_open(c, (int)body.size()) != ESP_OK ||
+        esp_http_client_write(c, body.data(), (int)body.size()) != (int)body.size() ||
+        esp_http_client_fetch_headers(c) < 0)
+        err = "youtube unreachable";
+    else
+    {
+        int code = esp_http_client_get_status_code(c);
+        char buf[512];
+        while (out.size() < YT_REPLY_MAX && nowMs() < deadline_ms)
+        {
+            int n = esp_http_client_read(c, buf, sizeof(buf));
+            if (n <= 0) break;
+            out.append(buf, (size_t)n);
+        }
+        if (code >= 200 && code < 300)
+            ok = true;
+        else
+            err = "youtube http " + std::to_string(code);
+    }
+    esp_http_client_close(c);
+    return ok;
+}
+
+CastResult ChromecastDriver::playYouTube(const std::string &video_id)
+{
+    const int64_t deadline = nowMs() + CC_YOUTUBE_MS;
+    std::string screen_id;
+    {
+        // The receiver part, under the session lock. The HTTPS part below runs without it, so
+        // the keep-alive is not shut out for the seconds that takes.
+        CastResult res = acquire(deadline);
+        if (!res.ok) return res;
+        Guard g(sess_.get(), deadline);
+        if (!g.ok()) return CastResult::Fail("busy");
+        if (!sess_->ensureReceiver(replyBy(deadline))) return CastResult::Fail("no response");
+
+        CcReceiver r;
+        const int64_t t0 = nowMs();
+        res = launchApp(YT_APP_ID, r, deadline, CC_YT_LAUNCH_MS);
+        if (!res.ok)
+        {
+            Debug_printv("youtube: launch failed after %d ms: %s", (int)(nowMs() - t0), res.error.c_str());
+            return res;
+        }
+        Debug_printv("youtube: app ready after %d ms", (int)(nowMs() - t0));
+        transport_ = r.transport_id;
+        media_session_id_ = -1;
+        if (!sess_->join(transport_, deadline)) return CastResult::Fail("no response");
+
+        // The app answers getMdxSessionStatus with no request id, so wait for its type.
+        CastV2Message m{ChromecastMSession::SENDER, transport_, YT_NS_MDX, ytMdxStatusRequest()};
+        const int64_t until = replyBy(deadline);
+        if (!sess_->send(m, until)) return CastResult::Fail("no response");
+        while (screen_id.empty())
+        {
+            if (nowMs() >= until) return CastResult::Fail("youtube app did not answer");
+            CastV2Message f;
+            if (sess_->receive(f, until) != ChromecastMSession::Rx::Frame)
+                return CastResult::Fail("youtube app did not answer");
+            if (f.ns == YT_NS_MDX) screen_id = ytMdxScreenId(f.payload);
+        }
+        Debug_printv("youtube: screen id received");
+    }
+
+    esp_http_client_config_t cfg = {};
+    cfg.url = YT_LOUNGE_TOKEN_URL;
+    cfg.method = HTTP_METHOD_POST;
+    cfg.timeout_ms = (int)leftMs(deadline);
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.keep_alive_enable = true;
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return CastResult::Fail("out of memory");
+
+    std::string reply, err, token, sid, gsessionid;
+    CastResult res = CastResult::Ok();
+    if (!ytPost(c, YT_LOUNGE_TOKEN_URL, ytLoungeTokenBody(screen_id), "", reply, err, deadline))
+        res = CastResult::Fail(err);
+    else if (!ytParseLoungeToken(reply, token))
+        res = CastResult::Fail("youtube refused the screen");
+    else if (!ytPost(c, ytBindUrl(), ytBindBody(), token, reply, err, deadline))
+        res = CastResult::Fail(err);
+    else if (!ytParseBind(reply, sid, gsessionid))
+        res = CastResult::Fail("youtube bind failed");
+    else if (!ytPost(c, ytBindUrl(sid, gsessionid, 1), ytSetPlaylistBody(video_id), token, reply, err, deadline))
+        res = CastResult::Fail(err);
+    esp_http_client_cleanup(c);
+    if (res.ok)
+        Debug_printv("youtube: playing %s", video_id.c_str());
+    else
+        Debug_printv("youtube: lounge failed: %s", res.error.c_str());
+    return res;
+}
+
+std::shared_ptr<CastDriver> makeChromecastDriver(const CastDevice &dev)
+{
+    return std::make_shared<ChromecastDriver>(dev);
+}
+
+#endif // DISABLE_CAST

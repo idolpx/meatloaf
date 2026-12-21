@@ -267,6 +267,16 @@ namespace ESP32Console
         size_t lprint(const char *str);
         size_t lprint(const std::string &str);
 
+        // While quiet, everything sent through this object (Debug_printv,
+        // Serial.printf, ...) is dropped, whichever task sends it. "tx" and
+        // "rx" use it so log lines cannot land in a file transfer; they write
+        // their own protocol straight to stdout.
+        void setQuiet(bool quiet) { _quiet = quiet; }
+        bool isQuiet() const { return _quiet; }
+    private:
+        volatile bool _quiet = false;
+    public:
+
         size_t printf(const char *format, ...);
 
         //size_t println(const char *format, ...);

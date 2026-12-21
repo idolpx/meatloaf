@@ -32,6 +32,7 @@
 #include "../Helpers/PWDHelpers.h"
 #include "linenoise/linenoise.h"
 #include "string_utils.h"
+#include "private_files.h"
 
 /*** Define section ***/
 
@@ -1235,7 +1236,7 @@ void editorSave() {
     }
 
     // We want to create if it doesn't already exist
-    FILE* fd = fopen(ec.file_name, "w+");
+    FILE* fd = fopenUnlessPrivate(ec.file_name, "w+");
     if (!fd) {
         editorSetStatusMessage("Can't save! I/O error: %s", strerror(errno));
         return;
@@ -2225,6 +2226,12 @@ int ute(int argc, char* argv[]) {
 
     char filename[PATH_MAX];
     ESP32Console::console_realpath(argv[1], filename);
+    if (isPrivateKeyPath(filename))
+    {
+        // Before editorOpen(), whose die() ends in exit() and so in a reboot.
+        printf("%s: private key file\r\n", filename);
+        return 1;
+    }
 
     // int arg_response = handleArgs(argc, argv);
     // if (arg_response > 0)

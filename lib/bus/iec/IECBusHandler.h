@@ -232,7 +232,11 @@ class IECBusHandler
   // The SRQ byte sender (IECSrqTx.h) drives SRQ through writePinSRQ().
   friend class IECSrqTx;
 
+ protected:
+  virtual void currentDeviceSelected(IECDevice *) {}
+
  private:
+  void selectCurrentDevice(IECDevice *dev);
   bool readPinATN();
   bool readPinCLK();
   bool readPinDATA();

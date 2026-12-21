@@ -106,12 +106,15 @@ protected:
 
   // --- meatloaf_dos.cpp: Meatloaf's own commands ------------------------------
   bool cmdFastLoaderSwitch(const std::string& command);                       // EJ/EE/EA/EF/ED +/-
+  bool cmdUtf8Mode(const std::string& command);                               // UTF8
   bool cmdFilePosition(std::string command);                                  // F-P
   void cmdHardReset(const std::string& command);                              // U{Shift-J}[+]
   virtual void cmdPartitionAdmin(const std::string& args);                    // partition:...: 31 here, CmdHdDos has the commands
   std::string mediaPath(const std::string& name);                             // a file named in a partition command
 
   // --- Helpers (cbm_dos.cpp). Each that can fail sets the status itself. ------
+  std::string fromWire(const std::string& s) const;                           // UTF-8 unless restricted
+  std::string toWire(const std::string& s) const;                             // UTF-8 unless restricted
   bool isBarePwd(const std::string& command) const;                           // PWD, not a binary P
   bool blockParams(const std::string& command, int p[4], int needed);         // 30 on a malformed or short list
   bool trackSectorInRange(int track, int sector);                             // 66 when either exceeds a byte

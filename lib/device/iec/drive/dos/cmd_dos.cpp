@@ -116,7 +116,7 @@ void CmdHdDos::cmdGetPartitionInfo()
 // free (63), the old one must exist (62).
 void CmdHdDos::cmdRenamePartition(const std::string& arg)
 {
-    std::string body = mstr::toUTF8(arg);
+    std::string body = fromWire(arg);
     size_t eq = body.find('=');
     if ( eq == std::string::npos )
     {

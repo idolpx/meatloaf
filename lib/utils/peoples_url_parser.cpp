@@ -159,9 +159,12 @@ void PeoplesUrlParser::processPath()
     // colon FROM the path, so path keeps the shape it has in the plain case:
     // the full path, with name being its last component. Leaving the name out
     // of path (as this once did) lost it from the rebuilt url entirely.
-    pos = path.find(":");
+    // Only a colon right after a '/' is that separator: one inside a segment
+    // ("wiki/Special:FilePath") is part of the name and must stay.
+    pos = path.find("/:");
     if (pos != std::string::npos)
     {
+        pos++;
         name = path.substr(pos + 1);
         path = path.substr(0, pos) + name;
     }

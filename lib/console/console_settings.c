@@ -34,6 +34,22 @@
 
 char prompt[CONSOLE_PROMPT_MAX_LEN]; // Prompt to be printed before each line
 
+/* Console driver ring size (RX; the USB Serial/JTAG TX ring too, so a file
+ * download keeps the USB busy while the board reads from SD; a UART keeps no
+ * TX ring, so log output is never left buffered at a panic).
+ * A file upload (rx) keeps up to 3 KB in flight while the
+ * board writes to SD, and both drivers drop what does not fit (the USB
+ * Serial/JTAG one too: its ISR copies each packet into the ring, no USB
+ * hold-off). With PSRAM it is 4 KB and lands in PSRAM - allocations over
+ * CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL do, which is safe because neither ISR
+ * is in IRAM (none of CONFIG_UART_ISR_IN_IRAM, and USJ allocates its ISR
+ * with no flags) so neither runs with the cache off. Without, 256 bytes. */
+#if CONFIG_SPIRAM
+#define CONSOLE_RING 4096
+#else
+#define CONSOLE_RING 256
+#endif
+
 void initialize_console_peripheral(int baud)
 {
     /* Drain stdout before reconfiguring it */
@@ -60,8 +76,14 @@ void initialize_console_peripheral(int baud)
             .source_clk = UART_SCLK_DEFAULT,
     };
     /* Install UART driver for interrupt-driven reads and writes */
-    ESP_ERROR_CHECK( uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 256, 0, 0, NULL, 0) );
+    /* The RX ring bounds how far a file upload (rx) may run ahead of the
+     * board writing it to SD (CONSOLE_RING). */
+    ESP_ERROR_CHECK( uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, CONSOLE_RING, 0, 0, NULL, 0) );
     ESP_ERROR_CHECK( uart_param_config(CONFIG_ESP_CONSOLE_UART_NUM, &uart_config) );
+    /* The driver's default RX FIFO threshold (120 of 128) leaves the ISR
+     * 8 bytes of slack - 40 us at 2 Mbps - and a file upload (rx) lost data
+     * whenever it ran late. Empty the FIFO at half full instead. */
+    uart_set_rx_full_threshold(CONFIG_ESP_CONSOLE_UART_NUM, 64);
 
     /* Tell VFS to use UART driver */
     uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
@@ -87,8 +109,8 @@ void initialize_console_peripheral(int baud)
     fcntl(fileno(stdin), F_SETFL, 0);
 
     usb_serial_jtag_driver_config_t jtag_config = {
-        .tx_buffer_size = 256,
-        .rx_buffer_size = 256,
+        .tx_buffer_size = CONSOLE_RING,   /* lets tx overlap SD reads */
+        .rx_buffer_size = CONSOLE_RING,
     };
 
     /* Install USB-SERIAL-JTAG driver for interrupt-driven reads and writes */
