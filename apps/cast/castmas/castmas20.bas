@@ -31,7 +31,7 @@
 
 1000 m=int(x/60):x$=mid$(str$(m),2)+":"+right$(str$(100+x-60*m),2):return:rem secs x to m:ss
 
-2000 print"{clr}Which player?":print:fori=1tond:print"{yel}"i"{wht}"n$(i):next:rem choose pn
+2000 print"{clr}Which player?":print:fori=1tond:print"{yel}"i"{cyn}"y$(i)" {wht}"n$(i):next:rem choose pn
 2030 print:a$="":input"Player";a$:i=val(a$):ifi<1ori>ndthen2030
 2040 pn=i:return
 
@@ -56,7 +56,9 @@
 8140 next:ln=ln+1:ifln=1then8110:rem skip the header line
 8150 a=0:b=0:fori=1tolen(l$):ifmid$(l$,i,1)=q$thenb=a:a=i
 8170 next:ifb=0ornd=8then8110
-8180 nd=nd+1:n$(nd)=mid$(l$,b+1,a-b-1):goto8110
+8180 nd=nd+1:n$(nd)=mid$(l$,b+1,a-b-1):y$(nd)="":rem then the type: rok, son, cca, atv, ftv
+8185 fori=a+1tolen(l$):a$=mid$(l$,i,1):ifa$<>" "theny$(nd)=y$(nd)+a$
+8188 next:goto8110
 8190 close1:return
 
 8300 nm=0:close3:open3,dv,3,bu$+f$(kd)+".json":wl=40:rem the json list on channel 3
@@ -84,7 +86,7 @@
 8800 print#2,c$:return:rem send command c$ to the player
 
 9000 poke36879,10:print"{clr}{wht}{swlc}";:poke198,0:dv=peek(186):ifdv<8thendv=8
-9030 dimn$(8),m$(16),k$(5),f$(5):q$=chr$(34):e$="bye!":rem red border, black screen
+9030 dimn$(8),y$(8),m$(16),k$(5),f$(5):q$=chr$(34):e$="bye!":rem red border, black screen
 9040 k$(1)="Movies":k$(2)="Music":k$(3)="Radio":k$(4)="Pictures":k$(5)="YouTube"
 9050 f$(1)="movies":f$(2)="music":f$(3)="radio":f$(4)="images":f$(5)="youtube"
 9060 bu$="https://api.meatloaf.cc/media/":print"Finding players...":gosub8100

@@ -87,7 +87,7 @@
  1999 :
  2000 rem *** choose a player from n$(), result in n$ ***
  2010 gosub9540:printchr$(147);chr$(28);"* ";chr$(30);"* ";chr$(5);"Which player?":print
- 2020 fori=1tond:printchr$(158);right$(" "+mid$(str$(i),2),2);" ";chr$(5);n$(i):nexti
+ 2020 fori=1tond:printchr$(158);right$(" "+mid$(str$(i),2),2);" ";chr$(154);ty$(i);" ";chr$(5);n$(i):nexti
  2030 print:input"Player";i:ifi<1ori>ndthen2030
  2040 n$=n$(i):pn=i:return
  2500 rem *** choose a kind for player pn into kd: a sonos plays music and radio only ***

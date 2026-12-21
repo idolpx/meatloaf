@@ -8,7 +8,7 @@ through Meatloaf's `cast://` filesystem. Each `.bas` file is plain BASIC V2 in p
 | Program | What it does |
 |---|---|
 | `castlist.bas` | Lists the players Meatloaf finds on the network. |
-| `castcmd.bas` | Pick a player, type commands, see its status line after each one. |
+| `castcmd.bas` | Pick a player, type commands, see its status line after each one. `?` shows the commands again, `p` picks another player, `clip <link>` plays an alert over a Sonos. |
 | `castplay.bas` | Pick a player, give it a link, then drive it with single keys and a live status display. |
 | `castradio.bas` | Internet radio presets: pick a player, press 1-3 to change station. |
 | `castvideo.bas` | Plays a YouTube video or a video file link on the Roku Ultra or the kitchen Fire TV. |
