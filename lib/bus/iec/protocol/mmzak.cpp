@@ -37,8 +37,16 @@
 #if defined(ESP_PLATFORM)
 #include "esp_timer.h"
 static inline uint32_t mmzakMillis() { return (uint32_t)(esp_timer_get_time() / 1000); }
+#define MMZAK_RESET_LIMIT 2
 #else
-static inline uint32_t mmzakMillis() { return millis(); }
+// Called with interrupts off, where millis() does not advance. A bounded
+// loop of pin reads is enough to debounce the reset check.
+static inline uint32_t mmzakMillis()
+{
+  static uint32_t ticks;
+  return ++ticks;
+}
+#define MMZAK_RESET_LIMIT 20000
 #endif
 
 #if defined(IEC_FP_MMZAK) && defined(IEC_IMPL_SOFTLOAD)
@@ -51,7 +59,7 @@ bool RAMFUNC(IECBusHandler::mmzakResetHeld)()
   uint32_t t0 = mmzakMillis();
   while( !isResetPinIdle() )
   {
-    if( mmzakMillis() - t0 > 2 ) return true;
+    if( mmzakMillis() - t0 > MMZAK_RESET_LIMIT ) return true;
   }
   return false;
 }
@@ -60,7 +68,7 @@ bool RAMFUNC(IECBusHandler::mmzakWaitCLK)(bool state)
 {
   while( readPinCLK()!=state )
     {
-      if( !isResetPinIdle() && mmzakResetHeld() ) return false;
+      if( mmzakResetHeld() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -128,8 +136,7 @@ bool RAMFUNC(IECBusHandler::transmitMMZakError)()
 
 bool IECBusHandler::mmzakReadSector(uint8_t track, uint8_t sector)
 {
-  bool readOk = m_currentDevice->epyxReadSector(track, sector, m_buffer);
-  if( !readOk )
+  if( !m_currentDevice->epyxReadSector(track, sector, m_buffer) )
     {
       noInterrupts();
       bool ok = transmitMMZakError();
@@ -230,7 +237,7 @@ bool IECBusHandler::runMMZakLoader()
 
       writePinCLK(HIGH);
 
-      uint8_t track = 0, sector = 0, command = 0;
+      uint8_t track, sector, command;
       noInterrupts();
       bool ok = receiveMMZakByte(track) && receiveMMZakByte(sector)
              && receiveMMZakByte(command);
