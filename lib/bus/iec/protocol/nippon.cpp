@@ -55,7 +55,10 @@ bool RAMFUNC(IECBusHandler::nipponWait)(bool clkNotAtn, bool state)
     {
       if( nipponAbort() ) return false;
 #ifdef ESP_PLATFORM
-      if( !timer_less_than(IWDT_FEED_TIME) )
+      // Feed the interrupt WDT only while interrupts are off. The idle job
+      // wait runs with them on; turning them back off there would leave the
+      // task spinning with the system tick disabled once the feed fires.
+      if( !haveInterrupts && !timer_less_than(IWDT_FEED_TIME) )
         {
           interrupts(); noInterrupts();
           timer_reset();

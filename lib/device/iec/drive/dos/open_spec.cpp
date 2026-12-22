@@ -97,15 +97,20 @@ OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn)
         mode != (std::ios_base::in | std::ios_base::out))
         mode = std::ios_base::in | std::ios_base::out;
 
-    if (nameLen > 0 && name[0] == '@')
+    // A leading '@' or ':' asks CBM DOS to replace an existing file on SAVE.
+    // On a read it is part of the file name (Nippon's second-stage file is "@").
+    if ((mode & std::ios_base::out) != 0)
     {
-        r.overwrite = true;
-        name++; nameLen--;
-    }
-    if (nameLen > 0 && name[0] == ':')
-    {
-        r.overwrite = true;
-        name++; nameLen--;
+        if (nameLen > 0 && name[0] == '@')
+        {
+            r.overwrite = true;
+            name++; nameLen--;
+        }
+        if (nameLen > 0 && name[0] == ':')
+        {
+            r.overwrite = true;
+            name++; nameLen--;
+        }
     }
     if (nameLen >= 2 && name[0] == '0' && name[1] == ':')
     {
