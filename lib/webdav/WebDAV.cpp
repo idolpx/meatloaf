@@ -176,16 +176,19 @@ void WebDAV::End(const XML_Char *el)
 
 void WebDAV::Char(const XML_Char *s, int len)
 {
+    // expat can deliver the text of one element in several calls: around an
+    // entity ("&amp;"), or when it is split between two parse() buffers.
+    // Append the pieces, currentEntry is cleared after each response.
     if (insideResponse == true)
     {
         if (insideDisplayName == true)
         {
-            currentEntry.filename = std::string(s, len);
+            currentEntry.filename.append(s, len);
             Debug_printf("  filename = %s\n", currentEntry.filename.c_str());
         }
         else if (insideGetContentLength == true)
         {
-            currentEntry.fileSize = std::string(s, len);
+            currentEntry.fileSize.append(s, len);
             Debug_printf("  fileSize = %s\n", currentEntry.fileSize.c_str());
         }
     }
