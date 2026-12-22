@@ -66,6 +66,7 @@ The Ultimate 64 exposes a REST API on port 80. Key endpoints:
 | `/v1/machine:readmem` | GET | Read binary from memory |
 | `/v1/info` | GET | System info |
 | `/v1/machine:menu_button` | PUT | Toggle menu |
+| `/v1/machine:input` | GET/POST | Read or inject keyboard matrix and joystick input (U64 firmware that has it) |
 | `/v1/machine:debugreg` | GET/PUT | Read/write debug register ($D7FF) |
 | `/v1/machine:reboot` | PUT | Full reboot — re-applies REU/cartridge settings (`reset` does not) |
 | `/v1/configs` | GET | List configuration categories |
@@ -513,17 +514,99 @@ Protocol, for doing it by hand or from another tool:
 - Do not drive them through the capture daemon's `send`: it strips the CR
   and cannot carry binary.
 
-## Keystroke Injection (Keyboard Buffer)
+## Keystroke Injection
 
-Sending keys to the C64 uses the **keyboard buffer at $0277**, a 10-byte
-hardware FIFO. This is the **only** way to inject keystrokes on the U64.
+There are two ways to send keys to the C64. Use the right one:
 
-**Why not CIA registers?** The U64 API docs explicitly state *"Writing to
-the I/O registers of the 6510 is not possible"*, which blocks direct
-CIA #1 ($DC00/$DC01) keyboard matrix manipulation. The keyboard buffer
-at $0277 is the sole injection path.
+| Method | How it reaches the C64 | Works with |
+|--------|------------------------|------------|
+| **Keyboard buffer** | REST writes to `$0277` / `$00C6` (`type_text()`, `type`) | BASIC and KERNAL `GETIN` input. Fast for text. |
+| **Matrix-level input** | `POST /v1/machine:input` | Games, trainers, cracktros, fast loaders, menus, and BASIC. Supports held keys, chords, joystick and timing. |
 
-### How it works
+### Matrix-level input (`/v1/machine:input`)
+
+This injects keys into the **CIA #1 keyboard matrix** instead of the
+keyboard buffer. Every program that scans the matrix sees the key,
+including programs that do not run the KERNAL keyboard IRQ. It also drives
+the joystick ports and supports multiple keys held together.
+
+- **Firmware:** available on C64 Ultimate 1.2.0+ and Ultimate firmware 3.15+.
+  Probe with `GET /v1/machine:input` before relying on it; older/unsupported
+  firmware returns 404 or 501.
+- **Endpoint:** `POST /v1/machine:input` with `Content-Type: application/json`.
+  The body must be `{"events": [...]}` (1-64 events, body at most 4096 bytes).
+  The whole batch is validated before any event applies.
+- **Transitions:** `press` holds the listed inputs, `release` releases them,
+  and `tap` presses and releases automatically. **Always pair `press` with
+  `release`** - REST-injected state stays held until released, a
+  `release_all`, or a machine reset/reboot.
+- **Hold time:** hold a key for at least 50 ms (two 60 Hz scans) and leave a
+  gap of at least 50 ms before pressing it again. Do not send repeated
+  `tap` events back-to-back on firmware 1.2.1: taps overlapped and dropped
+  characters. `press` -> sleep -> `release` -> sleep is reliable. For game
+  menus, trainer prompts and `SPACE` to continue, 0.25-0.3 s holds worked
+  reliably. Verified on Ultima III Gold: matrix input advanced the
+  cracktro, answered seven trainer Y/N prompts, and continued to the title.
+- **Reset clears REST input:** a successful `machine:reset` or
+  `machine:reboot` releases all injected keys. Send
+  `{"kind": "release_all"}` if a key may be stuck, or at the end of a
+  script.
+
+Python helper (U64 REST base):
+
+```python
+import requests, time
+BASE = "http://192.168.1.64"
+
+def key(name, hold=0.15, gap=0.08):
+    requests.post(f"{BASE}/v1/machine:input", timeout=3, json={"events": [
+        {"kind": "keyboard", "inputs": [name], "transition": "press"}
+    ]})
+    time.sleep(hold)
+    requests.post(f"{BASE}/v1/machine:input", timeout=3, json={"events": [
+        {"kind": "keyboard", "inputs": [name], "transition": "release"}
+    ]})
+    time.sleep(gap)
+
+key("space", hold=0.3)
+key("y")
+```
+
+Keyboard event:
+```json
+{"kind": "keyboard", "inputs": ["space"], "transition": "press"}
+```
+`inputs` has 1-8 unique names. Valid names:
+`inst_del`, `return`, `cursor_left_right`, `f7`, `f1`, `f3`, `f5`,
+`cursor_up_down`, digits `0`-`9`, letters `a`-`z`, `left_shift`,
+`right_shift`, `plus`, `minus`, `period`, `colon`, `at`, `comma`, `pound`,
+`star`, `semicolon`, `clr_home`, `equals`, `arrow_up`, `slash`, `arrow_left`,
+`ctrl`, `space`, `commodore`, `run_stop`, and `restore`. `restore` is special:
+it must appear alone and only with `"transition": "tap"`.
+
+Joystick event (ports 1 and 2): `up`, `down`, `left`, `right`, `fire`,
+`fire2`, `fire3`; same three transitions:
+```json
+{"kind": "joystick", "port": 2, "inputs": ["up", "fire"], "transition": "press"}
+```
+
+Release everything:
+```json
+{"kind": "release_all"}
+```
+
+### Keyboard buffer method
+
+The keyboard buffer path writes PETSCII codes to the **keyboard buffer at
+$0277**, a 10-byte hardware FIFO. This is the fast path for BASIC text and
+works only when the KERNAL keyboard IRQ is running and draining the buffer.
+
+**Why not write CIA registers directly?** The U64 API docs explicitly state
+*"Writing to the I/O registers of the 6510 is not possible"*, so `writemem`
+cannot poke `$DC00`/`$DC01` to fake keyboard matrix rows. Use
+`/v1/machine:input` for matrix-level input instead.
+
+#### How the keyboard buffer works
 
 1. **Flush** stale keys from the buffer by zeroing $00C6 first
 2. Write ≤8 PETSCII key codes to $0277 (leaving margin in the 10-byte FIFO)
@@ -613,10 +696,15 @@ no program.
 
 ### Known limitations
 
+These apply to the **keyboard buffer** path. Matrix-level input does not use
+`$0277` or the keyboard IRQ; it sets the matrix state directly, so programs
+that scan it see held keys even when the KERNAL buffer path does nothing.
+
 - **Blocking I/O blocks the IRQ** — if the C64 is stuck in KERNAL IEC
   transfer (LOAD/SAVE/OPEN), the keyboard IRQ won't fire and the buffer
   won't drain. press_stop() sends STOP repeatedly because the KERNAL
-  checks for RUN/STOP at specific I/O polling points.
+  checks for RUN/STOP at specific I/O polling points. On firmware with
+  `/v1/machine:input`, send `run_stop` with `press`/`release` instead.
 - **No feedback** — there's no way to confirm a specific key was processed
   beyond polling $00C6 (you can't tell *which* key was consumed).
 - **10-byte FIFO is small** — long text strings require multiple chunks
@@ -630,11 +718,13 @@ no program.
 `type "LOAD\"STARTER\",8"` types the line and presses RETURN. Do not add
 `\r` — it is typed literally (the C64 shows ` r` and runs `LOAD"STARTER",8 R`).
 
-### GEOS / Wheels cannot be driven
+### GEOS / Wheels and other matrix readers
 
 GEOS and Wheels read the keyboard matrix and mouse themselves; the keyboard
-buffer at $0277 does nothing there. Dialogs ("Use this input driver?") need a
-person. Screenshots still work — see below.
+buffer at $0277 does nothing there. On firmware that supports
+`/v1/machine:input`, use matrix-level key events for keyboard input. This
+skill has not yet verified GEOS/Wheels dialogs end to end; screenshots still
+work — see below.
 
 ---
 
