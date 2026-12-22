@@ -224,6 +224,15 @@ bool P64MStream::readHeader()
     if (!parseChunks())
         return false;
 
+    if (std::memcmp(imageSignature(), "P64-1541", 8) == 0 && disk_format == DiskFormat::Unknown)
+    {
+        if (half_tracks.find(chunkKeyFor(40)) != half_tracks.end())
+            setTrackCount(half_tracks.find(chunkKeyFor(42)) != half_tracks.end() ? 42 : 40);
+
+        if (seekSector(18, 0, 0))
+            detectDiskFormat(last_header7, last_header8, true);
+    }
+
     return D64MStream::readHeader();
 }
 
@@ -658,6 +667,9 @@ bool P64MStream::loadSector(uint8_t track, uint8_t sector)
 
         if (header[2] != sector)
             continue;
+
+        last_header7 = header[6];
+        last_header8 = header[7];
 
         if (header[3] != track && !logged_track_mismatch)
         {

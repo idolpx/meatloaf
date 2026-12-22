@@ -163,6 +163,20 @@ public:
     std::string dos_rom = "dos1541";
     std::string dos_name = "";
 
+    enum class DiskFormat {
+        Standard35Track,
+        Standard40Track,
+        ProfDOSRelease,
+        DolphinDOS40Track,
+        PrologicOrProSpeed40Track,
+        Unknown
+    };
+
+    DiskFormat disk_format = DiskFormat::Unknown;
+
+    virtual DiskFormat detectDiskFormat(uint8_t header7 = 0x0F, uint8_t header8 = 0x0F, bool has_raw_header = false);
+    const char* getDiskFormatName() const;
+
     bool error_info = false;
     std::string bam_message = "";
 
@@ -230,6 +244,17 @@ public:
                 setTrackCount(42);
                 error_info = true;
                 break;
+        }
+
+        // Only plain .d64 sizes: .g64, .nib and .p64 detect in readHeader(),
+        // where their own seekSector() is in place.
+        if (size + media_header_size == 174848 || size + media_header_size == 175531 ||
+            size + media_header_size == 196608 || size + media_header_size == 197376 ||
+            size + media_header_size == 205312 || size + media_header_size == 206114) {
+            // A raw image read starts at the container position, so restore it.
+            uint32_t position = containerStream->position();
+            detectDiskFormat();
+            containerStream->seek(position);
         }
 
         // Get DOS Version
@@ -690,10 +715,11 @@ protected:
     // splits counts from bitmaps has to seed both halves at format time.
     // Set the image's last track. A 1541 BAM record holds 35 tracks at 18/0
     // offset 4; the extra tracks of a 40/42-track D64 go in a second record at
-    // $AC (the DolphinDOS layout VICE uses, BAM_EXT_BIT_MAP_1541) - running the
-    // first record on past track 35 lands on the disk name at $90. Every other
+    // ext_bam_offset (default $AC, the DolphinDOS layout VICE uses,
+    // BAM_EXT_BIT_MAP_1541; SpeedDOS $C0; PrologicDOS $90) - running the first
+    // record on past track 35 lands on the disk name at $90. Every other
     // geometry just moves the last record's end track.
-    void setTrackCount(uint8_t track_count)
+    void setTrackCount(uint8_t track_count, uint8_t ext_bam_offset = 0xAC)
     {
         auto &maps = curPartition().block_allocation_map;
         bool is_1541 = maps.size() >= 1 && maps[0].track == 18 && maps[0].sector == 0 &&
@@ -708,7 +734,7 @@ protected:
         maps.resize(1);
         maps[0].end_track = track_count < 35 ? track_count : 35;
         if (track_count > 35)
-            maps.push_back({ 18, 0, 0xAC, 36, track_count, 4 });
+            maps.push_back({ 18, 0, ext_bam_offset, 36, track_count, 4 });
     }
 
     virtual bool initializeBlockAllocationMap()

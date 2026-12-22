@@ -149,6 +149,115 @@ bool D64MStream::seekSector(std::vector<uint8_t> trackSectorOffset)
     return seekSector(trackSectorOffset[0], trackSectorOffset[1], trackSectorOffset[2]);
 }
 
+D64MStream::DiskFormat D64MStream::detectDiskFormat(uint8_t header7, uint8_t header8, bool has_raw_header)
+{
+    // Guard against non-1541 subclasses (D71, D80, D81, D82, DNP, G71, G81, P81)
+    if (partitions.empty() || partition >= partitions.size() ||
+        sectorsPerTrack.size() != 4 || curPartition().header_track != 18) {
+        return disk_format;
+    }
+
+    uint8_t bam[256] = {0};
+    if (!seekSector(18, 0, 0) || readContainer(bam, sizeof(bam)) != sizeof(bam)) {
+        disk_format = DiskFormat::Unknown;
+        dos_name = getDiskFormatName();
+        return disk_format;
+    }
+
+    uint16_t tracks = getTrackCount();
+    uint8_t version = bam[0x02]; // Typically $41 ('A') or $50 ('P')
+    char dos_type[2] = { static_cast<char>(bam[0xA5]), static_cast<char>(bam[0xA6]) };
+
+    const bool isDefaultHeader = (header7 == 0x0F && header8 == 0x0F);
+    const bool isDos2A = (dos_type[0] == '2' && dos_type[1] == 'A' && version == 0x41);
+    // PrologicDOS moves the name/ID block from $90 to $A4, taking the DOS type
+    // to $B9, so check there as well.
+    const bool isDos2P = version == 0x50 &&
+                         ((dos_type[0] == '2' && dos_type[1] == 'P') ||
+                          (bam[0xB9] == '2' && bam[0xBA] == 'P'));
+    const bool isDos4A = (dos_type[0] == '4' && dos_type[1] == 'A' && version == 0x41);
+
+    // Leave dos_version alone on an unrecognized disk: it is written back by
+    // format, and $FF would switch the geometry to D9060/D9090.
+    if (isDos2A || isDos2P || isDos4A)
+        dos_version = version;
+
+    if (tracks == 35) {
+        if ((!has_raw_header || isDefaultHeader) && isDos2A) {
+            disk_format = DiskFormat::Standard35Track;
+        } else {
+            disk_format = DiskFormat::Unknown;
+        }
+    }
+    else if (tracks == 40 || tracks == 42) {
+        if (has_raw_header && header7 == 0x0D && header8 == 0x0F && isDos2A) {
+            // Unique: Dolphin-DOS 40-track uses $0D $0F for sector header bytes 7/8
+            disk_format = DiskFormat::DolphinDOS40Track;
+            setTrackCount(tracks, 0xAC);
+        }
+        else if (!has_raw_header || isDefaultHeader) {
+            if (isDos4A) {
+                disk_format = DiskFormat::ProfDOSRelease;
+            }
+            else if (isDos2P) {
+                // PrologicDOS 1541 / ProSpeed 1571 2.0 (40-track)
+                // Shifts disk header from $90 to $A4 and places extra BAM at $90-$A3
+                disk_format = DiskFormat::PrologicOrProSpeed40Track;
+                curPartition().header_offset = 0xA4;
+                setTrackCount(tracks, 0x90);
+            }
+            else if (isDos2A) {
+                // For .d64 (no raw header), check extended BAM offsets ($AC vs $C0).
+                // SpeedDOS is 40-track only: on a 42-track disk the $AC record
+                // runs through $C7, so $C0 is track 41's entry.
+                bool hasDolphinBam = !has_raw_header && (bam[0xAC] > 0 && bam[0xAC] <= 17);
+                bool hasSpeedBam   = tracks == 40 && (bam[0xC0] > 0 && bam[0xC0] <= 17);
+
+                if (hasDolphinBam && !hasSpeedBam) {
+                    disk_format = DiskFormat::DolphinDOS40Track;
+                    setTrackCount(tracks, 0xAC);
+                } else {
+                    disk_format = DiskFormat::Standard40Track;
+                    if (hasSpeedBam) {
+                        setTrackCount(tracks, 0xC0);
+                    }
+                }
+            }
+            else {
+                disk_format = DiskFormat::Unknown;
+            }
+        }
+        else {
+            disk_format = DiskFormat::Unknown;
+        }
+    }
+    else {
+        disk_format = DiskFormat::Unknown;
+    }
+
+    dos_name = getDiskFormatName();
+    return disk_format;
+}
+
+const char* D64MStream::getDiskFormatName() const
+{
+    switch (disk_format) {
+        case DiskFormat::Standard35Track:
+            return "CBM DOS v2.6 / 35-Track";
+        case DiskFormat::Standard40Track:
+            return "SpeedDOS+ / ProfDOS v1 (40-Track)";
+        case DiskFormat::ProfDOSRelease:
+            return "ProfDOS Release (40-Track)";
+        case DiskFormat::DolphinDOS40Track:
+            return "Dolphin-DOS 2.0/3.0 (40-Track)";
+        case DiskFormat::PrologicOrProSpeed40Track:
+            return "PrologicDOS / ProSpeed (40-Track)";
+        case DiskFormat::Unknown:
+        default:
+            return "Unknown / Custom";
+    }
+}
+
 std::string D64MStream::readBlock(uint8_t track, uint8_t sector)
 {
     if (!seekSector(track, sector, 0))

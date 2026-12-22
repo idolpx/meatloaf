@@ -215,6 +215,10 @@ protected:
     // is how anything that wants to know finds out.
     bool last_data_checksum_ok = true;
 
+    // Header bytes 7/8 of the sector loadSector() last served.
+    uint8_t last_header7 = 0x0F;
+    uint8_t last_header8 = 0x0F;
+
     // A header naming a different track than the one that was decoded is worth
     // saying out loud once, not once per sector: a directory listing reads 19
     // of them, and on an image where the mapping really is off that would be 19
