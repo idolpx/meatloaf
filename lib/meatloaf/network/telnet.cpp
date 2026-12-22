@@ -374,7 +374,7 @@ std::shared_ptr<MStream> TELNETMFile::createStream(std::ios_base::openmode mode)
         return nullptr;
     }
 
-    auto inner = tcp_file->getSourceStream(mode);
+    auto inner = tcp_file->createStream(mode);
     if (inner == nullptr)
     {
         Debug_printv("telnet: no transport stream url[%s]", tcp_url.c_str());

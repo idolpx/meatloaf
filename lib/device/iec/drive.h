@@ -117,6 +117,7 @@ public:
     m_ptr = 0;
     m_len = 0;
     m_eos = false;
+    m_wouldBlock = false;
     m_position = position;
   }
 
@@ -127,6 +128,7 @@ protected:
   uint8_t  *m_data;
   size_t    m_len, m_ptr;
   size_t    m_position = 0;
+  bool      m_wouldBlock = false;
   std::string m_name;
 };
 

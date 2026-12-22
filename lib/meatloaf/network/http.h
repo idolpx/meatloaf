@@ -318,6 +318,8 @@ public:
         }
         if (!_responseBuffer.empty()) {
             uint32_t cnt = (uint32_t)_responseBuffer.size();
+            if (_statusRequested && _statusEnd < cnt) cnt = _statusEnd;
+            else if (_headersRequested && _headersEnd < cnt) cnt = _headersEnd;
             if (_responseBufPos >= cnt) return 0;
             return cnt - _responseBufPos;
         }
@@ -349,6 +351,10 @@ public:
         if (_session && _session->client) _session->client->_sequentialAccess = on;
     }
 
+    void setUtf8Mode(bool on) override {
+        _utf8Mode = on;
+    }
+
     bool handleCommand(const std::string& cmd);
     void performJsonQuery(const std::string& pointer);
 #if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
@@ -378,7 +384,9 @@ private:
 
     HTTPRequestContext ctx;
     FullModeState fullMode = FullModeState::SIMPLE;
+    bool _utf8Mode = false;
     bool _statusRequested = false;
+    bool _headersRequested = false;
     std::string _statusBuffer;
     uint32_t _statusPos = 0;
 

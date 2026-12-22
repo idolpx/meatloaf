@@ -701,7 +701,7 @@ bool Modem::doDial(const AtCommand &cmd, bool &reported)
     auto file = std::shared_ptr<MFile>(MFSOwner::File(url));
     std::shared_ptr<MStream> stream;
     if (file != nullptr)
-        stream = file->getSourceStream(std::ios_base::in | std::ios_base::out);
+        stream = file->createStream(std::ios_base::in | std::ios_base::out);
 
     // S7 is the Hayes "wait for carrier" register, in seconds. It has to be
     // applied BEFORE opening: a connecting stream obtains and connects its
