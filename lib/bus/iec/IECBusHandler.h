@@ -630,6 +630,7 @@ class IECBusHandler
 #if defined(IEC_FP_DREAMLOAD) && defined(IEC_IMPL_SOFTLOAD)
   bool dreamloadWait(bool atnNotCLK, bool state);
   bool receiveDreamloadByte(uint8_t &data);
+  bool receiveDreamloadByteOld(uint8_t &data);
   bool transmitDreamloadByte(uint8_t value);
   bool dreamloadSendBlock(const uint8_t *data);
   bool runDreamloadLoader();
