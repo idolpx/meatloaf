@@ -447,22 +447,40 @@ bool IECBusHandler::runWheelsStage1Loader(uint8_t rxtx, uint8_t variant)
     }
   m_currentDevice->unlisten();
 
-  while( ok )
-    {
-      m_currentDevice->talk(0);
-      m_inTask = false;
-      uint8_t n = m_currentDevice->read(m_buffer, 254);
-      m_inTask = true;
-      if( n==0 ) break;
+  uint8_t payload[254];
+  uint8_t next[254];
 
-      // the protocol moves whole 256-byte sectors; a short read is padded
-      for(uint16_t i=n; i<256; i++) m_buffer[i] = 0;
+  m_currentDevice->talk(0);
+  m_inTask = false;
+  uint8_t payloadLen = m_currentDevice->read(payload, 254);
+  m_inTask = true;
+
+  while( ok && payloadLen>0 )
+    {
+      // Peek the next block so a full final block is still marked as final.
+      uint8_t nextLen = 0;
+      if( payloadLen==254 )
+        {
+          m_currentDevice->talk(0);
+          m_inTask = false;
+          nextLen = m_currentDevice->read(next, 254);
+          m_inTask = true;
+        }
+
+      // Raw CBM sector layout: [next track, next sector, 254 data bytes].
+      // The C64 stage 1 loader copies bytes 2..255 and stops when byte 0 is 0.
+      m_buffer[0] = (nextLen==0) ? 0x00 : 0x01;
+      m_buffer[1] = (nextLen==0) ? payloadLen : 0xFE;
+      memcpy(m_buffer+2, payload, payloadLen);
+      if( payloadLen<254 ) memset(m_buffer+2+payloadLen, 0, 254-payloadLen);
 
       noInterrupts();
       ok = wheelsTransmitBuffer(rxtx, variant, m_buffer, 256);
       interrupts();
 
-      if( n < 254 ) break;
+      if( nextLen==0 ) break;
+      memcpy(payload, next, 254);
+      payloadLen = nextLen;
     }
 
   m_currentDevice->listen(0xE0);
