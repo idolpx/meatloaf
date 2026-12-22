@@ -67,6 +67,11 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
 
+## Commit messages
+
+Do not put attribution to Freebuff or any AI tool in commit messages. Do not add lines such as
+"🤖 Generated with Freebuff" or "Co-Authored-By: Freebuff <noreply@freebuff.com>".
+
 ## License header on new source files
 
 Every new source file Meatloaf authors (`.c`, `.cpp`, `.h`, `.hpp`, `.py`, `.sh`, under `lib/`,
