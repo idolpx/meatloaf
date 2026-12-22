@@ -347,18 +347,32 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
       return runWheelsStage2Loader(rxtx, variant);
 #endif
 
-#if defined(IEC_FP_ULTRABOOT) && defined(IEC_IMPL_SOFTLOAD)
+#if (defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_BOOZE)) && defined(IEC_IMPL_SOFTLOAD)
     case IEC_FLV_NONE:
       // A catch-all row: the M-E address matched but no CRC identified a
       // loader, so whoever handles it identifies itself from the command.
       // Each identifies itself from the command; the first one that claims
       // it wins.
+#if defined(IEC_FP_ULTRABOOT) && defined(IEC_IMPL_SOFTLOAD)
       if( runUltrabootLoader(cmd, cmdLen) ) return true;
+#endif
 #if defined(IEC_FP_SPINDLE) && defined(IEC_IMPL_SOFTLOAD)
       if( runSpindleLoader(cmd, cmdLen) ) return true;
 #endif
 #if defined(IEC_FP_SPARKLE) && defined(IEC_IMPL_SOFTLOAD)
       if( runSparkleLoader(cmd, cmdLen) ) return true;
+#endif
+#if defined(IEC_FP_BOOZE) && defined(IEC_IMPL_SOFTLOAD)
+      if( cmdLen>=7 )
+        {
+          uint16_t crc = 0xFFFF;
+          for(uint8_t i=5; i<cmdLen-2; i++) crc = iecCrc16Update(crc, cmd[i]);
+
+          if( (cmdLen==0x29 && (crc==0xe711 || crc==0xab17)) ||
+              (cmdLen==0x27 && crc==0xf674) ||
+              (cmdLen==0x26 && crc==0xf700) )
+            return runBoozeLoader();
+        }
 #endif
       return false;
 #endif
