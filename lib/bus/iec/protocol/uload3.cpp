@@ -157,7 +157,7 @@ bool RAMFUNC(IECBusHandler::transmitULoad3Byte)(uint8_t value)
   timer_reset();
   timer_start();
 
-  uint8_t v = ~value;
+  uint8_t v = value;
   uint32_t t = 14;
   for(uint8_t pair=0; pair<4; pair++)
     {
@@ -284,14 +284,13 @@ bool IECBusHandler::runULoad3Loader()
 
           if( !uload3TransferChain(track, sector, cmd==2) ) break;
         }
+      else if( cmd=='$' )
+        {
+          // the directory chain starts at the first directory block of a D64
+          if( !uload3TransferChain(18, 1, false) ) break;
+        }
       else
         {
-          // '$' asks for the directory chain, which needs the first block of
-          // the current directory. Nothing here can supply that for the media
-          // Meatloaf mounts -- it is only a fixed track/sector on a D64 -- so
-          // it is refused along with every other unknown command. A directory
-          // read under ULoad3 therefore fails cleanly instead of serving the
-          // wrong blocks.
           noInterrupts();
           transmitULoad3Byte(0xFF);
           interrupts();
