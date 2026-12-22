@@ -995,6 +995,10 @@ uint32_t HTTPMStream::read(uint8_t* buf, uint32_t size) {
                 _bodyCapture = cl.preservedPostResponse;
                 ctx.responseStatus = cl.lastRC;
             }
+            // The request is over. The client belongs to the session and lives
+            // longer than this stream: leaving our callback on it makes the
+            // next request to the same host write its headers to freed memory.
+            cl.setOnHeader([](char*, char*) -> int { return 0; });
             Debug_printv("BODY-CAPTURE: method=%s result=%zu bytes open=%d pend=%d pres=%zu post=%zu",
                 ctx.method.c_str(), _bodyCapture.size(), cl._is_open, cl._performPending,
                 cl.preservedPostResponse.size(), cl.postResponse.size());
