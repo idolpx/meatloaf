@@ -542,8 +542,12 @@ int WiFiManager::remove_duplicate_scan_results(wifi_ap_record_t scan_records[], 
 
 int WiFiManager::get_scan_result(uint8_t index, char ssid[32], uint8_t *rssi, uint8_t *channel, char bssid[18], uint8_t *encryption)
 {
-    if (index > _scan_record_count)
+    // >=: index == count read past the list (and dereferenced a null
+    // pointer when there had been no scan).
+    if (index >= _scan_record_count)
+    {
         return -1;
+    }
 
     wifi_ap_record_t *ap = &_scan_records[index];
 
@@ -897,6 +901,8 @@ void WiFiManager::_wifi_event_handler(void *arg, esp_event_base_t event_base,
             // the failure to it rather than trying the stored list.
             if (pFnWiFi->_joining)
             {
+                Debug_printf("WiFi join: disconnected, reason %d\r\n",
+                             event_data ? ((wifi_event_sta_disconnected_t *)event_data)->reason : -1);
                 if (pFnWiFi->_scan_in_progress == false && pFnWiFi->_reconnect_attempts < connection_attempts)
                 {
                     pFnWiFi->_reconnect_attempts++;
@@ -1123,6 +1129,12 @@ void WiFiManager::write_stored(const std::vector<std::pair<std::string, std::str
 
 int WiFiManager::join(const std::string &ssid, const std::string &password, bool save, uint32_t timeout_ms)
 {
+    // Disabled is a choice the user made: don't turn WiFi back on behind it.
+    if (!Config.get_wifi_enabled())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
     if (!_started)
     {
         start();
