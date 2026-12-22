@@ -96,8 +96,8 @@ bool IECBusHandler::waitForDiskChange()
 
   while( m_currentDevice->mediaGeneration()==gen )
     {
-      // the computer asserting ATN means it has given up waiting
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      // ATN high means the computer has given up waiting
+      if( readPinATN() || !isResetPinIdle() ) return false;
 
       // The swap comes from another task -- the console, the web UI, the SD
       // card being changed -- so this has to yield rather than spin, and it
