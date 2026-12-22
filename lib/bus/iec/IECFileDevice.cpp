@@ -843,40 +843,34 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
       if( len > m_writeBufferLen-6 ) len = m_writeBufferLen-6;
       m_fastload.memWrite(m_writeBuffer[3] | (m_writeBuffer[4]<<8), m_writeBuffer+6, len);
     }
-  else if( m_writeBufferLen>=5 && strncmp_P(cmd, PSTR("M-E"), 3)==0 )
+  else
     {
-      // read the CRC before memExec() rolls the state -- an M-E that resolves
-      // to no loader is the interesting case for adding a new one, and its CRC
-      // is the only evidence of which loader it was
-      flIsExec  = true;
-      flAddress = m_writeBuffer[3] | (m_writeBuffer[4]<<8);
-      flCrc     = m_fastload.crc();
-      flRxtx    = m_fastload.rxtx();
-      flVariant = m_fastload.memExec(flAddress, &flParam, &flMatched);
+      // M-E and U3..U8/UC..UH both run the handler lookup at an address. The
+      // CRC is read before memExec() rolls the state -- an exec that resolves
+      // to no loader is the interesting case for adding a new one, and its
+      // CRC is the only evidence of which loader it was.
+      auto runLoaderAt = [&](uint16_t address, bool catchAll)
+      {
+        flIsExec  = true;
+        flAddress = address;
+        flCrc     = m_fastload.crc();
+        flRxtx    = m_fastload.rxtx();
+        flVariant = m_fastload.memExec(address, &flParam, &flMatched, catchAll);
 
-      // a loader the user has turned off is reported but not started
-      if( flVariant!=IEC_FLV_NONE && !isFastLoaderEnabled(iecFastLoadFamily(flVariant)) )
-        { flDisabled = flVariant; flVariant = IEC_FLV_NONE; flMatched = false; }
-    }
-  else if( m_writeBufferLen>=2 && cmd[0]=='U' )
-    {
-      // U3..U8 / UC..UH jump to $0500+3*n in drive RAM. sd2iec runs the
-      // fastloader handler lookup for these just like an M-E (Maniac Mansion
-      // starts its loader with U3).
-      char u = cmd[1];
-      uint8_t n = 0xFF;
-      if( u>='3' && u<='8' ) n = u - '3';
-      else if( u>='C' && u<='H' ) n = u - 'C';
-      if( n!=0xFF )
+        // a loader the user has turned off is reported but not started
+        if( flVariant!=IEC_FLV_NONE && !isFastLoaderEnabled(iecFastLoadFamily(flVariant)) )
+          { flDisabled = flVariant; flVariant = IEC_FLV_NONE; flMatched = false; }
+      };
+
+      if( m_writeBufferLen>=5 && strncmp_P(cmd, PSTR("M-E"), 3)==0 )
+        runLoaderAt(m_writeBuffer[3] | (m_writeBuffer[4]<<8), true);
+      else
         {
-          flIsExec  = true;
-          flAddress = 0x0500 + n*3;
-          flCrc     = m_fastload.crc();
-          flRxtx    = m_fastload.rxtx();
-          flVariant = m_fastload.memExec(flAddress, &flParam, &flMatched);
-
-          if( flVariant!=IEC_FLV_NONE && !isFastLoaderEnabled(iecFastLoadFamily(flVariant)) )
-            { flDisabled = flVariant; flVariant = IEC_FLV_NONE; flMatched = false; }
+          uint16_t uaddr = iecFastLoadUserAddress(m_writeBuffer, m_writeBufferLen);
+          // U3..U8 / UC..UH jump to $0500+3*n in drive RAM (Maniac Mansion
+          // starts its loader with U3). Only a loader this upload identified
+          // can match; the $0500 catch-all rows must not claim the jump.
+          if( uaddr!=0 ) runLoaderAt(uaddr, false);
         }
     }
 #endif

@@ -2398,7 +2398,8 @@ bool D64MStream::seekPath(std::string path)
         // while the chain still has data (the boot program checksums the exact
         // file length). With _size 0 the growth in readFile() stops before the
         // last block, so walk the chain to get the real size instead.
-        if ( entry.blocks == 0 )
+        // An empty file (t == 0) has no chain to walk; its size stays 0.
+        if ( entry.blocks == 0 && t != 0 )
             _size = seekFileSize(t, s);
         else
             _size = (uint32_t)entry.blocks * (block_size - 2);

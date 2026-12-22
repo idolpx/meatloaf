@@ -451,6 +451,17 @@ static const uint16_t s_handlerTableLen = sizeof(s_handlerTable)/sizeof(s_handle
 // Indexed by IEC_FLV_*, for the same reason the name table is: a 54-case
 // switch cost the tightest ESP32 board its last bytes of iram0_2_seg. 0xFF
 // means the variant belongs to no family compiled into this build.
+uint16_t iecFastLoadUserAddress(const uint8_t *cmd, size_t len)
+{
+  if( len < 2 || (cmd[0] != 'U' && cmd[0] != 'u') ) return 0;
+  uint8_t u = cmd[1];
+  if( u >= '3' && u <= '8' ) return (uint16_t)(0x0500 + (u - '3') * 3);
+  if( u >= 'C' && u <= 'H' ) return (uint16_t)(0x0500 + (u - 'C') * 3);
+  if( u >= 'c' && u <= 'h' ) return (uint16_t)(0x0500 + (u - 'c') * 3);
+  return 0;
+}
+
+
 uint8_t iecFastLoadFamily(uint8_t variant)
 {
   static const uint8_t families[] = {
@@ -714,7 +725,7 @@ uint8_t IECFastLoadDetect::memWrite(uint16_t address, const uint8_t *data, size_
 }
 
 
-uint8_t IECFastLoadDetect::memExec(uint16_t address, uint8_t *param, bool *matched)
+uint8_t IECFastLoadDetect::memExec(uint16_t address, uint8_t *param, bool *matched, bool catchAll)
 {
   // A loader that uploads once and then starts twice (FC3, GEOS) sends the
   // second M-E with nothing in between, so this round detected nothing. Fall
@@ -728,6 +739,7 @@ uint8_t IECFastLoadDetect::memExec(uint16_t address, uint8_t *param, bool *match
   // names the loader in the log -- and leave "matched" false so the caller
   // falls back to the standard protocol.
   (void) address;
+  (void) catchAll;
   if( param ) *param = 0;
   if( matched ) *matched = false;
   uint8_t detected = m_detected;
@@ -742,7 +754,8 @@ uint8_t IECFastLoadDetect::memExec(uint16_t address, uint8_t *param, bool *match
   uint8_t variant = IEC_FLV_NONE;
   uint8_t want = m_detected;
   bool    hit  = false;
-  for(uint8_t pass=0; pass<2 && !hit; pass++)
+  const uint8_t passes = catchAll ? 2 : 1;
+  for(uint8_t pass=0; pass<passes && !hit; pass++)
     {
       for(uint16_t i=0; i<s_handlerTableLen; i++)
         if( want==s_handlerTable[i].variant && address==s_handlerTable[i].address )
@@ -775,6 +788,6 @@ const char *iecFastLoadName(uint8_t) { return "none"; }
 void IECFastLoadDetect::reset() {}
 void IECFastLoadDetect::setResident(uint8_t, uint8_t) {}
 uint8_t IECFastLoadDetect::memWrite(uint16_t, const uint8_t *, size_t) { return IEC_FLV_NONE; }
-uint8_t IECFastLoadDetect::memExec(uint16_t, uint8_t *) { return IEC_FLV_NONE; }
+uint8_t IECFastLoadDetect::memExec(uint16_t, uint8_t *, bool *, bool) { return IEC_FLV_NONE; }
 
 #endif // IEC_SUPPORT_SOFTLOAD
