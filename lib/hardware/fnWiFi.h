@@ -65,11 +65,29 @@ private:
     uint16_t _common_index = 0;
     std::vector<stored_wifi> _matched_wifis;
 
+    // Set while join() waits: a failed attempt ends the join instead of
+    // falling back to the stored list.
+    bool _joining = false;
+    bool _join_failed = false;
+
+    void write_stored(const std::vector<std::pair<std::string, std::string>> &networks);
+
 public:
     std::vector<std::string> get_network_names();
     std::vector<stored_wifi> get_stored_wifis();
     std::vector<stored_wifi> match_stored_with_network_wifis(std::vector<std::string> network_names, std::vector<stored_wifi> stored_wifis);
     void store_wifi(std::string ssid, std::string password);
+
+    // The one core under the console's "wifi" command (and BASIC's WIFI):
+    // join a network and wait for an address, save it only if that worked.
+    int join(const std::string &ssid, const std::string &password, bool save = true, uint32_t timeout_ms = 30000);
+    // The saved password for an SSID (current network first, then the stored list).
+    bool saved_password(const std::string &ssid, std::string &password);
+    // The saved networks, current first, then the stored list in order.
+    std::vector<std::string> saved_networks();
+    // Remove an SSID from the saved networks; returns how many entries went.
+    int forget(const std::string &ssid);
+    bool started() { return _started; };
 
     int retries;
 

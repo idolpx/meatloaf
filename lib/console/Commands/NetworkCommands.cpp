@@ -16,6 +16,8 @@
 
 //#include "../device/fuji.h"
 #include "fnWiFi.h"
+#include "fnSystem.h"
+#include "fnConfig.h"
 #ifdef ENABLE_ETHERNET
 #include "ethernet.h"
 #endif
@@ -24,6 +26,9 @@
 
 #include "../Console.h"
 #include "../../include/debug.h"
+#include "../../www/ws/activity.h"
+
+#include <algorithm>
 
 #ifdef ENABLE_CONSOLE_TCP
 #include "tcpsvr.h"
@@ -370,43 +375,300 @@ static int netstat(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
-static int scan(int argc, char **argv)
+// ------------------------------------------------------------------------
+// "wifi" -- every WiFi command under one name, built like "iec".
+// The work is in WiFiManager (join, forget, saved_networks); this only
+// parses and prints, so BASIC's WIFI can share it.
+// ------------------------------------------------------------------------
+
+static const char *WIFI_USAGE =
+    "Usage: wifi [scan|connect [<ssid|number> [password]]|disconnect|enable|disable|list|forget <ssid|number>]\r\n"
+    "Put an SSID with spaces in quotes: wifi connect \"Home Guest\" secret\r\n";
+
+static int wifiStatus()
 {
-    fnWiFi.scan_networks();
-    Serial.printf("Found following networks:\r\n");
-    std::vector<std::string> network_names = fnWiFi.get_network_names();
-    for (std::string _network_name: network_names)
+    Serial.printf("WiFi:      %s, %s\r\n",
+                  Config.get_wifi_enabled() ? "enabled" : "disabled",
+                  !fnWiFi.started() ? "off" : (fnWiFi.connected() ? "connected" : "not connected"));
+
+    if (fnWiFi.connected())
     {
-        uint8_t c_crc8 = esp_crc8_le(0, (uint8_t *)_network_name.c_str(), _network_name.length());
-        Serial.printf("[%03d] - %s\r\n", c_crc8, _network_name.c_str());
+        Serial.printf("SSID:      %s\r\n", fnWiFi.get_current_ssid().c_str());
+        Serial.printf("BSSID:     %s\r\n", fnWiFi.get_current_bssid_str().c_str());
+        wifi_ap_record_t ap = {};
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+        {
+            Serial.printf("Channel:   %u\r\n", ap.primary);
+            Serial.printf("RSSI:      %d dBm\r\n", ap.rssi);
+        }
+        Serial.printf("IP:        %s\r\n", fnSystem.Net.get_ip4_address_str().c_str());
+    }
+    else
+    {
+        Serial.printf("SSID:      %s\r\n", Config.have_wifi_info() ? Config.get_wifi_ssid().c_str() : "(none saved)");
+    }
+    Serial.printf("MAC:       %s\r\n", fnWiFi.get_mac_str().c_str());
+    Serial.printf("Saved:     %u network(s), see \"wifi list\"\r\n", (unsigned)fnWiFi.saved_networks().size());
+    return EXIT_SUCCESS;
+}
+
+static int wifiScan()
+{
+    if (!fnWiFi.started())
+    {
+        Serial.printf("WiFi is off: \"wifi enable\" first.\r\n");
+        return EXIT_FAILURE;
+    }
+    uint8_t count = fnWiFi.scan_networks();
+    Serial.printf("Found %u network(s). Connect by name or by number.\r\n", count);
+    for (uint8_t i = 0; i < count; i++)
+    {
+        char ssid[MAX_SSID_LEN + 1] = {};
+        uint8_t rssi = 0;
+        if (fnWiFi.get_scan_result(i, ssid, &rssi) != 0)
+        {
+            continue;
+        }
+        uint8_t crc = esp_crc8_le(0, (uint8_t *)ssid, strlen(ssid));
+        Serial.printf("[%03d] %4d dBm  %s\r\n", crc, (int8_t)rssi, ssid);
     }
     return EXIT_SUCCESS;
+}
+
+// A number from "wifi scan" names the network it was printed with, unless a
+// saved network is called exactly that.
+static std::string wifiScanName(const char *arg)
+{
+    std::string name = arg;
+    std::string unused;
+    if (fnWiFi.saved_password(name, unused))
+    {
+        return name;
+    }
+
+    char *end = nullptr;
+    long n = strtol(arg, &end, 10);
+    if (*arg != '\0' && *end == '\0' && n >= 0 && n <= 255)
+    {
+        std::string found = fnWiFi.get_network_name_by_crc8((uint8_t)n);
+        if (!found.empty())
+        {
+            return found;
+        }
+    }
+    return name;
+}
+
+static int wifiConnect(int argc, char **argv)
+{
+    std::string ssid;
+    std::string password;
+
+    if (argc > 4)
+    {
+        Serial.printf("Too many arguments. %s", WIFI_USAGE);
+        return EXIT_FAILURE;
+    }
+
+    if (argc < 3)
+    {
+        // No SSID: the saved network.
+        if (!Config.have_wifi_info())
+        {
+            Serial.printf("No network saved. %s", WIFI_USAGE);
+            return EXIT_FAILURE;
+        }
+        ssid = Config.get_wifi_ssid();
+        password = Config.get_wifi_passphrase();
+    }
+    else
+    {
+        ssid = wifiScanName(argv[2]);
+        if (argc == 4)
+        {
+            password = argv[3];
+        }
+        else if (fnWiFi.saved_password(ssid, password))
+        {
+            Serial.printf("Using the saved password.\r\n");
+        }
+        else
+        {
+            Serial.printf("No password: joining as an open network.\r\n");
+        }
+    }
+
+    if (ssid.empty() || ssid.length() > MAX_SSID_LEN || password.length() > MAX_PASSPHRASE_LEN)
+    {
+        Serial.printf("The SSID must be 1 to %d characters, the password at most %d.\r\n", MAX_SSID_LEN, MAX_PASSPHRASE_LEN);
+        return EXIT_FAILURE;
+    }
+
+    Serial.printf("Connecting to \"%s\"...\r\n", ssid.c_str());
+    int e = fnWiFi.join(ssid, password);
+    if (e == ESP_OK)
+    {
+        Serial.printf("Connected, IP %s. Saved.\r\n", fnSystem.Net.get_ip4_address_str().c_str());
+        notify_activity("wifi", "connected", ssid);
+        return EXIT_SUCCESS;
+    }
+
+    Serial.printf("Could not connect to \"%s\". Nothing saved.\r\n", ssid.c_str());
+    if (Config.have_wifi_info())
+    {
+        Serial.printf("Going back to \"%s\".\r\n", Config.get_wifi_ssid().c_str());
+    }
+    notify_activity("wifi", "failed", ssid);
+    return EXIT_FAILURE;
+}
+
+static int wifiDisconnect()
+{
+    if (fnWiFi.started())
+    {
+        fnWiFi.stop();
+    }
+    notify_activity("wifi", "disconnected");
+    Serial.printf("Disconnected. Settings kept: \"wifi connect\" reconnects.\r\n");
+    return EXIT_SUCCESS;
+}
+
+static int wifiEnable(bool enable)
+{
+    Config.store_wifi_enabled(enable);
+    Config.save();
+    if (enable && !fnWiFi.started())
+    {
+        fnWiFi.start();
+    }
+    else if (!enable && fnWiFi.started())
+    {
+        fnWiFi.stop();
+    }
+    notify_activity("wifi", enable ? "enabled" : "disabled");
+    Serial.printf("WiFi %s.\r\n", enable ? "enabled" : "disabled");
+    return EXIT_SUCCESS;
+}
+
+static int wifiList()
+{
+    std::vector<std::string> networks = fnWiFi.saved_networks();
+    if (networks.empty())
+    {
+        Serial.printf("No networks saved.\r\n");
+        return EXIT_SUCCESS;
+    }
+    bool have_current = Config.have_wifi_info();
+    for (size_t i = 0; i < networks.size(); i++)
+    {
+        Serial.printf("%2u  %s%s\r\n", (unsigned)(i + 1), networks[i].c_str(),
+                      (i == 0 && have_current) ? "  (current)" : "");
+    }
+    return EXIT_SUCCESS;
+}
+
+static int wifiForget(int argc, char **argv)
+{
+    if (argc != 3)
+    {
+        Serial.printf("Usage: wifi forget <ssid|number from \"wifi list\">\r\n");
+        return EXIT_FAILURE;
+    }
+
+    // A saved SSID by name first, then a number from "wifi list".
+    std::vector<std::string> networks = fnWiFi.saved_networks();
+    std::string ssid = argv[2];
+    if (std::find(networks.begin(), networks.end(), ssid) == networks.end())
+    {
+        char *end = nullptr;
+        long n = strtol(argv[2], &end, 10);
+        if (*argv[2] == '\0' || *end != '\0' || n < 1 || n > (long)networks.size())
+        {
+            Serial.printf("\"%s\" is not a saved network. See \"wifi list\".\r\n", argv[2]);
+            return EXIT_FAILURE;
+        }
+        ssid = networks[n - 1];
+    }
+
+    bool was_current = Config.have_wifi_info() && Config.get_wifi_ssid() == ssid;
+    fnWiFi.forget(ssid);
+    notify_activity("wifi", "forgot", ssid);
+    Serial.printf("Forgot \"%s\".\r\n", ssid.c_str());
+    if (was_current)
+    {
+        Serial.printf("No network is saved now. The connection stays until \"wifi disconnect\" or a reboot.\r\n");
+    }
+    return EXIT_SUCCESS;
+}
+
+static int wifi(int argc, char **argv)
+{
+    if (argc < 2)
+    {
+        return wifiStatus();
+    }
+
+    if (strcmp(argv[1], "scan") == 0)
+    {
+        return wifiScan();
+    }
+    else if (strcmp(argv[1], "connect") == 0)
+    {
+        return wifiConnect(argc, argv);
+    }
+    else if (strcmp(argv[1], "disconnect") == 0)
+    {
+        return wifiDisconnect();
+    }
+    else if (strcmp(argv[1], "enable") == 0)
+    {
+        return wifiEnable(true);
+    }
+    else if (strcmp(argv[1], "disable") == 0)
+    {
+        return wifiEnable(false);
+    }
+    else if (strcmp(argv[1], "list") == 0)
+    {
+        return wifiList();
+    }
+    else if (strcmp(argv[1], "forget") == 0)
+    {
+        return wifiForget(argc, argv);
+    }
+
+    Serial.printf("%s", WIFI_USAGE);
+    return EXIT_FAILURE;
+}
+
+// The old top-level commands: kept for a release, pointing at "wifi".
+static int scan(int argc, char **argv)
+{
+    Serial.printf("Note: \"scan\" is now \"wifi scan\" and will be removed in a later release.\r\n");
+    return wifiScan();
 }
 
 static int connect(int argc, char **argv)
 {
-    if (argc == 3)
+    Serial.printf("Note: \"connect\" is now \"wifi connect\" and will be removed in a later release.\r\n");
+    // Shift into wifi's argument layout: argv[0] "wifi", argv[1] "connect".
+    char *wargv[5] = { (char *)"wifi", (char *)"connect", nullptr, nullptr, nullptr };
+    int wargc = 2;
+    for (int i = 1; i < argc && wargc < 5; i++)
     {
-        std::string network = argv[1];
-        if (mstr::isNumeric(network)) {
-            // Find SSID by CRC8 Number
-            network = fnWiFi.get_network_name_by_crc8(std::stoi(argv[1]));
-        }
-        int e = ( fnWiFi.connect(network.c_str(), argv[2]) );
-
-        if ( e == ESP_OK)
-            fnWiFi.store_wifi(network, argv[2]);
-
-        return e;
+        wargv[wargc++] = argv[i];
     }
-
-    return fnWiFi.connect();
+    if (argc > 3)
+    {
+        wargc = 5; // too many: let wifiConnect say so
+    }
+    return wifiConnect(wargc, wargv);
 }
 
 static int disconnect(int argc, char **argv)
 {
-    fnWiFi.stop();
-    return EXIT_SUCCESS;
+    Serial.printf("Note: \"disconnect\" is now \"wifi disconnect\" and will be removed in a later release.\r\n");
+    return wifiDisconnect();
 }
 
 
@@ -440,6 +702,12 @@ namespace ESP32Console::Commands
     const ConsoleCommand getDisconnectCommand()
     {
         return ConsoleCommand("disconnect", &disconnect, "Disconnect from wifi");
+    }
+
+    const ConsoleCommand getWiFiCommand()
+    {
+        return ConsoleCommand("wifi", &wifi,
+            "Show/control WiFi. Usage: wifi [scan|connect [<ssid|number> [password]]|disconnect|enable|disable|list|forget <ssid|number>]");
     }
 
 #ifndef MIN_CONFIG
