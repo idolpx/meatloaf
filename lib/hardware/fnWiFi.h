@@ -80,6 +80,7 @@ public:
 
     // The one core under the console's "wifi" command (and BASIC's WIFI):
     // join a network and wait for an address, save it only if that worked.
+    // ESP_ERR_INVALID_STATE when WiFi is disabled.
     int join(const std::string &ssid, const std::string &password, bool save = true, uint32_t timeout_ms = 30000);
     // The saved password for an SSID (current network first, then the stored list).
     bool saved_password(const std::string &ssid, std::string &password);

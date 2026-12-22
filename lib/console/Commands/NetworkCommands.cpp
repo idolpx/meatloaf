@@ -387,9 +387,8 @@ static const char *WIFI_USAGE =
 
 static int wifiStatus()
 {
-    Serial.printf("WiFi:      %s, %s\r\n",
-                  Config.get_wifi_enabled() ? "enabled" : "disabled",
-                  !fnWiFi.started() ? "off" : (fnWiFi.connected() ? "connected" : "not connected"));
+    Serial.printf("WiFi:      %s\r\n",
+                  !Config.get_wifi_enabled() ? "disabled" : (fnWiFi.connected() ? "connected" : "disconnected"));
 
     if (fnWiFi.connected())
     {
@@ -416,7 +415,8 @@ static int wifiScan()
 {
     if (!fnWiFi.started())
     {
-        Serial.printf("WiFi is off: \"wifi enable\" first.\r\n");
+        Serial.printf(Config.get_wifi_enabled() ? "WiFi is disconnected: \"wifi connect\" first.\r\n"
+                                                : "WiFi is disabled: \"wifi enable\" first.\r\n");
         return EXIT_FAILURE;
     }
     uint8_t count = fnWiFi.scan_networks();
@@ -501,6 +501,12 @@ static int wifiConnect(int argc, char **argv)
     if (ssid.empty() || ssid.length() > MAX_SSID_LEN || password.length() > MAX_PASSPHRASE_LEN)
     {
         Serial.printf("The SSID must be 1 to %d characters, the password at most %d.\r\n", MAX_SSID_LEN, MAX_PASSPHRASE_LEN);
+        return EXIT_FAILURE;
+    }
+
+    if (!Config.get_wifi_enabled())
+    {
+        Serial.printf("WiFi is disabled: \"wifi enable\" first.\r\n");
         return EXIT_FAILURE;
     }
 
