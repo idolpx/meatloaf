@@ -683,7 +683,7 @@ class IECBusHandler
 
 #if defined(IEC_FP_N0SDOS) && defined(IEC_IMPL_SOFTLOAD)
   bool receiveN0SDOSByte(uint8_t &data);
-  bool transmitN0SDOSByte(uint8_t value);
+  bool transmitN0SDOSByte(uint8_t value, bool detectRequest = false);
   bool sendN0SDOSBlock(uint8_t header, const uint8_t *payload, uint8_t count, bool *aborted);
   bool runN0SDOSLoader();
 #endif
