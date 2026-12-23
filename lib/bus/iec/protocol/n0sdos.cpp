@@ -16,28 +16,41 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 // -----------------------------------------------------------------------------
 //
-// N0SDOS file read. Ported from sd2iec's fl-n0sdos.c, with the send timing
-// from its AVR assembly (n0sdos_send_byte). GPL v2, Ingo Korb.
+// N0SDOS F128 file read. The computer sends one request byte; the low seven
+// bits select file NN.GA (two uppercase hex digits). The drive answers with
+// 254-byte blocks:
+//   - full block: header 0x00, then 254 bytes
+//   - last partial block: header byte_count+2, then byte_count bytes
+//   - end of file (empty file or exact multiple): header 0x01
 //
-// The two directions are not alike. Receiving a file name is fully
-// handshaked -- the computer moves whichever of CLK/DATA carries the bit, we
-// acknowledge on the OTHER line, and both are released again -- so it carries
-// no timing at all. Sending is clocked by us: after the computer raises CLK,
-// bit pairs go out at 9, 17, 25 and 33 us, CLK carrying the even bits.
+// After a partial block the computer stops reading and returns to its loader;
+// the drive must release the bus and wait for the next request, not send an
+// unsolicited end marker.
 //
-// There is no length and no end marker in the data stream. The loader sends
-// 254-byte blocks until the computer raises CLK to say it has enough, and at
-// end of file it keeps re-sending the last block rather than stopping -- that
-// is what the original does, and the computer is the side that knows when the
-// file is complete.
+// Receiving is fully handshaked, like the 1541 sender: the computer pulls one
+// line low to present a bit (DATA low = 0, CLK low = 1), the drive
+// acknowledges on the other line, the computer releases its line and the
+// drive releases the acknowledge. Bits arrive most significant first.
+//
+// Sending follows the 1541 sender: four line states, 8 us apart, taken from
+// the table below (bit 3 drives CLK low, bit 1 drives DATA low). The computer
+// starts each byte by pulling DATA low after the drive raises CLK. When the
+// computer has read enough it stops answering; the drive closes the file and
+// waits for the next request.
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
 
 #if defined(IEC_FP_N0SDOS) && defined(IEC_IMPL_SOFTLOAD)
 
-// Receive one byte, least significant bit first. Returns false when the
-// computer asserts ATN, which is how it ends the session.
+static const uint8_t s_n0sdosLineTable[16] =
+{
+  0x0F, 0x07, 0x0D, 0x05, 0x0B, 0x03, 0x09, 0x01,
+  0x0E, 0x06, 0x0C, 0x04, 0x0A, 0x02, 0x08, 0x00
+};
+
+// Receive one byte, most significant bit first. Returns false when the
+// computer asserts ATN or the board is reset, which ends the session.
 bool RAMFUNC(IECBusHandler::receiveN0SDOSByte)(uint8_t &data)
 {
   uint8_t value = 0;
@@ -48,39 +61,56 @@ bool RAMFUNC(IECBusHandler::receiveN0SDOSByte)(uint8_t &data)
 
   for(uint8_t i=0; i<8; i++)
     {
-      // wait for either line to go low -- whichever it is carries the bit
-      bool clk, dat;
+      bool bit;
+
+      // wait for the computer to pull one line low: DATA low = 0, CLK low = 1
       while( true )
         {
           if( !readPinATN() || !isResetPinIdle() ) return false;
-          clk = readPinCLK();
-          dat = readPinDATA();
-          if( !clk || !dat ) break;
+          bool clkLow  = !readPinCLK();
+          bool dataLow = !readPinDATA();
+          // Ignore a state where both lines are low at once (for example a
+          // residual handshake edge) until exactly one line presents the bit.
+          if( clkLow != dataLow ) { bit = clkLow; break; }
 #ifdef ESP_PLATFORM
           if( !timer_less_than(IWDT_FEED_TIME) )
             { interrupts(); noInterrupts(); timer_reset(); }
 #endif
         }
 
-      value >>= 1;
-      if( !dat ) value |= 0x80;
+      value = (uint8_t)((value << 1) | (bit ? 1 : 0));
 
-      // acknowledge on the line the computer did NOT use
-      if( dat ) writePinDATA(LOW); else writePinCLK(LOW);
+      // acknowledge on the line the computer did not use
+      if( bit ) writePinDATA(LOW); else writePinCLK(LOW);
       delayMicrosecondsISafe(2);
 
-      // wait for the computer to acknowledge in turn, i.e. for at least one
-      // line to come back up
-      while( true )
+      // wait for the computer to release its line
+      if( bit )
         {
-          if( !readPinATN() || !isResetPinIdle() ) return false;
-          if( readPinCLK() || readPinDATA() ) break;
+          while( true )
+            {
+              if( !readPinATN() || !isResetPinIdle() ) return false;
+              if( readPinCLK() ) break;
 #ifdef ESP_PLATFORM
-          if( !timer_less_than(IWDT_FEED_TIME) )
-            { interrupts(); noInterrupts(); timer_reset(); }
+              if( !timer_less_than(IWDT_FEED_TIME) )
+                { interrupts(); noInterrupts(); timer_reset(); }
 #endif
+            }
+        }
+      else
+        {
+          while( true )
+            {
+              if( !readPinATN() || !isResetPinIdle() ) return false;
+              if( readPinDATA() ) break;
+#ifdef ESP_PLATFORM
+              if( !timer_less_than(IWDT_FEED_TIME) )
+                { interrupts(); noInterrupts(); timer_reset(); }
+#endif
+            }
         }
 
+      // release the acknowledge
       writePinCLK(HIGH);
       writePinDATA(HIGH);
       delayMicrosecondsISafe(2);
@@ -93,42 +123,88 @@ bool RAMFUNC(IECBusHandler::receiveN0SDOSByte)(uint8_t &data)
 
 bool RAMFUNC(IECBusHandler::transmitN0SDOSByte)(uint8_t value)
 {
-  writePinCLK(HIGH);
+  uint8_t pLow  = s_n0sdosLineTable[value & 0x0F];
+  uint8_t qLow  = (uint8_t)((pLow << 1) & 0x0F);
+  uint8_t pHigh = s_n0sdosLineTable[(value >> 4) & 0x0F];
+  uint8_t qHigh = (uint8_t)((pHigh << 1) & 0x0F);
+
+  // The computer waits for CLK high in L5694. Hold it low while we get ready,
+  // then release it and wait for the computer's DATA low start pulse.
   writePinDATA(HIGH);
+  writePinCLK(LOW);
+  delayMicrosecondsISafe(10);
+  writePinCLK(HIGH);
 
   timer_init();
   timer_reset();
   timer_start();
 
-  while( !readPinCLK() )
+  while( readPinDATA() )
     {
-      if( !isResetPinIdle() ) return false;
+      if( !readPinATN() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
 #endif
     }
 
+  // The 1541 writes the first state about 9 us after DATA goes low, then one
+  // state every 8 us. bit3 of a table value is CLK, bit1 is DATA; a set bit
+  // drives the line low.
   timer_reset();
   timer_start();
 
-  // bit 0 goes to CLK and bit 1 to DATA, and unlike ULoad3 the byte is NOT
-  // inverted first -- so here a set bit is an ASSERTED line
-  uint32_t t = 9;
-  for(uint8_t pair=0; pair<4; pair++)
+  timer_wait_until(9);
+  writePinCLK(!(pLow & 0x08));
+  writePinDATA(!(pLow & 0x02));
+
+  timer_wait_until(17);
+  writePinCLK(!(qLow & 0x08));
+  writePinDATA(!(qLow & 0x02));
+
+  timer_wait_until(25);
+  writePinCLK(!(pHigh & 0x08));
+  writePinDATA(!(pHigh & 0x02));
+
+  timer_wait_until(33);
+  writePinCLK(!(qHigh & 0x08));
+  writePinDATA(!(qHigh & 0x02));
+
+  // Idle state after a byte: CLK low, DATA high.
+  timer_wait_until(43);
+  writePinCLK(LOW);
+  writePinDATA(HIGH);
+
+  return true;
+}
+
+
+// Send one block header and payload. Returns false when the computer stops
+// answering (it has read enough for this request) or aborts via ATN/reset.
+bool RAMFUNC(IECBusHandler::sendN0SDOSBlock)(uint8_t header,
+                            const uint8_t *payload, uint8_t count, bool *aborted)
+{
+  *aborted = false;
+
+  if( !transmitN0SDOSByte(header) )
     {
-      timer_wait_until(t);
-      writePinCLK (!(value & 1));
-      writePinDATA(!(value & 2));
-      value >>= 2;
-      t += 8;
+      if( !readPinATN() || !isResetPinIdle() ) *aborted = true;
+      return false;
     }
 
-  // finish with CLK released and DATA asserted
-  timer_wait_until(t-3);
-  writePinCLK(HIGH);
-  writePinDATA(LOW);
-  timer_wait_until(t+3);
+  for(uint8_t i=0; i<count; i++)
+    {
+      if( !readPinATN() || !isResetPinIdle() )
+        {
+          *aborted = true;
+          return false;
+        }
+      if( !transmitN0SDOSByte(payload[i]) )
+        {
+          if( !readPinATN() || !isResetPinIdle() ) *aborted = true;
+          return false;
+        }
+    }
 
   return true;
 }
@@ -139,49 +215,65 @@ bool IECBusHandler::runN0SDOSLoader()
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
 
+  // Let the M-E command finish releasing the bus before looking for the
+  // computer's L5720 start.
   writePinCLK(HIGH);
-  writePinDATA(LOW);
-  delay(10);
+  writePinDATA(HIGH);
+  delayMicrosecondsISafe(200);
 
   while( readPinATN() )
     {
-      // receive a file name of up to 7 characters, terminated by a NUL
-      writePinCLK(HIGH);
-      writePinDATA(HIGH);
-      delayMicrosecondsISafe(2);
-
-      char name[9];
-      uint8_t n = 0;
-      bool ok = true;
-      for(; n<7; n++)
+      // The computer pulls a line low when it enters L5720, then waits for
+      // both lines low. Pull both low briefly and release so it can send.
+      while( readPinCLK() && readPinDATA() )
         {
-          uint8_t c;
-          noInterrupts();
-          ok = receiveN0SDOSByte(c);
-          interrupts();
-          if( !ok ) break;
-          if( c==0 ) break;
-          name[n] = (char) c;
+          if( !readPinATN() || !isResetPinIdle() ) goto leave;
         }
-      if( !ok ) break;
-
-      // a name that fills the field is treated as a prefix
-      if( n==7 ) name[n++] = '*';
 
       writePinCLK(LOW);
       writePinDATA(LOW);
+      delayMicrosecondsISafe(25);
+      writePinCLK(HIGH);
+      writePinDATA(HIGH);
+
+      // The computer starts the first request bit shortly after both lines
+      // are released. Wait only a short settle time while both lines are
+      // high; if a bit is already presented, receive it immediately.
+      uint8_t settle = 0;
+      while( readPinCLK() && readPinDATA() && settle<3 )
+        {
+          if( !readPinATN() || !isResetPinIdle() ) goto leave;
+          delayMicrosecondsISafe(5);
+          settle++;
+        }
+
+      uint8_t req;
+      bool ok;
+      noInterrupts();
+      ok = receiveN0SDOSByte(req);
+      interrupts();
+      if( !ok ) break;
+
+      // C64 waits for CLK high before starting a byte. Hold CLK low while
+      // the file is opened and the first block is read so it cannot start
+      // reading early.
+      writePinCLK(LOW);
+      writePinDATA(HIGH);
+
+      char name[9];
+      snprintf(name, sizeof(name), "%02X.GA*", req & 0x7F);
 
       // open the file on channel 0
       m_currentDevice->listen(0xF0);
-      ok = (n>0);
-      for(uint8_t i=0; i<n && ok; i++)
+      ok = true;
+      for(uint8_t i=0; name[i] && ok; i++)
         {
           int8_t w;
           while( (w = m_currentDevice->canWrite())<0 )
             if( !isResetPinIdle() ) { ok = false; break; }
 
           if( ok && w>0 )
-            m_currentDevice->write(name[i], i==n-1);
+            m_currentDevice->write(name[i], name[i+1]==0);
           else
             ok = false;
         }
@@ -192,41 +284,80 @@ bool IECBusHandler::runN0SDOSLoader()
       uint8_t got = ok ? m_currentDevice->read(m_buffer, 254) : 0;
       m_inTask = true;
 
+      // A missing file and an empty file both end the transfer with 0x01.
       if( got==0 )
         {
+          bool aborted;
           noInterrupts();
-          transmitN0SDOSByte(0xFF);   // no such file
+          sendN0SDOSBlock(0x01, m_buffer, 0, &aborted);
           interrupts();
+          writePinCLK(HIGH);
+          writePinDATA(HIGH);
+          m_currentDevice->listen(0xE0);
+          m_currentDevice->unlisten();
+          if( aborted ) break;
+          if( !readPinATN() ) break;
           continue;
         }
 
-      noInterrupts();
-      ok = transmitN0SDOSByte(0x00);  // file is open
-      interrupts();
-      if( !ok ) break;
-
-      // Stream 254-byte blocks until the computer raises CLK. At end of file
-      // the same block is sent again rather than stopping -- see the header
-      // comment; the computer is the side that knows when it has enough.
-      bool last = (got < 254);
-      while( true )
+      bool done = false;
+      while( !done )
         {
-          noInterrupts();
-          for(uint8_t i=0; i<254; i++)
-            {
-              if( readPinCLK() || !readPinATN() ) { ok = false; break; }
-              if( !transmitN0SDOSByte(m_buffer[i]) ) { ok = false; break; }
-            }
-          interrupts();
-          if( !ok ) break;
+          uint8_t header;
+          uint8_t count;
 
-          if( !last )
+          if( got==254 )
             {
-              m_currentDevice->talk(0);
-              m_inTask = false;
-              got = m_currentDevice->read(m_buffer, 254);
-              m_inTask = true;
-              last = (got < 254);
+              header = 0x00;
+              count = 254;
+            }
+          else
+            {
+              header = (uint8_t)(got + 2);
+              count = got;
+            }
+
+          bool aborted;
+          noInterrupts();
+          ok = sendN0SDOSBlock(header, m_buffer, count, &aborted);
+          interrupts();
+          if( !ok )
+            {
+              // The computer has finished this request and moved on, or
+              // aborted the session.
+              if( aborted ) break;
+              done = true;
+              break;
+            }
+
+          if( got<254 )
+            {
+              // The computer has read the last partial block and is waiting
+              // for CLK high at the template exit. Release the bus; it does
+              // not request an end marker for this file.
+              writePinCLK(HIGH);
+              writePinDATA(HIGH);
+              done = true;
+              break;
+            }
+
+          // A full block is always followed by a read; an exact multiple of
+          // 254 gives got==0, which sends the 0x01 end marker.
+          m_currentDevice->talk(0);
+          m_inTask = false;
+          got = m_currentDevice->read(m_buffer, 254);
+          m_inTask = true;
+
+          if( got==0 )
+            {
+              bool endAborted;
+              noInterrupts();
+              sendN0SDOSBlock(0x01, m_buffer, 0, &endAborted);
+              interrupts();
+              writePinCLK(HIGH);
+              writePinDATA(HIGH);
+              if( endAborted ) break;
+              done = true;
             }
         }
 
@@ -237,6 +368,7 @@ bool IECBusHandler::runN0SDOSLoader()
       if( !readPinATN() ) break;
     }
 
+leave:
   writePinCLK(HIGH);
   writePinDATA(HIGH);
   setATNInterruptEnabled(atnInterruptWasEnabled);
