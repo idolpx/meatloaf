@@ -638,6 +638,57 @@ person. Screenshots still work — see below.
 
 ---
 
+## Joystick and Matrix Input (Games)
+
+The keyboard buffer at $0277 does nothing in most games: they scan CIA#1
+directly, not the KERNAL buffer. Use the U64's matrix input endpoint for
+joystick and keyboard input in games and other programs that read the matrix:
+
+```
+POST /v1/machine:input
+```
+
+JSON body: `{"events": [ ... ]}`. One event per entry:
+
+| Event | Body | Effect |
+|-------|------|--------|
+| Joystick press | `{"kind":"joystick","port":2,"inputs":["fire"],"transition":"press"}` | Hold one or more joystick inputs |
+| Joystick tap | `{"kind":"joystick","port":2,"inputs":["fire"],"transition":"tap"}` | Press and release quickly |
+| Keyboard | `{"kind":"keyboard","inputs":["space"],"transition":"tap"}` | Tap or press a keyboard key by name |
+| Release all | `{"kind":"release_all"}` | Release every held joystick and keyboard input |
+
+- **Port 2 is the standard game port** ("port": 2). Port 1 works the same way.
+- Joystick input names: `up`, `down`, `left`, `right`, `fire`. Put several in
+  the `inputs` list to press them together (e.g. `["right","fire"]`).
+- Keyboard key names are lowercase names like `space`, `return`, `f1`, `a`.
+  This path works during games and menus where the keyboard buffer does not.
+- **For games, use `press`, hold, then `release_all`.** A game polls the
+  joystick once per frame; a `tap` can fall between polls and be missed.
+  Measured on hardware 2026-12-23: a `tap` on port 2 fire did not start the
+  game, while `press` held 0.5 s then `release_all` worked every time.
+- `release_all` is its own body with one event: `{"events":[{"kind":"release_all"}]}`.
+  Always send it after a `press`, or the input stays held.
+- Same rule as with screenshots: do not send input while an IEC transfer is
+  running (see "Do not poll the U64 while an IEC transfer is running").
+
+### Command line
+
+```bash
+# Hold joystick port 2 fire for 0.5 s, then release all inputs
+python3 scripts/meatloaf_debug.py joystick fire
+
+# Hold right + fire on port 2 for 1 s
+python3 scripts/meatloaf_debug.py joystick right fire --hold 1.0
+
+# Quick tap (fire only) - use only when the game polls fast enough
+python3 scripts/meatloaf_debug.py joystick fire --tap
+```
+
+In Python (`U64Remote`): `joystick(["fire"], port=2, hold=0.5)`,
+`machine_input({"events": [...]})`, `release_inputs()`.
+
+---
+
 ## Screen Capture (PNG)
 
 `screen` returns text only. `screenshot` renders what the VIC shows to a PNG
