@@ -818,9 +818,20 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
     {
         size_t tail = path.find_first_of("?#");
         std::string head = (tail == std::string::npos) ? path : path.substr(0, tail);
+        // Start after a scheme's "://": an authority with no host
+        // ("tcp://:6400", a listener) would otherwise lose the colon before
+        // its port and read as host "6400".
+        size_t from = 0;
+        size_t scheme_end = head.find("://");
+        if (scheme_end != std::string::npos && head.find('/') == scheme_end + 1)
+        {
+            from = scheme_end + 3;
+        }
         size_t sep;
-        while ((sep = head.find("/:")) != std::string::npos)
+        while ((sep = head.find("/:", from)) != std::string::npos)
+        {
             head.erase(sep + 1, 1);
+        }
         path = (tail == std::string::npos) ? head : head + path.substr(tail);
     }
 
