@@ -206,8 +206,12 @@ std::string PeoplesUrlParser::root(void)
     if ( scheme.size() )
         root = scheme + ":";
 
-    if ( host.size() )
+    // A port with no host (tcp://:6400, a listener) still needs the "//", or
+    // the rebuilt url ("tcp::6400/") parses back with no port at all.
+    if ( host.size() || port.size() )
+    {
         root += "//";
+    }
 
     if ( user.size() )
     {

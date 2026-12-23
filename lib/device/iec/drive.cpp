@@ -62,6 +62,12 @@
 #include "../../../include/cbm_defines.h"
 #include "Esp.h"
 #include "../../bus/iec/iec.h"
+#include "GOCartLink.h"
+#ifdef PIN_GOCART_CS
+#include <driver/gpio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
 
 // Buffering data when reading/writing streams because during regular (non-fastloader)
 // transmissions, the read/write functions are called for each single byte at a time and
@@ -164,6 +170,7 @@ uint8_t iecChannelHandler::read(uint8_t *data, uint8_t n)
 
         m_ptr = 0;
         m_len = 0;
+        m_wouldBlock = false;
 
         uint8_t st = readBufferData();
         if( st!=ST_OK )
@@ -174,10 +181,15 @@ uint8_t iecChannelHandler::read(uint8_t *data, uint8_t n)
         // If readBufferData filled nothing, stream is exhausted — latch EOS here
         // rather than relying on m_stream->eos() which can be transiently inconsistent
         // (e.g. HTTP complete() flag racing with the ESP-IDF event loop).
+        // Non-blocking streams that returned _MEAT_NO_DATA_AVAIL set m_wouldBlock so
+        // an empty poll yields 0 bytes without permanently closing the channel.
         if( m_len == 0 )
         {
-            //Debug_printv("EOS latched: m_ptr[%d] m_len[%d]", m_ptr, m_len);
-            m_eos = true;
+            if( !m_wouldBlock )
+            {
+                //Debug_printv("EOS latched: m_ptr[%d] m_len[%d]", m_ptr, m_len);
+                m_eos = true;
+            }
             return 0;
         }
     }
@@ -277,7 +289,10 @@ iecChannelHandlerFile::~iecChannelHandlerFile()
         MFSOwner::invalidateConfigCache();
 
     double cps = m_byteCount / seconds;
-    Debug_printv("%s %lu bytes in %0.2f seconds @ %0.2f B/s", m_stream->mode == std::ios_base::in ? "Sent" : "Received", m_byteCount, seconds, cps);
+    const char *dir = (m_stream->mode == std::ios_base::in) ? "Sent"
+                    : (m_stream->mode == std::ios_base::out) ? "Received"
+                    : "Transferred";
+    Debug_printv("%s %lu bytes in %0.2f seconds @ %0.2f B/s", dir, m_byteCount, seconds, cps);
 
     // "Sent" (mode == in) is a LOAD from the C64's perspective.
     if( m_stream->mode == std::ios_base::in && m_byteCount > 0 )
@@ -318,17 +333,29 @@ uint8_t iecChannelHandlerFile::write(uint8_t *data, uint8_t n) {
         uint64_t t = esp_timer_get_time();
         size_t written = m_stream->write(data, n);
         m_transportTimeUS += (esp_timer_get_time() - t);
+        // Guard against streams returning (uint32_t)-1 on failure: clamping to 0
+        // avoids corrupting counters or truncating -1 to 255 on return.
+        if (written > n) {
+            written = 0;
+        }
         m_byteCount += written;
         // This path returns without reaching iecChannelHandler::write(), so
         // the channel position has to be advanced here too.
         m_position += written;
+        if (written < n || m_stream->error()) {
+            Debug_printv("Error: direct write failed: written[%u] < n[%u] err[%u]",
+                         (unsigned)written, (unsigned)n, (unsigned)m_stream->error());
+            m_drive->setStatusCode(ST_WRITE_VERIFY);
+            return (uint8_t)written;
+        }
         // Clear EOS and reset the IEC buffer so the next readBufferData()
         // refills from the stream's freshly-positioned cursor.
         // Mode-switch commands (r-h, r-b, status) reposition the stream's
         // internal _responseBufPos — stale m_data bytes must be discarded.
         // A stream whose read side is a separate flow of messages (ws://)
-        // opts out: what is buffered is data the server already sent, and
-        // dropping it would lose part of a line (see discardsReadAheadOnWrite).
+        // or raw bidirectional socket (tcp://) opts out: what is buffered is
+        // data the server already sent, and dropping it would lose bytes
+        // (see discardsReadAheadOnWrite).
         if (m_stream->discardsReadAheadOnWrite())
         {
             m_ptr = 0;
@@ -338,7 +365,7 @@ uint8_t iecChannelHandlerFile::write(uint8_t *data, uint8_t n) {
             // can't leak into the next readBufferData refill.
             memset(m_data, 0, BUFFER_SIZE);
         }
-        return written;
+        return (uint8_t)written;
     }
     return iecChannelHandler::write(data, n);
 }
@@ -357,8 +384,10 @@ uint8_t iecChannelHandlerFile::writeBufferData()
         uint64_t t = esp_timer_get_time();
         size_t n = m_stream->write(m_data, m_len);
         m_transportTimeUS += (esp_timer_get_time()-t);
+        if (n > m_len)
+            n = 0;
         m_byteCount += n;
-        if( n<m_len )
+        if( n<m_len || m_stream->error() )
         {
             Debug_printv("Error: write failed: n[%d] < m_len[%d]", n, m_len);
             return ST_WRITE_VERIFY;
@@ -401,18 +430,31 @@ uint8_t iecChannelHandlerFile::readBufferData()
 
         // try to fill buffer
         m_len = 0;
+        m_wouldBlock = false;
         do 
         {
             uint64_t t = esp_timer_get_time();
             uint32_t got = m_stream->read(m_data+m_len, BUFFER_SIZE-m_len);
             m_transportTimeUS += (esp_timer_get_time()-t);
 
+            if (got == _MEAT_NO_DATA_AVAIL) {
+                // Non-blocking stream has no bytes ready right now. Deliver
+                // whatever already arrived; if nothing did, leave m_eos unset
+                // so the next read polls again.
+                if (m_len == 0)
+                    m_wouldBlock = true;
+                break;
+            }
             if (got == 0) {
                 // Network streams in full-mode HTTP may return 0 when a
-                // mode region is exhausted (headers done, body waiting).
-                // Just break — the C64's next mode-switch command will
-                // clear m_eos and trigger a fresh refill.
+                // mode region is exhausted (headers done, body waiting), and
+                // raw sockets return 0 on peer close or transport error.
                 break;
+            }
+            if (got > BUFFER_SIZE - m_len) {
+                Debug_printv("Error: read returned invalid count: got[%lu]", (unsigned long)got);
+                m_eos = true;
+                return ST_DRIVE_NOT_READY;
             }
             m_len += got;
 
@@ -425,16 +467,27 @@ uint8_t iecChannelHandlerFile::readBufferData()
             }
 
             if (m_stream->error()) {
-                Debug_printv("Error: read failed: got[%d]", got);
+                Debug_printv("Error: read failed: got[%lu]", (unsigned long)got);
                 return ST_DRIVE_NOT_READY;
             }
         } while( m_len<BUFFER_SIZE && !m_stream->eos() );
 
         m_byteCount += m_len;
 
-        // If we filled nothing, the stream is exhausted (do-while broke on eos/error).
-        // Latch without re-querying m_stream->eos() — HTTP complete() can be transiently false.
-        if( m_len == 0 )
+        // If nothing was buffered and the stream recorded a transport error,
+        // surface it on channel 15 and latch EOS. (If bytes were already
+        // buffered before the error, deliver them first; the next refill sees
+        // m_len == 0 with m_stream->error() still set.)
+        if (m_len == 0 && m_stream->error()) {
+            m_eos = true;
+            Debug_printv("Error: read failed: err[%u]", (unsigned)m_stream->error());
+            return ST_DRIVE_NOT_READY;
+        }
+
+        // If we filled nothing and weren't merely waiting for non-blocking
+        // data, latch EOS without re-querying m_stream->eos() — HTTP complete()
+        // can be transiently false.
+        if( m_len == 0 && !m_wouldBlock )
             m_eos = true;
     }
 
@@ -1272,6 +1325,57 @@ void iecDrive::begin()
     // invoke reloadConfig() explicitly once WiFi is up (see main.cpp).
 }
 
+#ifdef PIN_GOCART_CS
+// LOAD of a CRT file with a GOCart.64 cartridge connected: the file is sent to
+// the cartridge, that stores and starts it. The C64 waits in the LOAD until the
+// cartridge resets it.
+// Returns false if there is no cartridge: the file is loaded as any other one.
+// Otherwise error is empty if the cartridge is starting
+static bool gocartLoad(MFile *f, const std::string &path, std::string &error)
+{
+    GOCartLink link;
+    if( !link.begin() || !link.present() )
+    {
+        Debug_printv("GOCart.64: %s", link.error().c_str());
+        return false;
+    }
+
+    auto stream = f->getSourceStream(std::ios_base::in);
+    if( stream==nullptr || !stream->isOpen() )
+    {
+        error = "CANNOT READ FILE";
+        return true;
+    }
+
+    std::string name = GOCartLink::nameFromPath(path);
+    Debug_printv("GOCart.64: sending [%s] size[%lu]", name.c_str(), (unsigned long) stream->size());
+
+    // Stop at STARTING: this task must be back on the bus to see the RESET
+    stream->setSequentialAccess(true);
+    bool ok = link.send(name, stream->size(), true,
+        [&](uint8_t *buf, uint32_t n) { return stream->read(buf, n); }, nullptr, false);
+    stream->setSequentialAccess(false);
+    stream->close();
+
+    Debug_printv("GOCart.64: %s, %lu transactions, %lu without answer", ok ? "starting" : link.error().c_str(),
+                 (unsigned long) link.transactions(), (unsigned long) link.lost());
+    if( !ok )
+    {
+        error = link.error();
+        for( auto &c : error ) c = toupper((unsigned char) c);
+        return true;
+    }
+
+#if defined(IEC_HAS_RESET) && !defined(IEC_SPLIT_RESET)
+    // Keep the C64 waiting until the RESET (some ms), or it would print an error
+    // before. IECBusHandler::task() handles the RESET as soon as open() returns
+    for( int i=0; i<100 && gpio_get_level(PIN_IEC_RESET)!=0; i++ )
+        vTaskDelay(1);
+#endif
+    return true;
+}
+#endif
+
 bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 {
     Debug_printv("iecDrive::open(#%d, %d, \"%s\")", m_devnr, channel, cname);
@@ -1623,6 +1727,21 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                             full_path += '/'; full_path += f->pathInStream;
                         }
 
+#ifdef PIN_GOCART_CS
+                        // Channel 0 only (LOAD): copy programs still read the file
+                        if( channel==0 && mode==std::ios_base::in && mstr::endsWith(full_path, ".crt", false) )
+                        {
+                            std::string error;
+                            if( gocartLoad(f, full_path, error) )
+                            {
+                                if( !error.empty() )
+                                    setStatusCode(ST_DRIVE_NOT_READY, error);
+                                delete f;
+                                return false;
+                            }
+                        }
+#endif
+
                         //Debug_printv( ANSI_RED_BOLD_HIGH_INTENSITY "VDrive Opening file [%s] mode[%s]", full_path.c_str(), mode==std::ios_base::in ? "read" : "write");
                         if( Meatloaf.use_vdrive && !is_dir && (m_vdrive=VDrive::create(m_devnr-8, full_path.c_str()))!=nullptr )
                         {
@@ -1674,6 +1793,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                         else
                         {
                             Debug_printv("Stream created for file [%s] pathInStream[%s]", f->url.c_str(), f->pathInStream.c_str());
+                            new_stream->setUtf8Mode(m_utf8Mode);
                             // new_stream will be deleted in iecChannelHandlerFile destructor
                             m_channels[channel] = new iecChannelHandlerFile(this, new_stream, is_dir ? 0x0801 : -1); // 0x0801 = overrides load address to start of basic for C64
                             // A file created in a disk image takes the type the OPEN
@@ -1754,7 +1874,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                             // }
                         }
 
-                        if ( m_statusCode != ST_OK && m_statusCode != ST_DRIVE_NOT_READY )
+                        if ( m_statusCode != ST_OK && m_statusCode != ST_DRIVE_NOT_READY && f->type != MFILE_OTHER )
                         {
                             // set_cwd() answers 00 when it moves (or is already
                             // there); the open's own error is what the C64 must read.
@@ -1768,7 +1888,8 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                             }
                             setStatusCode(err, trk, sec);
                         }
-                        mlConfig.save();
+                        if ( f->type != MFILE_OTHER )
+                            mlConfig.save();
                     }
 
 #ifdef DEBUG
