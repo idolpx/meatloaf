@@ -141,6 +141,7 @@ static const IECFastLoadCrcEntry s_crcTable[] =
 #endif
 #ifdef IEC_FP_N0SDOS
   { 0x327d, IEC_FLV_N0SDOS_FILEREAD,   IEC_FLRX_NONE,             }, // CRC up to 0x65f to avoid junk data
+  { 0x1a42, IEC_FLV_N0SDOS_FILEREAD,   IEC_FLRX_NONE,             }, // N0SDOS F128 v1.8
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   { 0x6af4, IEC_FLV_SAMSJOURNEY,       IEC_FLRX_NONE,             }, // CRC of penultimate M-W
@@ -321,6 +322,7 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
 #endif
 #ifdef IEC_FP_N0SDOS
   { 0x041b, IEC_FLV_N0SDOS_FILEREAD,   0 },
+  { 0x06f2, IEC_FLV_N0SDOS_FILEREAD,   0 }, // F128 v1.8
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   { 0x0400, IEC_FLV_SAMSJOURNEY,       0 },
