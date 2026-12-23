@@ -169,6 +169,7 @@ protected:
     // 0xFC
     scan_result_t net_scan_result(int scan_num);
     void net_scan_result_basic();
+    void wifi_basic();
     void net_scan_result_raw();
 
     // 0xFB

@@ -264,7 +264,14 @@ void iecFuji::process_basic_commands()
     pt = util_tokenize(payload, ',');
 
     Debug_printv("payload[%s]", payload.c_str());
-    if (payload.find("adapterconfig") != std::string::npos)
+    // WIFI first and as a whole word: "wifi:scan" would otherwise go to
+    // "scan" below. The old wifienable, wifistatus... are other words.
+    if (payload.size() >= 4 && strncasecmp(payload.c_str(), "wifi", 4) == 0 &&
+        (payload.size() == 4 || payload[4] == ':'))
+    {
+        wifi_basic();
+    }
+    else if (payload.find("adapterconfig") != std::string::npos)
         get_adapter_config_basic();
     else if (payload.find("setssid") != std::string::npos)
         net_set_ssid_basic();
@@ -617,6 +624,195 @@ void iecFuji::net_scan_networks_basic()
     net_scan_networks();
     response = std::to_string(_countScannedSSIDs);
     set_fuji_iec_status(0, "ok");
+}
+
+// WIFI[:<command>[,<arg>...]] -- every WiFi command under one name, like the
+// console's "wifi"; the work is in WiFiManager. Every answer starts with a
+// status number, as the DOS's does, so a program reads it with
+// INPUT#15,E,... : 0 = ok, 1 = bad command or arguments, 2 = no such network,
+// 3 = could not connect, 4 = WiFi is disabled. Answers are PETSCII; "%2C" in an
+// argument is a comma.
+void iecFuji::wifi_basic()
+{
+    enum { WIFI_OK = 0, WIFI_BAD_ARGS = 1, WIFI_NOT_FOUND = 2, WIFI_NOT_CONNECTED = 3, WIFI_DISABLED = 4 };
+
+    auto answer = [&](int code, const std::string &fields) {
+        response = mstr::toPETSCII2(std::to_string(code) + "," + fields);
+        set_fuji_iec_status(code, fields);
+    };
+    // A number from 1 to count, or 0.
+    auto number = [](const std::string &s, size_t count) -> size_t {
+        char *end = nullptr;
+        long n = strtol(s.c_str(), &end, 10);
+        return (!s.empty() && *end == '\0' && n >= 1 && (size_t)n <= count) ? (size_t)n : 0;
+    };
+
+    // The command word after the colon, then the arguments (case kept).
+    std::string command, rest;
+    if (payload.size() > 5)
+    {
+        rest = payload.substr(5);
+    }
+    size_t comma = rest.find(',');
+    command = rest.substr(0, comma);
+    mstr::toLower(command);
+    command = util_remove_spaces(command);
+    std::vector<std::string> args;
+    if (comma != std::string::npos)
+    {
+        for (std::string a : util_tokenize(rest.substr(comma + 1), ','))
+        {
+            // A shifted space (PETSCII $A0, easy to type while holding SHIFT
+            // in an SSID) arrives as U+00A0: take it as a space.
+            for (size_t p = a.find("\xC2\xA0"); p != std::string::npos; p = a.find("\xC2\xA0", p + 1))
+            {
+                a.replace(p, 2, " ");
+            }
+            args.push_back(mstr::urlDecode(a, false));
+        }
+    }
+
+    if (command.empty())
+    {
+        // WIFI: status, five fields whatever the state.
+        std::string state = !Config.get_wifi_enabled() ? "disabled" : (fnWiFi.connected() ? "connected" : "disconnected");
+        std::string ssid = Config.get_wifi_ssid();
+        std::string ip = "0.0.0.0";
+        int8_t rssi = 0;
+        if (fnWiFi.connected())
+        {
+            ssid = fnWiFi.get_current_ssid();
+            ip = fnSystem.Net.get_ip4_address_str();
+            fnWiFi.get_current_rssi(rssi);
+        }
+        answer(WIFI_OK, state + "," + ssid + "," + ip + "," + std::to_string(rssi));
+    }
+    else if (command == "scan")
+    {
+        if (!Config.get_wifi_enabled())
+        {
+            return answer(WIFI_DISABLED, "wifi is disabled");
+        }
+        if (!fnWiFi.started())
+        {
+            return answer(WIFI_NOT_CONNECTED, "wifi is disconnected");
+        }
+        if (args.empty())
+        {
+            return answer(WIFI_OK, std::to_string(fnWiFi.scan_networks()));
+        }
+
+        // WIFI:SCAN,<n>: network n of the last scan, 1 to count.
+        char ssid[MAX_SSID_LEN + 1] = {};
+        uint8_t rssi = 0;
+        size_t n = number(args[0], 255);
+        if (n == 0 || fnWiFi.get_scan_result(n - 1, ssid, &rssi) != 0)
+        {
+            return answer(WIFI_NOT_FOUND, "no such network");
+        }
+        answer(WIFI_OK, std::to_string((int8_t)rssi) + "," + ssid);
+    }
+    else if (command == "connect")
+    {
+        std::string ssid, password;
+        if (args.empty())
+        {
+            if (!Config.have_wifi_info())
+            {
+                return answer(WIFI_NOT_FOUND, "no network saved");
+            }
+            ssid = Config.get_wifi_ssid();
+            password = Config.get_wifi_passphrase();
+        }
+        else if (args.size() <= 2)
+        {
+            ssid = args[0];
+            if (args.size() == 2)
+            {
+                password = args[1];
+            }
+            else
+            {
+                fnWiFi.saved_password(ssid, password); // else an open network
+            }
+        }
+        if (args.size() > 2 || ssid.empty() || ssid.length() > MAX_SSID_LEN || password.length() > MAX_PASSPHRASE_LEN)
+        {
+            return answer(WIFI_BAD_ARGS, "bad ssid or password");
+        }
+
+        if (!Config.get_wifi_enabled())
+        {
+            return answer(WIFI_DISABLED, "wifi is disabled");
+        }
+        if (fnWiFi.join(ssid, password) != ESP_OK)
+        {
+            return answer(WIFI_NOT_CONNECTED, "could not connect");
+        }
+        answer(WIFI_OK, "connected," + ssid + "," + fnSystem.Net.get_ip4_address_str());
+    }
+    else if (command == "disconnect")
+    {
+        if (fnWiFi.started())
+        {
+            fnWiFi.stop();
+        }
+        answer(WIFI_OK, "disconnected");
+    }
+    else if (command == "enable" || command == "disable")
+    {
+        bool enable = (command == "enable");
+        Config.store_wifi_enabled(enable);
+        Config.save();
+        if (enable && !fnWiFi.started())
+        {
+            fnWiFi.start();
+        }
+        else if (!enable && fnWiFi.started())
+        {
+            fnWiFi.stop();
+        }
+        answer(WIFI_OK, enable ? "enabled" : "disabled");
+    }
+    else if (command == "list")
+    {
+        std::vector<std::string> networks = fnWiFi.saved_networks();
+        if (args.empty())
+        {
+            return answer(WIFI_OK, std::to_string(networks.size()));
+        }
+        size_t n = number(args[0], networks.size());
+        if (n == 0)
+        {
+            return answer(WIFI_NOT_FOUND, "no such network");
+        }
+        answer(WIFI_OK, networks[n - 1]);
+    }
+    else if (command == "forget")
+    {
+        if (args.size() != 1)
+        {
+            return answer(WIFI_BAD_ARGS, "forget needs an ssid or number");
+        }
+        // A saved SSID by name first, then a number from WIFI:LIST.
+        std::vector<std::string> networks = fnWiFi.saved_networks();
+        std::string ssid = args[0];
+        if (std::find(networks.begin(), networks.end(), ssid) == networks.end())
+        {
+            size_t n = number(ssid, networks.size());
+            if (n == 0)
+            {
+                return answer(WIFI_NOT_FOUND, "no such network");
+            }
+            ssid = networks[n - 1];
+        }
+        fnWiFi.forget(ssid);
+        answer(WIFI_OK, "forgot," + ssid);
+    }
+    else
+    {
+        answer(WIFI_BAD_ARGS, "unknown wifi command");
+    }
 }
 
 void iecFuji::net_scan_networks_raw()
