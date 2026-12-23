@@ -121,7 +121,7 @@ bool RAMFUNC(IECBusHandler::receiveN0SDOSByte)(uint8_t &data)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitN0SDOSByte)(uint8_t value)
+bool RAMFUNC(IECBusHandler::transmitN0SDOSByte)(uint8_t value, bool detectRequest)
 {
   uint8_t pLow  = s_n0sdosLineTable[value & 0x0F];
   uint8_t qLow  = (uint8_t)((pLow << 1) & 0x0F);
@@ -129,10 +129,14 @@ bool RAMFUNC(IECBusHandler::transmitN0SDOSByte)(uint8_t value)
   uint8_t qHigh = (uint8_t)((pHigh << 1) & 0x0F);
 
   // The computer waits for CLK high in L5694. Hold it low while we get ready,
-  // then release it and wait for the computer's DATA low start pulse.
+  // then release it and wait for the computer's DATA low start pulse. For an
+  // EOF header the caller has already released CLK; do not pull it low again.
   writePinDATA(HIGH);
-  writePinCLK(LOW);
-  delayMicrosecondsISafe(10);
+  if( !detectRequest )
+    {
+      writePinCLK(LOW);
+      delayMicrosecondsISafe(10);
+    }
   writePinCLK(HIGH);
 
   timer_init();
@@ -142,6 +146,7 @@ bool RAMFUNC(IECBusHandler::transmitN0SDOSByte)(uint8_t value)
   while( readPinDATA() )
     {
       if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( detectRequest && !readPinCLK() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -153,6 +158,12 @@ bool RAMFUNC(IECBusHandler::transmitN0SDOSByte)(uint8_t value)
   // drives the line low.
   timer_reset();
   timer_start();
+  if( detectRequest )
+    {
+      // An EOF start pulse is about 8 us long; a new request holds DATA low.
+      timer_wait_until(8);
+      if( !readPinDATA() ) return false;
+    }
 
   timer_wait_until(9);
   writePinCLK(!(pLow & 0x08));
@@ -287,20 +298,23 @@ bool IECBusHandler::runN0SDOSLoader()
       // A missing file and an empty file both end the transfer with 0x01.
       if( got==0 )
         {
-          bool aborted;
+          bool eofSent;
           noInterrupts();
-          sendN0SDOSBlock(0x01, m_buffer, 0, &aborted);
+          eofSent = transmitN0SDOSByte(0x01, true);
           interrupts();
-          writePinCLK(HIGH);
-          writePinDATA(HIGH);
+          if( eofSent )
+            {
+              writePinCLK(HIGH);
+              writePinDATA(HIGH);
+            }
           m_currentDevice->listen(0xE0);
           m_currentDevice->unlisten();
-          if( aborted ) break;
           if( !readPinATN() ) break;
           continue;
         }
 
       bool done = false;
+      bool closed = false;
       while( !done )
         {
           uint8_t header;
@@ -332,11 +346,24 @@ bool IECBusHandler::runN0SDOSLoader()
 
           if( got<254 )
             {
-              // The computer has read the last partial block and is waiting
-              // for CLK high at the template exit. Release the bus; it does
-              // not request an end marker for this file.
+              // Release the computer at once, close the file while it
+              // decompresses, then offer the 0x01 end header if it asks for
+              // another block or return if it starts the next request.
               writePinCLK(HIGH);
               writePinDATA(HIGH);
+              m_currentDevice->listen(0xE0);
+              m_currentDevice->unlisten();
+              closed = true;
+
+              bool eofSent;
+              noInterrupts();
+              eofSent = transmitN0SDOSByte(0x01, true);
+              interrupts();
+              if( eofSent )
+                {
+                  writePinCLK(HIGH);
+                  writePinDATA(HIGH);
+                }
               done = true;
               break;
             }
@@ -350,20 +377,30 @@ bool IECBusHandler::runN0SDOSLoader()
 
           if( got==0 )
             {
-              bool endAborted;
-              noInterrupts();
-              sendN0SDOSBlock(0x01, m_buffer, 0, &endAborted);
-              interrupts();
               writePinCLK(HIGH);
               writePinDATA(HIGH);
-              if( endAborted ) break;
+              m_currentDevice->listen(0xE0);
+              m_currentDevice->unlisten();
+              closed = true;
+              bool eofSent;
+              noInterrupts();
+              eofSent = transmitN0SDOSByte(0x01, true);
+              interrupts();
+              if( eofSent )
+                {
+                  writePinCLK(HIGH);
+                  writePinDATA(HIGH);
+                }
               done = true;
             }
         }
 
       // close the file -- N0SDOS sends no CLOSE of its own
-      m_currentDevice->listen(0xE0);
-      m_currentDevice->unlisten();
+      if( !closed )
+        {
+          m_currentDevice->listen(0xE0);
+          m_currentDevice->unlisten();
+        }
 
       if( !readPinATN() ) break;
     }
