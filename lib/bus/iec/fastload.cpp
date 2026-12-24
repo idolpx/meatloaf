@@ -139,9 +139,19 @@ static const IECFastLoadCrcEntry s_crcTable[] =
 #ifdef IEC_FP_GIJOE
   { 0x0c92, IEC_FLV_GI_JOE,            IEC_FLRX_NONE,             }, // hacked-up GI Joe loader seen in an Eidolon crack
 #endif
-#ifdef IEC_FP_N0SDOS
-  { 0x327d, IEC_FLV_N0SDOS_FILEREAD,   IEC_FLRX_NONE,             }, // CRC up to 0x65f to avoid junk data
-  { 0x1a42, IEC_FLV_N0SDOS_FILEREAD,   IEC_FLRX_NONE,             }, // N0SDOS F128 v1.8
+#ifdef IEC_FP_N0SD0S
+  { 0x327d, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // CRC up to 0x65f to avoid junk data
+  { 0x1a42, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // N0SD0S F128 v1.8
+  // Two-stage versions upload a 1541 stub first (M-E $0581/$0583) and only
+  // then the file-read code. Claiming the stub as FILEREAD holds the bus
+  // while the C64 is still sending stage-2 M-W with the standard protocol.
+  { 0x6171, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // N0SD0S v1.9 stage 2
+  { 0xa371, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // N0SD0S v1.3 stage 2
+  { 0x731b, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // N0SD0S v1.6W stage 2
+  { 0xca2d, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // Grand Prix Circuit stage 2
+  { 0x64d9, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // Defender of the Crown stage 2
+  { 0xd572, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // Mean Streets
+  { 0x8c05, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // N0SD0S v1.8 ATN stage 2
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   { 0x6af4, IEC_FLV_SAMSJOURNEY,       IEC_FLRX_NONE,             }, // CRC of penultimate M-W
@@ -320,9 +330,15 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
 #ifdef IEC_FP_MMZAK
   { 0x0500, IEC_FLV_MMZAK,             0 },
 #endif
-#ifdef IEC_FP_N0SDOS
-  { 0x041b, IEC_FLV_N0SDOS_FILEREAD,   0 },
-  { 0x06f2, IEC_FLV_N0SDOS_FILEREAD,   0 }, // F128 v1.8
+#ifdef IEC_FP_N0SD0S
+  { 0x041b, IEC_FLV_N0SD0S_FILEREAD,   0 },
+  { 0x06f2, IEC_FLV_N0SD0S_FILEREAD,   0 }, // F128 v1.8
+  { 0x0581, IEC_FLV_N0SD0S_FILEREAD,   0 }, // v1.6W stage 2 (Bruce Lee II)
+  { 0x0759, IEC_FLV_N0SD0S_FILEREAD,   0 }, // v1.9 stage 2
+  { 0x075a, IEC_FLV_N0SD0S_FILEREAD,   0 }, // v1.3 / Grand Prix Circuit stage 2
+  { 0x07a0, IEC_FLV_N0SD0S_FILEREAD,   0 }, // Defender of the Crown stage 2
+  { 0x06e8, IEC_FLV_N0SD0S_FILEREAD,   0 }, // Mean Streets
+  { 0x06e6, IEC_FLV_N0SD0S_FILEREAD,   0 }, // v1.8 ATN stage 2
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   { 0x0400, IEC_FLV_SAMSJOURNEY,       0 },
@@ -464,7 +480,7 @@ uint8_t iecFastLoadFamily(uint8_t variant)
   IEC_FP_ELOAD1,
   IEC_FP_FC3,
   IEC_FP_MMZAK,
-  IEC_FP_N0SDOS,
+  IEC_FP_N0SD0S,
   IEC_FP_SAMSJOURNEY,
   IEC_FP_ULTRABOOT,
   IEC_FP_HYPRALOAD,
@@ -542,7 +558,7 @@ const char *iecFastLoadName(uint8_t variant)
     "eload1",
     "fc3 oldfreezed",
     "mmzak",
-    "n0sdos fileread",
+    "n0sd0s fileread",
     "samsjourney",
     "ultraboot",
     "hypraload",
@@ -625,7 +641,7 @@ uint8_t IECFastLoadDetect::memWrite(uint16_t address, const uint8_t *data, size_
   // say:
   //   119            - device address change, 1541 style
   //   0x1c06/0x1c07  - VIA 2 timer, which sets the IRQ frequency
-  //   0x1802         - VIA 1 DDRB, written by N0SDOS to work around an
+  //   0x1802         - VIA 1 DDRB, written by N0SD0S to work around an
   //                    Action Replay problem
   if( address==119 || address==0x1c06 || address==0x1c07 || address==0x1802 )
     return m_detected;

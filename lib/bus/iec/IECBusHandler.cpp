@@ -1442,8 +1442,8 @@ uint32_t IECBusHandler::getSupportedFastLoaders()
 #ifdef IEC_FP_MMZAK
   mask |= (1UL<<IEC_FP_MMZAK);
 #endif
-#ifdef IEC_FP_N0SDOS
-  mask |= (1UL<<IEC_FP_N0SDOS);
+#ifdef IEC_FP_N0SD0S
+  mask |= (1UL<<IEC_FP_N0SD0S);
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   mask |= (1UL<<IEC_FP_SAMSJOURNEY);

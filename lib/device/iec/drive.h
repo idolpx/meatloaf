@@ -326,6 +326,8 @@ public:
   std::string consoleStatus(bool *isError = nullptr);
 
   uint8_t getStatusCode() { return m_statusCode; }
+  const char *n0sd0sContainer() const { return m_n0sd0sContainer.c_str(); }
+  bool n0sd0sFileOffset(uint8_t file, uint32_t &offset);
   bool    utf8Mode() const { return m_utf8Mode; }
   void    setUtf8Mode(bool enable) { m_utf8Mode = enable; }
   void    setStatusCode(uint8_t code, uint8_t trk = 0, uint8_t sec = 0);
@@ -497,6 +499,7 @@ protected:
 #endif
 
   driveMemory m_memory;
+  std::string m_n0sd0sContainer;
 
 #if defined(IEC_SUPPORT_SECTOROPS) && defined(IEC_IMPL_SOFTLOAD)
   std::shared_ptr<MStream> m_sectorStream;

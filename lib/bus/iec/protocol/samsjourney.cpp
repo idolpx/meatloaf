@@ -26,7 +26,7 @@
 //
 // Sending is clocked by ATN, not by CLK: each of the four steps waits for the
 // next ATN transition and then puts two bits on CLK and DATA. Receiving is
-// fully handshaked, like N0SDOS's but releasing both lines at the START of
+// fully handshaked, like N0SD0S's but releasing both lines at the START of
 // each bit rather than at the end. Neither direction has absolute timing.
 //
 // A block goes out as a length byte (data length + 2), a continue marker, and

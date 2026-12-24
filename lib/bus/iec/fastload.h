@@ -69,7 +69,7 @@
 #define IEC_FLV_ELOAD1              23
 #define IEC_FLV_FC3_OLDFREEZED      24
 #define IEC_FLV_MMZAK               25
-#define IEC_FLV_N0SDOS_FILEREAD     26
+#define IEC_FLV_N0SD0S_FILEREAD     26
 #define IEC_FLV_SAMSJOURNEY         27
 #define IEC_FLV_ULTRABOOT           28
 #define IEC_FLV_HYPRALOAD           29
