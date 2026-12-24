@@ -512,42 +512,46 @@ namespace mstr {
 
     std::vector<std::string> split(const std::string &toSplit, char ch, int limit) {
         std::vector<std::string> parts;
-        std::string rest = toSplit;
+        size_t start = 0;
 
         limit--;
 
-        while(limit > 0 && rest.size()>0) {
-            auto pos = rest.find(ch);
-            if(pos == std::string::npos) {
-                parts.push_back(rest);
+        while(limit > 0 && start < toSplit.size()) {
+            size_t pos = start;
+            while(pos < toSplit.size() && toSplit[pos] != ch)
+                ++pos;
+            if(pos == toSplit.size()) {
+                parts.push_back(toSplit.substr(start));
                 return parts;
             }
-            parts.push_back(rest.substr(0, pos));
+            parts.push_back(toSplit.substr(start, pos - start));
 
-            rest = rest.substr(pos+1);
+            start = pos + 1;
 
             limit--;
         }
-        parts.push_back(rest);
+        parts.push_back(toSplit.substr(start));
 
         return parts;
     }
 
-    std::string joinToString(std::vector<std::string>::iterator* start, std::vector<std::string>::iterator* end, std::string separator) {
+    static inline __attribute__((always_inline)) std::string joinRange(
+                                 std::vector<std::string>::const_iterator start,
+                                 std::vector<std::string>::const_iterator end,
+                                 const std::string &separator) {
         std::string res;
 
-        if((*start)>=(*end))
+        if(start>=end)
         {
             //Debug_printv("start >= end");
             return std::string();
         }
-            
 
-        for(auto i = (*start); i<(*end); i++) 
+        for(auto i = start; i<end; i++) 
         {
             //Debug_printv("b %d res [%s]", i, res.c_str());
             res+=(*i);
-            if(i<(*end))
+            if(i<end)
                 res+=separator;
 
             //Debug_printv("a %d res [%s]", i, res.c_str());
@@ -560,10 +564,12 @@ namespace mstr {
         return res;
     }
 
-    std::string joinToString(std::vector<std::string> strings, const std::string &separator) {
-        auto st = strings.begin();
-        auto ed = strings.end();
-        return joinToString(&st, &ed, separator);
+    std::string joinToString(std::vector<std::string>::iterator* start, std::vector<std::string>::iterator* end, const std::string &separator) {
+        return joinRange(*start, *end, separator);
+    }
+
+    std::string joinToString(const std::vector<std::string> &strings, const std::string &separator) {
+        return joinRange(strings.begin(), strings.end(), separator);
     }
 
 

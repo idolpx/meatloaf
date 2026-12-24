@@ -129,6 +129,62 @@ void test_mstrHelpers() {
     TEST_ASSERT_EQUAL_STRING("/a", mstr::parent("/a/b").c_str());
 }
 
+void test_mstrSplitEdgeCases() {
+    std::vector<std::string> p = mstr::split("", ',');
+    TEST_ASSERT_EQUAL(1, (int)p.size());
+    TEST_ASSERT_EQUAL_STRING("", p[0].c_str());
+
+    p = mstr::split("a,", ',');
+    TEST_ASSERT_EQUAL(2, (int)p.size());
+    TEST_ASSERT_EQUAL_STRING("a", p[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("", p[1].c_str());
+
+    p = mstr::split("a,b,c", ',', 2);
+    TEST_ASSERT_EQUAL(2, (int)p.size());
+    TEST_ASSERT_EQUAL_STRING("a", p[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("b,c", p[1].c_str());
+
+    p = mstr::split("a,b,c", ',', 1);
+    TEST_ASSERT_EQUAL(1, (int)p.size());
+    TEST_ASSERT_EQUAL_STRING("a,b,c", p[0].c_str());
+
+    p = mstr::split("a,b,c", ',', 0);
+    TEST_ASSERT_EQUAL(1, (int)p.size());
+    TEST_ASSERT_EQUAL_STRING("a,b,c", p[0].c_str());
+
+    p = mstr::split(",a", ',');
+    TEST_ASSERT_EQUAL(2, (int)p.size());
+    TEST_ASSERT_EQUAL_STRING("", p[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("a", p[1].c_str());
+}
+
+void test_joinToStringBehavior() {
+    std::vector<std::string> two = {"a", "b"};
+    TEST_ASSERT_EQUAL_STRING("a/b", mstr::joinToString(two, "/").c_str());
+
+    std::vector<std::string> one = {"a"};
+    auto oneBegin = one.begin();
+    auto oneEnd = one.end();
+    TEST_ASSERT_EQUAL_STRING("a", mstr::joinToString(&oneBegin, &oneEnd, "/").c_str());
+
+    std::vector<std::string> emptyParts = {"", ""};
+    TEST_ASSERT_EQUAL_STRING("/", mstr::joinToString(emptyParts, "/").c_str());
+
+    // Current single-empty-part behavior: the one separator is kept because
+    // the trailing erase only runs when the result is longer than one char.
+    std::vector<std::string> singleEmpty = {""};
+    TEST_ASSERT_EQUAL_STRING("/", mstr::joinToString(singleEmpty, "/").c_str());
+
+    std::vector<std::string> none;
+    TEST_ASSERT_EQUAL_STRING("", mstr::joinToString(none, "/").c_str());
+
+    std::vector<std::string> withEmpty = {"a", "", "b"};
+    TEST_ASSERT_EQUAL_STRING("a//b", mstr::joinToString(withEmpty, "/").c_str());
+
+    std::vector<std::string> multiSep = {"a", "b"};
+    TEST_ASSERT_EQUAL_STRING("a--b-", mstr::joinToString(multiSep, "--").c_str());
+}
+
 void process()
 {
     UNITY_BEGIN();
@@ -141,6 +197,8 @@ void process()
     RUN_TEST(test_toLowerCopy);
     RUN_TEST(test_trim);
     RUN_TEST(test_mstrHelpers);
+    RUN_TEST(test_mstrSplitEdgeCases);
+    RUN_TEST(test_joinToStringBehavior);
 
     UNITY_END();
 }

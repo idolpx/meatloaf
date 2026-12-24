@@ -66,8 +66,8 @@ namespace mstr {
 
     void replaceAll(std::string &s, const std::string &search, const std::string &replace);
 
-    std::string joinToString(std::vector<std::string>::iterator* start, std::vector<std::string>::iterator* end, std::string separator);
-    std::string joinToString(std::vector<std::string>, const std::string &separator);
+    std::string joinToString(std::vector<std::string>::iterator* start, std::vector<std::string>::iterator* end, const std::string &separator);
+    std::string joinToString(const std::vector<std::string> &strings, const std::string &separator);
 
     std::string urlEncode(const std::string &s);
 
