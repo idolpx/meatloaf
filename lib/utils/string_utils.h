@@ -55,6 +55,7 @@ namespace mstr {
 
     std::vector<std::string> split(std::string toSplit, char ch, int limit = 9999);
     void toLower(std::string &s);
+    std::string toLowerCopy(const std::string &s);
     void toUpper(std::string &s);
 
     void ltrim(std::string &s);

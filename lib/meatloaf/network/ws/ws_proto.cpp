@@ -16,6 +16,7 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include "ws_proto.h"
+#include "string_utils.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -109,13 +110,6 @@ std::string wsHandshakeRequest(const std::string &host, uint16_t port, bool tls,
     return r + "\r\n";
 }
 
-static std::string lower(std::string s)
-{
-    for (auto &c : s)
-        c = (char)tolower((unsigned char)c);
-    return s;
-}
-
 static std::string trim(const std::string &s)
 {
     size_t b = s.find_first_not_of(" \t"), e = s.find_last_not_of(" \t");
@@ -132,7 +126,7 @@ static std::string headerValue(const std::string &head, const std::string &name)
         if (end == std::string::npos || end == start) break;
         std::string line = head.substr(start, end - start);
         size_t colon = line.find(':');
-        if (colon != std::string::npos && lower(trim(line.substr(0, colon))) == name)
+        if (colon != std::string::npos && mstr::toLowerCopy(trim(line.substr(0, colon))) == name)
             return trim(line.substr(colon + 1));
         pos = end;
     }
@@ -141,7 +135,7 @@ static std::string headerValue(const std::string &head, const std::string &name)
 
 static bool hasToken(const std::string &value, const std::string &token)
 {
-    std::string v = lower(value);
+    std::string v = mstr::toLowerCopy(value);
     size_t p = 0;
     while (p <= v.size())
     {

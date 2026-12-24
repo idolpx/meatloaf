@@ -105,6 +105,18 @@ void test_urlDecode() {
     TEST_ASSERT_EQUAL_STRING("a", mstr::urlDecode("a%00b").c_str());
 }
 
+void test_toLowerCopy() {
+    TEST_ASSERT_EQUAL_STRING("hello", mstr::toLowerCopy("HeLLo").c_str());
+    TEST_ASSERT_EQUAL_STRING("", mstr::toLowerCopy("").c_str());
+    TEST_ASSERT_EQUAL_STRING("already", mstr::toLowerCopy("already").c_str());
+    TEST_ASSERT_EQUAL_STRING(std::string("\xc1", 1).c_str(), mstr::toLowerCopy(std::string("\xc1", 1)).c_str());
+}
+void test_trim() {
+    std::string s = " \t\r\nhello world\r\n\t ";
+    mstr::trim(s);
+    TEST_ASSERT_EQUAL_STRING("hello world", s.c_str());
+}
+
 void process()
 {
     UNITY_BEGIN();
@@ -114,6 +126,8 @@ void process()
     RUN_TEST(test_toHex);
     RUN_TEST(test_urlEncode);
     RUN_TEST(test_urlDecode);
+    RUN_TEST(test_toLowerCopy);
+    RUN_TEST(test_trim);
 
     UNITY_END();
 }

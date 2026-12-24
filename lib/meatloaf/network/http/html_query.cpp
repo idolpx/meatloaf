@@ -18,6 +18,7 @@
 #if !defined(DISABLE_HTML_QUERY) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE
 
 #include "html_query.h"
+#include "string_utils.h"
 
 #include <Document.h>
 #include <Node.h>
@@ -35,13 +36,6 @@ namespace {
 char toLowerAscii(char c) {
     if (c >= 'A' && c <= 'Z') return static_cast<char>(c + ('a' - 'A'));
     return c;
-}
-
-std::string toLowerCopy(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s) out.push_back(toLowerAscii(c));
-    return out;
 }
 
 bool isAsciiSpace(unsigned char c) {
@@ -139,9 +133,9 @@ bool parseHtmlQueryCommand(const std::string& cmd, HtmlQuerySpec& out, std::stri
                 return false;
             }
             out.extract = HtmlExtractMode::Attr;
-            out.attrName = toLowerCopy(attr);
+            out.attrName = mstr::toLowerCopy(attr);
         } else if (mod[pos] == ':') {
-            std::string mode = toLowerCopy(mod.substr(pos + 1));
+            std::string mode = mstr::toLowerCopy(mod.substr(pos + 1));
             if (mode == "text") {
                 out.extract = HtmlExtractMode::Text;
             } else if (mode == "raw") {

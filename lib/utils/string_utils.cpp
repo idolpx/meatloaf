@@ -347,6 +347,13 @@ namespace mstr {
                     [](unsigned char c) { return std::tolower(c); });
     }
 
+    std::string toLowerCopy(const std::string &s)
+    {
+        std::string out = s;
+        toLower(out);
+        return out;
+    }
+
     // convert to uppercase (in place)
     void toUpper(std::string &s)
     {
