@@ -23,6 +23,10 @@
 #include <sys/fcntl.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "freertos/stream_buffer.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "freertos/event_groups.h"
@@ -71,6 +75,47 @@ size_t TCPServer::modemRecv(uint8_t *buf, size_t n)
     return got > 0 ? (size_t)got : 0;
 }
 #endif // ENABLE_MODEM
+
+// Console output goes through a queue that tx_task writes to the socket.
+//
+// The stdout tee calls send() from whichever task prints, while that task holds
+// the stream's lock. A socket write needs the lwIP task ("tiT") to finish, and
+// the lwIP task prints too. Writing directly therefore deadlocked the whole
+// firmware: tiT waited for itself, or for a lock whose owner waited for tiT.
+// send() must never wait for the network; output that doesn't fit is dropped.
+static StreamBufferHandle_t s_tx_buf = NULL;
+static SemaphoreHandle_t s_tx_lock = NULL;
+static TaskHandle_t s_tx_htask = NULL;
+static volatile bool s_tx_busy = false;
+
+void TCPServer::tx_task(void *pvParameters)
+{
+    static char buf[512];
+    while (true)
+    {
+        size_t n = xStreamBufferReceive(s_tx_buf, buf, sizeof(buf), portMAX_DELAY);
+        s_tx_busy = true;
+        for (size_t done = 0; done < n && _client_socket > 0; )
+        {
+            int w = write(_client_socket, buf + done, n - done);
+            if (w <= 0)
+                break;
+            done += w;
+        }
+        s_tx_busy = false;
+    }
+}
+
+// Give queued output up to 500 ms to leave before the socket is closed.
+void TCPServer::txDrain()
+{
+    for (int i = 0; i < 50 && s_tx_buf != NULL; i++)
+    {
+        if (xStreamBufferIsEmpty(s_tx_buf) && !s_tx_busy)
+            break;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
 
 // Persistent per-client session worker: a thin recv loop for one connected
 // client per wakeup. Created ONCE in start() — allocating a task stack on
@@ -152,6 +197,7 @@ void TCPServer::session_task(void *pvParameters)
         // the shared executor (freed if no other console holds it).
         console.tcpEnd();
         console.execRelease();
+        txDrain();
         close(_client_socket);
         _client_socket = -1;
 
@@ -268,6 +314,19 @@ void TCPServer::start()
 {
     _shutdown = false;
 
+    if (s_tx_lock == NULL)
+        s_tx_lock = xSemaphoreCreateMutex();
+    if (s_tx_buf == NULL)
+        s_tx_buf = xStreamBufferCreateWithCaps(8192, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_tx_buf == NULL)
+        s_tx_buf = xStreamBufferCreate(2048, 1);
+    if (s_tx_htask == NULL && s_tx_buf != NULL && s_tx_lock != NULL &&
+        xTaskCreatePinnedToCore(&TCPServer::tx_task, "tcp_tx", 3072, NULL, 5, &s_tx_htask, 0) != pdTRUE)
+    {
+        Debug_printv("Could not start tcp tx task!");
+        s_tx_htask = NULL;
+    }
+
     // Create the persistent session worker now, while internal RAM is still
     // plentiful (task stacks are internal-DRAM only, no PSRAM fallback).
     //
@@ -335,9 +394,22 @@ void TCPServer::stop()
 
 void TCPServer::send(std::string data)
 {
-    if (_client_socket > 0)
+    if (_client_socket <= 0 || s_tx_htask == NULL)
+        return;
+
+    // Commands can print faster than the network takes it, so the tasks that
+    // run them may wait a little for room. Everything else must not wait.
+    const char *me = pcTaskGetName(NULL);
+    bool mayWait = strncmp(me, "console", 7) == 0 || xTaskGetCurrentTaskHandle() == _session_htask;
+    size_t done = 0;
+    for (int tries = 0; done < data.length() && tries < (mayWait ? 50 : 1); tries++)
     {
-        write(_client_socket, data.c_str(), data.length());
+        if (tries > 0)
+            vTaskDelay(pdMS_TO_TICKS(10));
+        if (xSemaphoreTake(s_tx_lock, mayWait ? pdMS_TO_TICKS(10) : 0) != pdTRUE)
+            continue;
+        done += xStreamBufferSend(s_tx_buf, data.data() + done, data.length() - done, 0);
+        xSemaphoreGive(s_tx_lock);
     }
 }
 
