@@ -118,6 +118,35 @@ bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WriteByte)(uint8_t b, uint32_t timeo
 }
 
 
+// Offer the next unit and wait for the computer to take it. Returns with
+// interrupts off: the computer reads the first bits about 45us after it
+// releases ATN. It may still be decrunching, hence no timeout.
+//
+// If it wants another job instead, it leaves DATA alone and pulls CLK. It
+// pulls ATN again after about 40us and then takes DATA low as "busy", without
+// checking that it ever changed (a 1541 does that in hardware). So DATA has to
+// go low here and now. CLK high as well means a reset: returns false.
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WaitComputer)(bool &async)
+{
+  async = false;
+  noInterrupts();
+  timer_reset();
+  writePinDATA(HIGH);
+  if( !fastWaitATN(HIGH, 0) ) return false;
+  delayMicrosecondsISafe(5);
+  timer_reset();
+
+  if( readPinDATA() )
+    {
+      if( readPinCLK() ) return false;
+      writePinDATA(LOW);
+      async = true;
+    }
+
+  return true;
+}
+
+
 // The unit's length, its bytes from the last to the first, and the status. The
 // computer never waits: it reads the lines about 14us after each ATN edge,
 // the status included, so nothing in here may have to come from flash first.
@@ -141,23 +170,28 @@ bool SP3_WRITE_FUNC(IECBusHandler::spindleV3SendUnit)(const uint8_t *unit, uint8
 
 // A SEVEN-bit job number, clocked on ATN with CLK carrying the data, most
 // significant bit first. Returns 0x80 on timeout, which no real job number is.
-uint8_t IECBusHandler::spindleReceiveJobNo()
+// Each bit is on CLK for only about 40us, hence no interrupts.
+uint8_t SP3_WRITE_FUNC(IECBusHandler::spindleReceiveJobNo)()
 {
   uint8_t b = 0;
+
+  noInterrupts();
+  timer_reset();
 
   for(uint8_t i=7; i!=0; i--)
     {
       writePinDATA(HIGH);
 
-      if( !fastWaitATN(HIGH, 0) ) return 0x80;
+      if( !fastWaitATN(HIGH, 0) ) { interrupts(); return 0x80; }
       delayMicrosecondsISafe(2);
 
       b = (uint8_t)((b << 1) | (readPinCLK() ? 0 : 1));
       writePinDATA(LOW);
 
-      if( !fastWaitATN(LOW, 1000) ) return 0x80;
+      if( !fastWaitATN(LOW, 1000) ) { interrupts(); return 0x80; }
     }
 
+  interrupts();
   return b;
 }
 
@@ -231,17 +265,8 @@ bool IECBusHandler::spindleSendUnits(Spindle3Session &s, uint8_t pos, bool pp)
 
       if( pp && !spindleV3WaitRequest() ) return false;
 
-      // The computer reads the first bits about 45us after it releases ATN,
-      // so no interrupt may come in between. It may still be decrunching,
-      // hence no timeout.
-      noInterrupts();
-      timer_reset();
-      writePinDATA(HIGH);
-      if( !fastWaitATN(HIGH, 0) ) { interrupts(); return false; }
-      delayMicrosecondsISafe(5);
-      timer_reset();
-
-      if( readPinDATA() ) { interrupts(); s.async = true; return true; }   // async or reset
+      if( !spindleV3WaitComputer(s.async) ) { interrupts(); return false; }
+      if( s.async ) { interrupts(); return true; }
 
       // a "chain head" is a postponed unit of length 2; otherwise the computer
       // releasing CLK is what asks for the status
@@ -373,12 +398,9 @@ bool IECBusHandler::runSpindleV3Loader()
           s.async = false;
           if( !spindleSendUnits(s, unitStart, false) ) goto done;
 
-          if( readPinDATA() )
+          if( s.async )
             {
-              if( readPinCLK() ) goto done;   // reset
-
               // abandon this transfer and go read the async sector
-              writePinDATA(LOW);
               s.track = SP3_INIT_TRACK;
               sp3FakeCommand(s.cmd, SP3_ASYNC_SECTOR);
               restart = true;
@@ -398,9 +420,6 @@ bool IECBusHandler::runSpindleV3Loader()
       // request for another job is most likely to come in.
       if( s.async )
         {
-          if( readPinCLK() ) goto done;   // reset
-
-          writePinDATA(LOW);
           s.track = SP3_INIT_TRACK;
           sp3FakeCommand(s.cmd, SP3_ASYNC_SECTOR);
           continue;

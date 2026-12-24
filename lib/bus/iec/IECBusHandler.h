@@ -589,6 +589,7 @@ class IECBusHandler
   uint8_t spindleReceiveJobNo();
   uint8_t spindleCopyCR(Spindle3Session &s);
   bool spindleV3WaitRequest();
+  bool spindleV3WaitComputer(bool &async);
   bool spindleSendUnits(Spindle3Session &s, uint8_t pos, bool pp);
   bool runSpindleV3Loader();
 #endif
