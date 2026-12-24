@@ -1294,7 +1294,6 @@ std::shared_ptr<MStream> MFile::openStreamWithCache(
             ? requestUrl.substr(_lastSlash + 1)
             : name;
 
-        ::PeoplesUrlParser::dump(); // Show url parts
         Debug_printv("url[%s] root[%s] dir[%s] path[%s]", url.c_str(), cacheRoot.c_str(), cacheDir.c_str(), cachePath.c_str());
         auto cf = MSession::CachedFile::forSD(cachePath);
 
