@@ -146,6 +146,11 @@ public:
     bool processRedirectsAndOpen(uint32_t position, uint32_t size = HTTP_BLOCK_SIZE);
     bool open(std::string url, esp_http_client_method_t meth);
     bool reopen();
+    // Is the last request of this (shared) client a GET of this URL?
+    bool isServing(std::string dstUrl) const {
+        mstr::replaceAll(dstUrl, " ", "%20");   // as open() does
+        return lastMethod == HTTP_METHOD_GET && url == dstUrl;
+    }
     void close();
     // Configure a deferred GET request that will be sent via perform()
     // in close().  Sets up URL, method, headers and marks the handle
@@ -379,6 +384,11 @@ protected:
 
 private:
     friend class HTTPMFile;
+
+    // Point the shared client back at this stream's URL if another request to
+    // the same host took it. 'reclaimed' is set if a new request was made: the
+    // client is then at offset 0.
+    bool claimClient(bool &reclaimed);
 
     bool _io_held = false;
 

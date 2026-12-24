@@ -893,7 +893,50 @@ bool HTTPMStream::seek(uint32_t pos, int mode) {
     return seek( target );
 }
 
+// The session has ONE MeatHttpClient, and it remembers ONE url. Any other
+// request to the same host:port replaces it, while this stream is still in use:
+// opening an image and then probing for a companion file is enough (Abyss.tap,
+// then a HEAD of Abyss.idx). Without this check the next seek() or read()
+// re-requested the OTHER url - a 404, so the tape looked empty - or, when that
+// one exists, returned its bytes as if they were ours.
+bool HTTPMStream::claimClient(bool &reclaimed) {
+    reclaimed = false;
+
+    if ( !_session || !_session->client )
+        return false;
+
+    // Only plain reads: the other modes build their own request and serve the
+    // response from a buffer.
+    if ( fullMode != FullModeState::SIMPLE || (mode & std::ios_base::out) ||
+         _queuedSend || _queryRequested || !_responseBuffer.empty() )
+        return true;
+
+    auto& client = *_session->client;
+    if ( client.isServing(url) )
+        return true;
+
+    Debug_printv("client was used for [%s], back to [%s]", client.url.c_str(), url.c_str());
+
+    // As in open(): do not serve the response of an old POST
+    client.preservedPostResponse.clear();
+    client.preservedPostResponseSize = 0;
+    client.postResponse.clear();
+    if ( !client.GET(url) )
+        return false;
+    if ( client.wasRedirected )
+        url = client.url;
+
+    reclaimed = true;
+    return true;
+}
+
 bool HTTPMStream::seek(uint32_t pos) {
+    bool reclaimed;
+    if ( !claimClient(reclaimed) ) {
+        _error = 1;
+        return false;
+    }
+
     if ( !_session->client->_is_open )
     {
         if ( !_session->client->reopen() ) {
@@ -918,7 +961,8 @@ bool HTTPMStream::seek(uint32_t pos) {
     //
     // Only in the plain streaming path: in full mode _position indexes
     // _responseBuffer / the JSON result, which are not HTTP body offsets.
-    if ( _responseBuffer.empty() && !_queryRequested )
+    // Nor after claimClient() made a new request: that one is at 0.
+    if ( _responseBuffer.empty() && !_queryRequested && !reclaimed )
         _session->client->_position = _position;
 
     // Keep this stream's own _position in sync with the client's. Without
@@ -1162,6 +1206,15 @@ uint32_t HTTPMStream::read(uint8_t* buf, uint32_t size) {
         }
         mode = std::ios_base::in;
         _position = 0;
+    }
+
+    if (_session && _session->client) {
+        bool reclaimed;
+        if (!claimClient(reclaimed))
+            return 0;
+        // A new request starts at 0: go back to where this stream was
+        if (reclaimed && _position > 0 && !_session->client->seek(_position))
+            return 0;
     }
 
     if (size > available())
@@ -1909,7 +1962,8 @@ uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
                     // always means "range end" and re-paging at _position
                     // continues the byte stream seamlessly.
                 {
-                    openAndFetchHeaders(lastMethod, _position, size);
+                    // (askedFor: 'size' was capped to the range that just ended)
+                    openAndFetchHeaders(lastMethod, _position, askedFor);
 
                     // A partial read has data to hand back and the caller will
                     // come round again, but a 0-byte read has nothing -- return
