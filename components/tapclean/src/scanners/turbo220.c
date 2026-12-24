@@ -211,8 +211,10 @@ int turbo220_describe(int row)
 
 	/* Extract execution address and print it out */
 	exec = hd[EXECOFFSETL] + (hd[EXECOFFSETH] << 8);
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Exe Address : $%04X (SYS %d)", exec, exec);
 	strcat(info, lin);
+#endif
 
 	/* Extract data */
 	rd_err = 0;
@@ -233,8 +235,10 @@ int turbo220_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 

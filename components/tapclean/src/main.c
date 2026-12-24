@@ -74,10 +74,10 @@ char ntsc			= FALSE;
  * See enum for this table in mydefs.h: these must be kept in sync.
  */
 #ifdef TAPCLEAN_EMBEDDED
-/* never written in the embedded build (the -no/-do CLI options are
-   compiled out) - const keeps the ~4.4 KB table in flash, not DRAM */
-const
-#endif
+/* The -no/-do CLI options are compiled out of the embedded build, so every
+   loader is always enabled; the description/parameter strings are not needed. */
+const struct ldrswt_t ldrswt[] = { [0 ... noturbofast] = {FALSE} };
+#else
 struct ldrswt_t ldrswt[] = {
 	/* description (max 31 chars),   parameter (max 15 chars),     exclude? */
 	{"C64 ROM loader"		,"c64"		,FALSE},
@@ -167,6 +167,7 @@ struct ldrswt_t ldrswt[] = {
 	{"Turbotape 64 Fast"		,"turbofast"	,FALSE}
 	/* description (max 31 chars),   parameter (max 15 chars),     exclude? */
 };
+#endif
 
 static int read_errors[NUM_READ_ERRORS];	/* storage for 1st NUM_READ_ERRORS read error addresses */
 static char note_errors;	/* set true only when decoding identified files, */
@@ -431,7 +432,7 @@ const void *tapclean_ft_defaults(size_t *size)
  * See enum for this table in mydefs.h: these must be kept in sync.
  */
 
-const char knam[][48] = {
+const char *const knam[] = {
 	/*
 	 * Only loaders with a LID_ entry in mydefs.h enums. Do not list
 	 * them all here!

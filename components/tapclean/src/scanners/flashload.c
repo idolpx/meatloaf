@@ -199,8 +199,10 @@ int flashload_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -211,8 +213,10 @@ int flashload_describe(int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

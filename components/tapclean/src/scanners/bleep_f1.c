@@ -219,22 +219,32 @@ int bleep_describe(int row)
 				rd_err++;
 
 				/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "\n - Read Error on byte @$%X (trigger offset: $%04X)", s + (i * BITSINABYTE), i);
 				strcat(info, lin);
+#endif
 			} else {
 				trigger[i] = b;
 			}
 		}
 
 		if (!rd_err) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Cipher Address : $%04X", trigger[0] | (trigger[1] << 8));
 			strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Start Address : $%04X", trigger[2] | (trigger[3] << 8));
 			strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - End Address : $%04X", trigger[4] | (trigger[5] << 8));
 			strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Exe Address : $%04X", trigger[6] | (trigger[7] << 8));
 			strcat(info, lin);
+#endif
 		}
 
 		blk[row]->rd_err = rd_err;
@@ -276,10 +286,14 @@ int bleep_describe(int row)
 		blk[row]->pilot_len -= SYNCSEQSIZE;
 
 	/* Extract block ID and pilot value and print them out */
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Block Number : $%02X", hd[BLKNUMOFFSET]);
 	strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Pilot value for next block : $%02X", hd[NEXTPILOTOFFSET]);
 	strcat(info, lin);
+#endif
 
 	/* Extract data and test checksum... */
 	rd_err = 0;
@@ -303,16 +317,20 @@ int bleep_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
 	/* Move past the dummy count byte (successfully read during the search stage) */
 	i++;
 	dummy_cnt = blk[row]->xi;
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Dummy bytes : %d", dummy_cnt);
 	strcat(info, lin);
+#endif
 
 	/* Read all dummy bytes */
 	for (j = 0; j < dummy_cnt; i++, j++) {
@@ -322,8 +340,10 @@ int bleep_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on dummy byte @$%X", s + (i * BITSINABYTE));
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -335,8 +355,10 @@ int bleep_describe(int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_act = b  & 0xFF;
@@ -352,16 +374,20 @@ int bleep_describe(int row)
 		if (b != -1) {
 			exe_address |= (b << 8);
 
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Exe Address : $%04X", exe_address);
 			strcat(info, lin);
+#endif
 		} else {
 			/* Even if not within data, we cannot execute data reliably if
 			   exe address is unreadable, so that increase read errors */
 			rd_err++;
 	
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on MSB of execution address @$%X", s + (i * BITSINABYTE));
 			strcat(info, lin);
+#endif
 		}
 	} else {
 		/* Even if not within data, we cannot execute data reliably if
@@ -369,8 +395,10 @@ int bleep_describe(int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on LSB of execution address @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

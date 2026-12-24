@@ -262,8 +262,10 @@ int glass_describe (int row)
 
 	/* Read file type */
 	ftype = blk[row]->meta1;
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - FILE type : $%02X (%s)", ftype, ftype == FILE_TYPE_HEADER ? "Header" : "Data");
 	strcat(info, lin);
+#endif
 
 	lt = blk[row]->lt;
 
@@ -332,8 +334,10 @@ int glass_describe (int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on checkbyte @$%X", s + ((HEADERSIZE + i) * BITSINABYTE));
 			strcat(info, lin);
+#endif
 		}
 
 		blk[row]->cs_exp = cb & 0xFF;
@@ -366,8 +370,10 @@ int glass_describe (int row)
 				rd_err++;
 
 				/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + ((HEADERSIZE + i) * BITSINABYTE), i + 2);
 				strcat(info, lin);
+#endif
 			}
 		}
 
@@ -378,8 +384,10 @@ int glass_describe (int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on checkbyte @$%X", s + ((HEADERSIZE + i) * BITSINABYTE));
 			strcat(info, lin);
+#endif
 		}
 
 		blk[row]->cs_exp = cb & 0xFF;

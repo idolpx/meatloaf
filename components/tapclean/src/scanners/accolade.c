@@ -219,16 +219,22 @@ int accolade_describe (int row)
 	b = hd[CHKBOFFSET];
 
 	if (cb == b) {
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Header checkbyte : OK (expected=$%02X, actual=$%02X)", b, cb);
 		strcat(info, lin);
+#endif
 	} else {
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Header checkbyte : FAILED (expected=$%02X, actual=$%02X)", b, cb);
 		strcat(info, lin);
+#endif
 	}
 
 	/* Print out the number of blocks */
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Sub-blocks : %d", blocks);
 	strcat(info, lin);
+#endif
 
 	/* Test all sub-block checksums individually */
 	s = blk[row]->p2 + (HEADERSIZE * BITSINABYTE);
@@ -259,8 +265,10 @@ int accolade_describe (int row)
 		} while (!done);
 	} while (s + boff + (cnt * BITSINABYTE) < blk[row]->p3 - BITSINABYTE);
 
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Verified sub-block checkbytes : %d of %d", good, blocks);
 	strcat(info, lin);
+#endif
 
 	/* In case of multiple checksums in a file, use counts instead of a checksum pair */
 	/* Suggestion: for those loaders (like this one) where there's a header
@@ -287,8 +295,10 @@ int accolade_describe (int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), tot + 2);
 			strcat(info, lin);
+#endif
 		}
 		tot++;
 		i++;

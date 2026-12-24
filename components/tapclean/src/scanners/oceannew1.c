@@ -208,8 +208,10 @@ int oceannew1_describe(int row)
 		blk[row]->pilot_len -= SYNCSEQSIZE;
 
 	/* Extract block ID and print it out */
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Block Number : $%02X", hd[BLKNUMOFFSET]);
 	strcat(info, lin);
+#endif
 
 	/* Extract data and test checksum... */
 	rd_err = 0;
@@ -233,8 +235,10 @@ int oceannew1_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -245,8 +249,10 @@ int oceannew1_describe(int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

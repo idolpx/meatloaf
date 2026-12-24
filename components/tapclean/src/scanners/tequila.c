@@ -200,8 +200,10 @@ int tequila_describe(int row)
 
 	/* Endianness is MSbF up to File ID so we decode File ID on its own */
 	hd_id = readttbyte(s + BLKNUMOFFSET * BITSINABYTE, lp, sp, tp, en);
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Block Number : $%02X", hd_id);
 	strcat(info, lin);
+#endif
 
 	/* Extract load and end locations */
 	blk[row]->cs = hd[LOADOFFSETL] + (hd[LOADOFFSETH] << 8);
@@ -253,8 +255,10 @@ int tequila_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -269,8 +273,10 @@ int tequila_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on post-data byte @$%X (offset: $%02X)", s + (blk[row]->cx + i) * BITSINABYTE, i);
 			strcat(info, lin);
+#endif
 
 			break;
 		}
@@ -278,12 +284,16 @@ int tequila_describe(int row)
 
 	/* Print execution ptr only if it was read in properly */
 	strcat(info, "\n - Post-data Ptr ");
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "@$%X : ", s + blk[row]->cx * BITSINABYTE);
 	strcat(info, lin);
+#endif
 
 	if (i == POSTDATASIZE) {
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "$%04X", (pd[0]<<8) + pd[1] + 1);
 		strcat(info, lin);
+#endif
 	} else {
 		strcat(info, "$----");
 	}
