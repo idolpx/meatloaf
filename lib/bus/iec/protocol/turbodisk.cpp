@@ -284,15 +284,14 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
       return runFC3OldFreezeLoader(rxtx);
 #endif
 
-    // A "bus silence" request. The loader is uploading this to EVERY drive on
-    // the bus so that only the one it is talking to answers -- sd2iec puts the
-    // whole drive to sleep here, and the equivalent on a board hosting multiple
-    // virtual drives is to give this one the bus alone until RESET.
+    // A "bus silence" request. The loader uploads this to every drive EXCEPT
+    // the one it loads from, so the drive that receives it is the one that has
+    // to go quiet -- as on sd2iec. The next RESET wakes it.
     case IEC_FLV_KRILL_SLEEP:
     case IEC_FLV_SPINDLE_SLEEP:
     case IEC_FLV_BITFIRE_SLEEP:
     case IEC_FLV_TRANSWARP_SLEEP:
-      setBusExclusive(dev);
+      dev->setActive(false);
       return true;
 
 #if defined(IEC_FP_KRILL) && defined(IEC_IMPL_SOFTLOAD)

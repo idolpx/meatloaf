@@ -1420,6 +1420,27 @@ uint32_t IECBusHandler::getSupportedFastLoaders()
 #ifdef IEC_FP_SAMSJOURNEY
   mask |= (1UL<<IEC_FP_SAMSJOURNEY);
 #endif
+#ifdef IEC_FP_ULTRABOOT
+  mask |= (1UL<<IEC_FP_ULTRABOOT);
+#endif
+#ifdef IEC_FP_KRILL
+  mask |= (1UL<<IEC_FP_KRILL);
+#endif
+#ifdef IEC_FP_BOOZE
+  mask |= (1UL<<IEC_FP_BOOZE);
+#endif
+#ifdef IEC_FP_SPINDLE
+  mask |= (1UL<<IEC_FP_SPINDLE);
+#endif
+#ifdef IEC_FP_BITFIRE
+  mask |= (1UL<<IEC_FP_BITFIRE);
+#endif
+#ifdef IEC_FP_SPARKLE
+  mask |= (1UL<<IEC_FP_SPARKLE);
+#endif
+#ifdef IEC_FP_TRANSWARP
+  mask |= (1UL<<IEC_FP_TRANSWARP);
+#endif
   return mask;
 }
 

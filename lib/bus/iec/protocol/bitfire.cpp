@@ -99,11 +99,27 @@ static uint8_t bfBlockDelay(uint16_t crc)
 }
 
 
+// With interrupts off, let the pending tick in now and then so that the
+// interrupt watchdog does not fire. Not the shared timer_* helpers:
+// delayMicrosecondsISafe() restarts that timer on every bit.
+static uint32_t s_bfLastFeed = 0;
+
+static inline void bitfireFeedWatchdog()
+{
+#ifdef ESP_PLATFORM
+  if( !haveInterrupts && (micros()-s_bfLastFeed) > 250000UL )
+    { interrupts(); noInterrupts(); s_bfLastFeed = micros(); }
+#endif
+}
+
+
 // One bit per edge of the request line, the other line carrying the data.
 // Returns BF_RESET_CMD on abort, which makes the caller's loop exit.
-bool IECBusHandler::receiveBitfireByte(uint8_t rxtx, uint8_t &data)
+bool RAMFUNC(IECBusHandler::receiveBitfireByte)(uint8_t rxtx, uint8_t &data)
 {
-  bool clkIsRequest = (rxtx==IEC_FLRX_BITFIRE_CLOCK || rxtx==IEC_FLRX_BITFIRE_ICLK);
+  // The rx/tx names (from sd2iec) say which line carries the DATA bits; the
+  // other one is the request/clock line.
+  bool clkIsRequest = (rxtx==IEC_FLRX_BITFIRE_DATA || rxtx==IEC_FLRX_BITFIRE_IDATA);
   bool invert       = (rxtx==IEC_FLRX_BITFIRE_ICLK  || rxtx==IEC_FLRX_BITFIRE_IDATA);
 
   // wait for a request, tolerating a bus lock (ATN held low for a long time)
@@ -113,6 +129,7 @@ bool IECBusHandler::receiveBitfireByte(uint8_t rxtx, uint8_t &data)
 
       bool req = clkIsRequest ? readPinCLK() : readPinDATA();
       if( !req || !readPinATN() ) break;
+      bitfireFeedWatchdog();
     }
 
   if( !readPinATN() )
@@ -122,7 +139,21 @@ bool IECBusHandler::receiveBitfireByte(uint8_t rxtx, uint8_t &data)
       while( !readPinATN() )
         {
           if( !isResetPinIdle() ) return false;
+
+          // The loader's bus lock pulls ATN only. ATN and CLK low together is
+          // the KERNAL addressing a device, or a computer in reset: whoever
+          // asked for this session is gone. Not every cable or board carries
+          // RESET, so this may be the only sign of it. The KERNAL wants an
+          // answer within 1ms, which the caller's atnRequest() gives.
+          if( !readPinCLK() )
+            {
+              uint32_t both = micros();
+              while( !readPinATN() && !readPinCLK() )
+                if( (micros()-both) > 20 ) return false;
+            }
+
           if( (micros()-start) > 2500000UL ) return false;
+          bitfireFeedWatchdog();
         }
     }
 
@@ -164,6 +195,10 @@ bool IECBusHandler::bitfireLoadDrivecode(uint8_t variant)
 
   if( !fastWaitATN(LOW, 1000) ) return false;
 
+  // The computer sends the upload without any handshake between bytes
+  s_bfLastFeed = micros();
+  noInterrupts();
+
   writePinCLK(HIGH);
   writePinDATA(HIGH);
 
@@ -180,12 +215,13 @@ bool IECBusHandler::bitfireLoadDrivecode(uint8_t variant)
       while( (micros()-start) < 150 )
         {
           if( !(waitData ? readPinDATA() : readPinATN()) ) { sawEnd = true; break; }
-          if( !isResetPinIdle() ) return false;
+          if( !isResetPinIdle() ) { interrupts(); return false; }
         }
       if( !sawEnd ) break;
     }
 
   writePinDATA(LOW);
+  interrupts();
   return true;
 }
 
@@ -226,10 +262,13 @@ void IECBusHandler::bitfireIterateFile(BitfireSession &s, const uint8_t *dirBuf,
   uint8_t i = (s.variant >= IEC_FLV_BITFIRE_12PR1) ? 0x00 : 0xFC;
 
   s.track  = dirBuf[i];
-  s.sector = dirBuf[i+1];
   s.offset = dirBuf[i+2];
   if( s.variant >= IEC_FLV_BITFIRE_12 )
     s.interleave = (s.track > 17) ? 3 : BF_INTERLEAVE;
+
+  // the directory counts interleave steps from sector 0, not a sector number
+  s.sector = 0;
+  for(uint8_t n=dirBuf[i+1]; n>0; n--) bitfireIterateSector(s);
 
   for(uint8_t n=0; n<file; n++)
     {
@@ -290,7 +329,7 @@ void IECBusHandler::bitfireDirEntry(BitfireSession &s, const uint8_t *dirBuf, ui
 }
 
 
-bool IECBusHandler::bitfireLoadFile(BitfireSession &s, uint8_t *dirBuf, uint8_t file)
+bool RAMFUNC(IECBusHandler::bitfireLoadFile)(BitfireSession &s, uint8_t *dirBuf, uint8_t file)
 {
   if( file==BF_LOAD_NEXT_CMD ) file = s.nextFile;
   if( file >= BF_MAX_FILES ) return false;
@@ -367,6 +406,7 @@ bool IECBusHandler::bitfireLoadFile(BitfireSession &s, uint8_t *dirBuf, uint8_t 
         }
 
       noInterrupts();
+      timer_reset();
       writePinCLK(LOW);
 
       bool ok = true;
@@ -382,17 +422,19 @@ bool IECBusHandler::bitfireLoadFile(BitfireSession &s, uint8_t *dirBuf, uint8_t 
       // payload goes out in reverse order within the block
       for(uint16_t i=(uint16_t)s.offset + blen; i>s.offset && ok; i--)
         {
-          ok = clockedWriteByte(m_buffer[i-1], 1000);
-          s.fileCrc = iecCrc16Update(s.fileCrc, m_buffer[i-1]);
+          ok = clockedWriteByte(m_buffer[i-1], 2000);
         }
 
-      if( ok ) ok = fastWaitATN(HIGH, 0);
+      if( ok ) ok = fastWaitATN(HIGH, 2000);
 
       writePinCLK(HIGH);
       writePinDATA(LOW);
       interrupts();
 
       if( !ok ) return false;
+
+      for(uint16_t i=(uint16_t)s.offset + blen; i>s.offset; i--)
+        s.fileCrc = iecCrc16Update(s.fileCrc, m_buffer[i-1]);
 
       s.offset = (uint8_t)((s.offset + blen) & 0xFF);
       if( s.offset==0 ) bitfireIterateSector(s);
@@ -438,8 +480,12 @@ bool IECBusHandler::runBitfireLoader(uint8_t rxtx, uint8_t variant, uint8_t prot
       delayMicrosecondsISafe(2);
 
       uint8_t cmd;
-      if( !receiveBitfireByte(rxtx, cmd) ) break;
-      writePinDATA(LOW);
+      s_bfLastFeed = micros();
+      noInterrupts();
+      bool gotCmd = receiveBitfireByte(rxtx, cmd);
+      if( gotCmd ) writePinDATA(LOW);
+      interrupts();
+      if( !gotCmd ) break;
 
       if( cmd < 0xF0 )
         {
@@ -451,10 +497,13 @@ bool IECBusHandler::runBitfireLoader(uint8_t rxtx, uint8_t variant, uint8_t prot
         {
           if( cmd==BF_RESET_CMD ) break;
 
-          // A disk change: wait for the swap, then reload the directory of
-          // whatever is now mounted.
-          if( !waitForDiskChange() ) break;
-          if( !bitfireLoadDir(dirBuf, 0) ) break;
+          // A disk change: the command is the id of the disk it wants. Wait
+          // only while another one is mounted.
+          uint8_t idOfs = (variant >= IEC_FLV_BITFIRE_12PR1) ? 0x03 : 0xFF;
+          bool found = true;
+          while( (found = bitfireLoadDir(dirBuf, 0)) && dirBuf[idOfs]!=cmd )
+            if( !(found = waitForDiskChange()) ) break;
+          if( !found ) break;
           s.dirSector = 0;
           s.nextFile  = 0;
         }
