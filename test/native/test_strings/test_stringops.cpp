@@ -88,6 +88,23 @@ void test_toHex() {
     TEST_ASSERT_EQUAL_STRING("", mstr::toHex(std::string("")).c_str());
 }
 
+void test_urlEncode() {
+    TEST_ASSERT_EQUAL_STRING("", mstr::urlEncode("").c_str());
+    TEST_ASSERT_EQUAL_STRING("abc-_.~/+", mstr::urlEncode("abc-_.~/+").c_str());
+    TEST_ASSERT_EQUAL_STRING("a%20b%26c%3Dd", mstr::urlEncode("a b&c=d").c_str());
+    TEST_ASSERT_EQUAL_STRING("%25%3F", mstr::urlEncode("%?").c_str());
+    TEST_ASSERT_EQUAL_STRING("%80", mstr::urlEncode(std::string("\x80", 1)).c_str());
+}
+void test_urlDecode() {
+    TEST_ASSERT_EQUAL_STRING("a b", mstr::urlDecode("a+b").c_str());
+    std::string input = "a+b";
+    std::string plus = mstr::urlDecode(input, false);
+    TEST_ASSERT_EQUAL_STRING("a+b", plus.c_str());
+    TEST_ASSERT_EQUAL_STRING("a%zzb", mstr::urlDecode("a%zzb").c_str());
+    TEST_ASSERT_EQUAL_STRING("A%", mstr::urlDecode("A%").c_str());
+    TEST_ASSERT_EQUAL_STRING("a", mstr::urlDecode("a%00b").c_str());
+}
+
 void process()
 {
     UNITY_BEGIN();
@@ -95,6 +112,8 @@ void process()
     RUN_TEST(test_PetsciiUtf);
     RUN_TEST(test_Punycode);
     RUN_TEST(test_toHex);
+    RUN_TEST(test_urlEncode);
+    RUN_TEST(test_urlDecode);
 
     UNITY_END();
 }

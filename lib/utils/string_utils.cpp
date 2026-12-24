@@ -560,36 +560,25 @@ namespace mstr {
 
 
     std::string urlEncode(const std::string &s) {
-        std::ostringstream escaped;
-        escaped.fill('0');
-        escaped << std::hex;
-
-        for (std::string::const_iterator i = s.begin(), n = s.end(); i != n; ++i)
+        static const char HEX[] = "0123456789ABCDEF";
+        std::string out;
+        out.reserve(s.size());
+        for (unsigned char c : s)
         {
-            std::string::value_type c = (*i);
-
-            // Change space to '+'
-            // if ( c == ' ')
-            // {
-            //     escaped << '+';
-            //     continue;
-            // }
-
             // Keep alphanumeric and other accepted characters intact
-            //if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/' || c == ' ')
-            if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/' || c == '+')
+            if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/' || c == '+')
             {
-                escaped << c;
+                out.push_back((char)c);
                 continue;
             }
 
             // Any other characters are percent-encoded
-            escaped << std::uppercase;
-            escaped << '%' << std::setw(2) << int((unsigned char)c);
-            escaped << std::nouppercase;
+            out.push_back('%');
+            out.push_back(HEX[c >> 4]);
+            out.push_back(HEX[c & 0x0F]);
         }
 
-        return escaped.str();
+        return out;
     }
 
     void urlDecode(char *s, size_t size, bool alter_pluses)
@@ -627,18 +616,32 @@ namespace mstr {
 
     std::string urlDecode(const std::string& s, bool alter_pluses)
     {
-        if (s.empty()) return s;
-
-        size_t size = s.size() + 1; // +1 for null terminator
-        char* buffer = new char[size];
-        std::copy(s.begin(), s.end(), buffer);
-        buffer[s.size()] = '\0'; // Ensure null termination
-
-        urlDecode(buffer, size, alter_pluses);
-
-        std::string result(buffer);
-        delete[] buffer;
-        return result;
+        std::string out;
+        out.reserve(s.size());
+        size_t i = 0;
+        while (i < s.size() && s[i] != '\0')
+        {
+            if (alter_pluses && s[i] == '+')
+            {
+                out.push_back(' ');
+                i++;
+            }
+            else if (s[i] == '%' && i + 2 < s.size() &&
+                     isxdigit((unsigned char)s[i + 1]) &&
+                     isxdigit((unsigned char)s[i + 2]))
+            {
+                char ch = (char)((fromHex(s[i + 1]) << 4) | fromHex(s[i + 2]));
+                i += 3;
+                if (ch == '\0')
+                    break;
+                out.push_back(ch);
+            }
+            else
+            {
+                out.push_back(s[i++]);
+            }
+        }
+        return out;
     }
 
 #ifndef TEST_NATIVE
