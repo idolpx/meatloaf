@@ -117,6 +117,18 @@ void test_trim() {
     TEST_ASSERT_EQUAL_STRING("hello world", s.c_str());
 }
 
+void test_mstrHelpers() {
+    TEST_ASSERT_TRUE(mstr::startsWith("hello.txt", "hel"));
+    TEST_ASSERT_FALSE(mstr::startsWith("hello.txt", "txt"));
+    TEST_ASSERT_TRUE(mstr::endsWith("hello.txt", ".txt"));
+    TEST_ASSERT_EQUAL_STRING("llo", mstr::drop("hello", 2).c_str());
+    TEST_ASSERT_EQUAL_STRING("hel", mstr::dropLast("hello", 2).c_str());
+    std::vector<std::string> p = mstr::split("a,b,c", ',');
+    TEST_ASSERT_EQUAL(3, (int)p.size());
+    TEST_ASSERT_EQUAL_STRING("b", p[1].c_str());
+    TEST_ASSERT_EQUAL_STRING("/a", mstr::parent("/a/b").c_str());
+}
+
 void process()
 {
     UNITY_BEGIN();
@@ -128,6 +140,7 @@ void process()
     RUN_TEST(test_urlDecode);
     RUN_TEST(test_toLowerCopy);
     RUN_TEST(test_trim);
+    RUN_TEST(test_mstrHelpers);
 
     UNITY_END();
 }

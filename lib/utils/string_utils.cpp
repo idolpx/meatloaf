@@ -138,21 +138,21 @@ namespace mstr {
     }
 
 
-    std::string drop(std::string str, size_t count) {
+    std::string drop(const std::string &str, size_t count) {
         if(count>str.length())
             return "";
         else
             return str.substr(count);
     }
 
-    std::string dropLast(std::string str, size_t count) {
+    std::string dropLast(const std::string &str, size_t count) {
         if(count>str.length())
             return "";
         else
             return str.substr(0, str.length()-count);
     }
 
-    bool startsWith(std::string s, const char *pattern, bool case_sensitive)
+    bool startsWith(const std::string &s, const char *pattern, bool case_sensitive)
     {
         if (s.empty() && pattern == nullptr)
             return true;
@@ -167,7 +167,7 @@ namespace mstr {
         return equals(ss, pp, case_sensitive);
     }
 
-    bool endsWith(std::string s, const char *pattern, bool case_sensitive)
+    bool endsWith(const std::string &s, const char *pattern, bool case_sensitive)
     {
         if (s.empty() && pattern == nullptr)
             return true;
@@ -510,24 +510,25 @@ namespace mstr {
     }
 
 
-    std::vector<std::string> split(std::string toSplit, char ch, int limit) {
+    std::vector<std::string> split(const std::string &toSplit, char ch, int limit) {
         std::vector<std::string> parts;
+        std::string rest = toSplit;
 
         limit--;
 
-        while(limit > 0 && toSplit.size()>0) {
-            auto pos = toSplit.find(ch);
+        while(limit > 0 && rest.size()>0) {
+            auto pos = rest.find(ch);
             if(pos == std::string::npos) {
-                parts.push_back(toSplit);
+                parts.push_back(rest);
                 return parts;
             }
-            parts.push_back(toSplit.substr(0, pos));
+            parts.push_back(rest.substr(0, pos));
 
-            toSplit = toSplit.substr(pos+1);
+            rest = rest.substr(pos+1);
 
             limit--;
         }
-        parts.push_back(toSplit);
+        parts.push_back(rest);
 
         return parts;
     }
@@ -559,7 +560,7 @@ namespace mstr {
         return res;
     }
 
-    std::string joinToString(std::vector<std::string> strings, std::string separator) {
+    std::string joinToString(std::vector<std::string> strings, const std::string &separator) {
         auto st = strings.begin();
         auto ed = strings.end();
         return joinToString(&st, &ed, separator);
@@ -827,7 +828,7 @@ namespace mstr {
     }
 
 
-    std::string parent(std::string path, std::string plus) 
+    std::string parent(const std::string &path, const std::string &plus) 
     {
         //Debug_printv("url[%s] path[%s]", url.c_str(), path.c_str());
 
@@ -849,7 +850,7 @@ namespace mstr {
         }
     }
 
-    std::string localParent(std::string path, std::string plus) 
+    std::string localParent(const std::string &path, const std::string &plus) 
     {
         //Debug_printv("url[%s] path[%s]", url.c_str(), path.c_str());
         // drop last dir
