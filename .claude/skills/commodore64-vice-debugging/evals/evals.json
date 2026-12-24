@@ -30,6 +30,16 @@
       "id": 6,
       "prompt": "My breakpoint on _main never fires but the program clearly runs — I can see its output on screen.",
       "expected_output": "Diagnoses a mismatch between the .prg and the .lbl rather than a tooling fault: most commonly a build to the default foo.prg name from a different source language overwriting the PRG while the label file describes another build. Recommends distinct -o names and rebuilding both artifacts together, and verifies by comparing the symbol address against the running code."
+    },
+    {
+      "id": 7,
+      "prompt": "I need to see what a software fast loader uploaded into the 1541. Dump 32 bytes of drive 8 RAM at $0400 and the VIA at $1800. C64 mem $0400 is just the screen.",
+      "expected_output": "Launches with true drive emulation (launch --disk or --truedrive), then reads drive memspace with `--drive 8 mem '$0400'` and `--drive 8 mem '$1800'`. Does not treat C64 $0400 as drive RAM. Mentions that a virtual drive has no 1541 RAM."
+    },
+    {
+      "id": 8,
+      "prompt": "Boot this copy-protected d64 in VICE with no window, wait until the loader is resident, save a snapshot, and later restore it so I do not sit through the boot again.",
+      "expected_output": "Uses launch --headless --warp --disk, waits for the resident loader (screen/PC), then dump and undump of a .vsf. Does not invent a second monitor client or leave VICE halted across CLI invocations."
     }
   ]
 }

@@ -101,6 +101,7 @@ cd .claude/skills/commodore64-vice-debugging/scripts
 
 python vice_debug.py config                 # what got discovered
 python vice_debug.py launch                 # start VICE with -binarymonitor
+python vice_debug.py launch --headless --warp --disk game.d64
 python vice_debug.py cycle ../../../my.bas  # build, run, show the screen
 python vice_debug.py kill                   # clean shutdown
 ```
@@ -283,12 +284,46 @@ python vice_debug.py mem '$c000' -n 256 --raw > dump.bin
 python vice_debug.py poke _counter 04
 python vice_debug.py poke '$d020' --text HELLO
 python vice_debug.py screen
+python vice_debug.py --drive 8 mem '$0400' -n 32     # 1541 RAM, not C64 screen
+python vice_debug.py --drive 8 mem '$1800' -n 1      # 1541 VIA 1 port B
+python vice_debug.py --drive 8 regs
 ```
 
 **Memory reads default to side-effects OFF.** Reading an I/O register such as
 `$D019` *with* side effects clears latched bits and changes what the running
 program sees — a debugger that alters the bug is worthless. Pass
 `--side-effects` only when you specifically want that.
+
+### Drive RAM, true drive emulation, snapshots, headless
+
+`--drive 8` (also 9–11) sends `mem`, `poke`, `regs` and `brk` to that drive's
+memspace. `$0400` on the C64 is screen RAM; `$0400` on a 1541 is drive RAM.
+Drive reads only work when the emulator is running **true drive emulation**.
+`launch --disk image.d64` attaches the image on unit 8 and turns that on;
+`launch --truedrive` does the same without attaching a disk. A virtual
+(non-true) drive has no 1541 RAM to read.
+
+If VICE cannot find its ROMs, pass them explicitly:
+
+```bash
+python vice_debug.py launch --headless --warp --disk game.d64 --extra \
+  -kernal /usr/local/share/vice/C64/kernal-901227-03.bin \
+  -dos1541 /usr/local/share/vice/DRIVES/dos1541-325302-01+901229-05.bin
+```
+
+`--headless` sets `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy` so
+`x64sc` can start with no window. Use it for unattended boots.
+
+A long disk boot can be snapshotted and restored instead of repeated:
+
+```bash
+python vice_debug.py dump /tmp/boot.vsf
+python vice_debug.py undump /tmp/boot.vsf
+```
+
+`dump` saves ROMs and attached disk state by default (`--no-roms`,
+`--no-disks` to omit either). Keyboard feed still waits for a monitor
+disconnect, so `type --wait` remains the way to inject keys.
 
 ### Screen reading
 
@@ -401,10 +436,12 @@ with ViceMonitor() as m:
 ```
 config      show discovered tools, monitor state, loaded labels
 diag        full health check incl. screen preview and live checkpoints
-launch      start VICE with the binary monitor (--prg, --warp, --no-run, --extra)
+launch      start VICE with the binary monitor (--prg, --warp, --no-run, --extra, --headless, --disk, --truedrive)
 kill        quit VICE over the monitor, falling back to the pid
 ping        check the connection
 info        VICE version, banks, registers, register table, screen geometry
+dump        write a .vsf snapshot (--no-roms, --no-disks)
+undump      restore a .vsf snapshot
 
 build       compile .bas/.c/.s to .prg (-o, --release, --extra)
 d64         build a .d64 from several programs (-o, --name)
@@ -416,8 +453,8 @@ type        feed text to the keyboard (--no-return, --wait)
 
 screen      decode screen memory (--raw, --json)
 regs        read or write registers (--set NAME=VALUE ...)
-mem         read memory (-n, --raw, --ascii, --side-effects)
-poke        write memory (hex bytes, --file, --text)
+mem         read memory (-n, --raw, --ascii, --side-effects); --drive 8 for 1541 RAM
+poke        write memory (hex bytes, --file, --text); --drive 8 for 1541 RAM
 
 brk         set a checkpoint (--exec, --load, --store, --temp, --trace, --cond)
 brks        list checkpoints
@@ -434,7 +471,7 @@ batch       run several subcommands on ONE connection (-f FILE, --stop-on-error)
 ```
 
 Global: `--machine` (c64, c128, vic20, plus4, pet, scpu64, c64dtv),
-`--port`.
+`--port`, `--drive` (8–11: talk to that drive instead of the C64).
 
 ---
 
@@ -504,7 +541,9 @@ relocatable expression (may be a constant, not an address), `RLZ` = zero page.
 "checkpoint", "watchpoint", "breakpoint", "emulator", "petcat", "c1541",
 "cc65", "cl65", "ca65", "ld65", "label file", "-Ln", "map file", "6502 step",
 "screen memory", "$0400", "$d018", "$dd00", "$d020", "commodore 64", "c64",
-"prg", "d64", "autostart", "jam", "6502 assembly debugging"
+"prg", "d64", "autostart", "jam", "6502 assembly debugging", "1541",
+"drive RAM", "true drive", "truedrive", "snapshot", "vsf", "headless",
+"$1800", "VIA"
 
 ---
 
