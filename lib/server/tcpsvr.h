@@ -32,6 +32,8 @@ private:
     static bool _shutdown;
     static void task(void *pvParameters);
     static void session_task(void *pvParameters);
+    static void tx_task(void *pvParameters);
+    static void txDrain();
 
     static TaskHandle_t _htask;
     static TaskHandle_t _session_htask;
