@@ -22,14 +22,24 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+#include <mbedtls/sha1.h>
+#endif
 
 // The protocol layer has no device dependencies; the gate only keeps it out of builds that drop ws://.
 #if !defined(DISABLE_WS) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 
+#if !defined(ESP_PLATFORM) || defined(TEST_NATIVE)
 static uint32_t rol(uint32_t v, int n) { return (v << n) | (v >> (32 - n)); }
+#endif
 
 std::string wsSha1(const std::string &data)
 {
+#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+    unsigned char digest[20];
+    mbedtls_sha1((const unsigned char *)data.data(), data.size(), digest);
+    return std::string(reinterpret_cast<const char *>(digest), 20);
+#else
     uint32_t h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
     std::string m = data;
     uint64_t bits = (uint64_t)data.size() * 8;
@@ -64,6 +74,7 @@ std::string wsSha1(const std::string &data)
         for (int s = 24; s >= 0; s -= 8)
             out += (char)((h[i] >> s) & 0xFF);
     return out;
+#endif
 }
 
 std::string wsBase64(const std::string &raw)
