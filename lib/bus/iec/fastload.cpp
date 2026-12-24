@@ -400,7 +400,6 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
   { 0x020d, IEC_FLV_NONE,              0 },
   { 0x020f, IEC_FLV_NONE,              0 },
   { 0x0211, IEC_FLV_NONE,              0 },
-  { 0x0205, IEC_FLV_NONE,              0 },
 #ifdef IEC_FP_BITFIRE
   { 0x0700, IEC_FLV_BITFIRE_01,        0 },
   { 0x0700, IEC_FLV_BITFIRE_03,        1 },
@@ -416,7 +415,6 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
   { 0x0700, IEC_FLV_BITFIRE_12,        6 },
   { 0x0600, IEC_FLV_BITFIRE_13,        6 },
 #endif
-  { 0x0205, IEC_FLV_NONE,              0 },
 };
 
 // FL_NONE is a VALID loadertype in this table -- sd2iec's newer dispatch uses
