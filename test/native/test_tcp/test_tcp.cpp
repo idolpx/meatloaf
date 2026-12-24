@@ -529,6 +529,140 @@ static void test_tcp_file_get_source_stream_vs_create_stream() {
     TEST_ASSERT_NULL(refused.getSourceStream(std::ios_base::in | std::ios_base::out).get());
 }
 
+// A client socket dialling 127.0.0.1:port; -1 if the connect is refused.
+static int dialLoopback(uint16_t port) {
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    TEST_ASSERT_TRUE(fd >= 0);
+    struct sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(port);
+    if (::connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static std::string listenUrl(uint16_t port) {
+    return "tcp://:" + std::to_string(port);
+}
+
+// tcp://:port listens; the first client is accepted on a read, and data then
+// flows both ways. Bytes written before anyone connected are discarded.
+static void test_tcp_listen_accepts_a_client_and_exchanges_data() {
+    uint16_t port = unusedLoopbackPort();
+    TCPMStream s(listenUrl(port));
+    TEST_ASSERT_TRUE(s.open(std::ios_base::in | std::ios_base::out));
+    TEST_ASSERT_TRUE(s.isOpen());
+    TEST_ASSERT_FALSE(s.eos());
+
+    uint8_t buf[64];
+    TEST_ASSERT_EQUAL_UINT32(_MEAT_NO_DATA_AVAIL, s.read(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_UINT32(5, s.write((const uint8_t *)"early", 5)); // discarded
+    TEST_ASSERT_TRUE(s.isOpen());
+
+    int peer = dialLoopback(port);
+    TEST_ASSERT_TRUE(peer >= 0);
+
+    sendAll(peer, "hi", 2);
+    uint32_t got = pollRead(s, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_UINT32(2, got);
+    TEST_ASSERT_EQUAL_MEMORY("hi", buf, 2);
+
+    TEST_ASSERT_EQUAL_UINT32(4, s.write((const uint8_t *)"back", 4));
+    char reply[4];
+    recvExact(peer, reply, 4); // "early" never went out, so "back" comes first
+    TEST_ASSERT_EQUAL_MEMORY("back", reply, 4);
+
+    ::close(peer);
+    s.close();
+}
+
+// One client per open: once the first is accepted the listener is closed,
+// so a second dial is refused.
+static void test_tcp_listen_serves_one_client() {
+    uint16_t port = unusedLoopbackPort();
+    TCPMStream s(listenUrl(port));
+    TEST_ASSERT_TRUE(s.open(std::ios_base::in | std::ios_base::out));
+
+    int first = dialLoopback(port);
+    TEST_ASSERT_TRUE(first >= 0);
+    sendAll(first, "1", 1);
+    uint8_t buf[8];
+    TEST_ASSERT_EQUAL_UINT32(1, pollRead(s, buf, sizeof(buf)));
+
+    TEST_ASSERT_EQUAL(-1, dialLoopback(port));
+
+    ::close(first);
+    s.close();
+}
+
+// The client hanging up ends the channel cleanly (00, OK), as a dialled
+// connection does, and it does not go back to listening.
+static void test_tcp_listen_client_hangup_ends_channel() {
+    uint16_t port = unusedLoopbackPort();
+    auto s = std::make_shared<TCPMStream>(listenUrl(port));
+    TEST_ASSERT_TRUE(s->open(std::ios_base::in | std::ios_base::out));
+
+    SimulatedChannel ch;
+    ch.stream = s;
+    uint8_t out[16] = {};
+    TEST_ASSERT_EQUAL_UINT8(0, ch.read(out, sizeof(out))); // waiting: no data, not EOS
+    TEST_ASSERT_FALSE(ch.eos);
+
+    int peer = dialLoopback(port);
+    TEST_ASSERT_TRUE(peer >= 0);
+    sendAll(peer, "bye", 3);
+    ::close(peer);
+
+    std::string collected;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (!ch.eos && std::chrono::steady_clock::now() < deadline) {
+        uint8_t n = ch.read(out, sizeof(out));
+        if (n > 0) collected.append((const char *)out, n);
+        else if (!ch.eos) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    TEST_ASSERT_EQUAL_STRING("bye", collected.c_str());
+    TEST_ASSERT_TRUE(ch.eos);
+    TEST_ASSERT_EQUAL_UINT8(0, ch.statusCode);
+    TEST_ASSERT_FALSE(s->isOpen());
+    TEST_ASSERT_EQUAL(-1, dialLoopback(port)); // not listening any more
+    s->close();
+}
+
+// Closing a stream that is still listening releases the port.
+static void test_tcp_listen_close_releases_the_port() {
+    uint16_t port = unusedLoopbackPort();
+    {
+        TCPMStream s(listenUrl(port));
+        TEST_ASSERT_TRUE(s.open(std::ios_base::in | std::ios_base::out));
+        s.close();
+    }
+    TEST_ASSERT_EQUAL(-1, dialLoopback(port));
+
+    TCPMStream again(listenUrl(port));
+    TEST_ASSERT_TRUE(again.open(std::ios_base::in | std::ios_base::out));
+    again.close();
+}
+
+// The drive's path: getSourceStream() hands back an open, listening stream.
+static void test_tcp_listen_through_get_source_stream() {
+    uint16_t port = unusedLoopbackPort();
+    TCPMFile f(listenUrl(port));
+    // The parser must keep the "//" with no host, or the port is lost.
+    TEST_ASSERT_EQUAL_STRING((listenUrl(port) + "/").c_str(), f.url.c_str());
+    TEST_ASSERT_EQUAL_UINT16(port, f.getPort());
+    auto s = f.getSourceStream(std::ios_base::in | std::ios_base::out);
+    TEST_ASSERT_NOT_NULL(s.get());
+    TEST_ASSERT_TRUE(s->isOpen());
+    int peer = dialLoopback(port);
+    TEST_ASSERT_TRUE(peer >= 0);
+    ::close(peer);
+    s->close();
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_tcp_file_metadata);
@@ -540,5 +674,10 @@ int main(int, char **) {
     RUN_TEST(test_tcp_write_after_peer_gone_fails_with_zero_not_255);
     RUN_TEST(test_tcp_write_preserves_buffered_read_ahead);
     RUN_TEST(test_tcp_file_get_source_stream_vs_create_stream);
+    RUN_TEST(test_tcp_listen_accepts_a_client_and_exchanges_data);
+    RUN_TEST(test_tcp_listen_serves_one_client);
+    RUN_TEST(test_tcp_listen_client_hangup_ends_channel);
+    RUN_TEST(test_tcp_listen_close_releases_the_port);
+    RUN_TEST(test_tcp_listen_through_get_source_stream);
     return UNITY_END();
 }

@@ -69,6 +69,13 @@ class MeatSocket {
     uint8_t iecPort = 0;
     bool blocking = false;
 
+    // tcp://:port (no host) listens instead of dialling. The listener lives
+    // only until the first client connects; that client becomes `sock` and the
+    // listener is closed, so one open serves one client, as a dial does.
+    int listen_sock = -1;
+    // Kept so a client accepted after setPlainWriteTimeout() still gets it.
+    uint32_t plain_write_timeout_ms = 0;
+
     // Optional TLS transport (setTLS() before open()). In TLS mode `sock`
     // stays -1: esp-tls owns the descriptor and esp_tls_conn_destroy() closes
     // it, so it must never also be closesocket()'d here. tls_fd is a copy for
@@ -420,6 +427,87 @@ public:
         return true;
     }
 
+    // Listen on `port` on every interface for one client. Non-blocking: the
+    // client is picked up later by acceptPending(), from read() and write(),
+    // so nothing waits here and the bus is never held.
+    bool openListener(u16_t port)
+    {
+        if (use_tls)
+        {
+            Debug_printv("TCP listen: not supported over TLS");
+            return false;
+        }
+
+        listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+        if (listen_sock < 0)
+        {
+            Debug_printv("TCP listen: unable to create socket: errno %d", errno);
+            return false;
+        }
+
+        int opt = 1;
+        setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_port = htons(port);
+
+        int flags = -1;
+        if (bind(listen_sock, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+            listen(listen_sock, 1) != 0 ||
+            (flags = fcntl(listen_sock, F_GETFL, 0)) < 0 ||
+            fcntl(listen_sock, F_SETFL, flags | O_NONBLOCK) < 0)
+        {
+            Debug_printv("TCP listen on port %u failed: errno %d", port, errno);
+            closesocket(listen_sock);
+            listen_sock = -1;
+            return false;
+        }
+
+        Debug_printv("TCP listening on port %u", port);
+        return true;
+    }
+
+    // True once there is a client. While listening, takes a waiting client if
+    // one has connected and closes the listener (one client per open; a second
+    // dial is then refused, and the client hanging up ends the channel).
+    bool acceptPending()
+    {
+        if (sock >= 0)
+        {
+            return true;
+        }
+        if (listen_sock < 0)
+        {
+            return false;
+        }
+
+        struct sockaddr_in peer;
+        socklen_t len = sizeof(peer);
+        int fd = accept(listen_sock, (struct sockaddr *)&peer, &len);
+        if (fd < 0)
+        {
+            return false; // nobody yet (EAGAIN), or a client that gave up
+        }
+
+        // write() relies on a BLOCKING send() bounded by SO_SNDTIMEO, the same
+        // as a dialled socket; don't let the client inherit O_NONBLOCK.
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0)
+        {
+            fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+        }
+
+        closesocket(listen_sock);
+        listen_sock = -1;
+        sock = fd;
+        setPlainWriteTimeout(plain_write_timeout_ms);
+        Debug_printv("TCP accepted %s:%u", inet_ntoa(peer.sin_addr), ntohs(peer.sin_port));
+        return true;
+    }
+
     // Select the TLS transport for the next open(). Plain is the default.
     void setTLS(bool on) { use_tls = on; }
     // Bound the next TLS writes (default 10 s). A caller on the IEC task sets
@@ -435,6 +523,7 @@ public:
     // Bound each plain (non-TLS) send() to ms (SO_SNDTIMEO); 0 = no bound, the default. A peer
     // that stops reading otherwise blocks send() until lwIP gives up retransmitting (minutes).
     void setPlainWriteTimeout(uint32_t ms) {
+        plain_write_timeout_ms = ms;
         if (sock < 0) return;
 #ifndef TEST_NATIVE
         if (tls != nullptr) return;
@@ -446,6 +535,11 @@ public:
     }
 
     void close() {
+        if (listen_sock >= 0)
+        {
+            closesocket(listen_sock);
+            listen_sock = -1;
+        }
 #ifndef TEST_NATIVE
         if (tls != nullptr) {
             dropTLS();
@@ -466,6 +560,12 @@ public:
         if (tls != nullptr)
             return writeTLS(buffer, bufsize);
 #endif
+        if (!acceptPending())
+        {
+            // Listening, no client yet: nobody to send to, so the bytes are
+            // discarded (reported as sent so the caller carries on).
+            return bufsize;
+        }
 #ifdef MSG_NOSIGNAL
         int flags = MSG_NOSIGNAL;
 #else
@@ -483,6 +583,10 @@ public:
         if (tls != nullptr)
             return readTLS(buffer, bufsize);
 #endif
+        if (!acceptPending())
+        {
+            return _MEAT_NO_DATA_AVAIL; // listening, no client yet
+        }
         errno = 0;
         int byteCount = recv(sock, buffer, bufsize, (blocking) ? 0 : MSG_DONTWAIT);
         if (!blocking && byteCount == -1) {
@@ -506,7 +610,7 @@ public:
         if (tls != nullptr)
             return true;
 #endif
-        return sock != -1;
+        return sock != -1 || listen_sock != -1;
     }
 };
 
@@ -547,7 +651,10 @@ public:
         }
 
         _socket.setTLS(useTLS());
-        if (!_socket.open(host.c_str(), port, connect_timeout_ms)) {
+        // No host (tcp://:port) listens for a client instead of dialling.
+        bool ok = host.empty() ? _socket.openListener(port)
+                               : _socket.open(host.c_str(), port, connect_timeout_ms);
+        if (!ok) {
             Debug_printv("TCPMSession connect failed for %s:%d", host.c_str(), port);
             connected = false;
             return false;
@@ -786,8 +893,9 @@ public:
             return true;
         }
 
+        // An empty host is allowed: tcp://:port listens (TCPMSession::connect()).
         auto p = PeoplesUrlParser::parseURL(url);
-        if (!p || p->host.empty()) {
+        if (!p) {
             Debug_printv("TCPMStream: failed to parse URL [%s]", url.c_str());
             _error = EINVAL;
             return false;

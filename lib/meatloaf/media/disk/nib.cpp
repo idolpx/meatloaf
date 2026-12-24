@@ -334,6 +334,15 @@ bool NIBMStream::readHeader()
     if (!parseHeader())
         return false;
 
+    if (disk_format == DiskFormat::Unknown)
+    {
+        if (track_offset[40 * 2] != 0)
+            setTrackCount(track_offset[42 * 2] != 0 ? 42 : 40);
+
+        if (seekSector(18, 0, 0))
+            detectDiskFormat(gcr_sector_header.header7, gcr_sector_header.header8, true);
+    }
+
     return D64MStream::readHeader();
 }
 
@@ -453,6 +462,8 @@ bool NIBMStream::loadSector(uint8_t track, uint8_t sector)
         gcr_sector_header.track = header[3];
         gcr_sector_header.id1 = header[4];
         gcr_sector_header.id0 = header[5];
+        gcr_sector_header.header7 = header[6];
+        gcr_sector_header.header8 = header[7];
 
         if (header[2] != sector)
         {

@@ -388,6 +388,58 @@ class U64Remote:
             time.sleep(0.02)
         return False  # timed out
 
+    # ── Matrix input (joystick + keyboard) ─────────────────────────
+
+    def machine_input(self, body: dict) -> dict:
+        """POST /v1/machine:input — inject joystick or keyboard matrix events.
+
+        Example:
+            u64.machine_input({"events": [
+                {"kind": "joystick", "port": 2, "inputs": ["fire"],
+                 "transition": "press"}]})
+        """
+        url = f"{self.api}/machine:input"
+        r = requests.post(url, json=body, headers=self._headers, timeout=5)
+        r.raise_for_status()
+        try:
+            return r.json()
+        except ValueError:
+            return {}
+
+    def release_inputs(self) -> None:
+        """Release every held joystick and keyboard input."""
+        self.machine_input({"events": [{"kind": "release_all"}]})
+
+    def joystick(self, inputs, *, port: int = 2, hold: float = 0.5,
+                 tap: bool = False) -> None:
+        """Send joystick input on a port (2 = standard game port).
+
+        inputs: list of names — up, down, left, right, fire.
+        Default holds for `hold` seconds, then sends release_all. Games poll
+        the joystick once per frame, so a quick tap can be missed; hold for
+        at least 0.5 s unless the program reads input every frame.
+        tap=True sends transition 'tap' instead of press + release_all.
+        """
+        if isinstance(inputs, str):
+            inputs = [inputs]
+        self.machine_input({"events": [{
+            "kind": "joystick", "port": port, "inputs": list(inputs),
+            "transition": "tap" if tap else "press"}]})
+        if not tap:
+            time.sleep(hold)
+            self.release_inputs()
+
+    def keyboard_matrix(self, keys, *, tap: bool = True) -> None:
+        """Send keyboard input through the matrix (works in games)."""
+        if isinstance(keys, str):
+            keys = [keys]
+        self.machine_input({"events": [{
+            "kind": "keyboard", "inputs": list(keys),
+            "transition": "tap" if tap else "press"}]})
+        if not tap:
+            time.sleep(0.5)
+            self.release_inputs()
+
     # ── Panic / recovery ───────────────────────────────────────────
 
     def press_stop_restore(self) -> None:
@@ -1703,12 +1755,6 @@ def main():
     p = sub.add_parser("diag", help="Full setup diagnostic")
     p = sub.add_parser("screen", help="Read C64 screen")
     p.add_argument("--url", default="")
-    p = sub.add_parser("screenshot",
-                       help="Save what the C64 displays as a PNG (U64 video stream)")
-    p.add_argument("out", nargs="?", default="c64_screen.png", help="PNG to write")
-    p.add_argument("--port", type=int, default=0,
-                   help="UDP port to receive on (0 = any free port)")
-    p.add_argument("--url", default="")
     p = sub.add_parser("power",
                        help="Power the U64 on (Wake-on-LAN) or off (REST)")
     p.add_argument("action", choices=["on", "off", "status"])
@@ -1775,6 +1821,23 @@ def main():
 
     p = sub.add_parser("type", help="Type text (no screen read)")
     p.add_argument("text", help="Text to type")
+    p.add_argument("--url", default="")
+
+    p = sub.add_parser("joystick",
+                       help="Send joystick input (press, hold, release)")
+    p.add_argument("inputs", nargs="+",
+                   help="Inputs: up, down, left, right, fire (several allowed)")
+    p.add_argument("--port", type=int, default=2, help="Joystick port (default 2)")
+    p.add_argument("--hold", type=float, default=0.5,
+                   help="Seconds to hold before release (default 0.5)")
+    p.add_argument("--tap", action="store_true",
+                   help="Tap instead of press + release")
+    p.add_argument("--url", default="")
+
+    p = sub.add_parser("key", help="Send a key via the keyboard matrix (works in games)")
+    p.add_argument("keys", nargs="+", help="Key names, e.g. space return f1")
+    p.add_argument("--press", action="store_true",
+                   help="Hold for 0.5 s then release instead of tap")
     p.add_argument("--url", default="")
 
     p = sub.add_parser("test", help="Inject BASIC + RUN + read screen")
@@ -1856,10 +1919,6 @@ def main():
 
     elif args.command == "screen":
         print(cycle.u64.read_screen())
-
-    elif args.command == "screenshot":
-        w, h = cycle.u64.screenshot(args.out, port=args.port)
-        print(f"{args.out} {w}x{h}")
 
     elif args.command == "bus":
         if args.samples <= 1:
@@ -2022,6 +2081,13 @@ def main():
 
     elif args.command == "type":
         cycle.u64.type_text(args.text, press_enter=True)
+
+    elif args.command == "joystick":
+        cycle.u64.joystick(args.inputs, port=args.port, hold=args.hold,
+                           tap=args.tap)
+
+    elif args.command == "key":
+        cycle.u64.keyboard_matrix(args.keys, tap=not args.press)
 
     elif args.command == "test":
         if args.file == "-":

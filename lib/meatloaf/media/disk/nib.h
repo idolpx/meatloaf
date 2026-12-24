@@ -78,6 +78,8 @@ protected:
         uint8_t track;
         uint8_t id1;
         uint8_t id0;
+        uint8_t header7;
+        uint8_t header8;
     };
 
 public:

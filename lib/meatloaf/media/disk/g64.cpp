@@ -196,6 +196,8 @@ bool G64MStream::readSectorHeader()
     convert4BytesFromGCR(buf, data);
     gcr_sector_header.id1 = data[0];
     gcr_sector_header.id0 = data[1];
+    gcr_sector_header.header7 = data[2];
+    gcr_sector_header.header8 = data[3];
 
     // These three lines used to be unconditional printf()s - one per header, so
     // a single directory listing printed a screenful and every file read printed

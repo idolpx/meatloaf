@@ -94,6 +94,8 @@ protected:
         uint8_t track;
         uint8_t id1;
         uint8_t id0;
+        uint8_t header7;
+        uint8_t header8;
     };
 
 public:
@@ -149,6 +151,26 @@ public:
         gcr_header.track_size = (uint16_t)(buf[10] | (buf[11] << 8));
 
         //Debug_printv("signature[%.8s] version[%d] track_count[%d] track_size[%d]", gcr_header.signature, gcr_header.version, gcr_header.track_count, gcr_header.track_size);
+
+        if (std::memcmp(imageSignature(), "GCR-1541", 8) == 0 && disk_format == DiskFormat::Unknown)
+        {
+            // track_count is the size of the half track table (84 even for a
+            // 35 track disk), so a track exists only if its offset is set.
+            auto hasTrack = [this](uint8_t track) {
+                uint8_t index = (track - 1) * 2;
+                uint8_t entry[4] = { 0 };
+                return index < gcr_header.track_count &&
+                       containerStream->seek(TRACK_TABLE_OFFSET + (index * 4)) &&
+                       containerStream->read(entry, sizeof(entry)) == sizeof(entry) &&
+                       (entry[0] | entry[1] | entry[2] | entry[3]) != 0;
+            };
+
+            if (hasTrack(40))
+                setTrackCount(hasTrack(42) ? 42 : 40);
+
+            if (seekSector(18, 0, 0))
+                detectDiskFormat(gcr_sector_header.header7, gcr_sector_header.header8, true);
+        }
 
         return D64MStream::readHeader();
     }
