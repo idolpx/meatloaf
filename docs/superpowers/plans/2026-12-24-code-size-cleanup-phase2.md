@@ -38,7 +38,7 @@ All numbers are from `$TMPD/elf-task8` (same image as the Phase 1 final build) u
 | Location | Status | Equivalent ROM call | Action |
 | --- | --- | --- | --- |
 | `lib/printer-emulator/png_printer.cpp:33` `pngPrinter::rc_crc32` | Standard reflected CRC-32 (`~crc` in/out, `0xedb88320`), table built at run time into a `static uint32_t table[256]` (`.bss` = 1,024 B + 4 B flag) | `esp_rom_crc32_le(crc, buf, len)` from `esp_rom_crc.h` | **Task 4** |
-| `lib/vdrive/p64.c:31` `P64CRC32` | Standard CRC-32 with a 16-entry nibble table, init `0xffffffff` / final `^0xffffffff`, `Len==0` returns 0. Symbol is linked (`42101df0 t P64CRC32`). Ported third-party P64 code (permissive header must stay). | `esp_rom_crc32_le(0, Data, Len)` | **Task 5 (optional, needs user approval — ported code)** |
+| `lib/vdrive/p64.c:31` `P64CRC32` | Standard CRC-32 with a 16-entry nibble table, init `0xffffffff` / final `^0xffffffff`, `Len==0` returns 0. Symbol is linked (`42101df0 t P64CRC32`). Ported third-party P64 code (permissive header must stay). | `esp_rom_crc32_le(0, Data, Len)` | **Task 5 (approved by user)** |
 | `lib/vdrive/minz.c:205` `mz_crc32` | Vendored miniz; the symbol resolves to ROM in this build (`40000798 A mz_crc32`), so the C body is not linked | n/a | None; do not edit vendored miniz |
 | `lib/bus/iec/fastload.cpp:32` `iecCrc16Update` | CRC-16 reflected `0xA001`; no ROM CRC-16 matches it (see `AGENTS.md`) | none | Keep hand-written |
 | Already on ROM | `lib/utils/string_utils.cpp` (`crc32`), `lib/console/Commands/IECCommands.cpp`, `lib/console/Commands/XFERCommands.cpp`, `lib/hardware/GOCartLink.cpp` | `esp_rom_crc32_le` | None |
@@ -46,10 +46,11 @@ All numbers are from `$TMPD/elf-task8` (same image as the Phase 1 final build) u
 ## Global Constraints
 
 - Reference board `freenove-esp32-s3-wroom-1`. Baseline for every task: Flash **4,735,849**, RAM **102,884**. No task may increase either; record the delta.
-- `build_type = release` in `platformio.ini` (line 124); do not switch to debug (GCC 14.2.0 `-Og` crash in `esp_lcd_panel_rgb.c`).
+- Size measurements use `build_type = release` in `platformio.ini` (line 124), because the debug `-Og` build crashes GCC 14.2.0 in `esp_lcd_panel_rgb.c`. The user wants `build_type = debug` for testing, so Task 6 restores `debug` and attempts a debug build.
+- No C64 is attached for this phase. Record the COM3 hardware checks as not done; the board itself is still available on COM3 for flash and serial boot checks.
 - Always build with `--disable-auto-clean`, never pipe `pio` output, copy `firmware.elf` to `$TMPD/elf-phase2-taskN` after each build. `TMPD=$(cat /tmp/ml_build_dir)`.
 - Native tests need MinGW on PATH: `export PATH="/tmp/mingw/mingw64/bin:$PATH"`. If `program.exe` is locked: `powershell.exe -NoProfile -Command 'Get-Process program -ErrorAction SilentlyContinue | Stop-Process -Force'`.
-- Device-only code goes behind `#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)` with the current path kept for native builds.
+- ROM calls and other device-only code go behind `#ifdef ESP_PLATFORM` with the current path kept for native builds.
 - Do not edit anything under `components/` (nlohmann, mbedtls, libarchive, …). No new source files are needed in this phase; if one is added it needs the GPL v3 header from `AGENTS.md`.
 - No user-visible text change: same messages, same help output, same CRC results. `JSON_ASSERT` on failure must still abort (the only difference is that the abort no longer prints the assert text).
 - `git checkout -- sdkconfig.freenove-esp32-s3-wroom-1` if a build touches it.
@@ -148,7 +149,7 @@ Expected: SUCCESS; Flash and RAM do not increase (expected drop is tens of KB); 
 
 - [ ] **Step 5: Hardware check on COM3 (boot and config JSON)**
 
-Flash with `~/.platformio/penv/Scripts/pio.exe run -e freenove-esp32-s3-wroom-1 -t upload --disable-auto-clean > "$TMPD/upload-phase2-task2.log" 2>&1; echo "EXIT=$?"`, open the serial port at 2,000,000 baud, and check: boot reaches `READY.`, `config` prints the JSON tree, `config load` prints `Config reloaded`, and a reboot returns to `READY.`. If the board is not available, record "not hardware-checked".
+Flash with `~/.platformio/penv/Scripts/pio.exe run -e freenove-esp32-s3-wroom-1 -t upload --disable-auto-clean > "$TMPD/upload-phase2-task2.log" 2>&1; echo "EXIT=$?"`, open the serial port at 2,000,000 baud, and check: boot reaches `READY.`, `config` prints the JSON tree, `config load` prints `Config reloaded`, and a reboot returns to `READY.`. No C64 is attached, so this is the only hardware check. If the board is not available, record "not hardware-checked".
 
 - [ ] **Step 6: Commit**
 
@@ -208,13 +209,13 @@ git commit -m "console: share repeated SQL fragments in the locate database"
 In `lib/printer-emulator/png_printer.cpp`:
 
 ```cpp
-#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+#ifdef ESP_PLATFORM
 #include <esp_rom_crc.h>
 #endif
 
 uint32_t pngPrinter::rc_crc32(uint32_t crc, const uint8_t *buf, size_t len)
 {
-#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+#ifdef ESP_PLATFORM
     return esp_rom_crc32_le(crc, buf, len);
 #else
     // existing table implementation (used by host builds)
@@ -245,26 +246,24 @@ git commit -m "pngPrinter: use esp_rom_crc32_le for PNG chunk CRCs"
 
 ---
 
-### Task 5 (optional, needs user approval): `P64CRC32` in `lib/vdrive/p64.c`
+### Task 5: `P64CRC32` in `lib/vdrive/p64.c` (approved by user)
 
-**Why:** `P64CRC32` is a second hand-rolled standard CRC-32 (16-entry nibble table, init `0xffffffff`, final `^0xffffffff`, returns 0 for `Len==0`), linked into the firmware (`42101df0 t P64CRC32`, 16-entry table in `.rodata` = 64 bytes). `esp_rom_crc32_le(0, Data, Len)` gives the same value, including `Len==0 → 0`. It is ported third-party P64 code (permissive licence header must stay), so only do this if the user approves editing ported code.
+**Why:** `P64CRC32` is a second hand-rolled standard CRC-32 (16-entry nibble table, init `0xffffffff`, final `^0xffffffff`, returns 0 for `Len==0`), linked into the firmware (`42101df0 t P64CRC32`, 16-entry table in `.rodata` = 64 bytes). `esp_rom_crc32_le(0, Data, Len)` gives the same value, including `Len==0 → 0`. It is ported third-party P64 code (permissive licence header must stay); the user approved this change.
 
 **Files:**
 - Modify: `lib/vdrive/p64.c`
 
-- [ ] **Step 1: Confirm with the user before editing.** If not approved, record "not approved; left as is" and skip.
-
-- [ ] **Step 2: Guard the replacement**
+- [ ] **Step 1: Guard the replacement**
 
 Keep the current implementation in the `#else` branch for native builds:
 
 ```c
-#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+#ifdef ESP_PLATFORM
 #include <esp_rom_crc.h>
 #endif
 
 static p64_uint32_t P64CRC32(p64_uint8_t* Data, p64_uint32_t Len) {
-#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+#ifdef ESP_PLATFORM
     return esp_rom_crc32_le(0, Data, Len);
 #else
     /* existing nibble-table implementation */
@@ -272,7 +271,7 @@ static p64_uint32_t P64CRC32(p64_uint8_t* Data, p64_uint32_t Len) {
 }
 ```
 
-- [ ] **Step 3: Test and build**
+- [ ] **Step 2: Test and build**
 
 ```bash
 export PATH="/tmp/mingw/mingw64/bin:$PATH"
@@ -281,7 +280,7 @@ export PATH="/tmp/mingw/mingw64/bin:$PATH"
 
 Expected: PASS. Then the release build (Task 2 Step 4, ELF `$TMPD/elf-phase2-task5`); Flash must not increase.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 3: Commit**
 
 ```bash
 git add lib/vdrive/p64.c
@@ -305,6 +304,10 @@ export PATH="/tmp/mingw/mingw64/bin:$PATH"
 
 Note the known pre-existing `test_Punycode` failure in `test_strings` (fails on HEAD, not caused by these tasks); all other tests must pass.
 
-- [ ] **Step 2: Remaining layers**
+- [ ] **Step 2: Restore `build_type = debug` for testing**
+
+The user wants `build_type = debug` in `platformio.ini` for testing. Set line 124 to `build_type = debug ;debug ;release` and attempt a debug build. The `-Og` GCC 14.2.0 crash in `esp_lcd_panel_rgb.c` may still block it; record the result.
+
+- [ ] **Step 3: Remaining layers**
 
 Layer 5 (hot paths) and layer 6 (IEC/fast-loader, hardware-checked only) are the next plan. The `.flash.rodata` measurements and symbol lists above feed the layer 5 plan; do not start them here.
