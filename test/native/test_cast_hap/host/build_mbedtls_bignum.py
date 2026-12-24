@@ -27,7 +27,8 @@ import sys
 
 Import("env")  # noqa: F821  (injected by SCons/PlatformIO)
 
-if env.subst("$PIOTEST_RUNNING_NAME") == "native/test_cast_hap":
+TEST_NAME = os.path.basename(env.subst("$PIOTEST_RUNNING_NAME").replace("\\", "/"))
+if TEST_NAME in ("test_cast_hap", "test_cast"):
     MBEDTLS = os.path.join(env.subst("$PROJECT_PACKAGES_DIR"), "framework-espidf",
                            "components", "mbedtls", "mbedtls")
     LIB = os.path.join(MBEDTLS, "library")
@@ -37,10 +38,11 @@ if env.subst("$PIOTEST_RUNNING_NAME") == "native/test_cast_hap":
         sys.stderr.write("test_cast_hap needs the ESP-IDF framework package for mbedTLS: %s is "
                          "missing. Build any ESP32 board once to install it.\n" % LIB)
         env.Exit(1)
-    env.Append(BUILD_FLAGS=["-I" + INC])
-    c_env = env.Clone()
-    c_env.Append(CPPPATH=[INC, LIB], CFLAGS=["-w"])
-    objs = [c_env.Object(os.path.join("$BUILD_DIR", "mbedtls_host", os.path.splitext(s)[0]),
-                         os.path.join(LIB, s)) for s in SOURCES]
-    lib = env.StaticLibrary(os.path.join("$BUILD_DIR", "mbedtls_host", "mbedtls_host"), objs)
-    env.Prepend(LIBS=[lib])
+    env.Append(CPPPATH=[INC])
+    if TEST_NAME == "test_cast_hap":
+        c_env = env.Clone()
+        c_env.Append(CPPPATH=[INC, LIB], CFLAGS=["-w"])
+        objs = [c_env.Object(os.path.join("$BUILD_DIR", "mbedtls_host", os.path.splitext(s)[0]),
+                             os.path.join(LIB, s)) for s in SOURCES]
+        lib = env.StaticLibrary(os.path.join("$BUILD_DIR", "mbedtls_host", "mbedtls_host"), objs)
+        env.Prepend(LIBS=[lib])
