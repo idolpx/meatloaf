@@ -250,6 +250,22 @@ void fnHttpClient::_flush_response()
     // Debug_println("fnHttpClient::flush_response done");
 }
 
+void fnHttpClient::cancel()
+{
+    if (_taskh_subtask == nullptr)
+        return;
+
+    // The rest of the response is received, but nobody waits for it
+    _ignore_response_body = true;
+    xTaskNotifyGive(_taskh_subtask);
+    for (int i = 0; i < 1000 && _taskh_subtask != nullptr; i++)
+        vTaskDelay(pdMS_TO_TICKS(10)); // 10 s at most
+
+    // It could have been about to notify us
+    ulTaskNotifyTake(pdTRUE, 0);
+    _buffer_len = 0;
+}
+
 // Close connection, but keep request resources
 void fnHttpClient::close()
 {
@@ -359,7 +375,9 @@ esp_err_t fnHttpClient::_httpevent_handler(esp_http_client_event_t *evt)
 #ifdef VERBOSE_HTTP
         Debug_println("HTTP_EVENT_ON_DATA: Waiting to start reading");
 #endif
-        ulTaskNotifyTake(1, pdMS_TO_TICKS(HTTPCLIENT_WAIT_FOR_CONSUMER_TASK));
+        ulTaskNotifyTake(1, client->_consumer_wait);
+        if (client->_ignore_response_body) // cancel()
+            break;
 
 #ifdef VERBOSE_HTTP
         Debug_printf("HTTP_EVENT_ON_DATA: Data: %p, Datalen: %d\r\n", evt->data, evt->data_len);

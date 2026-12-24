@@ -154,6 +154,11 @@ protected:
      * Directory buffer
      */
     std::string dirBuffer;
+
+    /**
+     * Were all the entries put in dirBuffer?
+     */
+    bool dirComplete = true;
     
     /**
      * Is open file a directory?
@@ -246,6 +251,18 @@ protected:
      * @return FALSE if success, TRUE if error
      */
     virtual bool read_dir(unsigned short len);
+
+    /**
+     * @brief add entries to dirBuffer
+     * @param want stop when it holds this many bytes
+     */
+    void fill_dir_buffer(size_t want);
+
+    /**
+     * @brief Can read_dir_entry() wait for data, so that it is better to read
+     * the entries while they are sent? If not, all are read by open_dir().
+     */
+    virtual bool is_dir_streamed() { return false; }
 
     /**
      * @brief read next directory entry.
