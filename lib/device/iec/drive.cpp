@@ -3429,7 +3429,14 @@ std::shared_ptr<MStream> iecDrive::sectorStream()
 
     // Read-write where the medium allows it; read-only where it cannot be
     // written in place (FTP, FSP refuse in|out) - block reads still work.
-    auto s = f->getSourceStream( std::ios_base::in | std::ios_base::out );
+    //
+    // Web images are read-only from the start: opened in|out, an HTTP stream is
+    // a request still to be built. That open succeeds, but the first read()
+    // issues a new GET from byte 0 and discards the seek before it, so the
+    // first sector read was always 1/0.
+    std::shared_ptr<MStream> s;
+    if ( strncasecmp( m_cwd->url.c_str(), "http", 4 ) != 0 )
+        s = f->getSourceStream( std::ios_base::in | std::ios_base::out );
     if ( s == nullptr || !s->isOpen() )
         s = f->getSourceStream( std::ios_base::in );
     if ( s == nullptr || !s->isOpen() )
