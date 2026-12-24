@@ -30,7 +30,7 @@ class CDocument: public CObject
 
 		virtual ~CDocument();
 
-		CSelection find(std::string aSelector);
+		CSelection find(const std::string& aSelector);
 
 	private:
 

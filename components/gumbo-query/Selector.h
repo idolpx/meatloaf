@@ -223,7 +223,7 @@ class CAttributeSelector: public CSelector
 
 	public:
 
-		CAttributeSelector(TOperator aOp, std::string aKey, std::string aValue = "");
+		CAttributeSelector(TOperator aOp, const std::string& aKey, const std::string& aValue = "");
 
 	public:
 
@@ -250,7 +250,7 @@ class CTextSelector: public CSelector
 		} TOperator;
 
 	public:
-		CTextSelector(TOperator aOp, std::string aValue)
+		CTextSelector(TOperator aOp, const std::string& aValue)
 		{
 			mValue = aValue;
 			mOp = aOp;

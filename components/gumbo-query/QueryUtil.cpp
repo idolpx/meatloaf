@@ -15,7 +15,7 @@
 
 #include "QueryUtil.h"
 
-std::string CQueryUtil::tolower(std::string s)
+void CQueryUtil::tolower(std::string& s)
 {
 	for (unsigned int i = 0; i < s.size(); i++)
 	{
@@ -26,14 +26,12 @@ std::string CQueryUtil::tolower(std::string s)
 			s[i] = c;
 		}
 	}
-
-	return s;
 }
 
-std::vector<GumboNode*> CQueryUtil::unionNodes(std::vector<GumboNode*> aNodes1,
-		std::vector<GumboNode*> aNodes2)
+void CQueryUtil::unionNodes(std::vector<GumboNode*>& aNodes1,
+		const std::vector<GumboNode*>& aNodes2)
 {
-	for (std::vector<GumboNode*>::iterator it = aNodes2.begin(); it != aNodes2.end(); it++)
+	for (std::vector<GumboNode*>::const_iterator it = aNodes2.begin(); it != aNodes2.end(); it++)
 	{
 		GumboNode* pNode = *it;
 		if (nodeExists(aNodes1, pNode))
@@ -43,13 +41,11 @@ std::vector<GumboNode*> CQueryUtil::unionNodes(std::vector<GumboNode*> aNodes1,
 
 		aNodes1.push_back(pNode);
 	}
-
-	return aNodes1;
 }
 
-bool CQueryUtil::nodeExists(std::vector<GumboNode*> aNodes, GumboNode* apNode)
+bool CQueryUtil::nodeExists(const std::vector<GumboNode*>& aNodes, GumboNode* apNode)
 {
-	for (std::vector<GumboNode*>::iterator it = aNodes.begin(); it != aNodes.end(); it++)
+	for (std::vector<GumboNode*>::const_iterator it = aNodes.begin(); it != aNodes.end(); it++)
 	{
 		GumboNode* pNode = *it;
 		if (pNode == apNode)
