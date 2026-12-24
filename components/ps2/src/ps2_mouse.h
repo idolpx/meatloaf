@@ -87,6 +87,7 @@ namespace ps2dev
   protected:
     static constexpr char const *TAG = "PS2Mouse";
     void _send_status();
+    void _set_button(Button button, uint8_t value);
     void _save_internal_state_to_nvs();
     void _load_internal_state_from_nvs();
     TaskHandle_t _task_poll_mouse_count;
