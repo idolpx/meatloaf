@@ -11,13 +11,10 @@ std::unique_ptr<char[]> Base64::base64_gen_encode(const unsigned char* src, size
     char *out, *pos;
     const unsigned char *end, *in;
     size_t olen;
-    int line_len;
 
     if (len >= SIZE_MAX / 4)
         return nullptr;
     olen = len * 4 / 3 + 4; /* 3-byte blocks to 4-byte */
-    if (add_pad)
-        olen += olen / 72; /* line feeds */
     olen++; /* nul termination */
     if (olen < len)
         return nullptr; /* integer overflow */
@@ -28,18 +25,12 @@ std::unique_ptr<char[]> Base64::base64_gen_encode(const unsigned char* src, size
     end = src + len;
     in = src;
     pos = out;
-    line_len = 0;
     while (end - in >= 3) {
         *pos++ = table[(in[0] >> 2) & 0x3f];
         *pos++ = table[(((in[0] & 0x03) << 4) | (in[1] >> 4)) & 0x3f];
         *pos++ = table[(((in[1] & 0x0f) << 2) | (in[2] >> 6)) & 0x3f];
         *pos++ = table[in[2] & 0x3f];
         in += 3;
-        line_len += 4;
-        if (add_pad && line_len >= 72) {
-            *pos++ = '\n';
-            line_len = 0;
-        }
     }
 
     if (end - in) {
@@ -55,11 +46,7 @@ std::unique_ptr<char[]> Base64::base64_gen_encode(const unsigned char* src, size
         }
         if (add_pad)
             *pos++ = '=';
-        line_len += 4;
     }
-
-    if (add_pad && line_len)
-        *pos++ = '\n';
 
     *pos = '\0';
     if (out_len)

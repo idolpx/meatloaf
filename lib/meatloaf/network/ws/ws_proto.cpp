@@ -17,6 +17,7 @@
 
 #include "ws_proto.h"
 #include "string_utils.h"
+#include "../../../encoding/base64.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -67,25 +68,11 @@ std::string wsSha1(const std::string &data)
 
 std::string wsBase64(const std::string &raw)
 {
-    static const char *T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    size_t i = 0;
-    for (; i + 2 < raw.size(); i += 3)
-    {
-        uint32_t v = ((uint8_t)raw[i] << 16) | ((uint8_t)raw[i + 1] << 8) | (uint8_t)raw[i + 2];
-        out += T[(v >> 18) & 63]; out += T[(v >> 12) & 63]; out += T[(v >> 6) & 63]; out += T[v & 63];
-    }
-    if (i + 1 == raw.size())
-    {
-        uint32_t v = (uint8_t)raw[i] << 16;
-        out += T[(v >> 18) & 63]; out += T[(v >> 12) & 63]; out += "==";
-    }
-    else if (i + 2 == raw.size())
-    {
-        uint32_t v = ((uint8_t)raw[i] << 16) | ((uint8_t)raw[i + 1] << 8);
-        out += T[(v >> 18) & 63]; out += T[(v >> 12) & 63]; out += T[(v >> 6) & 63]; out += '=';
-    }
-    return out;
+    size_t len = 0;
+    std::unique_ptr<char[]> out = base64.encode(raw.data(), raw.size(), &len);
+    if (!out)
+        return "";
+    return std::string(out.get(), len);
 }
 
 std::string wsAcceptKey(const std::string &key_b64)

@@ -20,6 +20,7 @@
 #if !defined(DISABLE_CAST) && !defined(MIN_CONFIG)
 
 #include "cast_adb.h"
+#include "../../../encoding/base64.h"
 
 #include <mbedtls/asn1.h>
 #include <mbedtls/bignum.h>
@@ -87,24 +88,11 @@ uint32_t adbN0Inv(uint32_t n0)
 
 std::string adbBase64(const std::string &bytes)
 {
-    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    size_t i = 0;
-    for (; i + 2 < bytes.size(); i += 3)
-    {
-        uint32_t v = ((uint8_t)bytes[i] << 16) | ((uint8_t)bytes[i + 1] << 8) | (uint8_t)bytes[i + 2];
-        out += T[v >> 18]; out += T[(v >> 12) & 63]; out += T[(v >> 6) & 63]; out += T[v & 63];
-    }
-    size_t rest = bytes.size() - i;
-    if (rest)
-    {
-        uint32_t v = (uint8_t)bytes[i] << 16;
-        if (rest == 2) v |= (uint8_t)bytes[i + 1] << 8;
-        out += T[v >> 18]; out += T[(v >> 12) & 63];
-        out += rest == 2 ? T[(v >> 6) & 63] : '=';
-        out += '=';
-    }
-    return out;
+    size_t len = 0;
+    std::unique_ptr<char[]> out = base64.encode(bytes.data(), bytes.size(), &len);
+    if (!out)
+        return "";
+    return std::string(out.get(), len);
 }
 
 std::string adbPublicKeyBlob(const uint32_t n[64], const uint32_t rr[64], uint32_t e, const std::string &name)
