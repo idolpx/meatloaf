@@ -25,10 +25,10 @@
 class PeoplesUrlParser
 {
 private:
-    void processHostPort(std::string hostPort);
-    void processAuthorityPath(std::string authorityPath);
-    void processUserPass(std::string userPass);
-    void processAuthority(std::string pastTheColon);
+    void processHostPort(const std::string &hostPort);
+    void processAuthorityPath(const std::string &authorityPath);
+    void processUserPass(const std::string &userPass);
+    void processAuthority(const std::string &pastTheColon);
     void cleanPath();
     void processPath();
 
@@ -70,7 +70,7 @@ public:
     static bool hasScheme(const std::string &u);
 
     static std::unique_ptr<PeoplesUrlParser> parseURL(const std::string &u);
-    void resetURL(const std::string u);
+    void resetURL(const std::string &u);
     std::string rebuildUrl(void);
     bool isValidUrl();
 

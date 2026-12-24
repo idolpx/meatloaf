@@ -52,15 +52,18 @@ std::string get_value_from_pairs(const std::string& data, const std::string& key
 }
 }
 
-void PeoplesUrlParser::processHostPort(std::string hostPort) {
-    auto byColon = mstr::split(hostPort,':',2);
-    host = byColon[0];
-    if(byColon.size()>1) {
-        port = byColon[1];
+void PeoplesUrlParser::processHostPort(const std::string &hostPort) {
+    auto pos = hostPort.find(':');
+    if (pos == std::string::npos) {
+        host = hostPort;
+    }
+    else {
+        host = hostPort.substr(0, pos);
+        port = hostPort.substr(pos + 1);
     }
 }
 
-void PeoplesUrlParser::processAuthorityPath(std::string authorityPath) {
+void PeoplesUrlParser::processAuthorityPath(const std::string &authorityPath) {
     //             /path
     // authority:80/path
     // authority:100
@@ -80,34 +83,34 @@ void PeoplesUrlParser::processAuthorityPath(std::string authorityPath) {
     }
 }
 
-void PeoplesUrlParser::processUserPass(std::string userPass) {
+void PeoplesUrlParser::processUserPass(const std::string &userPass) {
     // user:pass
-    auto byColon = mstr::split(userPass,':',2);
-    if(byColon.size()==1) {
-        user = byColon[0];
+    auto pos = userPass.find(':');
+    if(pos == std::string::npos) {
+        user = userPass;
     }
     else {
-        user = byColon[0];
-        password = byColon[1];
+        user = userPass.substr(0, pos);
+        password = userPass.substr(pos + 1);
     }
 }
 
-void PeoplesUrlParser::processAuthority(std::string pastTheColon) {
+void PeoplesUrlParser::processAuthority(const std::string &pastTheColon) {
     // //user:password@/path
     // //user:password@host:80/path
     // //          host:100
     // //          host:30/path            
-    auto byAtSign = mstr::split(pastTheColon,'@', 2);
+    auto pos = pastTheColon.find('@');
 
-    if(byAtSign.size()==1) {
+    if(pos == std::string::npos) {
         // just address, port, path
-        processAuthorityPath(mstr::drop(byAtSign[0],2));
+        processAuthorityPath(mstr::drop(pastTheColon,2));
     }
     else {
         // user:password
-        processUserPass(mstr::drop(byAtSign[0],2));
+        processUserPass(mstr::drop(pastTheColon.substr(0, pos),2));
         // address, port, path
-        processAuthorityPath(byAtSign[1]);
+        processAuthorityPath(pastTheColon.substr(pos + 1));
     }
 }
 
@@ -171,17 +174,17 @@ void PeoplesUrlParser::processPath()
     else
     {
         // file name (without path), empty for directory
-        auto pathParts = mstr::split(path, '/');
-        if(pathParts.size() > 1)
-            name = *(--pathParts.end());
+        auto slash = path.rfind('/');
+        if(slash != std::string::npos)
+            name = path.substr(slash + 1);
         else
             name = path;
     }
 
     // file extension
-    auto nameParts = mstr::split(name, '.');
-    if(nameParts.size() > 1)
-        extension = *(--nameParts.end());
+    auto dot = name.rfind('.');
+    if(dot != std::string::npos)
+        extension = name.substr(dot + 1);
 
     // file base name
     if (extension.size() > 0)
@@ -280,7 +283,7 @@ std::unique_ptr<PeoplesUrlParser> PeoplesUrlParser::parseURL(const std::string &
     return parser;
 }
 
-void PeoplesUrlParser::resetURL(const std::string u) {
+void PeoplesUrlParser::resetURL(const std::string &u) {
 
     if ( u.empty() )
         return;
@@ -335,7 +338,6 @@ void PeoplesUrlParser::resetURL(const std::string u) {
     processPath();
 
     // Clean things up before exiting
-    cleanPath();
     rebuildUrl();
 
     //dump();
