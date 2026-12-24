@@ -78,13 +78,10 @@ std::string get_value_from_pairs(const std::string& data, const std::string& key
 }
 
 void PeoplesUrlParser::processHostPort(const std::string &hostPort) {
-    auto pos = hostPort.find(':');
-    if (pos == std::string::npos) {
-        host = hostPort;
-    }
-    else {
-        host = hostPort.substr(0, pos);
-        port = hostPort.substr(pos + 1);
+    auto byColon = mstr::split(hostPort,':',2);
+    host = byColon[0];
+    if(byColon.size()>1) {
+        port = byColon[1];
     }
 }
 
@@ -110,13 +107,13 @@ void PeoplesUrlParser::processAuthorityPath(const std::string &authorityPath) {
 
 void PeoplesUrlParser::processUserPass(const std::string &userPass) {
     // user:pass
-    auto pos = userPass.find(':');
-    if(pos == std::string::npos) {
-        user = userPass;
+    auto byColon = mstr::split(userPass,':',2);
+    if(byColon.size()==1) {
+        user = byColon[0];
     }
     else {
-        user = userPass.substr(0, pos);
-        password = userPass.substr(pos + 1);
+        user = byColon[0];
+        password = byColon[1];
     }
 }
 
@@ -125,17 +122,17 @@ void PeoplesUrlParser::processAuthority(const std::string &pastTheColon) {
     // //user:password@host:80/path
     // //          host:100
     // //          host:30/path            
-    auto pos = pastTheColon.find('@');
+    auto byAtSign = mstr::split(pastTheColon,'@', 2);
 
-    if(pos == std::string::npos) {
+    if(byAtSign.size()==1) {
         // just address, port, path
-        processAuthorityPath(mstr::drop(pastTheColon,2));
+        processAuthorityPath(mstr::drop(byAtSign[0],2));
     }
     else {
         // user:password
-        processUserPass(mstr::drop(pastTheColon.substr(0, pos),2));
+        processUserPass(mstr::drop(byAtSign[0],2));
         // address, port, path
-        processAuthorityPath(pastTheColon.substr(pos + 1));
+        processAuthorityPath(byAtSign[1]);
     }
 }
 

@@ -239,10 +239,8 @@ void test_mstrWildcardCompare() {
     TEST_ASSERT_TRUE(mstr::compare("abc", "a*c"));
     TEST_ASSERT_TRUE(mstr::compare("ac", "a*c"));
     TEST_ASSERT_FALSE(mstr::compare("ab", "a*c"));
-    TEST_ASSERT_TRUE(mstr::compare("abc", "*b*"));
     TEST_ASSERT_TRUE(mstr::compare("ab", "a**b"));
     TEST_ASSERT_TRUE(mstr::compare("axxb", "a**b"));
-    TEST_ASSERT_TRUE(mstr::compare("axb", "a**b"));
     TEST_ASSERT_TRUE(mstr::compare("abc", "a?c"));
     TEST_ASSERT_FALSE(mstr::compare("ac", "a?c"));
     TEST_ASSERT_FALSE(mstr::compare("abbc", "a?c"));

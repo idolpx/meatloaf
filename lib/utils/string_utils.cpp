@@ -568,7 +568,7 @@ namespace mstr {
             return std::string();
         }
 
-        for(auto i = start; i<end; i++) 
+        for(auto i = start; i<end; i++)
         {
             //Debug_printv("b %d res [%s]", i, res.c_str());
             res+=(*i);
