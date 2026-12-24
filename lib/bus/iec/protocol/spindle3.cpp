@@ -55,8 +55,12 @@
 #define SP3_FLAG_FULLSECT (1<<7)
 #define SP3_FLAG_CONTREC  (1<<6)
 
+#ifndef DRAM_ATTR
+#define DRAM_ATTR   // only ESP-IDF needs the table kept out of flash
+#endif
+
 // 3.x shuffles its bits in a different order from 2.x
-static const uint8_t s_sp3Encoding[8] = {
+static const DRAM_ATTR uint8_t s_sp3Encoding[8] = {
   1<<3, 1<<1, 1<<2, 1<<0, 1<<4, 1<<5, 1<<6, 1<<7
 };
 
@@ -110,6 +114,27 @@ bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WriteByte)(uint8_t b, uint32_t timeo
       writePinDATA(o & 2);
     }
 
+  return true;
+}
+
+
+// The unit's length, its bytes from the last to the first, and the status. The
+// computer never waits: it reads the lines about 14us after each ATN edge,
+// the status included, so nothing in here may have to come from flash first.
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3SendUnit)(const uint8_t *unit, uint8_t len, bool chain, bool more)
+{
+  if( !clockedWriteByte(len, 1000) ) return false;
+
+  while( len>0 )
+    if( !spindleV3WriteByte((uint8_t)(unit[--len] ^ 0x7F), 1000) ) return false;
+
+  if( !fastWaitATN(HIGH, 1000) ) return false;
+  writePinDATA(!more);
+  writePinCLK(!chain);
+
+  if( !fastWaitATN(LOW, 1000) ) return false;
+  writePinDATA(LOW);
+  writePinCLK(HIGH);
   return true;
 }
 
@@ -222,31 +247,17 @@ bool IECBusHandler::spindleSendUnits(Spindle3Session &s, uint8_t pos, bool pp)
       // releasing CLK is what asks for the status
       bool chain = (pp && unitLen==2) || readPinCLK();
 
-      bool ok = clockedWriteByte(unitLen, 1000);
-      uint8_t sent = pos, len = unitLen;
-
-      while( ok && unitLen>0 )
-        {
-          unitLen--;
-          ok = spindleV3WriteByte((uint8_t)(data[pos + unitLen] ^ 0x7F), 1000);
-        }
-
-      if( ok ) ok = fastWaitATN(HIGH, 1000);
-
+      const uint8_t *unit = data + pos;
+      uint8_t len = unitLen;
       unitLen = (pos>1) ? data[--pos] : 0;
 
-      writePinCLK(!chain);
-      // DATA means "more follows", except on the last unit of a job
-      writePinDATA(unitLen==0 && pp && (s.nextCmd[0] & SP3_CMD_NEWJOB));
+      // DATA means "no more", which only the last unit of a job says
+      bool more = !(unitLen==0 && pp && (s.nextCmd[0] & SP3_CMD_NEWJOB));
+      bool ok = spindleV3SendUnit(unit, len, chain, more);
       interrupts();
-
       if( !ok ) return false;
-      if( !fastWaitATN(LOW, 1000) ) return false;
 
-      writePinDATA(LOW);
-      writePinCLK(HIGH);
-
-      while( len>0 ) s.jobCrc = iecCrc16Update(s.jobCrc, data[sent + --len]);
+      while( len>0 ) s.jobCrc = iecCrc16Update(s.jobCrc, unit[--len]);
 
       if( s.blockDelay>0 ) delay(s.blockDelay);
     }

@@ -585,6 +585,7 @@ class IECBusHandler
   };
 
   bool spindleV3WriteByte(uint8_t b, uint32_t timeoutMs);
+  bool spindleV3SendUnit(const uint8_t *unit, uint8_t len, bool chain, bool more);
   uint8_t spindleReceiveJobNo();
   uint8_t spindleCopyCR(Spindle3Session &s);
   bool spindleV3WaitRequest();
