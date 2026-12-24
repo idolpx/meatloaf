@@ -68,9 +68,9 @@ void test_Punycode() {
     TEST_ASSERT_EQUAL_STRING(long_e.c_str(), long_dec.c_str());
 
     // Non-BMP characters (emoji) are not representable by the current U8Char implementation;
-    // ensure encoder/decoder do not crash and behavior is deterministic
+    // invalid bytes are skipped, so the result is deterministic and contains no embedded NUL
     std::string emoji = "\xF0\x9F\x98\x8A"; // U+1F60A
-    TEST_ASSERT_EQUAL_STRING("-", U8Char::toPunycode(emoji).c_str());
+    TEST_ASSERT_EQUAL_STRING("", U8Char::toPunycode(emoji).c_str());
     TEST_ASSERT_EQUAL_STRING("", U8Char::fromPunycode("-").c_str());
 
     // Invalid bytes should be rejected by decoder
