@@ -57,6 +57,10 @@ bool fnHttpClient::begin(const std::string &url)
     cfg.url = url.c_str();
     cfg.event_handler = _httpevent_handler;
     cfg.user_data = this;
+    // Send user:password of the URL (if any) with the first request. Without
+    // this the credentials are only used to retry after a 401, but _perform()
+    // returns as soon as the body of that 401 arrives and never sees the retry.
+    cfg.auth_type = HTTP_AUTH_TYPE_BASIC;
     cfg.timeout_ms = 15000; // Timeouts seem to actually be twice this value (really?)
 
     // Keep track of what the max redirect count is set to (the default is 10)
