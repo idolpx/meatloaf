@@ -51,7 +51,7 @@ namespace mstr {
     bool contains(const std::string &content, const char *match, bool case_sensitive = true);
     bool contains(const char *content, const char *match, bool case_sensitive = true);
     bool compare(const std::string &content, const std::string &pattern,  bool case_sensitive = true); // s1 is Wildcard string, s2 is potential match
-    bool compareFilename(std::string &entry, std::string &filename, bool wildcard, bool case_sensitive = true);
+    bool compareFilename(const std::string &entry, std::string &filename, bool wildcard, bool case_sensitive = true);
 
     std::vector<std::string> split(const std::string &toSplit, char ch, int limit = 9999);
     void toLower(std::string &s);

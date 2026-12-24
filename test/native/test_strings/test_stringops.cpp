@@ -226,6 +226,57 @@ void test_mstrPrefixSuffixContainsEdges() {
     TEST_ASSERT_FALSE(mstr::contains("abc", "abcd"));
 }
 
+void test_mstrWildcardCompare() {
+    TEST_ASSERT_TRUE(mstr::compare("abc", "abc"));
+    TEST_ASSERT_FALSE(mstr::compare("abc", "abd"));
+    TEST_ASSERT_TRUE(mstr::compare("abc", "*"));
+    TEST_ASSERT_TRUE(mstr::compare("", "*"));
+    TEST_ASSERT_FALSE(mstr::compare("", "?"));
+    TEST_ASSERT_TRUE(mstr::compare("", ""));
+    TEST_ASSERT_TRUE(mstr::compare("abc", "a*"));
+    TEST_ASSERT_TRUE(mstr::compare("abc", "*c"));
+    TEST_ASSERT_TRUE(mstr::compare("abc", "*b*"));
+    TEST_ASSERT_TRUE(mstr::compare("abc", "a*c"));
+    TEST_ASSERT_TRUE(mstr::compare("ac", "a*c"));
+    TEST_ASSERT_FALSE(mstr::compare("ab", "a*c"));
+    TEST_ASSERT_TRUE(mstr::compare("abc", "*b*"));
+    TEST_ASSERT_TRUE(mstr::compare("ab", "a**b"));
+    TEST_ASSERT_TRUE(mstr::compare("axxb", "a**b"));
+    TEST_ASSERT_TRUE(mstr::compare("axb", "a**b"));
+    TEST_ASSERT_TRUE(mstr::compare("abc", "a?c"));
+    TEST_ASSERT_FALSE(mstr::compare("ac", "a?c"));
+    TEST_ASSERT_FALSE(mstr::compare("abbc", "a?c"));
+    TEST_ASSERT_TRUE(mstr::compare("AbC", "a*c", false));
+    TEST_ASSERT_FALSE(mstr::compare("AbC", "a*c", true));
+    TEST_ASSERT_TRUE(mstr::compare("AbC", "A?c", false));
+    TEST_ASSERT_FALSE(mstr::compare("AbC", "A?c", true));
+    TEST_ASSERT_TRUE(mstr::compare("AbC", "abc", false));
+    TEST_ASSERT_FALSE(mstr::compare("AbC", "abc", true));
+}
+
+void test_mstrCompareFilename() {
+    std::string entry = "file.d64";
+    std::string wanted = "*.d64";
+    TEST_ASSERT_TRUE(mstr::compareFilename(entry, wanted, true));
+    TEST_ASSERT_EQUAL_STRING("file.d64", wanted.c_str());
+
+    const std::string other = "FILE.D64";
+    std::string wantedCase = "*.d64";
+    TEST_ASSERT_FALSE(mstr::compareFilename(other, wantedCase, true, true));
+    TEST_ASSERT_EQUAL_STRING("*.d64", wantedCase.c_str());
+    TEST_ASSERT_TRUE(mstr::compareFilename(other, wantedCase, true, false));
+    TEST_ASSERT_EQUAL_STRING("FILE.D64", wantedCase.c_str());
+
+    std::string star = "*";
+    TEST_ASSERT_TRUE(mstr::compareFilename(entry, star, true));
+    TEST_ASSERT_EQUAL_STRING("file.d64", star.c_str());
+
+    std::string exact = "file.d64";
+    TEST_ASSERT_TRUE(mstr::compareFilename(entry, exact, false));
+    std::string nonMatch = "*.d64";
+    TEST_ASSERT_FALSE(mstr::compareFilename(entry, nonMatch, false));
+}
+
 void process()
 {
     UNITY_BEGIN();
@@ -241,6 +292,8 @@ void process()
     RUN_TEST(test_mstrSplitEdgeCases);
     RUN_TEST(test_joinToStringBehavior);
     RUN_TEST(test_mstrPrefixSuffixContainsEdges);
+    RUN_TEST(test_mstrWildcardCompare);
+    RUN_TEST(test_mstrCompareFilename);
 
     UNITY_END();
 }

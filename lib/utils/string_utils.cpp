@@ -308,50 +308,36 @@ namespace mstr {
                 std::tolower(static_cast<unsigned char>(b));
         };
 
-        const size_t n = pattern.size();
-        const size_t m = content.size();
+        size_t c = 0;
+        size_t p = 0;
+        size_t star = std::string::npos;
+        size_t retry = 0;
 
-        // dp[i][j] == true  means  pattern[0..i) matches content[0..j)
-        // We use two 1-D arrays to save space (prev / curr)
-        bool* prev = new bool[m + 1]{};
-        bool* curr = new bool[m + 1]{};
-
-        prev[0] = true;                     // empty pattern matches empty text
-
-        // Initialise first row: empty pattern doesn't match any non-empty text
-        for (size_t j = 1; j <= m; ++j) {
-            prev[j] = false;
-        }
-
-        for (size_t i = 1; i <= n; ++i) {
-            curr[0] = (pattern[i - 1] == '*') ? prev[0] : false;
-
-            for (size_t j = 1; j <= m; ++j) {
-                if (pattern[i - 1] == '*') {
-                    // * matches zero chars  OR  one or more chars
-                    bool zero = prev[j];                 // skip '*'
-                    bool one  = curr[j - 1];             // consume one char
-                    curr[j] = zero || one;
-                }
-                else if (pattern[i - 1] == '?') {
-                    // '?' matches exactly one char
-                    curr[j] = prev[j - 1];
-                }
-                else {
-                    // ordinary char – must match (case-insensitive if requested)
-                    curr[j] = eq(pattern[i - 1], content[j - 1]) && prev[j - 1];
-                }
+        while (c < content.size()) {
+            if (p < pattern.size() && (pattern[p] == '?' || eq(pattern[p], content[c]))) {
+                c++;
+                p++;
             }
-            std::swap(prev, curr);          // prev becomes the just-filled row
+            else if (p < pattern.size() && pattern[p] == '*') {
+                star = p++;
+                retry = c;
+            }
+            else if (star != std::string::npos) {
+                p = star + 1;
+                c = ++retry;
+            }
+            else {
+                return false;
+            }
         }
 
-        bool result = prev[m];
-        delete[] prev;
-        delete[] curr;
-        return result;
+        while (p < pattern.size() && pattern[p] == '*')
+            p++;
+
+        return p == pattern.size();
     }
 
-    bool compareFilename(std::string &entry, std::string &filename, bool wildcard, bool case_sensitive)
+    bool compareFilename(const std::string &entry, std::string &filename, bool wildcard, bool case_sensitive)
     {
         if ( filename == entry ) // Match exact
         {
