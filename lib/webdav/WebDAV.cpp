@@ -94,10 +94,13 @@ bool WebDAV::parse(const char *buf, int len, int isFinal)
         return true;
     }
 
-    // Put PROPFIND data to debug console
+#ifdef VERBOSE_WEBDAV
+    // Put PROPFIND data to debug console. It is hundreds of KB for a large
+    // directory: seconds on the serial port
     Debug_printf("WebDAV::parse data (%d bytes):\r\n", len);
     if (len > 0)
         Debug_printf("%s\r\n", buf);
+#endif
 
     // Parse the damned buffer
     XML_Status xs = XML_Parse(parser, buf, len, isFinal);
@@ -126,7 +129,9 @@ void WebDAV::Start(const XML_Char *el, const XML_Char **attr)
     size_t el_len = strlen(el);
     if (IS_ANYNS_ELEMENT("response", el, el_len))
     {
+#ifdef VERBOSE_WEBDAV
         Debug_println("Response Entry:");
+#endif
         insideResponse = true;
     }
     else if (IS_ANYNS_ELEMENT("displayname", el, el_len))
@@ -184,12 +189,16 @@ void WebDAV::Char(const XML_Char *s, int len)
         if (insideDisplayName == true)
         {
             currentEntry.filename.append(s, len);
+#ifdef VERBOSE_WEBDAV
             Debug_printf("  filename = %s\n", currentEntry.filename.c_str());
+#endif
         }
         else if (insideGetContentLength == true)
         {
             currentEntry.fileSize.append(s, len);
+#ifdef VERBOSE_WEBDAV
             Debug_printf("  fileSize = %s\n", currentEntry.fileSize.c_str());
+#endif
         }
     }
 }

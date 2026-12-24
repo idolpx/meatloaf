@@ -180,6 +180,9 @@ int fnHttpClient::read(uint8_t *dest_buffer, int dest_bufflen)
     {
         // Let the HTTP process task know to fill the buffer
         // Debug_println("::read notifyGive");
+        // If it has no more data it does not touch the buffer: without this the
+        // last block would be returned again
+        _buffer_len = 0;
         xTaskNotifyGive(_taskh_subtask);
         // Wait till the HTTP task lets us know it's filled the buffer
         // Debug_println("::read notifyTake...");
