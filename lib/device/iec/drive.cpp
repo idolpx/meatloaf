@@ -1838,6 +1838,23 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                             m_numOpenChannels++;
                             setStatusCode(ST_OK);
 
+                            // N0SD0S IFFL disks keep every packed file in the
+                            // container the intro opened by name. Remember that
+                            // name so the file-read loader can serve file N
+                            // from it when NN.GA is absent.
+                            if( !is_dir && cname!=nullptr && cname[0]!='$' && cname[0]!='#' && cname[0]!='*' )
+                            {
+                                size_t n = strlen(cname);
+                                bool ga = n>=5 && (cname[n-1]=='*' ? n>=6 : true);
+                                if( ga )
+                                {
+                                    const char *p = cname[n-1]=='*' ? cname+n-4 : cname+n-3;
+                                    ga = (p[0]=='.' && (p[1]=='G' || p[1]=='g') && (p[2]=='A' || p[2]=='a'));
+                                }
+                                if( !ga )
+                                    m_n0sd0sContainer = cname;
+                            }
+
                             Debug_printv("isDir[%d] isRandomAccess[%d] isBrowsable[%d]", is_dir, new_stream->isRandomAccess(), new_stream->isBrowsable());
                             if ( f->type == MFILE_OTHER )
                             {
@@ -3030,6 +3047,19 @@ void iecDrive::dosTapeCommand(const std::string &command) { tapeCommand(command)
 void iecDrive::dosTapeCommand(const std::string &command) { (void) command; }
 #endif
 driveMemory &iecDrive::dosMemory() { return m_memory; }
+
+bool iecDrive::n0sd0sFileOffset(uint8_t file, uint32_t &offset)
+{
+    uint8_t first = 0, lo = 0, hi = 0, sec = 0;
+    if( m_memory.read(0x0400, &first, 1)!=1 || first!=0 )
+        return false;
+    if( m_memory.read(0x0400+file, &lo, 1)!=1
+        || m_memory.read(0x0480+file, &hi, 1)!=1
+        || m_memory.read(0x0780+file, &sec, 1)!=1 )
+        return false;
+    offset = ((uint32_t)hi<<16) | ((uint32_t)lo<<8) | sec;
+    return file==0 || offset>0;
+}
 void iecDrive::dosEnableFastLoader(uint8_t family, bool enable) { enableFastLoader(family, enable); }
 bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
 {

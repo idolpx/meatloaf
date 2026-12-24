@@ -269,9 +269,9 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
       return runMMZakLoader();
 #endif
 
-#if defined(IEC_FP_N0SDOS) && defined(IEC_IMPL_SOFTLOAD)
-    case IEC_FLV_N0SDOS_FILEREAD:
-      return runN0SDOSLoader();
+#if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+    case IEC_FLV_N0SD0S_FILEREAD:
+      return runN0SD0SLoader(cmdLen>=5 ? (uint16_t)(cmd[3] | (cmd[4]<<8)) : 0);
 #endif
 
 #if defined(IEC_FP_SAMSJOURNEY) && defined(IEC_IMPL_SOFTLOAD)

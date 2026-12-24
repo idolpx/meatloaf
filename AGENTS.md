@@ -2336,7 +2336,7 @@ Important Notes above.
   over every `M-W` data byte, a table mapping known CRCs to a loader variant, and a second table
   mapping (variant, `M-E` address) to the handler. 57 CRC entries and 26 handler entries transcribed
   from `doscmd.c`, gated per loader family. Re-derived from the sd2iec tree the user refreshed on
-  2026-08-24, which adds FC3 old-freezed (PAL and NTSC), Maniac Mansion / Zak McKracken, N0SDOS file
+  2026-08-24, which adds FC3 old-freezed (PAL and NTSC), Maniac Mansion / Zak McKracken, N0SD0S file
   read and Sam's Journey, adds `0x1802` to the excluded addresses, gives GI Joe a CRC entry
   (`0x0C92`) alongside its mid-stream rule, and splits `FL_GEOS_S1` into 64 and 128 variants with a
   general `fl_capture_table` in place of the hard-coded key grab. **The capture table is not ported**
@@ -2439,7 +2439,7 @@ Important Notes above.
   matches in two passes -- once for the loader the CRC identified, then again as IEC_FLV_NONE.
   Terminating that table on FL_NONE silently truncates it at the first catch-all.
 - **The classic loaders are implemented, none hardware verified**: Turbodisk, GI Joe,
-  Nippon, ULoad Model 3, ELoad1, Maniac Mansion / Zak McKracken, N0SDOS file read, Sam's Journey,
+  Nippon, ULoad Model 3, ELoad1, Maniac Mansion / Zak McKracken, N0SD0S file read, Sam's Journey,
   the FC3 older-freezed loader, DreamLoad, and the GEOS and Wheels families -- each in its own file
   under `lib/bus/iec/protocol/`. EpyxCart and the AR6 1581 pair are routed to protocols the bus
   handler already speaks, see below. Turbodisk streams through
@@ -2545,7 +2545,7 @@ Important Notes above.
   uses. Entries go out one behind — each new one with marker 0, the last with marker 1 — and an
   empty directory still sends one placeholder entry, because the protocol has no way to say
   "nothing here".
-- **N0SDOS never sends an end marker and must not stop on its own.** It streams 254-byte blocks and
+- **N0SD0S never sends an end marker and must not stop on its own.** It streams 254-byte blocks and
   re-sends the last block at end of file until the computer raises CLK; the computer is the side
   that knows when the file is complete. A loop that stops at EOF hangs the load.
 

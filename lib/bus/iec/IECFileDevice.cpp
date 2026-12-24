@@ -209,8 +209,8 @@ void IECFileDevice::begin()
 #ifdef IEC_FP_MMZAK
   IECDevice::enableFastLoader(IEC_FP_MMZAK, true);
 #endif
-#ifdef IEC_FP_N0SDOS
-  IECDevice::enableFastLoader(IEC_FP_N0SDOS, true);
+#ifdef IEC_FP_N0SD0S
+  IECDevice::enableFastLoader(IEC_FP_N0SD0S, true);
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   IECDevice::enableFastLoader(IEC_FP_SAMSJOURNEY, true);

@@ -681,11 +681,16 @@ class IECBusHandler
   static uint8_t samsHexPairToByte(const char *s, uint8_t len);
 #endif
 
-#if defined(IEC_FP_N0SDOS) && defined(IEC_IMPL_SOFTLOAD)
-  bool receiveN0SDOSByte(uint8_t &data);
-  bool transmitN0SDOSByte(uint8_t value, bool detectRequest = false);
-  bool sendN0SDOSBlock(uint8_t header, const uint8_t *payload, uint8_t count, bool *aborted);
-  bool runN0SDOSLoader();
+#if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+  bool receiveN0SD0SByte(uint8_t &data, bool lsbFirst = false);
+  bool transmitN0SD0SByte(uint8_t value, bool detectRequest = false);
+  bool transmitDefenderByte(uint8_t value);
+  bool transmitDefenderPhases(uint8_t pLow, uint8_t qLow, uint8_t pHigh, uint8_t qHigh);
+  uint8_t defenderBuildTables(uint8_t *page);
+  bool sendN0SD0SBlock(uint8_t header, const uint8_t *payload, uint8_t count, bool *aborted, bool detectRequest = false);
+  bool openN0SD0SFile(const char *name);
+  bool skipN0SD0SBytes(uint32_t count);
+  bool runN0SD0SLoader(uint16_t address);
 #endif
 
 #if defined(IEC_FP_GIJOE) && defined(IEC_IMPL_SOFTLOAD)
