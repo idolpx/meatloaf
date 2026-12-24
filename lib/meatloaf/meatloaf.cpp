@@ -815,24 +815,27 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
     // components, so it never goes through PeoplesUrlParser and a colon left in
     // place survives into the in-image path, where it matches no entry.
     // Only the path portion is touched, so a query or fragment keeps its own.
+    // Most paths have no CBM separator at all; skip the copies for them.
+    if (path.find("/:") != std::string::npos)
     {
-        size_t tail = path.find_first_of("?#");
-        std::string head = (tail == std::string::npos) ? path : path.substr(0, tail);
+        size_t end = path.find_first_of("?#");
+        if (end == std::string::npos)
+            end = path.size();
         // Start after a scheme's "://": an authority with no host
         // ("tcp://:6400", a listener) would otherwise lose the colon before
         // its port and read as host "6400".
         size_t from = 0;
-        size_t scheme_end = head.find("://");
-        if (scheme_end != std::string::npos && head.find('/') == scheme_end + 1)
+        size_t scheme_end = path.find("://");
+        if (scheme_end < end && path.find('/') == scheme_end + 1)
         {
             from = scheme_end + 3;
         }
         size_t sep;
-        while ((sep = head.find("/:", from)) != std::string::npos)
+        while ((sep = path.find("/:", from)) != std::string::npos && sep < end)
         {
-            head.erase(sep + 1, 1);
+            path.erase(sep + 1, 1);
+            end--;
         }
-        path = (tail == std::string::npos) ? head : head + path.substr(tail);
     }
 
     if ( !default_fs )
