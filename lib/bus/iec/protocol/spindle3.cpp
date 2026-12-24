@@ -86,7 +86,14 @@ static uint8_t sp3NextSector(const uint8_t cmd[3], uint8_t s)
 }
 
 
-bool IECBusHandler::spindleV3WriteByte(uint8_t b, uint32_t timeoutMs)
+// IRAM is nearly full on the original ESP32
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#define SP3_WRITE_FUNC(name) name
+#else
+#define SP3_WRITE_FUNC(name) RAMFUNC(name)
+#endif
+
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WriteByte)(uint8_t b, uint32_t timeoutMs)
 {
   for(uint8_t i=0; i<8; i+=2)
     {
@@ -97,7 +104,7 @@ bool IECBusHandler::spindleV3WriteByte(uint8_t b, uint32_t timeoutMs)
       if( i & 2 )
         { if( !fastWaitATN(LOW, timeoutMs) ) return false; }
       else
-        { if( !fastWaitATN(HIGH, 0) ) return false; }
+        { if( !fastWaitATN(HIGH, timeoutMs) ) return false; }
 
       writePinCLK (o & 1);
       writePinDATA(o & 2);
@@ -162,6 +169,28 @@ uint8_t IECBusHandler::spindleCopyCR(Spindle3Session &s)
 }
 
 
+// The computer asks for a postponed unit by pulling CLK. The demo is running
+// meanwhile, so this can take any time, but ATN stays low throughout: once it
+// goes high the computer was reset, which not every cable or board shows on
+// the RESET line.
+bool IECBusHandler::spindleV3WaitRequest()
+{
+  uint32_t start = micros();
+
+  while( readPinCLK() )
+    {
+      if( !isResetPinIdle() ) return false;
+
+      if( !readPinATN() )
+        start = micros();
+      else if( (micros()-start) > 1000 )
+        return false;
+    }
+
+  return true;
+}
+
+
 // Send either the regular units out of the sector buffer or the postponed ones
 // out of ppUnits. Sets s.async when the computer interrupts with a request.
 bool IECBusHandler::spindleSendUnits(Spindle3Session &s, uint8_t pos, bool pp)
@@ -175,32 +204,34 @@ bool IECBusHandler::spindleSendUnits(Spindle3Session &s, uint8_t pos, bool pp)
 
       pos = (uint8_t)(pos - unitLen);
 
-      if( pp )
-        while( readPinCLK() )
-          if( !isResetPinIdle() ) return false;
+      if( pp && !spindleV3WaitRequest() ) return false;
 
+      // The computer reads the first bits about 45us after it releases ATN,
+      // so no interrupt may come in between. It may still be decrunching,
+      // hence no timeout.
+      noInterrupts();
+      timer_reset();
       writePinDATA(HIGH);
-      if( !fastWaitATN(HIGH, 0) ) return false;
-      delayMicrosecondsISafe(2);
+      if( !fastWaitATN(HIGH, 0) ) { interrupts(); return false; }
+      delayMicrosecondsISafe(5);
+      timer_reset();
 
-      if( readPinDATA() ) { s.async = true; return true; }   // async or reset
+      if( readPinDATA() ) { interrupts(); s.async = true; return true; }   // async or reset
 
       // a "chain head" is a postponed unit of length 2; otherwise the computer
       // releasing CLK is what asks for the status
       bool chain = (pp && unitLen==2) || readPinCLK();
 
-      noInterrupts();
       bool ok = clockedWriteByte(unitLen, 1000);
+      uint8_t sent = pos, len = unitLen;
 
       while( ok && unitLen>0 )
         {
           unitLen--;
-          uint8_t b = data[pos + unitLen];
-          s.jobCrc = iecCrc16Update(s.jobCrc, b);
-          ok = spindleV3WriteByte((uint8_t)(b ^ 0x7F), 2500);
+          ok = spindleV3WriteByte((uint8_t)(data[pos + unitLen] ^ 0x7F), 1000);
         }
 
-      if( ok ) ok = fastWaitATN(HIGH, 0);
+      if( ok ) ok = fastWaitATN(HIGH, 1000);
 
       unitLen = (pos>1) ? data[--pos] : 0;
 
@@ -214,6 +245,8 @@ bool IECBusHandler::spindleSendUnits(Spindle3Session &s, uint8_t pos, bool pp)
 
       writePinDATA(LOW);
       writePinCLK(HIGH);
+
+      while( len>0 ) s.jobCrc = iecCrc16Update(s.jobCrc, data[sent + --len]);
 
       if( s.blockDelay>0 ) delay(s.blockDelay);
     }
@@ -275,8 +308,9 @@ bool IECBusHandler::runSpindleV3Loader()
                       memcpy(s.nextId, m_buffer+0xF9, SP3_SIDE_ID_LEN);
                     }
 
+                  // go on with the continuation record in here: it has the
+                  // command for track 1
                   s.track = 1;
-                  restart = true;
                   break;
 
                 case SP3_FLIP_SECTOR:
@@ -346,7 +380,20 @@ bool IECBusHandler::runSpindleV3Loader()
       if( restart ) continue;
 
       // the postponed units close the job; copyCR() guarantees at least one
+      s.async = false;
       if( !spindleSendUnits(s, SP3_PP_LEN-1, true) ) goto done;
+
+      // This is where the computer sits between jobs, so it is also where a
+      // request for another job is most likely to come in.
+      if( s.async )
+        {
+          if( readPinCLK() ) goto done;   // reset
+
+          writePinDATA(LOW);
+          s.track = SP3_INIT_TRACK;
+          sp3FakeCommand(s.cmd, SP3_ASYNC_SECTOR);
+          continue;
+        }
 
       switch( s.nextCmd[0] & (SP3_CMD_NEXTTRACK|SP3_CMD_ONDEMAND) )
         {
