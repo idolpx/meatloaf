@@ -1565,7 +1565,7 @@ static void apply_pragmas(sqlite3 *d)
 
 static void updatedb_compress_gz(void);
 
-// Shared SQL text for the locate database (fresh schema, migration, queries).
+// Shared SQL text for the locate database status table (fresh schema and migration).
 static const char kLocateStatusTable[] =
     "CREATE TABLE IF NOT EXISTS status ("
     "  id          INTEGER PRIMARY KEY DEFAULT 1,"
@@ -1575,12 +1575,6 @@ static const char kLocateStatusTable[] =
     "  duration    INTEGER NOT NULL DEFAULT 0,"
     "  last_folder TEXT    NOT NULL DEFAULT ''"
     ")";
-static const char kLocateSelect[] =
-    "SELECT dirs.path || '/' || files.name, files.size, files.is_dir";
-static const char kLocateFromJoin[] =
-    " FROM files JOIN dirs ON dirs.id = files.dir_id";
-static const char kLocateOrder[] =
-    " ORDER BY dirs.path, files.name";
 
 // Rebuild the FTS5 index from the existing files+dirs tables.
 // Swaps SQLite to the PSRAM allocator for the duration so FTS5's token hash
@@ -1623,9 +1617,11 @@ static void updatedb_fts_rebuild(void)
 
     sqlite3_stmt *sel_stmt = nullptr;
     sqlite3_stmt *ins_stmt = nullptr;
-    std::string sel_sql = std::string("SELECT files.id, dirs.path || '/' || files.name") +
-        kLocateFromJoin + " ORDER BY files.id";
-    sqlite3_prepare_v2(db, sel_sql.c_str(), -1, &sel_stmt, nullptr);
+    sqlite3_prepare_v2(db,
+        "SELECT files.id, dirs.path || '/' || files.name"
+        " FROM files JOIN dirs ON dirs.id = files.dir_id"
+        " ORDER BY files.id",
+        -1, &sel_stmt, nullptr);
     sqlite3_prepare_v2(db,
         "INSERT INTO files_fts(rowid, path) VALUES(?, ?)",
         -1, &ins_stmt, nullptr);
@@ -2221,12 +2217,16 @@ int locate(int argc, char **argv)
     }
     if (!has_wildcards) like_pattern = "%" + like_pattern + "%";
 
-    std::string fts_sql = std::string(kLocateSelect) + kLocateFromJoin +
-        " WHERE files.id IN (SELECT rowid FROM files_fts WHERE files_fts MATCH ?)" +
-        kLocateOrder;
-    std::string like_sql = std::string(kLocateSelect) + kLocateFromJoin +
-        " WHERE dirs.path || '/' || files.name LIKE ?" +
-        kLocateOrder;
+    const char *fts_sql =
+        "SELECT dirs.path || '/' || files.name, files.size, files.is_dir"
+        " FROM files JOIN dirs ON dirs.id = files.dir_id"
+        " WHERE files.id IN (SELECT rowid FROM files_fts WHERE files_fts MATCH ?)"
+        " ORDER BY dirs.path, files.name";
+    const char *like_sql =
+        "SELECT dirs.path || '/' || files.name, files.size, files.is_dir"
+        " FROM files JOIN dirs ON dirs.id = files.dir_id"
+        " WHERE dirs.path || '/' || files.name LIKE ?"
+        " ORDER BY dirs.path, files.name";
 
     int count = 0;
     sqlite3_stmt *stmt = nullptr;
@@ -2242,7 +2242,7 @@ int locate(int argc, char **argv)
     };
 
     // Try FTS5 first (only when pattern is FTS-compatible).
-    if (use_fts && sqlite3_prepare_v2(db, fts_sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+    if (use_fts && sqlite3_prepare_v2(db, fts_sql, -1, &stmt, nullptr) == SQLITE_OK) {
         sqlite3_bind_text(stmt, 1, fts_pattern.c_str(), -1, SQLITE_TRANSIENT);
         drain(stmt);
         sqlite3_finalize(stmt);
@@ -2251,7 +2251,7 @@ int locate(int argc, char **argv)
 
     // Fall back to LIKE if FTS was skipped, returned nothing, or wasn't available.
     if (count == 0) {
-        if (sqlite3_prepare_v2(db, like_sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(db, like_sql, -1, &stmt, nullptr) == SQLITE_OK) {
             sqlite3_bind_text(stmt, 1, like_pattern.c_str(), -1, SQLITE_TRANSIENT);
             drain(stmt);
             sqlite3_finalize(stmt);
