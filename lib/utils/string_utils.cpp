@@ -152,19 +152,28 @@ namespace mstr {
             return str.substr(0, str.length()-count);
     }
 
+    bool compare_char(const char &c1, const char &c2);
+    bool compare_char_insensitive(const char &c1, const char &c2);
+
     bool startsWith(const std::string &s, const char *pattern, bool case_sensitive)
     {
         if (s.empty() && pattern == nullptr)
             return true;
         if (s.empty() || pattern == nullptr)
             return false;
-        if(s.length()<strlen(pattern))
+        size_t length = strlen(pattern);
+        if(s.length()<length)
             return false;
 
-        std::string ss = s.substr(0, strlen(pattern));
-        std::string pp = pattern;
-
-        return equals(ss, pp, case_sensitive);
+        for(size_t i = 0; i < length; i++)
+        {
+            bool match = case_sensitive
+                ? compare_char(s[i], pattern[i])
+                : compare_char_insensitive(s[i], pattern[i]);
+            if(!match)
+                return false;
+        }
+        return true;
     }
 
     bool endsWith(const std::string &s, const char *pattern, bool case_sensitive)
@@ -173,13 +182,20 @@ namespace mstr {
             return true;
         if (s.empty() || pattern == nullptr)
             return false;
-        if(s.length()<strlen(pattern))
+        size_t length = strlen(pattern);
+        if(s.length()<length)
             return false;
 
-        std::string ss = s.substr((s.length() - strlen(pattern)));
-        std::string pp = pattern;
-
-        return equals(ss, pp, case_sensitive);
+        size_t offset = s.length() - length;
+        for(size_t i = 0; i < length; i++)
+        {
+            bool match = case_sensitive
+                ? compare_char(s[offset + i], pattern[i])
+                : compare_char_insensitive(s[offset + i], pattern[i]);
+            if(!match)
+                return false;
+        }
+        return true;
     }
 
 
@@ -243,22 +259,41 @@ namespace mstr {
                 std::equal(s1.begin(), s1.end(), s2, &compare_char_insensitive) );
     }
     
-    bool contains(std::string &content, const char *match, bool case_sensitive)
+    static bool containsChars(const char *content, size_t content_length,
+                              const char *match, size_t match_length,
+                              bool case_sensitive)
     {
-        std::string sn = match;
-        std::string::iterator it;
-        if(case_sensitive)
-            it = ( std::search(content.begin(), content.end(), sn.begin(), sn.end(), &compare_char) );
-        else
-            it = ( std::search(content.begin(), content.end(), sn.begin(), sn.end(), &compare_char_insensitive) );
+        if (match_length == 0)
+            return content_length > 0;
+        if (content_length < match_length)
+            return false;
 
-        return ( it != content.end() );
+        size_t last = content_length - match_length;
+        for(size_t i = 0; i <= last; i++)
+        {
+            size_t j = 0;
+            for(; j < match_length; j++)
+            {
+                bool same = case_sensitive
+                    ? compare_char(content[i + j], match[j])
+                    : compare_char_insensitive(content[i + j], match[j]);
+                if(!same)
+                    break;
+            }
+            if(j == match_length)
+                return true;
+        }
+        return false;
+    }
+
+    bool contains(const std::string &content, const char *match, bool case_sensitive)
+    {
+        return containsChars(content.data(), content.size(), match, strlen(match), case_sensitive);
     }
 
     bool contains(const char *content, const char *match, bool case_sensitive)
     {
-        std::string ss1 = content;
-        return contains(ss1, match, case_sensitive);
+        return containsChars(content, strlen(content), match, strlen(match), case_sensitive);
     }
 
 

@@ -185,6 +185,47 @@ void test_joinToStringBehavior() {
     TEST_ASSERT_EQUAL_STRING("a--b-", mstr::joinToString(multiSep, "--").c_str());
 }
 
+void test_mstrPrefixSuffixContainsEdges() {
+    TEST_ASSERT_FALSE(mstr::startsWith("", ""));
+    TEST_ASSERT_FALSE(mstr::endsWith("", ""));
+    TEST_ASSERT_TRUE(mstr::startsWith("abc", ""));
+    TEST_ASSERT_TRUE(mstr::endsWith("abc", ""));
+    TEST_ASSERT_FALSE(mstr::startsWith("abc", nullptr));
+    TEST_ASSERT_FALSE(mstr::endsWith("abc", nullptr));
+    TEST_ASSERT_TRUE(mstr::startsWith("", nullptr));
+    TEST_ASSERT_TRUE(mstr::endsWith("", nullptr));
+
+    TEST_ASSERT_FALSE(mstr::startsWith("abc", "abcd"));
+    TEST_ASSERT_FALSE(mstr::endsWith("abc", "abcd"));
+    TEST_ASSERT_TRUE(mstr::startsWith("abc", "ab"));
+    TEST_ASSERT_TRUE(mstr::endsWith("abc", "bc"));
+
+    TEST_ASSERT_TRUE(mstr::startsWith("AbC", "abc", false));
+    TEST_ASSERT_FALSE(mstr::startsWith("AbC", "abc", true));
+    TEST_ASSERT_TRUE(mstr::endsWith("hello.TXT", ".txt", false));
+    TEST_ASSERT_FALSE(mstr::endsWith("hello.TXT", ".txt", true));
+    TEST_ASSERT_FALSE(mstr::startsWith("abc", "abd"));
+    TEST_ASSERT_FALSE(mstr::endsWith("abc", "abd"));
+
+    std::string empty;
+    std::string abc = "abc";
+    TEST_ASSERT_FALSE(mstr::contains(empty, ""));
+    TEST_ASSERT_TRUE(mstr::contains(abc, ""));
+    TEST_ASSERT_FALSE(mstr::contains(abc, "d"));
+    TEST_ASSERT_TRUE(mstr::contains(abc, "b"));
+    TEST_ASSERT_FALSE(mstr::contains(abc, "B"));
+    TEST_ASSERT_TRUE(mstr::contains(abc, "B", false));
+    TEST_ASSERT_FALSE(mstr::contains(abc, "abcd"));
+
+    TEST_ASSERT_FALSE(mstr::contains("", ""));
+    TEST_ASSERT_TRUE(mstr::contains("abc", ""));
+    TEST_ASSERT_TRUE(mstr::contains("abc", "bc"));
+    TEST_ASSERT_FALSE(mstr::contains("abc", "d"));
+    TEST_ASSERT_FALSE(mstr::contains("abc", "B"));
+    TEST_ASSERT_TRUE(mstr::contains("abc", "B", false));
+    TEST_ASSERT_FALSE(mstr::contains("abc", "abcd"));
+}
+
 void process()
 {
     UNITY_BEGIN();
@@ -199,6 +240,7 @@ void process()
     RUN_TEST(test_mstrHelpers);
     RUN_TEST(test_mstrSplitEdgeCases);
     RUN_TEST(test_joinToStringBehavior);
+    RUN_TEST(test_mstrPrefixSuffixContainsEdges);
 
     UNITY_END();
 }
