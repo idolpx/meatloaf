@@ -242,7 +242,7 @@ public:
   void setPattern(const std::string &pattern, char type = 0);
 
 private:
-  void addExtraInfo(std::string title, std::string text);
+  void addExtraInfo(const std::string& title, const std::string& text);
   
   std::string m_pattern;
   char m_type = 0;          // "=P" etc: list only that type
