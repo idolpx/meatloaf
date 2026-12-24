@@ -215,6 +215,27 @@ void IECFileDevice::begin()
 #ifdef IEC_FP_SAMSJOURNEY
   IECDevice::enableFastLoader(IEC_FP_SAMSJOURNEY, true);
 #endif
+#ifdef IEC_FP_ULTRABOOT
+  IECDevice::enableFastLoader(IEC_FP_ULTRABOOT, true);
+#endif
+#ifdef IEC_FP_KRILL
+  IECDevice::enableFastLoader(IEC_FP_KRILL, true);
+#endif
+#ifdef IEC_FP_BOOZE
+  IECDevice::enableFastLoader(IEC_FP_BOOZE, true);
+#endif
+#ifdef IEC_FP_SPINDLE
+  IECDevice::enableFastLoader(IEC_FP_SPINDLE, true);
+#endif
+#ifdef IEC_FP_BITFIRE
+  IECDevice::enableFastLoader(IEC_FP_BITFIRE, true);
+#endif
+#ifdef IEC_FP_SPARKLE
+  IECDevice::enableFastLoader(IEC_FP_SPARKLE, true);
+#endif
+#ifdef IEC_FP_TRANSWARP
+  IECDevice::enableFastLoader(IEC_FP_TRANSWARP, true);
+#endif
 
   m_statusBufferPtr = 0;
   m_statusBufferLen = 0;

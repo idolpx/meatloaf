@@ -33,19 +33,26 @@
 
 #if (defined(IEC_FP_BOOZE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_KRILL)) && defined(IEC_IMPL_SOFTLOAD)
 
-bool IECBusHandler::fastWaitATN(bool state, uint32_t timeoutMs)
+bool RAMFUNC(IECBusHandler::fastWaitATN)(bool state, uint32_t timeoutMs)
 {
   // micros() rather than millis(): it is the clock the bus handler's own
   // timing helpers use and the one available on every platform here.
   uint32_t start = micros();
   uint32_t timeoutUs = timeoutMs * 1000;
 
+#ifdef ESP_PLATFORM
+  // Leave interrupts as the caller had them. Some callers wait here with
+  // interrupts on; switching them off for good trips the interrupt watchdog
+  // at the caller's next long wait.
+  const bool feed = !haveInterrupts;
+#endif
+
   while( readPinATN()!=state )
     {
       if( !isResetPinIdle() ) return false;
       if( timeoutUs!=0 && (micros()-start) > timeoutUs ) return false;
 #ifdef ESP_PLATFORM
-      if( !timer_less_than(IWDT_FEED_TIME) )
+      if( feed && !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
 #endif
     }
@@ -54,7 +61,7 @@ bool IECBusHandler::fastWaitATN(bool state, uint32_t timeoutMs)
 }
 
 
-bool IECBusHandler::clockedWriteByte(uint8_t b, uint32_t timeoutMs)
+bool RAMFUNC(IECBusHandler::clockedWriteByte)(uint8_t b, uint32_t timeoutMs)
 {
   for(uint8_t i=0; i<8; i+=2)
     {
@@ -64,7 +71,7 @@ bool IECBusHandler::clockedWriteByte(uint8_t b, uint32_t timeoutMs)
       if( i & 2 )
         { if( !fastWaitATN(LOW, timeoutMs) ) return false; }
       else
-        { if( !fastWaitATN(HIGH, 0) ) return false; }
+        { if( !fastWaitATN(HIGH, timeoutMs) ) return false; }
 
       writePinCLK (o & 1);
       writePinDATA(o & 2);
