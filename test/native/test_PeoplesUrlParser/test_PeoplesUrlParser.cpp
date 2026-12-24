@@ -2,8 +2,10 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "peoples_url_parser.h"
+#include "utils.h"
 
 namespace {
 
@@ -251,6 +253,46 @@ void test_PeoplesUrlParser_query_and_fragment_values(void)
     }
 }
 
+void test_util_tokenize_behavior(void)
+{
+    TEST_ASSERT_EQUAL(0, (int)util_tokenize("").size());
+
+    std::vector<std::string> t = util_tokenize("a");
+    TEST_ASSERT_EQUAL(1, (int)t.size());
+    TEST_ASSERT_EQUAL_STRING("a", t[0].c_str());
+
+    t = util_tokenize("a,b,c", ',');
+    TEST_ASSERT_EQUAL(3, (int)t.size());
+    TEST_ASSERT_EQUAL_STRING("a", t[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("b", t[1].c_str());
+    TEST_ASSERT_EQUAL_STRING("c", t[2].c_str());
+
+    t = util_tokenize("a,", ',');
+    TEST_ASSERT_EQUAL(1, (int)t.size());
+    TEST_ASSERT_EQUAL_STRING("a", t[0].c_str());
+
+    t = util_tokenize(",", ',');
+    TEST_ASSERT_EQUAL(1, (int)t.size());
+    TEST_ASSERT_EQUAL_STRING("", t[0].c_str());
+
+    t = util_tokenize("a,,b", ',');
+    TEST_ASSERT_EQUAL(3, (int)t.size());
+    TEST_ASSERT_EQUAL_STRING("a", t[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("", t[1].c_str());
+    TEST_ASSERT_EQUAL_STRING("b", t[2].c_str());
+
+    t = util_tokenize(",a", ',');
+    TEST_ASSERT_EQUAL(2, (int)t.size());
+    TEST_ASSERT_EQUAL_STRING("", t[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("a", t[1].c_str());
+
+    t = util_tokenize("a=1=2", '=');
+    TEST_ASSERT_EQUAL(3, (int)t.size());
+    TEST_ASSERT_EQUAL_STRING("a", t[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("1", t[1].c_str());
+    TEST_ASSERT_EQUAL_STRING("2", t[2].c_str());
+}
+
 void process()
 {
     UNITY_BEGIN();
@@ -262,6 +304,7 @@ void process()
     RUN_TEST(test_PeoplesUrlParser_query_and_fragment_forms);
     RUN_TEST(test_PeoplesUrlParser_hasScheme);
     RUN_TEST(test_PeoplesUrlParser_query_and_fragment_values);
+    RUN_TEST(test_util_tokenize_behavior);
 
     UNITY_END();
 }

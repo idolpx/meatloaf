@@ -18,6 +18,7 @@
 
 #include "peoples_url_parser.h"
 
+#include <cctype>
 #include <cstdint>
 #include <memory>
 #include <sstream>
@@ -35,17 +36,41 @@ std::string get_value_from_pairs(const std::string& data, const std::string& key
         return "";
     }
 
-    std::string matchKey = caseInsensitive ? util_tolower(key) : key;
-    auto parts = util_tokenize(data, '&');
-    for (const auto& part : parts) {
-        auto kv = util_tokenize(part, '=');
-        if (kv.size() < 2) {
-            continue;
+    size_t pos = 0;
+    while (pos < data.size()) {
+        size_t amp = data.find('&', pos);
+        size_t pairEnd = (amp == std::string::npos) ? data.size() : amp;
+        size_t eq = data.find('=', pos);
+
+        // One key part, one non-empty value part. A pair ending at '=' has
+        // only one token, so it is skipped as before.
+        if (eq != std::string::npos && eq < pairEnd && eq + 1 < pairEnd) {
+            bool match;
+            if (caseInsensitive) {
+                size_t keyLength = eq - pos;
+                match = (keyLength == key.size());
+                for (size_t i = 0; match && i < keyLength; i++) {
+                    match = std::tolower(static_cast<unsigned char>(data[pos + i])) ==
+                            std::tolower(static_cast<unsigned char>(key[i]));
+                }
+            } else {
+                match = (eq - pos == key.size()) && data.compare(pos, key.size(), key) == 0;
+            }
+
+            if (match) {
+                size_t valueStart = eq + 1;
+                size_t valueEnd = data.find('=', valueStart);
+                if (valueEnd == std::string::npos || valueEnd > pairEnd) {
+                    valueEnd = pairEnd;
+                }
+                return data.substr(valueStart, valueEnd - valueStart);
+            }
         }
-        std::string candidateKey = caseInsensitive ? util_tolower(kv[0]) : kv[0];
-        if (candidateKey == matchKey) {
-            return kv[1];
+
+        if (amp == std::string::npos) {
+            break;
         }
+        pos = amp + 1;
     }
 
     return "";

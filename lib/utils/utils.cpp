@@ -658,15 +658,21 @@ void util_dump_bytes(const uint8_t *buff, uint32_t buff_size)
     Debug_println("");
 }
 
-vector<string> util_tokenize(string s, char c)
+vector<string> util_tokenize(const string &s, char c)
 {
     vector<string> tokens;
-    stringstream ss(s);
-    string token;
+    size_t pos = 0;
 
-    while (getline(ss, token, c))
+    while (pos < s.size())
     {
-        tokens.push_back(token);
+        size_t next = s.find(c, pos);
+        if (next == string::npos)
+        {
+            tokens.push_back(s.substr(pos));
+            break;
+        }
+        tokens.push_back(s.substr(pos, next - pos));
+        pos = next + 1;
     }
 
     return tokens;
