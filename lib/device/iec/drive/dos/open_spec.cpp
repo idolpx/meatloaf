@@ -49,10 +49,8 @@ OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn)
     }
     const char *f2 = nullptr;
     size_t f2Len = 0;
-    bool have_f2 = false;
     if (c2 < n && c2 + 1 < n)
     {
-        have_f2 = true;
         size_t c3 = n;
         for (size_t k = c2 + 1; k < n; k++)
             if (raw[k] == ',') { c3 = k; break; }
@@ -82,9 +80,9 @@ OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn)
     if (r.type == DosFileType::Rel)
     {
         // third field is the record-length byte, not a mode token
-        if (have_f2) r.record_length = (uint8_t)raw[c2 + 1];
+        if (f2 != nullptr) r.record_length = (uint8_t)raw[c2 + 1];
     }
-    else if (have_f2)
+    else if (f2 != nullptr)
     {
         if (f2Len == 1 && f2[0] == 'R') mode = std::ios_base::in;
         else if (f2Len == 1 && f2[0] == 'W') mode = std::ios_base::out;
