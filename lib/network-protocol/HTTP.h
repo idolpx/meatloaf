@@ -108,6 +108,11 @@ protected:
     virtual bool read_dir_entry(char *buf, unsigned short len);
 
     /**
+     * @brief The entries are parsed while the server sends them
+     */
+    virtual bool is_dir_streamed() { return true; }
+
+    /**
      * @brief close file handle
      * @return FALSE if success, true if error
      */
@@ -249,7 +254,24 @@ private:
     /**
      * Current Directory entry cursor
      */
-    std::vector<WebDAV::DAVEntry>::iterator dirEntryCursor;
+    size_t dirEntryCursor = 0;
+
+    /**
+     * Is there more of the PROPFIND response to read?
+     */
+    bool dirReading = false;
+
+    /**
+     * @brief read and parse some more of the PROPFIND response
+     * @return FALSE if success, TRUE if error (in error)
+     */
+    bool read_dir_response();
+
+    /**
+     * @brief stop reading the PROPFIND response, at its end or before
+     * @param renew get ready for another request
+     */
+    void end_dir_response(bool renew = true);
 
     /**
      * Do HTTP transaction

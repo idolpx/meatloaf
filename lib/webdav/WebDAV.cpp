@@ -151,13 +151,6 @@ void WebDAV::End(const XML_Char *el)
         // skip first entry (current directory)
         if (entriesCounter++ == 0) 
             store = false;
-        // skip entries over limit
-        else if (entriesCounter >= 1000)
-        {
-            store = false;
-            if (entriesCounter == 1000)
-                Debug_printf("Too many directory entries");
-        }
         // skip noname entries
         else if (currentEntry.filename.empty())
             store = false;
