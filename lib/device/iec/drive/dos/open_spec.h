@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <ios>
 #include <string>
+#include <string_view>
 
 enum class DosFileType : char { Default = 0, Prg = 'P', Seq = 'S', Usr = 'U', Rel = 'L', Del = 'D' };
 
@@ -36,7 +37,7 @@ struct OpenRequest {
     bool direct_access = false;       // "#" / "#<n>"
 };
 
-OpenRequest parseOpenSpec(uint8_t channel, const std::string& raw);
+OpenRequest parseOpenSpec(uint8_t channel, std::string_view raw);
 
 struct PositionCommand { uint8_t channel; uint16_t record; uint8_t position; };
 

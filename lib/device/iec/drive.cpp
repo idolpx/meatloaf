@@ -1420,8 +1420,8 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 //#endif
     {
         // determine file name, mode (read/write) and overwrite flag
-        OpenRequest req = parseOpenSpec(channel, std::string(cname));
-        std::string name = req.name;
+        OpenRequest req = parseOpenSpec(channel, std::string_view(cname));
+        std::string name = std::move(req.name);
         const std::ios_base::openmode mode = req.mode;
         const bool overwrite = req.overwrite;
 

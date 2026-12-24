@@ -8,7 +8,7 @@ void setUp(void) {}
 void tearDown(void) {}
 
 using std::ios_base;
-static OpenRequest P(uint8_t ch, const char *s) { return parseOpenSpec(ch, std::string(s)); }
+static OpenRequest P(uint8_t ch, const char *s) { return parseOpenSpec(ch, s); }
 
 void test_mode_channel1_is_out(void) { TEST_ASSERT_TRUE(P(1, "FOO").mode == ios_base::out); }
 void test_mode_default_in(void) { TEST_ASSERT_TRUE(P(2, "FOO").mode == ios_base::in); }
