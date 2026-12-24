@@ -402,10 +402,16 @@ namespace mstr {
     // convert bytes to hex
     std::string toHex(const uint8_t *input, size_t size)
     {
-        std::stringstream ss;
-        for(int i=0; i<size; ++i)
-            ss << std::uppercase << std::setfill('0') << std::setw(2) << std::hex << (int)input[i];
-        return ss.str();
+        static const char HEX[] = "0123456789ABCDEF";
+        std::string out;
+        out.reserve(size * 2);
+        for (size_t i = 0; i < size; ++i)
+        {
+            uint8_t b = input[i];
+            out.push_back(HEX[b >> 4]);
+            out.push_back(HEX[b & 0x0F]);
+        }
+        return out;
     }
     // convert string to hex
     std::string toHex(const std::string &input)

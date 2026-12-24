@@ -1,9 +1,12 @@
 #include "unity.h"
 
 #include "punycode.h"
-#include "lib/utils/U8Char.h"
+#include "../../../lib/utils/U8Char.h"
 #include <string>
-#include "../lib/utils/string_utils.cpp"
+#include "../../../lib/utils/punycode.cpp"
+#undef min
+#include "../../../lib/utils/U8Char.cpp"
+#include "../../../lib/utils/string_utils.cpp"
 
 void setUp(void)
 {
@@ -78,14 +81,11 @@ void test_Punycode() {
     TEST_ASSERT_EQUAL_STRING("", U8Char::fromPunycode("").c_str());
 }
 
-void process()
-{
-    UNITY_BEGIN();
-
-    RUN_TEST(test_PetsciiUtf);
-    RUN_TEST(test_Punycode);
-
-    UNITY_END();
+void test_toHex() {
+    const uint8_t bytes[] = {0x00, 0x0F, 0xA5, 0xFF};
+    TEST_ASSERT_EQUAL_STRING("000FA5FF", mstr::toHex(bytes, sizeof(bytes)).c_str());
+    TEST_ASSERT_EQUAL_STRING("0102", mstr::toHex(std::string("\x01\x02", 2)).c_str());
+    TEST_ASSERT_EQUAL_STRING("", mstr::toHex(std::string("")).c_str());
 }
 
 void process()
@@ -94,6 +94,7 @@ void process()
 
     RUN_TEST(test_PetsciiUtf);
     RUN_TEST(test_Punycode);
+    RUN_TEST(test_toHex);
 
     UNITY_END();
 }
