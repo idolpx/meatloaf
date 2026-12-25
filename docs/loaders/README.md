@@ -2,7 +2,7 @@
 
 This directory documents every fast loader Meatloaf knows about: what it is, how detection works, what the current code does, what has been tested on real hardware, and what remains open. The detailed per-loader documents are the source of truth; this page is the index and shared context.
 
-Last updated: 2026-12-25, after merging PR #113 into `main` (`9ae1ecae`) and rebasing `fix/n0sdos-loader` onto it. Loader loop is paused after N0SD0S; ELoad1 was skipped for now and the next loader is **GEOS**.
+Last updated: 2026-12-25, after GEOS 64 boot was fixed and hardware-verified on `fix/geos-loader`. ELoad1 was skipped for now; N0SD0S is paused with its history saved; the next loader in the loop is **GI Joe**.
 
 ## Loader documents
 
@@ -22,7 +22,7 @@ The loader loop follows the directories under `/sd/loaders` on the test board. C
 | Wheels | [wheels.md](wheels.md) | `protocol/geos.cpp`, `protocol/geos_session.cpp` | Implemented; boot to input-driver dialog hardware-verified, desktop/files/writes untested | `main`; `fix/wheels-loader` (`5d728148`) unmerged, old base |
 | N0SD0S (N0SDOS) | [n0sd0s.md](n0sd0s.md) | `protocol/n0sd0s.cpp` (renamed from `n0sdos.cpp`), `device/iec/drive.cpp` | Implemented on branch with F128/IFFL/Defender fixes; tested with traces, latest CLK-low fix untested | `fix/n0sdos-loader` (`c715f6a2`, `24d99666`, `1d2cdf1f`, `6f11b7e7`), rebased on `main` |
 | ELoad version 1 | [eload1.md](eload1.md) | `protocol/eload1.cpp`, shared `protocol/uload3.cpp` | Implemented on `main`; not hardware-tested; `/sd/loaders/eload1` empty; skipped for now | `main`; shares inverted transmit byte codec with ULoad3 — see doc |
-| GEOS | [geos.md](geos.md) | `protocol/geos.cpp`, `protocol/geos_session.cpp` | Byte layer + session loops implemented; only CMD HD/FD resident path hardware-verified; uploaded GEOS paths untested | `main` (`5242881f`, `b270c87f`, `e40adf5a`); test images `/sd/loaders/geos/geos64.d64`, `geos64.d81` |
+| GEOS | [geos.md](geos.md) | `protocol/geos.cpp`, `protocol/geos_session.cpp`, shared input filters in `IECBusHandler*.h/.cpp` | Implemented; GEOS 64 1541 stage 3 boot to GEOS 2.0 DeskTop hardware-verified 2026-12-25; CMD HD/FD resident path verified 2026-11-27; GEOS 128/1571/1581 and Wheels untested | `fix/geos-loader` (2026-12-25, RESET/ATN glitch fixes); base `main` at `56322b50` (`5242881f`, `b270c87f`, `e40adf5a`); `/sd/loaders/geos/geos64.d64` tested, `geos64.d81` untested |
 | GI Joe | [gijoe.md](gijoe.md) | `protocol/gijoe.cpp` | Implemented on `main`; not hardware-verified | no fix branch |
 | Turbodisk | [turbodisk.md](turbodisk.md) | `protocol/turbodisk.cpp` | Implemented on `main`; not hardware-verified; first-block 2+254 vs 2+252 open question | no fix branch |
 | Hypra-Load | [hypraload.md](hypraload.md) | `protocol/hypraload.cpp` | Implemented via signature matcher (hardware-proven per `AGENTS.md`) | no fix branch |
@@ -50,6 +50,7 @@ The loader loop follows the directories under `/sd/loaders` on the test board. C
 - **Sector hooks**: loaders that address blocks directly use `epyxReadSector()` / `epyxWriteSector()` (name is historical; used by Nippon, ULoad3, N0SD0S Defender, MMZak, GEOS/Wheels, N0SD0S IFFL etc.). `sectorsPerTrack()`, `imageType()` and `mediaGeneration()` are available under `IEC_IMPL_SOFTLOAD`.
 - **N0SD0S details**: see [n0sd0s.md](n0sd0s.md) for the full issue/fix history, IFFL container format, Defender path, IRAM layout, and capture findings. This info is saved so the N0SD0S work can resume later.
 - **ELoad1 details**: see [eload1.md](eload1.md) for the inspection findings, EasyProg test build, and why it was skipped.
+- **GEOS details**: see [geos.md](geos.md) for the 2026-12-25 GEOS 64 boot test, the RESET 500 us debounce and non-blocking ATN 25 us filter, and the fx2lafw capture findings (blocking ATN confirmation missed the C64's ~9 us start pulse and shifted the transmitted bytes). Both `lolin-d32-pro` and `fujiloaf-rev0` build cleanly with the out-of-line `isResetPinIdle()`; IRAM free after the refactor is **880 B** on `lolin-d32-pro` (`_iram_end=0x4009fc90`) and **724 B** on `fujiloaf-rev0` (`_iram_end=0x4009fd2c`), 391 B more than the post-PR #113 baseline on each, and the refactored `lolin-d32-pro` image was reflashed and again reached the GEOS 2.0 DeskTop.
 
 ## PR #113 comparison (merged locally into `main`)
 
@@ -65,7 +66,7 @@ PR #113 was based on `main` (`39e62ea0`) and was fast-forwarded into local `main
 ## How to test a loader
 
 1. **Board and test media**: board at `192.168.1.102` (HTTP + TCP console port 23; send `\r` terminated commands and wait for the prompt). Use the console to set drive 8 to the loader directory: `use 8`, `cd /sd/loaders/<loader>`, `ls`. `/sd/loaders` contains: `samsjourney`, `mmzm`, `uload3`, `dreamload`, `nippon`, `spindle`, `booze`, `wheels`, `n0sd0s`, `eload1` (empty), `geos` (`geos64.d64`, `geos64.d81`), `gijoe`, `turbodisk`, `hypraload`, `krill`, `bitfire`, `sparkle`, `gateway`.
-2. **Firmware build/upload**: `~/.platformio/penv/bin/pio run -e lolin-d32-pro -t upload > /tmp/<log> 2>&1` from the repo root. Never pipe `pio` output through `head`/`tail`; inspect the redirected log. `include/version.h` is a build artifact: revert it before committing source changes.
+2. **Firmware build/upload**: `~/.platformio/penv/bin/pio run -e lolin-d32-pro -t upload > /tmp/<log> 2>&1` from the repo root. Never pipe `pio` output through `head`/`tail`; inspect the redirected log. Put `~/.platformio/penv/bin` first in `PATH`: `build_firmwarezip.py` runs `pio run -t buildfs`, and the old `/usr/local/bin/pio` (6.1.19) downgrades `tool-scons` and restarts the environment. `include/version.h` is a build artifact: revert it before committing source changes.
 3. **C64 Ultimate** at `192.168.1.64` (firmware 1.2.1): REST endpoints `/v1/machine:readmem`, `/v1/machine:writemem`, `/v1/machine:input`, `/v1/machine:reset`, `/v1/runners:run_prg` (POST binary PRG body), video stream capture via UDP. Avoid polling U64 memory during timed transfers (N0SD0S readmem polling stalled the C64 and corrupted handshakes). A useful capture technique is the debug stream (`/v1/streams/debug:start`) plus screen memory reads only when idle.
 4. **Python**: system `python3` lacks `requests`/`serial`; use `/usr/local/bin/python3.12` with `PYTHONPATH=/usr/local/lib/python3.9/site-packages` (requests works; PIL there is broken for py3.12). Numpy analyzers use plain `python3.12` without that `PYTHONPATH`. For screen text, read `$0400` (1000 bytes) from the U64 and decode screen codes.
 5. **Logs and temporary captures**: prior N0SD0S logs/traces and scripts are in `/tmp/n0sdos-test/` (temporary; see `n0sd0s.md`). Build logs and driver scripts for other loaders may live under `/tmp/meatloaf_*` and should be copied into persistent storage if they matter.

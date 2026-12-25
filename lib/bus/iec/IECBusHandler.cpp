@@ -87,6 +87,30 @@ void RAMFUNC(IECBusHandler::writePinCTRL)(bool v)
 // their timed windows with interrupts off. From flash, a cache stall held the
 // host 263us after a listener's "ready", past the 200us EOI timeout, and the
 // TALK byte went out as 0x40 with EOI (2 MHz capture 2026-12-15).
+#ifdef ESP_PLATFORM
+// Out-of-line RAMFUNC so the pin read and the debounce exist in one IRAM copy
+// instead of at every fast-loader call site. On ESP32 the RESET pin has no
+// pull-up and picks up short low glitches from CLK/DATA switching, so require
+// it to stay low for IEC_RESET_FILTER_US before calling it asserted. micros()
+// is esp_timer_get_time() on ESP32 and works with interrupts disabled.
+bool RAMFUNC(IECBusHandler::isResetPinIdle)()
+{
+  if( readPinRESET() )
+    {
+      m_resetLowActive = false;
+      return true;
+    }
+  if( !m_resetLowActive )
+    {
+      m_resetLowActive = true;
+      m_resetLowStart = micros();
+      return true;
+    }
+  return (micros() - m_resetLowStart) < IEC_RESET_FILTER_US;
+}
+#endif
+
+
 bool RAMFUNC(IECBusHandler::waitTimeout)(uint16_t timeout, uint8_t cond)
 {
   // This function may be called in code where interrupts are disabled.
@@ -1157,6 +1181,10 @@ void IECBusHandler::begin()
   if( m_pinCTRL<0xFF )  pinMode(m_pinCTRL,  OUTPUT);
   if( m_pinRESET<0xFF ) pinMode(m_pinRESET, INPUT);
   m_flags = 0;
+  m_resetLowStart = 0;
+  m_resetLowActive = false;
+  m_atnLowStart = 0;
+  m_atnLowActive = false;
   m_currentDevice = NULL;
 
   // allow ATN to pull DATA low in hardware
@@ -2421,8 +2449,11 @@ void IECBusHandler::task()
   // responds to the C64's reset line regardless of its own power state.
 
   if( readPinRESET() )
-    m_flags |= P_RESET;
-  else if( (m_flags & P_RESET)!=0 )
+    {
+      m_resetLowActive = false;
+      m_flags |= P_RESET;
+    }
+  else if( (m_flags & P_RESET)!=0 && !isResetPinIdle() )
     {
       // falling edge on RESET pin
       m_currentDevice = NULL;
