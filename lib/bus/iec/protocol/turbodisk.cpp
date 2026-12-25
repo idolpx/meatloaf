@@ -371,7 +371,10 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
           if( (cmdLen==0x29 && (crc==0xe711 || crc==0xab17)) ||
               (cmdLen==0x27 && crc==0xf674) ||
               (cmdLen==0x26 && crc==0xf700) )
-            return runBoozeLoader();
+            {
+              claimBusExclusive(dev, IEC_FLV_BOOZE);
+              return runBoozeLoader();
+            }
         }
 #endif
       return false;

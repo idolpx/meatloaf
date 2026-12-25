@@ -1400,6 +1400,13 @@ void IECBusHandler::setBusExclusive(IECDevice *dev)
 }
 
 
+void IECBusHandler::claimBusExclusive(IECDevice *dev, uint8_t variant, uint8_t rxtx)
+{
+  if( dev!=NULL && iecFastLoadRequiresExclusiveBus(variant, rxtx) )
+    setBusExclusive(dev);
+}
+
+
 IECDevice *IECBusHandler::findDevice(uint8_t devnr, bool includeInactive)
 {
   for(uint8_t i=0; i<m_numDevices; i++)

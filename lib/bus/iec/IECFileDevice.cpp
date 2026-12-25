@@ -816,6 +816,9 @@ void IECFileDevice::fileTask()
 
 bool IECFileDevice::isFastLoaderRequest(const char *cmd)
 {
+#ifdef IEC_FP_HYPRALOAD
+  uint8_t hypraRxtx = IEC_FLRX_NONE;
+#endif
 #ifdef IEC_SUPPORT_SOFTLOAD
   // ------------------- software fast loader detection --------------------
   //
@@ -856,6 +859,9 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
         flCrc     = m_fastload.crc();
         flRxtx    = m_fastload.rxtx();
         flVariant = m_fastload.memExec(address, &flParam, &flMatched, catchAll);
+#if defined(IEC_FP_HYPRALOAD)
+        if( flVariant==IEC_FLV_HYPRALOAD ) hypraRxtx = flRxtx;
+#endif
 
         // a loader the user has turned off is reported but not started
         if( flVariant!=IEC_FLV_NONE && !isFastLoaderEnabled(iecFastLoadFamily(flVariant)) )
@@ -1042,6 +1048,8 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
     }
   else if( m_uploadCtr==239 && strncmp_P(cmd, PSTR("M-E\x8b\x04"), 5)==0 )
     {
+      if( m_handler!=NULL )
+        m_handler->claimBusExclusive(this, IEC_FLV_HYPRALOAD, hypraRxtx);
 #if DEBUG>0
       Serial.println(F("HYPRALOAD FASTLOAD DETECTED"));
 #endif
@@ -1166,6 +1174,10 @@ bool IECFileDevice::startFastLoader(uint8_t variant, uint8_t param, uint8_t rxtx
   (void) variant; (void) param; (void) rxtx; (void) cmd; (void) cmdLen;
   return false;
 #else
+
+  // A loader that needs the bus to itself takes it for the drive that detected
+  // it; setBusExclusive() deactivates every other device until the C64 resets.
+  m_handler->claimBusExclusive(this, variant, rxtx);
 
   // Three of sd2iec's loaders are protocols IECBusHandler already speaks, at
   // the very same M-E addresses the signature matchers above watch for. Route

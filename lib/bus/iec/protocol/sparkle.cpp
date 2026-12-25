@@ -539,6 +539,8 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
 
   if( !sparkleInitDisk(s, dirBuf, crc) ) goto done;
 
+  claimBusExclusive(m_currentDevice, s.variant);
+
   {
   uint8_t bundle = 0;
   writePinDATA(LOW);   // drive ready

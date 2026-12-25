@@ -159,6 +159,12 @@ uint16_t iecFastLoadUserAddress(const uint8_t *cmd, size_t len);
 // Human-readable name of a variant, for logging. Never NULL.
 const char *iecFastLoadName(uint8_t variant);
 
+// True when the loader needs the bus to itself: it uses ATN as a clock or
+// protocol signal, or it is documented to fail with another drive present.
+// The drive that detected it gives the bus to itself with setBusExclusive().
+// Bus-silence uploads (the *_SLEEP variants) are not loaders and return false.
+bool iecFastLoadRequiresExclusiveBus(uint8_t variant, uint8_t rxtx);
+
 // Per-drive detection state. One instance per drive: each drive has its own
 // RAM and receives its own uploads.
 class IECFastLoadDetect
