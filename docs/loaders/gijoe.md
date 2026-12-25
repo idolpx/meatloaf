@@ -1,7 +1,7 @@
 # GI Joe
 
-**Status:** Implemented on `main`; no dedicated fix branch. Not hardware-verified in the recorded loader work (as of 2026-12-25).
-**Family:** software session loader | **Source:** `lib/bus/iec/protocol/gijoe.cpp` | **Branch:** n/a
+**Status:** Implemented and fixed on `fix/gijoe-loader`; hardware-verified 2026-12-25 (G.I. Joe Side A: first stage to the title, then the second-stage `CI`/`CC`/`CM` load) on `lolin-d32-pro` with a C64 Ultimate (JiffyDOS 6.01 C64 ROM). Side B, Cucumber Juice and CROWN are untested.
+**Family:** software session loader | **Source:** `lib/bus/iec/protocol/gijoe.cpp` | **Branch:** `fix/gijoe-loader`, base `0a3ad54e` (the GEOS fix, so it inherits the shared RESET 500 us debounce and ATN 25 us filter fields)
 
 ## Detection
 
@@ -13,35 +13,44 @@
 
 ## Protocol and implementation
 
-- Session owner: after the M-E, `runGIJoeLoader()` keeps the bus until the computer stops asking.
-- `runGIJoeLoader()` waits 10 ms before taking the bus (while the ATN interrupt is still live), then disables the ATN interrupt and releases CLK/DATA.
+- Session owner: after the M-E, `runGIJoeLoader()` keeps the bus until the computer stops asking. It first calls `delay(10)` while the ATN interrupt is still live, then disables the ATN interrupt and releases CLK/DATA.
+- Settle after M-E: it clears `m_atnLowActive` and waits until DATA, CLK and ATN are all high continuously for `IEC_GIJOE_SETTLE_US` (5000 us) before pulling CLK low for the first handshake. ATN low here is normal: the computer sends `CLOSE 15` right after the M-E, with several ATN bytes and short gaps between them. A non-idle RESET still returns at once. The C64 GI Joe wrapper holds port `$DD00` bit 3 (ATN released, read as 0) for the whole transfer and waits for CLK high before it starts; the G.I. Joe code has about 337 ms between the M-E and the first handshake, so 5 ms fits easily.
 - Main loop: pull CLK low, wait for DATA low, release CLK, receive three bytes (first ignored, then two filename characters `c0`, `c1`), pull CLK low again.
 - Opens `<c0><c1>*` on channel 0 through the device channel interface (`listen(0xF0)`, `write(...)`, `unlisten()`), so it works on any media, not only sector images.
+- Open error: after `unlisten()` the code calls `canWrite()` once. This forces the queued OPEN to run and clears the pending command; when the open failed, `canWrite() <= 0` makes the loader send `FE FE AC F7` instead of serving an empty file. This error path is code-reviewed but not hardware-tested.
 - Serves a file in 254-byte blocks. `0xAC` is escaped by doubling it. `0xAC 0xC3` means another block follows, `0xAC 0xFF` ends the file, and `0xFE 0xFE 0xAC 0xF7` is the error reply.
 - Byte transfer is fully handshake-clocked by the computer: four CLK cycles with two bits per cycle, least-significant bit first; DATA is sampled 3 us after each CLK edge. There is no absolute timing.
 - The close at end of file is done by the loader (`listen(0xE0)` / `unlisten()`), because GI Joe sends no CLOSE itself.
-- `gijoeAbort()` treats ATN asserted or RESET not idle as an abort, so a stopped computer or a request for the bus cannot leave the IEC task spinning.
+- `gijoeAbort()` returns true when RESET is not idle. Under `ESP_PLATFORM`, ATN must stay low continuously for `IEC_GIJOE_ATN_FILTER_US` (25 us) before it aborts, using `m_atnLowActive` / `m_atnLowStart`; `m_atnLowActive` is cleared at session entry and exit. This stops short ATN pulses (for example the computer's own `CLOSE 15` transaction) from ending the session. On native builds the abort test is still `!readPinATN()`.
+- A failed `receiveGIJoeByte()` now sets `running = false` and leaves the session cleanly.
 - All bit and wait routines are `RAMFUNC` (`gijoeAbort`, `gijoeWaitCLK`, `receiveGIJoeByte`, `transmitGIJoeByte`, `transmitGIJoeData`, `transmitGIJoeError`); `runGIJoeLoader()` is in flash.
 
 ## Current state and history
 
-- Ported from sd2iec's `fl-gijoe.c` with the rest of the classic software loaders in `efcd1564` / `b24187fc` (August 2026). No loader-specific fixes have been committed since.
+- Ported from sd2iec's `fl-gijoe.c` with the rest of the classic software loaders in `efcd1564` / `b24187fc` (August 2026).
 - The detection's mid-stream rule (`0x38a2` + `0x60`) is the only way this loader is recognised; a code change to the CRC routine or the excluded-address list would break it silently.
 - Implementation is gated on `IEC_FP_GIJOE` and `IEC_IMPL_SOFTLOAD` (`EXTRA_FASTLOADERS`); without the implementation a detected M-E falls back to the standard protocol.
+- 2026-12-25, `fix/gijoe-loader` on base `0a3ad54e`: added the 5 ms quiet settle after M-E, the 25 us ATN filter in `gijoeAbort()`, the forced open check, and the `m_atnLowActive` resets. Builds for `lolin-d32-pro` and `fujiloaf-rev0`; IRAM free after the change is **820 B** on `lolin-d32-pro` (`_iram_end=0x4009fccc`) and **664 B** on `fujiloaf-rev0` (`_iram_end=0x4009fd68`), 60 B less than after the GEOS fix.
 
 ## Known issues, fixes tried, and next steps
 
-- No known code defect and no fix has been tried.
-- Not run against a real C64 in the recorded work. Everything above is from the source and sd2iec documentation.
-- Next: test with the images in `/sd/loaders/gijoe` and confirm file open, block escaping, end marker and the recovery path. Check that the 10 ms settling delay does not lose a fast computer's first handshake.
+- **Fixed: ATN abort during `CLOSE 15`.** The old abort test (`!readPinATN() || !isResetPinIdle()`) ended the session on the first ATN pulse of the computer's `CLOSE 15` directly after M-E. The C64 wrapper then waited forever for CLK low, or the M-E fell back before the first handshake. The fix waits for all three lines idle for 5 ms before taking the bus and only treats ATN as an abort after 25 us low; RESET still aborts at once. Hardware-verified on 2026-12-25.
+- **Fixed in code, untested on hardware: missing-file reply.** The queued OPEN used to remain pending, so a missing file looked like an empty file; `canWrite() <= 0` after `unlisten()` now selects `FE FE AC F7`.
+- **Hardware test, 2026-12-25 (build 5, no debug prints, `lolin-d32-pro`, C64 Ultimate, JiffyDOS C64 ROM, drive A off, console attached):**
+  - `LOAD"*",8,1` uploaded 27 `M-W` blocks and `M-E $0500` with CRC `AF88`; the log shows `startFastLoader(): M-E address[0500] crc[AF88] - gi joe`.
+  - First stage: the loader served 11 files before the title wait: TI, TC, TD, CR, MU, TA, TM, ST, MI, MC, MM. Memory compared to the D64: TI, CR, TD, TA, TM, ST, MI, MC, MM exact; MU differed only in legitimate self-modified code bytes; TC is color RAM (low nibble mostly matches).
+  - Second stage: one U64 `/v1/machine:input` space tap opened `CI*`, `CC*`, `CM*` through the GI Joe loader and reached the wait at `L0A4E` (`$0802 == 0`, `$3C == $20`, `$2F == $20`). Memory compared to the D64 was exact: CI at `$2400` (3357 bytes), CC at `$9C00` (1024 bytes), CM at `$C400` (1024 bytes). This multi-file session is the path the ATN/CLOSE fix enables.
+  - The memory-rendered title screen bitmap looked like colored noise and did not match the known G.I. Joe title screenshot, while the game logic reached the correct wait loops. The cause is unresolved; it may be a rendering/capture issue or animation/raster state not read correctly. It does not affect the loader result above.
+- **Open, outside `gijoe.cpp`: intermittent standard-protocol `M-W` upload corruption.** In two of the late runs the drive-code upload was already damaged before any GI Joe code ran: one run received a 27-byte `M-W $0610` block (last data byte `0x17` became `0x00` plus four extra bytes, `M-E` CRC `53B2`), and another logged 26 of 27 `M-W` commands with the `$0600` block missing (`M-E` CRC `7F01`). An earlier debug run on the main base failed with CRC `B495`. A retry with all 27 blocks and CRC `AF88` ran GI Joe correctly. The same kind of intermittent upload CRC mismatch was seen during the GEOS work. This is a Meatloaf command-channel/IEC receive issue, not a GI Joe loader defect, and needs a separate investigation.
+- **Not tested:** the `FE FE AC F7` error reply with a missing file; Side B, `S1/S2-CUCUMBER_JUICE2.HITMEN.d64`, `CROWN.D64`; other C64 ROMs; real drives; `fujiloaf-rev0` hardware (only build and link checked); sessions beyond the `CI`/`CC`/`CM` load; input after the second-stage wait.
+- **Next loader:** Turbodisk (see [turbodisk.md](turbodisk.md), including the open 2+254 vs 2+252 first-block question in the README).
 
 ## Test media and references
 
 - `/sd/loaders/gijoe`:
-  - `G.I. Joe (1985)(Epyx)(Side A)[cr ESI].d64`
-  - `G.I. Joe (1985)(Epyx)(Side B)[cr ESI].d64`
-  - `S1-CUCUMBER_JUICE2.HITMEN.d64`
-  - `S2-CUCUMBER_JUICE2.HITMEN.d64`
-  - `CROWN.D64`
+  - `G.I. Joe (1985)(Epyx)(Side A)[cr ESI].d64` (tested)
+  - `G.I. Joe (1985)(Epyx)(Side B)[cr ESI].d64` (untested)
+  - `S1-CUCUMBER_JUICE2.HITMEN.d64`, `S2-CUCUMBER_JUICE2.HITMEN.d64` (untested)
+  - `CROWN.D64` (untested)
 - sd2iec: `doc/gijoe.txt`, `src/fl-gijoe.c`.
-- Meatloaf notes: `AGENTS.md` ("the classic loaders are implemented, none hardware verified"; GI Joe detected mid-stream).
+- Meatloaf notes: `AGENTS.md` (GI Joe detected mid-stream; CRC rule); [geos.md](geos.md) for the shared RESET/ATN filters; [README.md](README.md) for shared loader infrastructure.
