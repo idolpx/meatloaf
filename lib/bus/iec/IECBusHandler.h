@@ -149,8 +149,10 @@ class IECBusHandler
   bool inTransaction();
 
   // True if the RESET pin currently reads idle (not asserted), or if this
-  // board has no RESET pin wired at all. Defined inline in
-  // IECBusHandlerInternal.h, which every caller must include.
+  // board has no RESET pin wired at all. On ESP32 a low shorter than
+  // IEC_RESET_FILTER_US (500 us) is treated as idle and the check is an
+  // out-of-line RAMFUNC in IECBusHandler.cpp; other targets define it inline
+  // in IECBusHandlerInternal.h, which every caller must include.
   bool isResetPinIdle();
   void sendSRQ();
   // Send one byte to the computer as SRQ pulses (IECSrqTx.h). Blocks for
@@ -308,6 +310,15 @@ class IECBusHandler
   volatile uint32_t m_timeoutStart;
   volatile bool m_inTask;
   volatile bool m_atnClkLowSeen;
+  // RESET line debounce. A computer reset holds the line low for
+  // milliseconds; bus crosstalk can pull an unbuffered input low for a few
+  // microseconds. isResetPinIdle() and task() require the line to stay low
+  // for IEC_RESET_FILTER_US before treating it as asserted.
+  uint32_t m_resetLowStart = 0;
+  bool m_resetLowActive = false;
+  // GEOS ATN glitch filter state (IEC_GEOS_ATN_FILTER_US in geos.cpp).
+  uint32_t m_atnLowStart = 0;
+  bool m_atnLowActive = false;
   volatile bool m_hostMode;
   bool m_atnInterruptEnabled;
   volatile uint8_t m_flags;
@@ -629,6 +640,7 @@ class IECBusHandler
   // protocol/geos.cpp.
   bool geosWaitByteStart();
   bool geosSendByteCommon();
+  bool isATNIdleFiltered();
   bool receiveGeosByte(uint8_t rxtx, uint8_t &data);
   bool transmitGeosByte(uint8_t rxtx, uint8_t value);
   // session layer, protocol/geos_session.cpp

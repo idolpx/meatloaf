@@ -405,11 +405,24 @@ IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinRESET)()
   return digitalReadFastExtIEC(m_pinRESET, m_regRESETread, m_bitRESET)!=0;
 }
 
-// The fast loaders' edge-wait loops call this on every iteration with
-// interrupts off, so it is inlined like the other accessors.
+// A real computer reset holds RESET low for milliseconds. On ESP32 the
+// input-only RESET pin has no pull-up and picks up short low glitches from
+// CLK/DATA switching at turbo-loader speed, so require the line to stay low
+// this long before calling it asserted.
+#define IEC_RESET_FILTER_US 500
+
+#ifdef ESP_PLATFORM
+// On ESP32 isResetPinIdle() is an out-of-line RAMFUNC in IECBusHandler.cpp.
+// The pin read and the debounce then exist once in IRAM instead of being
+// expanded at every fast-loader call site, which protects the tight IRAM
+// budget on the original ESP32 boards. A call is small next to a microsecond
+// bit window.
+#else
+// Other targets keep the original inline pin read with no debounce.
 IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::isResetPinIdle)()
 {
   return readPinRESET();
 }
+#endif
 
 #endif /* IECBUSHANDLERINTERNAL_H */
