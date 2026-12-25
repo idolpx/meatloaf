@@ -213,7 +213,7 @@ bool IECBusHandler::startTurbodiskLoad(const uint8_t *cmd, uint8_t cmdLen)
     {
       int8_t ok;
       while( (ok = m_currentDevice->canWrite())<0 )
-        if( !readPinATN() ) return false;
+        if( !isATNIdleFiltered() ) return false;
 
       if( ok==0 ) return false;
       m_currentDevice->write(cmd[10+i], i<n-1);

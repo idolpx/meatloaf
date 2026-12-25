@@ -248,38 +248,6 @@ bool RAMFUNC(IECBusHandler::receiveGeosByte)(uint8_t rxtx, uint8_t &data)
 }
 
 
-// A real ATN assertion stays low for the rest of the bus transaction. The
-// ATN input sits next to CLK on the ESP32 header and picks up short low
-// glitches from its switching (observed as a single false low that ended the
-// GEOS stage-3 transmit). Require ATN to stay low this long, but do not wait
-// for that here: the callers are polling CLK for a start pulse that can be
-// only ~9us long, so a blocking delay would miss it and shift every following
-// byte by one.
-#define IEC_GEOS_ATN_FILTER_US 25
-
-bool RAMFUNC(IECBusHandler::isATNIdleFiltered)()
-{
-#ifdef ESP_PLATFORM
-  if( readPinATN() )
-    {
-      m_atnLowActive = false;
-      return true;
-    }
-
-  if( !m_atnLowActive )
-    {
-      m_atnLowActive = true;
-      m_atnLowStart = micros();
-      return true;
-    }
-
-  return (uint32_t)(micros() - m_atnLowStart) < IEC_GEOS_ATN_FILTER_US;
-#else
-  return readPinATN();
-#endif
-}
-
-
 // Release both lines, then wait for the computer to pull CLK low. That edge
 // is what every send cadence below is measured from.
 bool RAMFUNC(IECBusHandler::geosSendByteCommon)()

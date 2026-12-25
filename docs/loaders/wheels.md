@@ -1,7 +1,7 @@
 # Wheels
 
-**Status:** Implemented on `main`: byte layer (all Wheels timing variants) and the stage 1 and stage 2 session loops. Hardware-verified only for Wheels 64 boot to the input-driver dialog (fujiloaf-rev0 + C64 Ultimate, PAL, 2 MB REU, 2026-11-28); the desktop, file operations, writes, and native-partition answers are untested. A separate unmerged branch, `fix/wheels-loader`, has commit `5d728148` "fix: send raw sectors in Wheels stage 1 loader".
-**Family:** software session loader / byte codec | **Source:** `lib/bus/iec/protocol/geos.cpp`, `lib/bus/iec/protocol/geos_session.cpp` | **Branch:** on `main` (detection/timing commits `e40adf5a` and earlier); `fix/wheels-loader` (1 commit, not merged, based on `2eb0b923`)
+**Status:** Implemented on `main`: byte layer (all Wheels timing variants) and the stage 1 and stage 2 session loops. Hardware-verified only for Wheels 64 boot to the input-driver dialog (fujiloaf-rev0 + C64 Ultimate, PAL, 2 MB REU, 2026-11-28); the desktop, file operations, writes, and native-partition answers are untested. A separate branch, `fix/wheels-loader`, has commit `5d728148` "fix: send raw sectors in Wheels stage 1 loader"; it is merged into combined branch `fix/all-protocols` (2026-12-25) and remains hardware-untested.
+**Family:** software session loader / byte codec | **Source:** `lib/bus/iec/protocol/geos.cpp`, `lib/bus/iec/protocol/geos_session.cpp` | **Branch:** on `main` (detection/timing commits `e40adf5a` and earlier); `fix/wheels-loader` merged into `fix/all-protocols`
 
 ## Detection
 
@@ -64,7 +64,7 @@ Stage 1 is a fixed-filename loader for 1541/1571: `SYSTEM1` for C64, `128SYSTEM1
 
 On `main`, the stage 1 loop reads up to 254 bytes with `m_currentDevice->read(m_buffer, 254)`, pads a short read with zeros to 256 and sends it; it breaks on `n < 254`. It therefore sends *file* bytes rather than CBM sector bytes, with no link bytes.
 
-`fix/wheels-loader` commit `5d728148` changes that to send the raw CBM sector layout: `[next track, next sector, 254 data bytes]`, peeks the next 254-byte block so a full final block is still marked final (byte 0 = 0, byte 1 = payload length), pads only the last partial block, and stops when there is no next block. That branch is not merged into `main` and its commit message records no hardware test result.
+`fix/wheels-loader` commit `5d728148` changes that to send the raw CBM sector layout: `[next track, next sector, 254 data bytes]`, peeks the next 254-byte block so a full final block is still marked final (byte 0 = 0, byte 1 = payload length), pads only the last partial block, and stops when there is no next block. That branch is not merged into `main` directly; it is merged into `fix/all-protocols` (2026-12-25). Its commit message records no hardware test result.
 
 For `IEC_FLV_WHEELS44_S2_1581`, both `wheelsTransmitBuffer()` and `wheelsTransmitByteWait()` add the extra post-transfer handshake guessed from the protocol: release DATA, wait for CLK low, then assert DATA again.
 
@@ -94,7 +94,7 @@ Sectors go through `IECFileDevice::epyxReadSector()`/`epyxWriteSector()`; `iecDr
   Added the last-8-commands log and detection tests for the two CMD HD CRCs (`test_wheels64_hd_native_uses_cmdhd_timing`, `test_wheels64_hd_emulation_uses_cmdhd_timing`, `test_wheels64_1581_keeps_2mhz_timing`).
 - **Hardware-verified 2026-11-28** (fujiloaf-rev0 + C64 Ultimate, PAL, 2 MB REU): `LOAD"STARTER",8` / `RUN` reaches the input-driver dialog after 66 + 159 + 12 clean commands. **Not tested:** the desktop itself, file operations, writes, and the stand-in answers to `NATIVE_FREE` / `GET_CURRENT_PART_DIR` (`$FFFF`, `18/1/1` — wrong for a native partition, whose root header is `1/1`).
 - **Wheels needs an REU.** Without one it stops at `Wheels requires ram expansion`; enabling the U64's REU took a full `machine:reboot` before Wheels saw it.
-- **2026-12-22 — `fix/wheels-loader` commit `5d728148`.** Stage 1 raw-sector fix (described above). Branch is based on `2eb0b923` and is **not merged** into `main`; it predates the PR #113 merge. Nothing else in the Wheels files changed on that branch.
+- **2026-12-22 — `fix/wheels-loader` commit `5d728148`.** Stage 1 raw-sector fix (described above). Branch is based on `2eb0b923` and is **not merged** into `main` directly; it predates the PR #113 merge and was merged into `fix/all-protocols` on 2026-12-25. Nothing else in the Wheels files changed on that branch.
 
 ## Known issues, fixes tried, and next steps
 

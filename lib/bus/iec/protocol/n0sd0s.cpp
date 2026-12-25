@@ -136,7 +136,7 @@ bool IECBusHandler::receiveN0SD0SByte(uint8_t &data, bool lsbFirst)
       // wait for the computer to pull one line low: DATA low = 0, CLK low = 1
       while( true )
         {
-          if( !readPinATN() || !isResetPinIdle() ) return false;
+          if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
           bool clkLow  = !readPinCLK();
           bool dataLow = !readPinDATA();
           // Ignore a state where both lines are low at once (for example a
@@ -167,7 +167,7 @@ bool IECBusHandler::receiveN0SD0SByte(uint8_t &data, bool lsbFirst)
         {
           while( true )
             {
-              if( !readPinATN() || !isResetPinIdle() ) return false;
+              if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
               if( readPinCLK() ) break;
 #ifdef ESP_PLATFORM
               if( !timer_less_than(IWDT_FEED_TIME) )
@@ -179,7 +179,7 @@ bool IECBusHandler::receiveN0SD0SByte(uint8_t &data, bool lsbFirst)
         {
           while( true )
             {
-              if( !readPinATN() || !isResetPinIdle() ) return false;
+              if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
               if( readPinDATA() ) break;
 #ifdef ESP_PLATFORM
               if( !timer_less_than(IWDT_FEED_TIME) )
@@ -240,7 +240,7 @@ bool RAMFUNC(IECBusHandler::transmitDefenderPhases)(uint8_t pLow, uint8_t qLow,
       timer_start();
       while( !readPinCLK() || !readPinDATA() )
         {
-          if( !readPinATN() || !isResetPinIdle() ) return false;
+          if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
           if( !timer_less_than(IWDT_FEED_TIME) )
             { interrupts(); noInterrupts(); timer_reset(); }
@@ -253,7 +253,7 @@ bool RAMFUNC(IECBusHandler::transmitDefenderPhases)(uint8_t pLow, uint8_t qLow,
       while( timer_less_than(8) )
         {
           if( !readPinCLK() || !readPinDATA() ) { held = false; break; }
-          if( !readPinATN() || !isResetPinIdle() ) return false;
+          if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
         }
       if( held ) break;
     }
@@ -399,7 +399,7 @@ bool RAMFUNC(IECBusHandler::transmitN0SD0SByte)(uint8_t value, bool detectReques
 
   while( readPinDATA() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
       if( detectRequest && !readPinCLK() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
@@ -472,7 +472,7 @@ bool IECBusHandler::sendN0SD0SBlock(uint8_t header,
         }
       if( !transmitN0SD0SByte(payload[i]) )
         {
-          if( !readPinATN() || !isResetPinIdle() ) *aborted = true;
+          if( !isATNIdleFiltered() || !isResetPinIdle() ) *aborted = true;
           return false;
         }
     }
@@ -503,7 +503,7 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
   writePinDATA(HIGH);
   delayMicrosecondsISafe(200);
 
-  while( readPinATN() )
+  while( isATNIdleFiltered() )
     {
       if( !defender )
         {
@@ -511,7 +511,7 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
           // both lines low. Pull both low briefly and release so it can send.
           while( readPinCLK() && readPinDATA() )
             {
-              if( !readPinATN() || !isResetPinIdle() ) goto leave;
+              if( !isATNIdleFiltered() || !isResetPinIdle() ) goto leave;
             }
 
           writePinCLK(LOW);
@@ -526,7 +526,7 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
           uint8_t settle = 0;
           while( readPinCLK() && readPinDATA() && settle<3 )
             {
-              if( !readPinATN() || !isResetPinIdle() ) goto leave;
+              if( !isATNIdleFiltered() || !isResetPinIdle() ) goto leave;
               delayMicrosecondsISafe(5);
               settle++;
             }
@@ -620,14 +620,14 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
           Debug_printv("n0sd0s defender sent[%u] aborted[%d]", sent, aborted ? 1 : 0);
           writePinCLK(HIGH);
           writePinDATA(HIGH);
-          if( aborted || !readPinATN() ) break;
+          if( aborted || !isATNIdleFiltered() ) break;
           // The C64 leaves DATA low until it sees CLK high, then releases the
           // bus and only afterwards pulls a line for the next request. Reading
           // that leftover DATA-low as a request bit pulls CLK back down, the
           // C64 never releases DATA, and both lines stay low.
           while( !readPinCLK() || !readPinDATA() )
             {
-              if( !readPinATN() || !isResetPinIdle() ) goto leave;
+              if( !isATNIdleFiltered() || !isResetPinIdle() ) goto leave;
             }
           continue;
         }
@@ -702,7 +702,7 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
             }
           m_currentDevice->listen(0xE0);
           m_currentDevice->unlisten();
-          if( !readPinATN() ) break;
+          if( !isATNIdleFiltered() ) break;
           continue;
         }
 
@@ -790,7 +790,7 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
                   noInterrupts();
                   for( uint8_t i=0; i<got; i++ )
                     {
-                      if( !readPinATN() || !isResetPinIdle() )
+                      if( !isATNIdleFiltered() || !isResetPinIdle() )
                         {
                           aborted = true;
                           ok = false;
@@ -798,7 +798,7 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
                         }
                       if( !transmitN0SD0SByte(m_buffer[i]) )
                         {
-                          if( !readPinATN() || !isResetPinIdle() ) aborted = true;
+                          if( !isATNIdleFiltered() || !isResetPinIdle() ) aborted = true;
                           ok = false;
                           break;
                         }
@@ -878,7 +878,7 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
           m_currentDevice->unlisten();
         }
 
-      if( !readPinATN() ) break;
+      if( !isATNIdleFiltered() ) break;
     }
 
 leave:

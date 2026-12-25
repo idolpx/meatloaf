@@ -1,7 +1,7 @@
 # ULoad Model 3
 
-**Status:** Fixed on branch `fix/uload3-loader` (unmerged; based on `9f89f6f8`, before PR #113). Hardware-tested against Ultima III Gold during the loader loop; commit `b2d7e1fc`, 2026-12-21.
-**Family:** software session loader (block chain) | **Source:** `lib/bus/iec/protocol/uload3.cpp` | **Branch:** `fix/uload3-loader`
+**Status:** Fixed on branch `fix/uload3-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested against Ultima III Gold during the loader loop; commit `b2d7e1fc`, 2026-12-21.
+**Family:** software session loader (block chain) | **Source:** `lib/bus/iec/protocol/uload3.cpp` | **Branch:** `fix/uload3-loader` (merged into `fix/all-protocols`)
 
 ## Detection
 
@@ -38,7 +38,7 @@
     - `runULoad3Loader()` now handles command `'$'` by calling `uload3TransferChain(18, 1, false)` — the first directory block of a D64 — instead of answering `0xFF`.
   - Commit `7953e32d` on the same branch (`feat: add matrix-level input method for keyboard and joystick events in C64 API`) only edits `.claude/skills/commodore64-debugging/SKILL.md`; it is unrelated tooling and should not be part of a loader merge.
 - Test log `/tmp/meatloaf_serial_final.log` ends with `startFastLoader(): M-E address[0336] crc[DD81] - uload3` for `Ultima III Gold.d64` (capture stopped 2026-12-21 23:31:48, just before the fix commit).
-- The branch is not merged. Because its base is `9f89f6f8`, `git diff main..fix/uload3-loader` also shows reverse changes from later `main` commits; the real work is only `b2d7e1fc` (+ the unrelated skill commit).
+- The branch was merged into `fix/all-protocols` on 2026-12-25. Because its base is `9f89f6f8`, `git diff main..fix/uload3-loader` also shows reverse changes from later `main` commits; the real work is only `b2d7e1fc` (+ the unrelated skill commit).
 
 ## Known issues, fixes tried, and next steps
 

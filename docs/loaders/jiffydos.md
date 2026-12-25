@@ -54,6 +54,7 @@ Two data bits per clock step in both directions, with fixed sampling points from
 - **`d01b6179` — IEC host late-byte handling.** Late bytes are measured on the host clock and
   the block or command is retried; a `U2` that was cut short gets its possible target blocks
   rewritten. JiffyDOS block commands are sent in standard protocol.
+- **2026-12-25 — shared ATN glitch filter not used in JiffyDOS.** On combined branch `fix/all-protocols`, routing JiffyDOS ATN abort checks through `isATNIdleFiltered()` appended a spurious `0x5C` (`\`) byte to `OPEN` filenames and let one extra byte be sampled or sent after the computer asserted ATN. ATN low is the normal end of a JiffyDOS receive/transmit transaction, so `jiffydos.cpp` keeps raw `readPinATN()` checks; GEOS and GI Joe then passed on the combined branch.
 - **Hardware verification (from `AGENTS.md`)**: lolin-d32-pro, results compared by MD5 with
   the source: 1541 JiffyDOS 5.0 write 419 s / dump 280 s, 1571 D71 write 1113 s / dump 894 s,
   `iec copy 8 9` 1541 -> 1571 785 s, 1581 JiffyDOS 6.0 D81 write 853 s / dump 534 s. The DOS

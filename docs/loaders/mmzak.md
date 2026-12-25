@@ -1,7 +1,7 @@
 # Maniac Mansion / Zak McKracken (MMZak)
 
-**Status:** Fixed on branch `fix/mmzak-loader` (unmerged; based on `9f89f6f8`, before PR #113). Hardware-tested against Maniac Mansion and Zak McKracken during the loader loop; commits `8e9b428d` and `d1c30315`, 2026-12-21.
-**Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/mmzak.cpp` | **Branch:** `fix/mmzak-loader`
+**Status:** Fixed on branch `fix/mmzak-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested against Maniac Mansion and Zak McKracken during the loader loop; commits `8e9b428d` and `d1c30315`, 2026-12-21.
+**Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/mmzak.cpp` | **Branch:** `fix/mmzak-loader` (merged into `fix/all-protocols`)
 
 ## Detection
 
@@ -23,7 +23,7 @@
   - anything else: send error marker `0x01 0x11`.
 - `0x01` is the marker byte: a data byte equal to `0x01` is sent twice. The error marker is `0x01 0x11`; a good end is `0x01 0x81`.
 - Byte transfer is handshake-clocked, two bits per CLK cycle, most significant first, with a 3 us sample delay; no absolute timing.
-- `mmzakWaitCLK`, `transmitMMZakByte`, `receiveMMZakByte`, `transmitMMZakError` and (on the branch) `mmzakResetHeld` are `RAMFUNC`; sector routines and `runMMZakLoader` are in flash.
+- `mmzakWaitCLK`, `transmitMMZakByte` and `receiveMMZakByte` are `RAMFUNC`; `mmzakResetHeld`, `transmitMMZakError`, sector routines and `runMMZakLoader` are in flash. `mmzakWaitCLK` calls the shared filtered `isResetPinIdle()` in IRAM first and only calls the flash `mmzakResetHeld()` slow path when RESET appears low, which recovered 201 bytes of IRAM for the combined branch.
 - On exit the loader releases both lines, restores the ATN interrupt and calls `atnRequest()` if ATN is asserted.
 
 ## Current state and history
@@ -41,7 +41,7 @@
     - Empty D64 files (start track 0) stay at size 0.
     - Small cleanups in `mmzak.cpp` (remove a redundant read result variable and initializers).
 - Test media: `/sd/loaders/mmzm` contains Maniac Mansion Side A/B and `SideA.backup.d64`, plus four Zak McKracken disks. The backup was made because a run before write protect executed the game's `N:` command and formatted the disk.
-- The branch is not merged; its base is `9f89f6f8`, so `git diff main..fix/mmzak-loader` shows unrelated reverse changes from later `main` commits. Note that the branch's diff also appears to revert PR #113 files for that reason; only the two commits above are its work.
+- The branch was merged into `fix/all-protocols` on 2026-12-25; its base is `9f89f6f8`, so `git diff main..fix/mmzak-loader` shows unrelated reverse changes from later `main` commits. Note that the branch's diff also appears to revert PR #113 files for that reason; only the two commits above are its work.
 
 ## Known issues, fixes tried, and next steps
 

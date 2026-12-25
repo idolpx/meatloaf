@@ -79,7 +79,8 @@ bool IECBusHandler::receiveDolphinByte(bool canWriteOk)
   // wait for CLK low
   if( !waitPinCLK(LOW, 100) )
     {
-      // exit if waitPinCLK returned because of falling edge on ATN
+      // exit if waitPinCLK returned because of falling edge on ATN. Raw read:
+      // ATN low must not be mistaken for EOI and write a spurious byte.
       if( !readPinATN() ) { interrupts(); return false; }
 
       // sender did not set CLK low within 100us after we set DATA high
@@ -316,7 +317,7 @@ bool IECBusHandler::transmitDolphinBurst()
           interrupts();
           // wait for receiver handshake
           while( !parallelBusHandshakeReceived() )
-            if( !readPinATN() || readPinDATA() )
+            if( !isATNIdleFiltered() || readPinDATA() )
               {
                 // if receiver released DATA or pulled ATN low then there
                 // was an error => release bus and CLK line and return
