@@ -256,6 +256,23 @@ void iecFuji::mac_address()
 }
 
 
+// Saves the WiFi enabled flag and starts or stops the radio to match, so the
+// running state and the flag boot reads never disagree. WIFI:ENABLE/DISABLE
+// and the older WIFIENABLE/WIFIDISABLE (which used to save the flag only).
+static void set_wifi_enabled(bool enable)
+{
+    Config.store_wifi_enabled(enable);
+    Config.save();
+    if (enable && !fnWiFi.started())
+    {
+        fnWiFi.start();
+    }
+    else if (!enable && fnWiFi.started())
+    {
+        fnWiFi.stop();
+    }
+}
+
 void iecFuji::process_basic_commands()
 {
     // required for iec_appkey in BASIC
@@ -284,9 +301,13 @@ void iecFuji::process_basic_commands()
     else if (payload.find("scan") != std::string::npos)
         net_scan_networks_basic();
     else if (payload.find("wifienable") != std::string::npos)
-        { Config.store_wifi_enabled(true); Config.save(); }
+    {
+        set_wifi_enabled(true);
+    }
     else if (payload.find("wifidisable") != std::string::npos)
-        { Config.store_wifi_enabled(false); Config.save(); }
+    {
+        set_wifi_enabled(false);
+    }
     else if (payload.find("wifistatus") != std::string::npos)
         net_get_wifi_status_basic();
     else if (payload.find("wifirssi") != std::string::npos)
@@ -762,16 +783,7 @@ void iecFuji::wifi_basic()
     else if (command == "enable" || command == "disable")
     {
         bool enable = (command == "enable");
-        Config.store_wifi_enabled(enable);
-        Config.save();
-        if (enable && !fnWiFi.started())
-        {
-            fnWiFi.start();
-        }
-        else if (!enable && fnWiFi.started())
-        {
-            fnWiFi.stop();
-        }
+        set_wifi_enabled(enable);
         answer(WIFI_OK, enable ? "enabled" : "disabled");
     }
     else if (command == "list")
@@ -2558,6 +2570,13 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
 {
     Debug_println("Fuji cmd: SET SSID");
     std::string msg;
+
+    // test_connect() would start the radio behind a disable.
+    if (!Config.get_wifi_enabled())
+    {
+        set_fuji_iec_status(NETWORK_ERROR_NOT_CONNECTED, "wifi is disabled");
+        return;
+    }
 
     int test_result = fnWiFi.test_connect(net_config.ssid, net_config.password);
     if (test_result != 0)
