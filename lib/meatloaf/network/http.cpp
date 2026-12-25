@@ -26,6 +26,9 @@
 #include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
+#include <mutex>
 
 #include "meatloaf.h"
 #include "meat_session.h"
@@ -633,6 +636,98 @@ std::shared_ptr<MeatHttpClient> HTTPMFile::getClient() {
 }
 
 
+/********************************************************
+ * The last disk image opened, in PSRAM
+ *
+ * The blocks of a file are spread over the disk, so reading it from an image on
+ * a server takes a request for each block, and the round trip can be longer
+ * than the transfer of the block to the C64. Images are small: get all of it
+ * when it is opened. It is replaced when another one is opened.
+ ********************************************************/
+
+namespace {
+
+#define HTTP_IMAGE_MAX_SIZE    (1024 * 1024)
+#define HTTP_IMAGE_FREE_PSRAM  (1024 * 1024)    // always left to the others
+
+struct {
+    std::string key;    // URL requested
+    std::string url;    // the same after the redirects
+    std::shared_ptr<MSession::CachedFile> data;
+} s_image;
+std::mutex s_imageMutex;                        // not held during a download
+
+bool isDiskImage(const std::string& path)
+{
+    static const char* const types[] = { ".d64", ".d41", ".d71", ".d81", ".g64", ".g71", ".nib" };
+    for (auto type : types)
+        if (mstr::endsWith(path, type, false))
+            return true;
+    return false;
+}
+
+// The image in memory, if it is this one
+std::shared_ptr<MStream> imageStream(const std::string& key)
+{
+    std::lock_guard<std::mutex> lock(s_imageMutex);
+    if (s_image.data == nullptr || s_image.key != key)
+        return nullptr;
+    auto stream = s_image.data->openStream(std::ios_base::in);
+    if (stream != nullptr) {
+        stream->url = s_image.url;
+        stream->mode = std::ios_base::in;
+    }
+    return stream;
+}
+
+// Read all of an open stream and keep it. False if it is not possible
+bool loadImage(const std::string& key, MStream& remote)
+{
+    const uint32_t size = remote.size();
+    if (size == 0 || size > HTTP_IMAGE_MAX_SIZE)
+        return false;
+
+    {
+        // A stream still open on the old image keeps it until it is closed
+        std::lock_guard<std::mutex> lock(s_imageMutex);
+        s_image.key.clear();
+        s_image.data.reset();
+    }
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < size + HTTP_IMAGE_FREE_PSRAM ||
+        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < size) {
+        Debug_printv("no room for an image of %lu bytes", (unsigned long)size);
+        return false;
+    }
+
+    const int64_t start = esp_timer_get_time();
+    auto data = std::make_shared<MSession::CachedFile>(0u);
+    bool ok = data->loadViaReader(size, [&remote](uint8_t* buf, uint32_t n) {
+        uint32_t done = 0;
+        while (done < n) {
+            uint32_t got = remote.read(buf + done, n - done);
+            if (got == 0 || got > n - done)
+                break;
+            done += got;
+        }
+        return done;
+    });
+    if (!ok) {
+        Debug_printv("cannot read all of [%s]", key.c_str());
+        return false;
+    }
+    Debug_printv("image in memory: %lu bytes in %lu ms", (unsigned long)size,
+                 (unsigned long)((esp_timer_get_time() - start) / 1000));
+
+    std::lock_guard<std::mutex> lock(s_imageMutex);
+    s_image.key = key;
+    s_image.url = remote.url;
+    s_image.data = data;
+    return true;
+}
+
+} // namespace
+
+
 std::shared_ptr<MStream> HTTPMFile::getSourceStream(std::ios_base::openmode mode) {
     // has to return OPENED stream
     //Debug_printv("Input stream requested: [%s]", url.c_str());
@@ -648,6 +743,18 @@ std::shared_ptr<MStream> HTTPMFile::getSourceStream(std::ios_base::openmode mode
     // etc.
     std::string requestUrl = buildRequestUrl();
     Debug_printv("Request URL: %s", requestUrl.c_str());
+
+    // With a pathInStream the image is opened for what is inside, not to copy it
+    const bool keepImage = mode == std::ios_base::in && !pathInStream.empty() && isDiskImage(requestUrl);
+    if (keepImage) {
+        auto image = imageStream(requestUrl);
+        if (image != nullptr) {
+            size = image->size();
+            resetURL(image->url);
+            return image;
+        }
+    }
+
     auto istream = openStreamWithCache(
         requestUrl,
         mode,
@@ -657,6 +764,19 @@ std::shared_ptr<MStream> HTTPMFile::getSourceStream(std::ios_base::openmode mode
             stream->open(openMode);
             return stream;
         });
+
+    if (keepImage && istream != nullptr && istream->isOpen() && istream->isNetwork()) {
+        if (loadImage(requestUrl, *istream)) {
+            auto image = imageStream(requestUrl);
+            if (image != nullptr) {
+                istream->close();
+                istream = image;
+            }
+        }
+        // Not kept: read it as it is needed, from the beginning
+        if (istream->isNetwork() && istream->position() > 0)
+            istream->seek(0);
+    }
 
     if (istream != nullptr && mstr::startsWith(istream->url, "http")) {
         resetURL(istream->url);
