@@ -1,6 +1,6 @@
 # Maniac Mansion / Zak McKracken (MMZak)
 
-**Status:** Fixed on branch `fix/mmzak-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested against Maniac Mansion and Zak McKracken during the loader loop; commits `8e9b428d` and `d1c30315`, 2026-12-21.
+**Status:** Fixed on branch `fix/mmzak-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested against Maniac Mansion and Zak McKracken during the loader loop; commits `8e9b428d` and `d1c30315`, 2026-12-21. Re-verified on `fix/all-protocols` 2026-12-25 (Maniac Mansion Side A character select).
 **Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/mmzak.cpp` | **Branch:** `fix/mmzak-loader` (merged into `fix/all-protocols`)
 
 ## Detection
@@ -42,6 +42,7 @@
     - Small cleanups in `mmzak.cpp` (remove a redundant read result variable and initializers).
 - Test media: `/sd/loaders/mmzm` contains Maniac Mansion Side A/B and `SideA.backup.d64`, plus four Zak McKracken disks. The backup was made because a run before write protect executed the game's `N:` command and formatted the disk.
 - The branch was merged into `fix/all-protocols` on 2026-12-25; its base is `9f89f6f8`, so `git diff main..fix/mmzak-loader` shows unrelated reverse changes from later `main` commits. Note that the branch's diff also appears to revert PR #113 files for that reason; only the two commits above are its work.
+- Re-verified on `fix/all-protocols` on 2026-12-25 with `/sd/loaders/mmzm/Maniac-Mansion-SideA-FISS-KGAH.d64` after `W-1` and RUN: passed the cracktro with SPACE and reached the Maniac Mansion character-select screen, with no new source changes (log `/tmp/runs/mm_after_space.log`, screenshot `/tmp/runs/mm_after_s20.png`, temporary).
 
 ## Known issues, fixes tried, and next steps
 

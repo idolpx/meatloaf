@@ -1,6 +1,6 @@
 # Wheels
 
-**Status:** Implemented on `main`: byte layer (all Wheels timing variants) and the stage 1 and stage 2 session loops. Hardware-verified only for Wheels 64 boot to the input-driver dialog (fujiloaf-rev0 + C64 Ultimate, PAL, 2 MB REU, 2026-11-28); the desktop, file operations, writes, and native-partition answers are untested. A separate branch, `fix/wheels-loader`, has commit `5d728148` "fix: send raw sectors in Wheels stage 1 loader"; it is merged into combined branch `fix/all-protocols` (2026-12-25) and remains hardware-untested.
+**Status:** Implemented on `main`: byte layer (all Wheels timing variants) and the stage 1 and stage 2 session loops. Hardware-verified on 2026-12-25 (`fix/all-protocols`, lolin-d32-pro + C64 Ultimate, PAL, 2 MB REU, VDrive off) from `/sd/loaders/wheels/wheelsv4.4-s1.d64`: Wheels 64 boots through stage 1 and stage 2 and all boot dialogs to the Wheels desktop. The stage 1 raw-sector fix (`5d728148`, `fix/wheels-loader`, merged into `fix/all-protocols`) is hardware-verified for this path. Desktop file operations, writes, and native-partition answers are untested; other variants remain untested.
 **Family:** software session loader / byte codec | **Source:** `lib/bus/iec/protocol/geos.cpp`, `lib/bus/iec/protocol/geos_session.cpp` | **Branch:** on `main` (detection/timing commits `e40adf5a` and earlier); `fix/wheels-loader` merged into `fix/all-protocols`
 
 ## Detection
@@ -64,7 +64,7 @@ Stage 1 is a fixed-filename loader for 1541/1571: `SYSTEM1` for C64, `128SYSTEM1
 
 On `main`, the stage 1 loop reads up to 254 bytes with `m_currentDevice->read(m_buffer, 254)`, pads a short read with zeros to 256 and sends it; it breaks on `n < 254`. It therefore sends *file* bytes rather than CBM sector bytes, with no link bytes.
 
-`fix/wheels-loader` commit `5d728148` changes that to send the raw CBM sector layout: `[next track, next sector, 254 data bytes]`, peeks the next 254-byte block so a full final block is still marked final (byte 0 = 0, byte 1 = payload length), pads only the last partial block, and stops when there is no next block. That branch is not merged into `main` directly; it is merged into `fix/all-protocols` (2026-12-25). Its commit message records no hardware test result.
+`fix/wheels-loader` commit `5d728148` changes that to send the raw CBM sector layout: `[next track, next sector, 254 data bytes]`, peeks the next 254-byte block so a full final block is still marked final (byte 0 = 0, byte 1 = payload length), pads only the last partial block, and stops when there is no next block. That branch is not merged into `main` directly; it is merged into `fix/all-protocols` (2026-12-25). Its commit message records no hardware test result; it was hardware-verified on `fix/all-protocols` on 2026-12-25 (below).
 
 For `IEC_FLV_WHEELS44_S2_1581`, both `wheelsTransmitBuffer()` and `wheelsTransmitByteWait()` add the extra post-transfer handshake guessed from the protocol: release DATA, wait for CLK low, then assert DATA again.
 
@@ -95,10 +95,11 @@ Sectors go through `IECFileDevice::epyxReadSector()`/`epyxWriteSector()`; `iecDr
 - **Hardware-verified 2026-11-28** (fujiloaf-rev0 + C64 Ultimate, PAL, 2 MB REU): `LOAD"STARTER",8` / `RUN` reaches the input-driver dialog after 66 + 159 + 12 clean commands. **Not tested:** the desktop itself, file operations, writes, and the stand-in answers to `NATIVE_FREE` / `GET_CURRENT_PART_DIR` (`$FFFF`, `18/1/1` — wrong for a native partition, whose root header is `1/1`).
 - **Wheels needs an REU.** Without one it stops at `Wheels requires ram expansion`; enabling the U64's REU took a full `machine:reboot` before Wheels saw it.
 - **2026-12-22 — `fix/wheels-loader` commit `5d728148`.** Stage 1 raw-sector fix (described above). Branch is based on `2eb0b923` and is **not merged** into `main` directly; it predates the PR #113 merge and was merged into `fix/all-protocols` on 2026-12-25. Nothing else in the Wheels files changed on that branch.
+- **2026-12-25 — combined-branch hardware pass (lolin-d32-pro + C64 Ultimate, PAL, 2 MB REU, VDrive off).** After enabling the U64 REU (2 MB, full `machine:reboot`), `LOAD"STARTER",8` / `RUN` on `/sd/loaders/wheels/wheelsv4.4-s1.d64` produced three `startFastLoader()` entries: `wheels s1 64` (`F140`), `wheels44 s2` (`4BD6`) and a bare re-entry `wheels44 s2` (`FFFF`). `runWheelsStage2Loader()` ended cleanly (`wheels s2: quit after 60 commands`) with zero errors or aborts. U64 REST keyboard input worked on the Wheels boot dialogs: space accepted `Select Ram Expansion` (option 1, 17xx REU), return accepted `Bootup Settings`, `n` rejected the C1351D driver, and `y` accepted the `JOYSTICK` driver; Wheels then opened its desktop with the `WHEELS MASTER` icon. Desktop file operations and writes were not tested.
 
 ## Known issues, fixes tried, and next steps
 
-- **Stage 1 raw sectors** — pending on `fix/wheels-loader`; rebase and test with `/sd/loaders/wheels/wheelsv4.4-s1.d64` before merging.
+- **Stage 1 raw sectors** — fixed in `5d728148` and verified on `fix/all-protocols` with `/sd/loaders/wheels/wheelsv4.4-s1.d64` (Wheels desktop reached, 2026-12-25).
 - **Stage 2 native-partition stand-ins** — `NATIVE_FREE` and `GET_CURRENT_PART_DIR` return made-up values; if Wheels misbehaves on a native CMD partition, implement real answers from the image's partition header/BAM (the root header is `1/1`). `SET_CURRENT_PART_DIR` is ignored.
 - **Disk change** — `CHECK_CHANGE` always returns 0; no `mediaGeneration()`/disk-change integration is present in Wheels stage 2. sd2iec notes constant answers break some Wheels 4.4 modes.
 - **Extended 1581 handshake** — implemented for `WHEELS44_S2_1581` only, as described; not hardware-tested.
