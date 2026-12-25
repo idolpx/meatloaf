@@ -2405,9 +2405,13 @@ Important Notes above.
   meant for another drive; one board here hosts multiple devices, so the equivalent is to
   deactivate every device except the one being addressed. **The `*_SLEEP` CRC variants are exactly
   that request** -- `FL_KRILL_SLEEP`, `FL_SPINDLE_SLEEP`, `FL_BITFIRE_SLEEP`, `FL_TRANSWARP_SLEEP`
-  are uploaded to every drive on the bus, and dispatch straight to `setBusExclusive()`. It is cleared
-  ONLY by a RESET, and cleared BEFORE the per-device `reset()` calls -- those are what reload each
-  device's persisted enabled flag, so clearing afterwards would leave the slept ones off.
+  are uploaded to every drive on the bus, and deactivate the drive that receives the upload
+  (`dev->setActive(false)`); they do not give that sleeping drive the bus. The drive that detects
+  the actual loader gives the bus to itself on the fly with `claimBusExclusive(this, variant, rxtx)` when
+  `iecFastLoadRequiresExclusiveBus()` says the loader needs the bus alone (ATN-clocked/ATN-protocol
+  loaders, Sam's Journey, DreamLoad, and Hypra-Load 1.0; not Hypra-Load 2.1). It is cleared ONLY by
+  a RESET, and cleared BEFORE the per-device `reset()` calls -- those are what reload each device's
+  persisted enabled flag, so clearing afterwards would leave the slept ones off.
 - **Disk changes are reported by a COUNTER, not a flag** (`IECDevice::mediaGeneration()`). sd2iec
   sets a `dir_changed` flag wherever the mounted directory moves and every multi-disk loader zeroes
   it and then spins on it; a counter needs no clearing and two waiters cannot steal the event from

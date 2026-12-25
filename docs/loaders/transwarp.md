@@ -36,7 +36,7 @@ This matches sd2iec's tables so far: sd2iec's only Transwarp item is also `FL_TR
     return true;
   ```
 
-  The drive that receives the request goes quiet until RESET. PR #113 (commit `876562ea`, in `main` at `9ae1ecae`) changed this from `setBusExclusive(dev)` to `dev->setActive(false)`: sd2iec uploads the sleep code to every drive **except** the one it loads from, so the receiver is the drive that must go inactive. The next RESET wakes it and reloads its persisted enabled flag. (`AGENTS.md`'s older sentence saying `*_SLEEP` dispatches straight to `setBusExclusive()` predates PR #113 and is stale.)
+  The drive that receives the request goes quiet until RESET. PR #113 (commit `876562ea`, in `main` at `9ae1ecae`) changed this from `setBusExclusive(dev)` to `dev->setActive(false)`: sd2iec uploads the sleep code to every drive **except** the one it loads from, so the receiver is the drive that must go inactive. The next RESET wakes it and reloads its persisted enabled flag.
 - **No load/session code:** there is no `runTranswarpLoader()` and no `lib/bus/iec/protocol/transwarp.cpp`. `IEC_FLV_TRANSWARP_SLEEP` is the only Transwarp variant value defined.
 
 ## Current state and history
@@ -51,13 +51,12 @@ This matches sd2iec's tables so far: sd2iec's only Transwarp item is also `FL_TR
 - **No Transwarp loader implementation.** Any Transwarp production that needs the load protocol will fall back to standard CBM loading until a protocol is implemented. There is no reference implementation in sd2iec beyond the sleep variant.
 - **No test media.** `/sd/loaders` has no `transwarp` directory (2026-12-24 board listing). A test needs a real Transwarp production; capture the `M-E address[…] crc[…]` line from the board console when it runs with `M-E` logging enabled. That gives the address and CRC to add to the tables before writing any transfer code.
 - **Sleep testing:** uploads that include the sleep request (`0xB20A`) will deactivate the receiving drive until RESET; test with at least two virtual drives enabled to verify the drive being loaded from stays active and the other(s) go quiet, as sd2iec expects.
-- **Documentation note:** `AGENTS.md` line about sleep dispatch using `setBusExclusive()` is stale after PR #113; update it when touching the fast-loader notes.
 - **Catch-all guard (related):** `runFastLoader()`'s `IEC_FLV_NONE` catch-all block is compiled only when `IEC_FP_ULTRABOOT` is defined. That does not affect Transwarp sleep (it has its own case), but it affects Spindle and Sparkle detection.
 
 ## Test media and references
 
 - Test media: none present under `/sd/loaders` in the 2026-12-24 board listing.
 - `docs/superpowers/specs/2026-08-23-fastloader-framework-design.md`
-- `AGENTS.md`: 2026-08-23/24 fast loader entries; Important Notes on `*_SLEEP` and bus-exclusive mode (note: pre-PR #113 wording)
+- `AGENTS.md`: 2026-08-23/24 fast loader entries; Important Notes on `*_SLEEP` and bus-exclusive mode
 - sd2iec: `/tmp/sd2iec/src/doscmd.c` (`{ 0xb20a, FL_TRANSWARP_SLEEP, RXTX_NONE }`, `{ 0x030d, FL_TRANSWARP_SLEEP, bus_sleep, 0 }`), `/tmp/sd2iec/src/fastloader.h` (`FL_TRANSWARP_SLEEP`), `/tmp/sd2iec/doc/krills-loader.txt` (distinguishes Transwarp from Krill's IRQ loader)
 - Commits: `ab1b9c96` (tabulated detection), `876562ea` (PR #113 enable + sleep change), `9ae1ecae` (PR #113 merged into `main`)

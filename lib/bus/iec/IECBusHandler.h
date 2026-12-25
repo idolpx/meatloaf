@@ -141,6 +141,10 @@ class IECBusHandler
   // early. Devices are restored through their own reset(), which reloads the
   // persisted enabled flag, so a device configured as disabled stays disabled.
   void setBusExclusive(IECDevice *dev);
+  // Give dev the bus exclusively when the loader detected for it needs the bus
+  // alone. See iecFastLoadRequiresExclusiveBus(). rxtx is 0 (IEC_FLRX_NONE)
+  // when the loader family alone decides it.
+  void claimBusExclusive(IECDevice *dev, uint8_t variant, uint8_t rxtx = 0);
   // 0 rather than NULL: this header only includes <stdint.h>
   bool isBusExclusive() const { return m_exclusiveDevice!=0; }
 

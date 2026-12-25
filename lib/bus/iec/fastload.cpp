@@ -537,6 +537,44 @@ uint8_t iecFastLoadFamily(uint8_t variant)
 }
 
 
+bool iecFastLoadRequiresExclusiveBus(uint8_t variant, uint8_t rxtx)
+{
+  // Bus-silence uploads are sent to the other drives. The receiving drive goes
+  // inactive; it is not a loader taking the bus.
+  switch( variant )
+    {
+    case IEC_FLV_KRILL_SLEEP:
+    case IEC_FLV_SPINDLE_SLEEP:
+    case IEC_FLV_BITFIRE_SLEEP:
+    case IEC_FLV_TRANSWARP_SLEEP:
+      return false;
+    default:
+      break;
+    }
+
+  switch( iecFastLoadFamily(variant) )
+    {
+    case IEC_FP_DREAMLOAD:      // ATN-strobed/clocked protocol
+    case IEC_FP_NIPPON:         // ATN is part of the bit protocol
+    case IEC_FP_SAMSJOURNEY:    // single drive, ATN clocked
+    case IEC_FP_KRILL:          // ATN clock, sends bus-silence requests
+    case IEC_FP_BOOZE:          // ATN clocked
+    case IEC_FP_SPINDLE:        // ATN clocked
+    case IEC_FP_BITFIRE:        // ATN clocked
+    case IEC_FP_SPARKLE:        // ATN clocked
+      return true;
+
+    case IEC_FP_HYPRALOAD:
+      // 1.0 clocks on ATN and needs the bus alone; 2.1 does not. Unknown
+      // (unidentified) uploads are treated like 1.0.
+      return rxtx != IEC_FLRX_HYPRALOAD_21;
+
+    default:
+      return false;
+    }
+}
+
+
 // Indexed by IEC_FLV_*, which is why the numbering is kept dense and matching
 // sd2iec's. A table rather than a switch: the switch cost the tightest ESP32
 // board its last hundred bytes of iram0_2_seg.
@@ -783,6 +821,7 @@ uint8_t IECFastLoadDetect::memExec(uint16_t address, uint8_t *param, bool *match
 #else // !IEC_SUPPORT_SOFTLOAD
 
 uint8_t iecFastLoadFamily(uint8_t) { return 0xFF; }
+bool iecFastLoadRequiresExclusiveBus(uint8_t, uint8_t) { return false; }
 const char *iecFastLoadName(uint8_t) { return "none"; }
 
 void IECFastLoadDetect::reset() {}
