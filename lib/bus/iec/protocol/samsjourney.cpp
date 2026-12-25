@@ -41,19 +41,36 @@
 
 static const char s_hexchars[17] = "0123456789ABCDEF";
 
+// The unbuffered ATN input picks up short low glitches from the drive's own
+// CLK/DATA changes. A real ATN phase from the C64 is held for about 20 us, so
+// a low must stay low for this long before it counts as an edge.
+#define SAMS_ATN_LOW_FILTER_US 4
+
 
 bool RAMFUNC(IECBusHandler::samsWaitATN)(bool state)
 {
-  while( readPinATN()!=state )
+  while( true )
     {
-      if( !isResetPinIdle() ) return false;
+      while( readPinATN()!=state )
+        {
+          if( !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
-      if( !timer_less_than(IWDT_FEED_TIME) )
-        { interrupts(); noInterrupts(); timer_reset(); }
+          if( !timer_less_than(IWDT_FEED_TIME) )
+            { interrupts(); noInterrupts(); timer_reset(); }
 #endif
-    }
+        }
 
-  return true;
+#ifdef ESP_PLATFORM
+      if( state==LOW )
+        {
+          timer_reset();
+          while( readPinATN()==LOW && timer_less_than(SAMS_ATN_LOW_FILTER_US) ) {}
+          if( readPinATN()!=LOW ) continue;  // a short glitch, not an edge
+        }
+#endif
+
+      return true;
+    }
 }
 
 
@@ -115,10 +132,6 @@ bool RAMFUNC(IECBusHandler::transmitSamsByte)(uint8_t value)
 {
   uint8_t v = ~value;
 
-  timer_init();
-  timer_reset();
-  timer_start();
-
   if( !samsWaitATN(HIGH) ) return false;
   writePinCLK (v & 0x80);
   writePinDATA(v & 0x20);
@@ -142,6 +155,8 @@ bool RAMFUNC(IECBusHandler::transmitSamsByte)(uint8_t value)
 bool IECBusHandler::transmitSamsBlock(uint8_t marker, uint8_t length, const uint8_t *data)
 {
   noInterrupts();
+  timer_init();
+  timer_reset();
 
   writePinCLK(HIGH);
   writePinDATA(HIGH);
