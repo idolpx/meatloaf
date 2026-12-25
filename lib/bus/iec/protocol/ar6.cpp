@@ -58,7 +58,7 @@ bool RAMFUNC(IECBusHandler::transmitAR6Byte)(uint8_t data, bool ar6Protocol)
 #endif
   timer_start();
 
-  // abort if ATN low
+  // abort if ATN low (raw: a real edge here must stop the byte before output)
   if( !readPinATN() ) { interrupts(); return false; }
 
   if( ar6Protocol )
@@ -162,7 +162,8 @@ bool RAMFUNC(IECBusHandler::receiveAR6Byte)(uint8_t *pdata)
   timer_start();
   JDEBUG0();
 
-  // abort if ATN low
+  // abort if ATN low. Raw read here: ATN low also ends the transfer, and a
+  // delayed filtered abort would sample one spurious byte during the ATN edge.
   if( !readPinATN() ) { interrupts(); return false; }
   
   // sender sets bits 7(CLK) and 5(DATA) 8us after CLK high

@@ -405,23 +405,34 @@ IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::readPinRESET)()
   return digitalReadFastExtIEC(m_pinRESET, m_regRESETread, m_bitRESET)!=0;
 }
 
-// A real computer reset holds RESET low for milliseconds. On ESP32 the
-// input-only RESET pin has no pull-up and picks up short low glitches from
-// CLK/DATA switching at turbo-loader speed, so require the line to stay low
-// this long before calling it asserted.
+// A real computer reset holds RESET low for milliseconds, and a real ATN
+// assertion holds ATN low for the rest of the bus transaction. On ESP32 the
+// unbuffered inputs pick up short low glitches from CLK/DATA switching at
+// turbo-loader speed, so require the lines to stay low this long before
+// calling them asserted. Boards with IEC_SPLIT_LINES have buffered inputs and
+// keep the raw reads.
 #define IEC_RESET_FILTER_US 500
+#define IEC_ATN_FILTER_US 25
 
-#ifdef ESP_PLATFORM
-// On ESP32 isResetPinIdle() is an out-of-line RAMFUNC in IECBusHandler.cpp.
-// The pin read and the debounce then exist once in IRAM instead of being
-// expanded at every fast-loader call site, which protects the tight IRAM
-// budget on the original ESP32 boards. A call is small next to a microsecond
-// bit window.
+#if defined(ESP_PLATFORM) && !defined(IEC_SPLIT_LINES)
+// On ESP32 isResetPinIdle() and isATNIdleFiltered() are out-of-line RAMFUNCs
+// in IECBusHandler.cpp. The pin read and the debounce then exist once in IRAM
+// instead of being expanded at every fast-loader call site, which protects
+// the tight IRAM budget on the original ESP32 boards. A call is small next to
+// a microsecond bit window.
 #else
-// Other targets keep the original inline pin read with no debounce.
+// Other targets and boards with split lines keep the original inline pin read
+// with no debounce.
 IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::isResetPinIdle)()
 {
   return readPinRESET();
+}
+
+// True when ATN reads idle (released). These targets have no crosstalk
+// glitches to filter, so the raw pin is the answer.
+IEC_PIN_INLINE bool RAMFUNC(IECBusHandler::isATNIdleFiltered)()
+{
+  return readPinATN();
 }
 #endif
 

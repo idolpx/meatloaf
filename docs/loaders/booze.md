@@ -1,8 +1,8 @@
 # Booze Design loader
 
-**Status:** The family is enabled on `main` by PR #113 (commit `876562ea`), but Booze is explicitly listed as **not tested** in that PR. The remaining Booze fixes are on the unmerged local branch `fix/booze-loader` (commit `5647c97d`, based on old `main` at `2eb0b923`), which was tested against `PartyPaag.d64` on 2026-12-22 (`/tmp/meatloaf_booze*.log`).
+**Status:** The family is enabled on `main` by PR #113 (commit `876562ea`), but Booze is explicitly listed as **not tested** in that PR. The remaining Booze fixes from `fix/booze-loader` (commit `5647c97d`, tested against `PartyPaag.d64` on 2026-12-22) are merged into combined branch `fix/all-protocols`; the `clocked.cpp` conflict was resolved by keeping PR #113's `feed` guard and Booze's `waitForDiskChange()` polarity fix.
 
-**Family:** software session loader | **Source:** `lib/bus/iec/protocol/booze.cpp`, `lib/bus/iec/protocol/clocked.cpp`, dispatch in `lib/bus/iec/protocol/turbodisk.cpp` | **Branch:** `fix/booze-loader` (unmerged)
+**Family:** software session loader | **Source:** `lib/bus/iec/protocol/booze.cpp`, `lib/bus/iec/protocol/clocked.cpp`, dispatch in `lib/bus/iec/protocol/turbodisk.cpp` | **Branch:** `fix/booze-loader` (merged into `fix/all-protocols`)
 
 ## Detection
 
@@ -52,7 +52,7 @@ Low-level details:
 
 ## Current state and history
 
-### Local branch `fix/booze-loader` (unmerged)
+### Local branch `fix/booze-loader` (merged into `fix/all-protocols`)
 
 Commit `5647c97d` "fix: finish Booze loader support" (Jaime Idolpx, 2026-12-22) touches three files:
 

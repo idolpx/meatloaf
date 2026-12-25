@@ -151,7 +151,8 @@ bool RAMFUNC(IECBusHandler::receiveFC3Byte)(uint8_t *pdata)
 #endif
   timer_start();
 
-  // abort if ATN low
+  // abort if ATN low. Raw read here: ATN low also ends the transfer, and a
+  // delayed filtered abort would sample one spurious byte during the ATN edge.
   if( !readPinATN() ) { JDEBUG0(); return false; }
   
   // sender sets bits 7(CLK) and 5(DATA) 12us after CLK high

@@ -1,6 +1,6 @@
 # N0SD0S (formerly N0SDOS) file loader
 
-**Status:** Work is on branch `fix/n0sdos-loader`, rebased onto `main` at `9ae1ecae` (PR #113). Four commits: `c715f6a2`, `24d99666`, `1d2cdf1f`, `6f11b7e7`. Unmerged. Tested with real games through a C64 Ultimate debug stream; the latest CLK-low fix (`6f11b7e7`) was written on 2026-12-24 and has **not** been flashed or retested yet. Full issue history is below so this work can resume later.
+**Status:** Work is on branch `fix/n0sdos-loader`, rebased onto `main` at `9ae1ecae` (PR #113). Four commits: `c715f6a2`, `24d99666`, `1d2cdf1f`, `6f11b7e7`. Merged into combined branch `fix/all-protocols` (2026-12-25). Tested with real games through a C64 Ultimate debug stream; the latest CLK-low fix (`6f11b7e7`) was written on 2026-12-24 and has **not** been flashed or retested yet. Full issue history is below so this work can resume later.
 
 | | |
 |---|---|

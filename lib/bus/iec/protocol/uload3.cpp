@@ -55,7 +55,7 @@ bool RAMFUNC(IECBusHandler::uload3Handshake)()
 
   while( readPinDATA() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -66,7 +66,7 @@ bool RAMFUNC(IECBusHandler::uload3Handshake)()
 
   while( !readPinDATA() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -135,7 +135,7 @@ bool RAMFUNC(IECBusHandler::transmitULoad3Byte)(uint8_t value)
 
   while( readPinCLK() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -146,7 +146,7 @@ bool RAMFUNC(IECBusHandler::transmitULoad3Byte)(uint8_t value)
 
   while( !readPinCLK() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }

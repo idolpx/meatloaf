@@ -52,8 +52,10 @@ static inline uint32_t mmzakMillis()
 #if defined(IEC_FP_MMZAK) && defined(IEC_IMPL_SOFTLOAD)
 
 // A floating or noisy RESET input must not end the session mid-transfer. Only
-// treat RESET as asserted after the line stays low for 2 ms.
-bool RAMFUNC(IECBusHandler::mmzakResetHeld)()
+// treat RESET as asserted after the line stays low for 2 ms. Not RAMFUNC:
+// mmzakWaitCLK checks the shared filtered isResetPinIdle() in IRAM first and
+// calls this slow path only when RESET is actually low.
+bool IECBusHandler::mmzakResetHeld()
 {
   if( isResetPinIdle() ) return false;
   uint32_t t0 = mmzakMillis();
@@ -68,7 +70,7 @@ bool RAMFUNC(IECBusHandler::mmzakWaitCLK)(bool state)
 {
   while( readPinCLK()!=state )
     {
-      if( mmzakResetHeld() ) return false;
+      if( !isResetPinIdle() && mmzakResetHeld() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -126,7 +128,9 @@ bool RAMFUNC(IECBusHandler::receiveMMZakByte)(uint8_t &data)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitMMZakError)()
+// Error reply path only; callers are in flash and the transfer is
+// handshake-clocked, so this does not need IRAM.
+bool IECBusHandler::transmitMMZakError()
 {
   writePinCLK(HIGH);
   writePinDATA(HIGH);

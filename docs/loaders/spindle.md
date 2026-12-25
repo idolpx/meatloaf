@@ -1,6 +1,6 @@
 # Spindle 2.x and 3.x loader
 
-**Status:** Spindle 3 is fixed on `main` by PR #113 (commits `dc0887c7`, `b488c314`, `9ae1ecae`) and hardware-tested with *15 Years of Scene Spirit* by lft on an ESP32-S3 N16R8 and a real C64. Spindle 2.x is enabled on `main` by PR #113 but **not tested** there. The local branch `fix/spindle-loader` (commits `0fdad431`, `aff35b27`, tested with `2_years_slackers.d64`) is unmerged, based on old `main` (`9f89f6f8`), and largely superseded by PR #113.
+**Status:** Spindle 3 is fixed on `main` by PR #113 (commits `dc0887c7`, `b488c314`, `9ae1ecae`) and hardware-tested with *15 Years of Scene Spirit* by lft on an ESP32-S3 N16R8 and a real C64. Spindle 2.x is enabled on `main` by PR #113 but **not tested** there. The local branch `fix/spindle-loader` (commits `0fdad431`, `aff35b27`, tested with `2_years_slackers.d64`) is unmerged, based on old `main` (`9f89f6f8`), and largely superseded by PR #113; it was not merged into `fix/all-protocols` for that reason.
 
 **Family:** software session loader | **Source:** `lib/bus/iec/protocol/spindle.cpp` (2.x), `lib/bus/iec/protocol/spindle3.cpp` (3.x), shared `clocked.cpp` and dispatch in `turbodisk.cpp` | **Branch:** `fix/spindle-loader` (unmerged); PR #113 is on `main`
 

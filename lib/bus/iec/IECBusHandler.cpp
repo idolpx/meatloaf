@@ -87,12 +87,14 @@ void RAMFUNC(IECBusHandler::writePinCTRL)(bool v)
 // their timed windows with interrupts off. From flash, a cache stall held the
 // host 263us after a listener's "ready", past the 200us EOI timeout, and the
 // TALK byte went out as 0x40 with EOI (2 MHz capture 2026-12-15).
-#ifdef ESP_PLATFORM
-// Out-of-line RAMFUNC so the pin read and the debounce exist in one IRAM copy
-// instead of at every fast-loader call site. On ESP32 the RESET pin has no
-// pull-up and picks up short low glitches from CLK/DATA switching, so require
-// it to stay low for IEC_RESET_FILTER_US before calling it asserted. micros()
-// is esp_timer_get_time() on ESP32 and works with interrupts disabled.
+#if defined(ESP_PLATFORM) && !defined(IEC_SPLIT_LINES)
+// Out-of-line RAMFUNC so the pin reads and the debounce exist in one IRAM copy
+// instead of at every fast-loader call site. On ESP32 the unbuffered RESET
+// and ATN pins pick up short low glitches from CLK/DATA switching, so require
+// RESET to stay low for IEC_RESET_FILTER_US and ATN for IEC_ATN_FILTER_US
+// before calling them asserted. Split-line boards have buffered inputs and
+// use the inline raw reads in IECBusHandlerInternal.h instead. micros() is
+// esp_timer_get_time() on ESP32 and works with interrupts disabled.
 bool RAMFUNC(IECBusHandler::isResetPinIdle)()
 {
   if( readPinRESET() )
@@ -106,7 +108,28 @@ bool RAMFUNC(IECBusHandler::isResetPinIdle)()
       m_resetLowStart = micros();
       return true;
     }
-  return (micros() - m_resetLowStart) < IEC_RESET_FILTER_US;
+  return (uint32_t)(micros() - m_resetLowStart) < IEC_RESET_FILTER_US;
+}
+
+
+// Non-blocking, because callers poll CLK for a start pulse that can be only
+// ~9 us long: waiting here for the debounce would miss it and shift every
+// following byte by one. A real ATN assertion stays low for the rest of the
+// transaction, so a low shorter than IEC_ATN_FILTER_US is treated as idle.
+bool RAMFUNC(IECBusHandler::isATNIdleFiltered)()
+{
+  if( readPinATN() )
+    {
+      m_atnLowActive = false;
+      return true;
+    }
+  if( !m_atnLowActive )
+    {
+      m_atnLowActive = true;
+      m_atnLowStart = micros();
+      return true;
+    }
+  return (uint32_t)(micros() - m_atnLowStart) < IEC_ATN_FILTER_US;
 }
 #endif
 
@@ -310,7 +333,10 @@ bool RAMFUNC(IECBusHandler::waitPinCLK)(bool state, uint16_t timeout)
 // SRQ and RESET are optional on many boards (pin 0xFF).
 // -----------------------------------------------------------------------------
 
-void RAMFUNC(IECBusHandler::writePinATN)(bool v)
+// Not RAMFUNC: only host mode calls this, and its fast register path is well
+// inside the host's ~32 us turn-around window even with a flash cache miss.
+// Keeping it in flash saves 134 bytes of IRAM on the original ESP32.
+void IECBusHandler::writePinATN(bool v)
 {
 #ifdef IEC_SPLIT_ATN
   if( m_pinATNout==0xFF ) return;
@@ -575,7 +601,23 @@ bool RAMFUNC(IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
   noInterrupts();
 #ifdef ESP_PLATFORM
   esp_cpu_cycle_count_t c0 = esp_cpu_get_cycle_count();
-  writePinATN(true);
+  // writePinATN() is in flash to save IRAM; this RAMFUNC turn-around must not
+  // call flash code, so release ATN with the same register path inline.
+#ifdef IEC_SPLIT_ATN
+  if( m_pinATNout!=0xFF )
+#if defined(IEC_USE_INVERTED_LINE_DRIVERS)
+    digitalWrite(m_pinATNout, LOW);
+#else
+    digitalWrite(m_pinATNout, HIGH);
+#endif
+#else
+  if( m_pinATN!=0xFF )
+#ifdef IOREG_TYPE
+    pinModeFastExt(m_pinATN, m_regATNmode, m_bitATN, INPUT);
+#else
+    digitalWrite(m_pinATN, HIGH);
+#endif
+#endif
   esp_cpu_cycle_count_t c1 = esp_cpu_get_cycle_count();
 #else
   uint32_t c0 = micros();
@@ -1280,6 +1322,11 @@ void IECBusHandler::setATNInterruptEnabled(bool enable)
   if( enable==m_atnInterruptEnabled )
     return;
 
+  // Loader sessions disable the ATN interrupt while they own the bus. Clear
+  // the shared glitch filter state at that boundary so it is not carried from
+  // one session to the next.
+  m_atnLowActive = false;
+
   if( enable )
     {
 #if defined(IEC_USE_LINE_DRIVERS) && defined(IEC_USE_INVERTED_INPUTS)
@@ -1969,7 +2016,12 @@ void RAMFUNC(IECBusHandler::atnRequest)()
 }
 
 
-void RAMFUNC(IECBusHandler::handleATNSequence)()
+// Not RAMFUNC: standard ATN bytes use a clocked handshake and this dispatcher
+// already calls device/file code in flash after decoding the address. The
+// first ATN response (atnRequest) and receiveIECByteATN stay in IRAM; keeping
+// this dispatcher in flash recovers 1139 bytes for the original ESP32 boards
+// (fujiloaf-rev0 overflowed iram0_0_seg by 68 bytes with it in IRAM).
+void IECBusHandler::handleATNSequence()
 {
   // no more interrupts until the ATN sequence is finished. If we allowed interrupts
   // and a long interrupt occurred close to the end of the sequence then we may miss

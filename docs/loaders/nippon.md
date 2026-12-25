@@ -1,7 +1,7 @@
 # Nippon
 
-**Status:** Fixed on branch `fix/nippon-loader` (unmerged; based on `9f89f6f8`, before PR #113). Hardware-tested during the loader loop; commit `68574f73`, 2026-12-22.
-**Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/nippon.cpp` | **Branch:** `fix/nippon-loader`
+**Status:** Fixed on branch `fix/nippon-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested during the loader loop; commit `68574f73`, 2026-12-22.
+**Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/nippon.cpp` | **Branch:** `fix/nippon-loader` (merged into `fix/all-protocols`)
 
 ## Detection
 
@@ -31,7 +31,7 @@
   - `/tmp/meatloaf_nippon.log` shows the drive opening `Nippon (1987)(Markt & Technik)(de)(Disk 1 of 3 Side A)(Haupt)[cr MHI].d64`, listing `@` inside the image (15360 bytes), and normal channel reads.
   - `/tmp/meatloaf_nippon2.log` shows `startFastLoader(): M-E address[0300] crc[43C1] - nippon`.
   - The fix commit was made right after those runs (01:35 local, 2026-12-22).
-- The branch is not merged. It is based on `9f89f6f8`, so `git diff main..fix/nippon-loader` includes unrelated reverse changes from later `main` commits; only `68574f73` is the Nippon work.
+- The branch was merged into `fix/all-protocols` on 2026-12-25. It is based on `9f89f6f8`, so `git diff main..fix/nippon-loader` includes unrelated reverse changes from later `main` commits; only `68574f73` is the Nippon work.
 
 ## Known issues, fixes tried, and next steps
 

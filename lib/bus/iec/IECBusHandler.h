@@ -149,11 +149,16 @@ class IECBusHandler
   bool inTransaction();
 
   // True if the RESET pin currently reads idle (not asserted), or if this
-  // board has no RESET pin wired at all. On ESP32 a low shorter than
-  // IEC_RESET_FILTER_US (500 us) is treated as idle and the check is an
-  // out-of-line RAMFUNC in IECBusHandler.cpp; other targets define it inline
-  // in IECBusHandlerInternal.h, which every caller must include.
+  // board has no RESET pin wired at all. On ESP32 boards without split lines a
+  // low shorter than IEC_RESET_FILTER_US (500 us) is treated as idle and the
+  // check is an out-of-line RAMFUNC in IECBusHandler.cpp; other targets and
+  // boards with IEC_SPLIT_LINES define it inline in
+  // IECBusHandlerInternal.h, which every caller must include.
   bool isResetPinIdle();
+  // True if the ATN pin reads idle (released), or has been low for less than
+  // IEC_ATN_FILTER_US (25 us). The check is non-blocking. Same out-of-line /
+  // inline split as isResetPinIdle(); split-line boards read the raw pin.
+  bool isATNIdleFiltered();
   void sendSRQ();
   // Send one byte to the computer as SRQ pulses (IECSrqTx.h). Blocks for
   // 2-4 ms; false when the board has no SRQ output or the byte could not be
@@ -316,7 +321,7 @@ class IECBusHandler
   // for IEC_RESET_FILTER_US before treating it as asserted.
   uint32_t m_resetLowStart = 0;
   bool m_resetLowActive = false;
-  // GEOS ATN glitch filter state (IEC_GEOS_ATN_FILTER_US in geos.cpp).
+  // Shared ATN glitch filter state (IEC_ATN_FILTER_US).
   uint32_t m_atnLowStart = 0;
   bool m_atnLowActive = false;
   volatile bool m_hostMode;
@@ -642,7 +647,6 @@ class IECBusHandler
   // protocol/geos.cpp.
   bool geosWaitByteStart();
   bool geosSendByteCommon();
-  bool isATNIdleFiltered();
   bool receiveGeosByte(uint8_t rxtx, uint8_t &data);
   bool transmitGeosByte(uint8_t rxtx, uint8_t value);
   // session layer, protocol/geos_session.cpp

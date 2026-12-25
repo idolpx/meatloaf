@@ -76,7 +76,7 @@ bool RAMFUNC(IECBusHandler::receiveSamsByte)(uint8_t &data)
       bool clk, dat;
       while( true )
         {
-          if( !readPinATN() || !isResetPinIdle() ) return false;
+          if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
           clk = readPinCLK();
           dat = readPinDATA();
           if( !clk || !dat ) break;
@@ -95,7 +95,7 @@ bool RAMFUNC(IECBusHandler::receiveSamsByte)(uint8_t &data)
 
       while( true )
         {
-          if( !readPinATN() || !isResetPinIdle() ) return false;
+          if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
           if( readPinCLK() || readPinDATA() ) break;
 #ifdef ESP_PLATFORM
           if( !timer_less_than(IWDT_FEED_TIME) )

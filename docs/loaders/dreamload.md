@@ -1,7 +1,7 @@
 # DreamLoad
 
-**Status:** Fixed on branch `fix/dreamload-loader` (unmerged; based on `9f89f6f8`, before PR #113). Hardware-tested with 69 positions during the loader loop; commit `ca2e489d`, 2026-12-22.
-**Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/dreamload.cpp` | **Branch:** `fix/dreamload-loader`
+**Status:** Fixed on branch `fix/dreamload-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested with 69 positions during the loader loop; commit `ca2e489d`, 2026-12-22.
+**Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/dreamload.cpp` | **Branch:** `fix/dreamload-loader` (merged into `fix/all-protocols`)
 
 ## Detection
 
@@ -41,7 +41,7 @@
   - Commit `d014f07b` (`docs: ban AI attribution in commit messages`) only adds the commit-message rule to `AGENTS.md`; it is not part of the loader.
 - Test evidence: `/tmp/meatloaf_serial_next.log` shows `startFastLoader(): M-E address[0700] crc[2E69] - dreamload` followed by many `dreamload: job <track>/<sector>` lines (the job trace was temporary and is not in the committed source).
 - `/tmp/69pos/69pos.prg` is a local copy of the 69 positions program used for testing.
-- The branch is not merged; its base is `9f89f6f8`, so `git diff main..fix/dreamload-loader` includes unrelated reverse changes from later `main` commits.
+- The branch was merged into `fix/all-protocols` on 2026-12-25; its base is `9f89f6f8`, so `git diff main..fix/dreamload-loader` includes unrelated reverse changes from later `main` commits.
 
 ## Known issues, fixes tried, and next steps
 
