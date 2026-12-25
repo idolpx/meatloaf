@@ -133,6 +133,9 @@ protected:
     std::vector<uint8_t> responseV;
     size_t responsePtr;
     bool is_raw_command;
+    // Set by process_basic_commands(): false when the command is not one of
+    // ours, so device 30 hands it to the CBM DOS.
+    bool basic_handled = false;
 
     void process_cmd();
     void process_raw_cmd_data();
