@@ -67,6 +67,10 @@ void        http_clear_tls_error();
 
 #define HTTP_BLOCK_SIZE 256
 
+// Largest range requested while a file is read from one end to the other. It is
+// also the most that a seek has to drain to keep the connection.
+#define HTTP_MAX_WINDOW 32768
+
 class HTTPMSession;
 
 class HTTPRequestContext {
@@ -99,6 +103,13 @@ class MeatHttpClient {
     esp_http_client_handle_t _http = nullptr;
     static esp_err_t _http_event_handler(esp_http_client_event_t *evt);
     int openAndFetchHeaders(esp_http_client_method_t method, uint32_t position, uint32_t size = HTTP_BLOCK_SIZE);
+
+    // Go on reading at _position with a new range of (at least) size bytes.
+    // Set rebuild if the connection cannot be used anymore.
+    bool nextRange(uint32_t size, bool rebuild);
+
+    // Size of the last range, 0 after a seek: see nextRange()
+    uint32_t _window = 0;
     esp_http_client_method_t lastMethod = HTTP_METHOD_GET;
 
     std::function<int(char*, char*)> onHeader = [] (char*, char*){ return 0; };

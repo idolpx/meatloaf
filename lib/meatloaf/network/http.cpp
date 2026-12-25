@@ -1392,6 +1392,7 @@ bool MeatHttpClient::open(std::string dstUrl, esp_http_client_method_t meth) {
     // rejected "track 88" on an 80-track disk.  _position has the same
     // shared-client hazard and is already compensated for in HTTPMStream::seek().
     _rangeEnd = UINT32_MAX;
+    _window = 0;
 
     // Save POST response data before init() clears it
     // We want to return POST response data on subsequent GET operations
@@ -1593,6 +1594,10 @@ bool MeatHttpClient::processRedirectsAndOpen(uint32_t position, uint32_t size) {
     _exists = true;
     _position = position;
 
+    // From now on a failure can just be the server closing an idle connection,
+    // or one that had enough requests: connect again at once, without a pause.
+    _reusedHandle = true;
+
     //Debug_printv("size[%lu] avail[%lu] isFriendlySkipper[%d] isText[%d] httpCode[%d] method[%d]", _size, available(), isFriendlySkipper, isText, lastRC, lastMethod);
 
     return true;
@@ -1718,6 +1723,9 @@ bool MeatHttpClient::seek(uint32_t pos) {
     if ( _is_open && pos == _position && !complete() && _rangeEnd == UINT32_MAX )
         return true;
 
+    // Not read in sequence: small ranges again
+    _window = 0;
+
     if(isFriendlySkipper) {
 
         if (_is_open) {
@@ -1792,6 +1800,10 @@ bool MeatHttpClient::seek(uint32_t pos) {
         // Restart from 0 with a range window that reaches the target, then
         // discard up to it. (reopen() only requests the default HTTP_BLOCK_SIZE
         // window, which could never be flushed past.)
+        // The rest of the current response cannot be left on the connection, and
+        // here it can be the whole file: use a new one.
+        if ( _is_open && !complete() )
+            init();
         if ( !processRedirectsAndOpen(0, pos + HTTP_BLOCK_SIZE) )
             return false;
         _position = 0;
@@ -1847,6 +1859,56 @@ bool MeatHttpClient::flush(uint32_t numBytes) {
         flushed += (uint32_t)rc;
     }
     return true;
+}
+
+bool MeatHttpClient::nextRange(uint32_t size, bool rebuild) {
+    // The file is being read in sequence, and a request costs a round trip:
+    // ask for more every time. There is no need to go to the end of the file at
+    // once, as with _sequentialAccess: the reader may stop or seek at any time.
+    _window = (_window == 0) ? HTTP_BLOCK_SIZE * 4 : _window * 4;
+    if (_window > HTTP_MAX_WINDOW)
+        _window = HTTP_MAX_WINDOW;
+    if (size < _window)
+        size = _window;
+
+    const uint32_t position = _position;
+
+    // The server closes a connection that is idle for some seconds, and it can
+    // look idle while the C64 is still reading what was received.
+    int status = 0;
+    if (!rebuild && !_connectionClose)
+        status = openAndFetchHeaders(lastMethod, position, size);
+
+    if (status <= 0 || (status >= 300 && status <= 399)) {
+        Debug_printv("new connection at pos[%lu]", (unsigned long)position);
+        if (_http != nullptr) {
+            esp_http_client_cleanup(_http);
+            _http = nullptr;
+        }
+        _httpOrigin.clear();
+        init();
+        if (!processRedirectsAndOpen(position, size)) {
+            _position = position;
+            return false;
+        }
+        status = lastRC;
+    }
+    _position = position;
+
+    if (status == 206)
+        return true;
+
+    // The whole file: go on from where we were
+    if (status == 200 && (position == 0 || flush(position)))
+        return true;
+
+    Debug_printv("cannot go on at pos[%lu], httpCode=%d", (unsigned long)position, status);
+    if (status >= 400)
+        _error = status;
+    else
+        _error = 1;
+    _is_open = false;
+    return false;
 }
 
 uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
@@ -1909,7 +1971,7 @@ uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
         if (bytesRead < 0) {
             Debug_printv("esp_http_client_read error %d, attempting to reopen", bytesRead);
             _is_open = false;
-            if (processRedirectsAndOpen(_position, size)) {
+            if (nextRange(size, true)) {
                 bytesRead = esp_http_client_read(_http, (char *)buf, size);
             }
             if (bytesRead < 0) {
@@ -1950,27 +2012,27 @@ uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
             // a new Range against a server that already ignored the first one.
             if (rangeExhausted && _rangeEnd != UINT32_MAX && !esp_http_client_is_chunked_response(_http)) {
                 if (totalSize == 0 || _position < totalSize)
-                    // Re-page with the caller's requested size, NOT the default
-                    // HTTP_BLOCK_SIZE. Bulk sequential readers (archive
+                    // Re-page with (at least) the caller's requested size, NOT the
+                    // default HTTP_BLOCK_SIZE. Bulk sequential readers (archive
                     // extraction requests m_buffSize at a time) then get large
                     // ranges instead of ~262-byte windows — a 3.9MB entry drops
                     // from ~15000 range round-trips (which exhausted the
-                    // connection mid-transfer) to a few hundred. Small callers
-                    // (IEC drive block reads) pass a small size and are
-                    // unchanged. esp_http_client_read() fills the full request
-                    // unless the range is exhausted, so a partial read here
-                    // always means "range end" and re-paging at _position
-                    // continues the byte stream seamlessly.
+                    // connection mid-transfer) to a few hundred. For small
+                    // callers (IEC drive block reads) nextRange() asks for more
+                    // than that. Re-paging at _position continues the byte
+                    // stream seamlessly.
                 {
                     // (askedFor: 'size' was capped to the range that just ended)
-                    openAndFetchHeaders(lastMethod, _position, askedFor);
+                    // If the range did not end, the connection was lost or
+                    // timed out: what is left of it cannot be skipped.
+                    bool opened = nextRange(askedFor, _position <= _rangeEnd);
 
                     // A partial read has data to hand back and the caller will
                     // come round again, but a 0-byte read has nothing -- return
                     // it and the caller sees EOF, which is the very thing the
                     // old +5 lookahead margin existed to avoid. Read once from
                     // the range just opened instead.
-                    if (bytesRead == 0 && _is_open)
+                    if (bytesRead == 0 && opened)
                     {
                         int retry = esp_http_client_read(_http, (char *)buf, size);
                         if (retry > 0)
