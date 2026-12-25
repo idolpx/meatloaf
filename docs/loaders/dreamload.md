@@ -1,6 +1,6 @@
 # DreamLoad
 
-**Status:** Fixed on branch `fix/dreamload-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested with 69 positions during the loader loop; commit `ca2e489d`, 2026-12-22.
+**Status:** Fixed on branch `fix/dreamload-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested with 69 positions during the loader loop; commit `ca2e489d`, 2026-12-22. Re-verified on `fix/all-protocols` 2026-12-25 (69 Positions front-end).
 **Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/dreamload.cpp` | **Branch:** `fix/dreamload-loader` (merged into `fix/all-protocols`)
 
 ## Detection
@@ -42,6 +42,7 @@
 - Test evidence: `/tmp/meatloaf_serial_next.log` shows `startFastLoader(): M-E address[0700] crc[2E69] - dreamload` followed by many `dreamload: job <track>/<sector>` lines (the job trace was temporary and is not in the committed source).
 - `/tmp/69pos/69pos.prg` is a local copy of the 69 positions program used for testing.
 - The branch was merged into `fix/all-protocols` on 2026-12-25; its base is `9f89f6f8`, so `git diff main..fix/dreamload-loader` includes unrelated reverse changes from later `main` commits.
+- Re-verified on `fix/all-protocols` on 2026-12-25 with `/sd/loaders/dreamload/69pos_s1.d64`: 69 Positions reached its front-end with no new source changes (log `/tmp/runs/dreamload_69pos_d64f.log`, screenshots `/tmp/runs/69pos_*.png`, temporary).
 
 ## Known issues, fixes tried, and next steps
 
