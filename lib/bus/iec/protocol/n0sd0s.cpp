@@ -383,7 +383,8 @@ bool RAMFUNC(IECBusHandler::transmitN0SD0SByte)(uint8_t value, bool detectReques
 
   // The computer waits for CLK high in L5694. Hold it low while we get ready,
   // then release it and wait for the computer's DATA low start pulse. For an
-  // EOF header the caller has already released CLK; do not pull it low again.
+  // EOF header the caller holds CLK low while it closes the file; release it
+  // here just before we start waiting, not earlier.
   writePinDATA(HIGH);
   if( !detectRequest )
     {
@@ -535,15 +536,22 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
       bool ok;
       noInterrupts();
       ok = receiveN0SD0SByte(req, defender);
+      if( ok )
+        {
+          // C64 waits for CLK high before starting a byte. Hold CLK low
+          // before interrupts or logging: receiveN0SD0SByte releases CLK
+          // high, and the C64 starts its header receive at once. If CLK
+          // stays high while we log/open, the C64 clocks in 0xFF as the
+          // header, sets its limit to $FF, and stores 253 bytes with the
+          // real header and data pushed down the buffer (file data at
+          // $0502+N instead of $0502).
+          writePinCLK(LOW);
+          writePinDATA(HIGH);
+        }
       interrupts();
       if( !ok ) break;
-      Debug_printv("n0sd0s request[%02X] defender[%d]", req, defender ? 1 : 0);
 
-      // C64 waits for CLK high before starting a byte. Hold CLK low while
-      // the file is opened and the first block is read so it cannot start
-      // reading early.
-      writePinCLK(LOW);
-      writePinDATA(HIGH);
+      Debug_printv("n0sd0s request[%02X] defender[%d]", req, defender ? 1 : 0);
 
       if( defender )
         {
@@ -737,10 +745,12 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
 
           if( got<254 )
             {
-              // Release the computer at once, close the file while it
-              // decompresses, then offer the 0x01 end header if it asks for
-              // another block or return if it starts the next request.
-              writePinCLK(HIGH);
+              // Keep CLK low while the file closes. The computer waits for
+              // CLK high before it pulses DATA for the next header; if CLK
+              // rises before the close, that pulse can arrive while the
+              // close is still running and be missed. transmitN0SD0SByte
+              // raises CLK immediately before it starts waiting.
+              writePinCLK(LOW);
               writePinDATA(HIGH);
               m_currentDevice->listen(0xE0);
               m_currentDevice->unlisten();
@@ -806,7 +816,12 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
               if( aborted || done )
                 break;
 
-              writePinCLK(HIGH);
+              // Keep CLK low while the file closes. The computer waits for
+              // CLK high before it pulses DATA for the next header; if CLK
+              // rises before the close, that pulse can arrive while the
+              // close is still running and be missed. transmitN0SD0SByte
+              // raises CLK immediately before it starts waiting.
+              writePinCLK(LOW);
               writePinDATA(HIGH);
               m_currentDevice->listen(0xE0);
               m_currentDevice->unlisten();
@@ -833,7 +848,12 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
           m_inTask = true;
           if( got==0 )
             {
-              writePinCLK(HIGH);
+              // Keep CLK low while the file closes. The computer waits for
+              // CLK high before it pulses DATA for the next header; if CLK
+              // rises before the close, that pulse can arrive while the
+              // close is still running and be missed. transmitN0SD0SByte
+              // raises CLK immediately before it starts waiting.
+              writePinCLK(LOW);
               writePinDATA(HIGH);
               m_currentDevice->listen(0xE0);
               m_currentDevice->unlisten();
