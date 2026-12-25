@@ -184,6 +184,7 @@ void iecFuji::process_cmd()
     responseV.clear();
     response.clear();
     is_raw_command = false;
+    basic_handled = false;
     if (current_fuji_cmd == -1) {
         // this is a new command being sent
         is_raw_command = (payload.size() == 2 && payload[0] == 0x01); // marker uint8_t
@@ -281,6 +282,7 @@ void iecFuji::process_basic_commands()
     pt = util_tokenize(payload, ',');
 
     Debug_printv("payload[%s]", payload.c_str());
+    basic_handled = true;
     // WIFI first and as a whole word: "wifi:scan" would otherwise go to
     // "scan" below. The old wifienable, wifistatus... are other words.
     if (payload.size() >= 4 && strncasecmp(payload.c_str(), "wifi", 4) == 0 &&
@@ -396,6 +398,10 @@ void iecFuji::process_basic_commands()
             return;
 
         //IEC.setBitTiming(pt[1], atoi(pt[2].c_str()), atoi(pt[3].c_str()), atoi(pt[4].c_str()), atoi(pt[5].c_str()));
+    }
+    else
+    {
+        basic_handled = false;
     }
 }
 
@@ -2574,7 +2580,8 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
     // test_connect() would start the radio behind a disable.
     if (!Config.get_wifi_enabled())
     {
-        set_fuji_iec_status(NETWORK_ERROR_NOT_CONNECTED, "wifi is disabled");
+        response = "wifi is disabled";
+        set_fuji_iec_status(NETWORK_ERROR_NOT_CONNECTED, response);
         return;
     }
 
@@ -2599,6 +2606,7 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
     // and get errors if we're not up yet.
     fnSystem.delay(4000);
 
+    response = msg;
     set_fuji_iec_status(
         // this was using NETWORK_ERROR_SUCCESS (1) for a success, but in iec_status, 0 is success, anything else is an error
         // I don't think we should use network codes for FUJI device success status, same goes for the ERROR really...
