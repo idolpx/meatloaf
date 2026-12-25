@@ -73,3 +73,17 @@ endif ()
 
 idf_component_register( SRCS ${Sources} INCLUDE_DIRS ${Headers} )
 
+# Size: zstd's build options that keep one decoder instead of several.
+# - HUF_DISABLE_FAST_DECODE: the fast Huffman loop is 64-bit only, so on this
+#   32-bit target HUF_DecompressFastArgs_init() returns 0 at once; it never runs.
+# - HUF_FORCE_DECOMPRESS_X1: one Huffman decoder instead of X1 + X2.
+# - ZSTD_FORCE_DECOMPRESS_SEQUENCES_SHORT: one sequence decoder instead of
+#   short + split-literal-buffer + long.
+# All variants decode the same streams to the same bytes; large blocks and
+# long histories decode a little slower.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    HUF_DISABLE_FAST_DECODE=1
+    HUF_FORCE_DECOMPRESS_X1=1
+    ZSTD_FORCE_DECOMPRESS_SEQUENCES_SHORT=1
+)
+
