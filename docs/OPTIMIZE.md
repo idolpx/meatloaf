@@ -47,9 +47,9 @@ The firmware uses PlatformIO with ESP-IDF 5.5.3 and GCC 14.2.0.
   only when its CMake target asks for it: `opt/expat` adds it in
   `components/expat/CMakeLists.txt`, `opt/mdns` adds it in
   `components/mdns/CMakeLists.txt` (see
-  `git show opt/mdns:components/mdns/CMakeLists.txt`), and `opt/libnfs` and `opt/libsmb2`
-  add it in their component `CMakeLists.txt`. Each completed change lives only on its own
-  `opt/<name>` branch, not in the base tree.
+  `git show opt/mdns:components/mdns/CMakeLists.txt`), and `opt/libnfs`, `opt/libsmb2` and
+  `opt/zlib` add it in their component `CMakeLists.txt`. Each completed change lives only
+  on its own `opt/<name>` branch, not in the base tree.
 - `build_type = release` in `platformio.ini` (line 124) selects the release build type. Use
   it for all size measurements.
 - The reference board for size work is `freenove-esp32-s3-wroom-1` (ESP32-S3-WROOM-1-N16R8).
@@ -214,17 +214,17 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `components/zstd` | 59,794 | `opt/zstd` done (−20,080 B from its base) |
 | `lib/www` | 37,384 | first-party source |
 | `components/mdns` | 34,144 | `opt/mdns` done (−2,284 B from its base) |
-| `components/zlib` | 33,921 | |
+| `components/zlib` | 33,921 | `opt/zlib` done (−6,804 B from its base) |
 | `components/esp_littlefs` | 25,828 | |
 | `components/monocypher` | 23,599 | |
 | `components/liblzma` | 21,077 | |
 | `components/bzip2` | 15,482 | |
 
 All 34 `opt/<component>` branches are rebased on `main` and share the same 17 layer
-commits. The 22 branches without a component commit yet (ArduinoJson, afpfs-ng, bzip2,
+commits. The 21 branches without a component commit yet (ArduinoJson, afpfs-ng, bzip2,
 esp32-I2Cbus, esp_littlefs, fsplib, hagl, hagl_esp_mipi, hagl_hal, led_strip, libiscsi,
-liblzma, lz4, lzma, monocypher, nlohmann, openai, retropixels, sqlite3, st7789, tjpgd3,
-zlib) sit at that layer tip. The 12 completed branches add one component commit on top;
+liblzma, lz4, lzma, monocypher, nlohmann, openai, retropixels, sqlite3, st7789, tjpgd3)
+sit at that layer tip. The 13 completed branches add one component commit on top;
 see [docs/optimize/README.md](optimize/README.md).
 
 ## Choose a lever
@@ -488,13 +488,14 @@ Build the optimized release ELF and compare it with the saved base ELF:
 | `opt/expat` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | XML parsing about 1.4× slower on host |
 | `opt/libnfs` | build with `-Os`, const null verifier | −13,896 B | host XDR test; not on hardware |
 | `opt/libsmb2` | build with `-Os`, sorted error-name table | −16,248 B | host differential test, 201,535 checks |
+| `opt/zlib` | build with `-Os`, byte-wise CRC-32 | −6,804 B | host test incl. `gz*`; CRC-32 4.3×, inflate 1.3× slower on host |
 
 Baselines differ between branches (each branch was measured against its own base; the ten
-older branches used a fresh `8d7c217d` build, and `opt/libnfs` and `opt/libsmb2` used the
-layer work rebased on `main`, 4,645,921 B Flash and 103,476 B RAM); the deltas above are
-the measured deltas recorded in each commit message. All `opt/*` branches now sit on the
-layer work rebased on `main`. The detail files and the current totals are in
-[docs/optimize/README.md](optimize/README.md).
+older branches used a fresh `8d7c217d` build, and `opt/libnfs`, `opt/libsmb2` and
+`opt/zlib` used the layer work rebased on `main`, 4,645,921 B Flash and 103,476 B RAM); the
+deltas above are the measured deltas recorded in each commit message. All `opt/*` branches
+now sit on the layer work rebased on `main`. The detail files and the current totals are
+in [docs/optimize/README.md](optimize/README.md).
 
 ## Quick checklist
 

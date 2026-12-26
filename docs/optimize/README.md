@@ -9,12 +9,12 @@ The work has two parts:
 - **Layer cleanups** on strings, encoding, text, parsers and IEC code. They are on the
   `phase3-size-cleanup` line (17 commits after `5a1022b0`, ending at `8d7c217d`) and cut
   the design baseline from 4,741,097 B to 4,642,261 B of Flash.
-- **Twelve component optimizations**. Each is one commit on its own `opt/<component>`
-  branch: ten were measured against a fresh build of `8d7c217d`; libnfs and libsmb2 were
-  measured against the layer work rebased onto `main` (which has newer changes after
+- **Thirteen component optimizations**. Each is one commit on its own `opt/<component>`
+  branch: ten were measured against a fresh build of `8d7c217d`; libnfs, libsmb2 and zlib
+  were measured against the layer work rebased onto `main` (which has newer changes after
   `8d7c217d`). Each was measured on its own release build. Detail files are in this
   folder. All 34 `opt/*` branches are rebased on `main` and share the same 17 layer
-  commits; the 22 branches without a component commit yet sit at that layer tip.
+  commits; the 21 branches without a component commit yet sit at that layer tip.
 
 ## Overall result
 
@@ -27,16 +27,16 @@ The work has two parts:
 | Phase 3 end: hot paths (review cut) | `5e36d382` | 4,642,833 | −2,500 | 102,884 |
 | Layer 6 end: IEC and fast-loader | `8d7c217d` | 4,642,261 | −572 | 102,884 |
 | **Layer work total** | `8d7c217d` | **4,642,261** | **−98,836** | **102,884** |
-| Component branches, sum of deltas | twelve branches | - | **−325,788** | - |
+| Component branches, sum of deltas | thirteen branches | - | **−332,592** | - |
 
 - Layer work: Flash 4,741,097 → 4,642,261 B (−98,836 B, −2.1 %); RAM 102,892 → 102,884 B
   (−8 B). `.iram0.text` stays at 120,819 B; `.dram0.data` (55,676 B) and `.dram0.bss`
   (47,208 B) are unchanged.
-- Component branches: the twelve measured deltas add up to −325,788 B (318.2 KiB). Layer
-  work plus this sum is −424,624 B (414.7 KiB) from the design baseline (−9.0 %). This is
+- Component branches: the thirteen measured deltas add up to −332,592 B (324.8 KiB). Layer
+  work plus this sum is −431,428 B (421.3 KiB) from the design baseline (−9.1 %). This is
   an arithmetic estimate only: the component branches are separate and no image with all
-  of them combined has been built yet. libnfs and libsmb2 are measured on a newer `main`
-  base than the other ten branches.
+  of them combined has been built yet. libnfs, libsmb2 and zlib are measured on a newer
+  `main` base than the other ten branches.
 - Rebuilds of the same tree can move the total by hundreds of bytes (about 1.6 KB in the
   zstd rebuild) because of link-order drift. Treat small deltas as approximate.
 - At the time of writing, the layer line is not merged into `main` and no component branch
@@ -96,29 +96,37 @@ No layer build was flashed to hardware. C64 checks are pending.
 | expat | `opt/expat` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | [expat.md](expat.md) |
 | libnfs | `opt/libnfs` | component built with `-Os`, const null verifier | −13,896 B | [libnfs.md](libnfs.md) |
 | libsmb2 | `opt/libsmb2` | component built with `-Os`, sorted error-name table | −16,248 B | [libsmb2.md](libsmb2.md) |
-| **Total** | | | **−325,788 B** | |
+| zlib | `opt/zlib` | component built with `-Os`, byte-wise CRC-32 | −6,804 B | [zlib.md](zlib.md) |
+| **Total** | | | **−332,592 B** | |
 
 - For the ten older branches, the measured parent is a fresh release build of `8d7c217d`;
   their parent totals vary between 4,641,969 B and 4,642,509 B because of link-order
-  drift. `opt/libnfs` and `opt/libsmb2` were measured against the layer work rebased on
-  the newer `main`; their fresh parent build measured 4,645,921 B Flash and 103,476 B RAM.
-  All 34 `opt/*` branches are now rebased on `main`; branch commit hashes change and are
-  not listed here. The ten older branches keep their original measurements.
+  drift. `opt/libnfs`, `opt/libsmb2` and `opt/zlib` were measured against the layer work
+  rebased on the newer `main`; their fresh parent build measured 4,645,921 B Flash and
+  103,476 B RAM. All 34 `opt/*` branches are now rebased on `main`; branch commit hashes
+  change and are not listed here. The ten older branches keep their original measurements.
 - The recorded branch measurements show no growth in Flash, RAM or `.iram0.text`. zstd and
   mdns show 8 B less RAM (BSS alignment padding), libnfs 16 B less, libsmb2 40 B less
-  (`.dram0.data` −32 B, `.dram0.bss` −8 B); the other eight show RAM unchanged. A later
+  (`.dram0.data` −32 B, `.dram0.bss` −8 B); the other nine show RAM unchanged. A later
   rebuild of gumbo measured 8 B more RAM; see [gumbo.md](gumbo.md).
 - Trade-offs: mDNS may run a little slower; expat XML parsing is slower (about 1.4× the
   old time on a 1.6 MB WebDAV response on the host); libssh signing is slightly slower;
   zstd large literal blocks and long histories may decode a little slower; libnfs NFS
-  transfers and libsmb2 SMB transfers may run a little slower (no timing measured).
+  transfers and libsmb2 SMB transfers may run a little slower. On the host (x86_64, 1.6 MB
+  input, old `-Og` vs new `-Os -DZ_TESTW=0`), zlib CRC-32 took about 4.3× the old time,
+  inflate about 1.3×, and deflate level 9 about 0.9×; host timing is not ESP32 timing.
 - Verification: `native/test_html_query` passes for gumbo-query. gumbo, zstd, libssh and
   expat were checked with host differential tests against the old code. libnfs was checked
   with a host differential XDR test (5 NFSv3/NFSv4 messages, `-Og` vs `-Os`: identical
   bytes and decoded fields) with stubbed RPC helpers; it does not test RPC transport or
   the NFS client. For libsmb2, old and new `nterror_to_str()` matched on the host for all
-  508 statuses, neighbors, edge values and 200,000 random values (201,535 checks). No
-  component was flashed to hardware; C64 not checked.
+  508 statuses, neighbors, edge values and 200,000 random values (201,535 checks). For
+  zlib, old `-Og` and new `-Os -DZ_TESTW=0` builds matched on the host for CRC-32 over 35
+  lengths up to 100,000 bytes and alignments, `crc32_combine`, Adler-32 and 32 gzip round
+  trips at levels 0, 1, 6 and 9 (200 output lines identical), and 28
+  `gzopen`/`gzwrite`/`gzread`/`gzseek`/`gztell`/`gzclose` cases at levels 0, 1, 6 and 9
+  over sizes from 0 to 200,000 bytes (compressed bytes and read-back data identical, 29
+  output lines). No component was flashed to hardware; C64 not checked.
 
 ## Constraints and method
 
