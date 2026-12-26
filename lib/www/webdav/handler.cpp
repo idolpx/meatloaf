@@ -191,12 +191,24 @@ static esp_err_t serve_dav(httpd_req_t *httpd_req)
 // runs on the worker; one that arrives meanwhile runs on the httpd task. The worker is created on first use and exits after
 // DAV_WORKER_IDLE_MS with nothing to do: its stack is internal DRAM (no PSRAM
 // fallback for task stacks), and a resident one split the largest free
-// internal block from 32 KB to 11 KB. s_dav_mu makes "queue a job" and "the
-// worker decides to exit" mutually exclusive, so no job is left behind.
+// internal block from 32 KB to 11 KB. Offloading is skipped when internal
+// DRAM is tight, since the worker plus request state would otherwise leave
+// too little DMA RAM for SDSPI's bounce/private buffers and lwIP; the transfer
+// then runs inline on the existing httpd stack. s_dav_mu makes "queue a job"
+// and "the worker decides to exit" mutually exclusive, so no job is left behind.
 
 static const size_t   DAV_ASYNC_MIN = 65536;
 static const int      DAV_QUEUE_LEN = 1;   // the worker takes a job only when idle
 static const uint32_t DAV_WORKER_IDLE_MS = 30000;
+static const size_t   DAV_WORKER_STACK = 8192;
+// Below this much free/largest 8-bit internal DRAM, serve the transfer inline
+// even if a worker already exists. Measured on fujiloaf-rev0: creating the
+// worker and serving one request takes about 9 KB of DRAM; 16 KB free leaves
+// room for the SD bounce/SPI DMA buffers and lwIP state. The largest-block
+// check rejects fragmented heaps even when their total free size looks
+// adequate.
+static const size_t   DAV_WORKER_MIN_FREE = 16384;
+static const size_t   DAV_WORKER_MIN_LARGEST = DAV_WORKER_STACK + 3072;
 
 struct DavJob
 {
@@ -275,14 +287,29 @@ static bool dav_offload(httpd_req_t *req, bool get)
     }
     xSemaphoreTake(s_dav_mu, portMAX_DELAY);
     bool ok = !s_dav_stopping;
-    if (ok && !s_dav_worker &&
-        xTaskCreatePinnedToCore(dav_worker, "webdav_io", 8192, nullptr, 11, &s_dav_worker, 0) != pdPASS)
+    bool created = false;
+    if (ok)
     {
-        s_dav_worker = nullptr;
-        Debug_printv("webdav_io: no task (free %u, largest %u)",
-                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-        ok = false;
+        size_t freeInt = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        size_t largestInt = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (freeInt < DAV_WORKER_MIN_FREE || largestInt < DAV_WORKER_MIN_LARGEST)
+        {
+            Debug_printv("webdav_io: heap tight (free %u, largest %u), serving inline",
+                         (unsigned)freeInt, (unsigned)largestInt);
+            ok = false;
+        }
+        else if (!s_dav_worker)
+        {
+            if (xTaskCreatePinnedToCore(dav_worker, "webdav_io", DAV_WORKER_STACK, nullptr, 11, &s_dav_worker, 0) != pdPASS)
+            {
+                s_dav_worker = nullptr;
+                Debug_printv("webdav_io: no task (free %u, largest %u)",
+                             (unsigned)freeInt, (unsigned)largestInt);
+                ok = false;
+            }
+            else
+                created = true;
+        }
     }
     // Only an IDLE worker takes a job. A transfer queued behind a running
     // one would send nothing until that one ended - a 20 MB transfer is
@@ -301,6 +328,15 @@ static bool dav_offload(httpd_req_t *req, bool get)
         // the queue is empty and a second job would be queued behind this one.
         s_dav_busy = true;
         xQueueSend(s_dav_jobs, &job, 0);   // cannot fail: queue empty, checked under s_dav_mu
+    }
+    else if (created)
+    {
+        // Do not leave a fresh 8 KB worker idle for 30 s after a failed begin()
+        // or busy-queue race; the inline fallback needs that DRAM. Yield so the
+        // idle task can reclaim the deleted task's stack before serve_get().
+        vTaskDelete(s_dav_worker);
+        s_dav_worker = nullptr;
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
     xSemaphoreGive(s_dav_mu);
     return ok;
