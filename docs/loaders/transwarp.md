@@ -1,6 +1,6 @@
 # Transwarp
 
-**Status:** **Detection of the bus-silence request only.** There is no Transwarp load protocol implementation, no `transwarp.cpp`, no handler row for loading, no fix branch and no test image under `/sd/loaders`.
+**Status:** **Detection of the bus-silence request only.** There is no Transwarp load protocol implementation, no `transwarp.cpp`, no handler row for loading and no fix branch. A Transwarp-format test image is now in `/sd/loaders/transwarp` (see [transwarp/fishbomb.md](transwarp/fishbomb.md)).
 **Family:** bus-silence (sleep) variant of the modern demoscene loader set; not Krill's IRQ loader | **Source:** detection tables in `lib/bus/iec/fastload.cpp`, dispatch in `lib/bus/iec/protocol/turbodisk.cpp` | **Branch:** n/a
 
 ## Detection
@@ -49,13 +49,13 @@ This matches sd2iec's tables so far: sd2iec's only Transwarp item is also `FL_TR
 ## Known issues, fixes tried, and next steps
 
 - **No Transwarp loader implementation.** Any Transwarp production that needs the load protocol will fall back to standard CBM loading until a protocol is implemented. There is no reference implementation in sd2iec beyond the sleep variant.
-- **No test media.** `/sd/loaders` has no `transwarp` directory (2026-12-24 board listing). A test needs a real Transwarp production; capture the `M-E address[…] crc[…]` line from the board console when it runs with `M-E` logging enabled. That gives the address and CRC to add to the tables before writing any transfer code.
+- **Test image present, no load protocol.** `/sd/loaders/transwarp/fishbomb_sidea_bugfixed_easter_egg.d64` (moved from `/sd/loaders/krill` on 2026-12-26) is a Transwarp-format disk; see [transwarp/fishbomb.md](transwarp/fishbomb.md). It still falls back to standard CBM loading. To start a load implementation, capture the `M-E address[…] crc[…]` line from the board console when it runs with `M-E` logging enabled.
 - **Sleep testing:** uploads that include the sleep request (`0xB20A`) will deactivate the receiving drive until RESET; test with at least two virtual drives enabled to verify the drive being loaded from stays active and the other(s) go quiet, as sd2iec expects.
 - **Catch-all guard (related):** `runFastLoader()`'s `IEC_FLV_NONE` catch-all block is compiled only when `IEC_FP_ULTRABOOT` is defined. That does not affect Transwarp sleep (it has its own case), but it affects Spindle and Sparkle detection.
 
 ## Test media and references
 
-- Test media: none present under `/sd/loaders` in the 2026-12-24 board listing.
+- Test media: `/sd/loaders/transwarp/fishbomb_sidea_bugfixed_easter_egg.d64` (moved from `/sd/loaders/krill` on 2026-12-26; see [transwarp/fishbomb.md](transwarp/fishbomb.md)).
 - `docs/superpowers/specs/2026-08-23-fastloader-framework-design.md`
 - `AGENTS.md`: 2026-08-23/24 fast loader entries; Important Notes on `*_SLEEP` and bus-exclusive mode
 - sd2iec: `/tmp/sd2iec/src/doscmd.c` (`{ 0xb20a, FL_TRANSWARP_SLEEP, RXTX_NONE }`, `{ 0x030d, FL_TRANSWARP_SLEEP, bus_sleep, 0 }`), `/tmp/sd2iec/src/fastloader.h` (`FL_TRANSWARP_SLEEP`), `/tmp/sd2iec/doc/krills-loader.txt` (distinguishes Transwarp from Krill's IRQ loader)
