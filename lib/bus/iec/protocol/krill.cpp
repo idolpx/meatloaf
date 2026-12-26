@@ -427,6 +427,10 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
             {
               if( !fastWaitATN(HIGH, 0) ) ok = false;
               writePinDATA(found);
+              // The host pulls ATN low again to go on with the session.
+              // Returning with ATN high ends the session in the outer loop,
+              // and "done:" would release the reply before the host reads it.
+              if( ok && !fastWaitATN(LOW, 50) ) ok = false;
               interrupts();
               break;
             }
