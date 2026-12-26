@@ -127,12 +127,12 @@ No layer build was flashed to hardware. C64 checks are pending.
   `build_type = debug ;debug ;release` after measurements.
 - Totals alone can mislead when the linker changes order. The component tasks also compare
   sections and symbols, and state the link-order drift separately.
-- Workflow and levers are in [doc/OPTIMIZE.md](../../doc/OPTIMIZE.md). The design and phase
+- Workflow and levers are in [docs/OPTIMIZE.md](../OPTIMIZE.md). The design and phase
   plans are in `docs/superpowers/`.
 
 ## Related documents
 
-- [doc/OPTIMIZE.md](../../doc/OPTIMIZE.md): how to measure, choose levers, verify and commit
+- [docs/OPTIMIZE.md](../OPTIMIZE.md): how to measure, choose levers, verify and commit
   component optimizations.
 - [Design: code size and cleanup](../../docs/superpowers/specs/2026-12-24-code-size-and-cleanup-design.md):
   baseline, goals, constraints and layers.

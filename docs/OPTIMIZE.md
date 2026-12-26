@@ -225,7 +225,7 @@ ArduinoJson, afpfs-ng, bzip2, esp32-I2Cbus, esp_littlefs, fsplib, hagl, hagl_esp
 hagl_hal, led_strip, libiscsi, liblzma, lz4, lzma, monocypher, nlohmann, openai,
 retropixels, sqlite3, st7789, tjpgd3, zlib. The completed `opt/libnfs` and `opt/libsmb2`
 branches are rebased on `main` instead; see
-[docs/optimize/README.md](../docs/optimize/README.md).
+[docs/optimize/README.md](optimize/README.md).
 
 ## Choose a lever
 
@@ -493,7 +493,7 @@ Baselines differ between branches (each branch starts from its own base; `opt/li
 `opt/libsmb2` sit on the layer work rebased on `main`, so their base is
 4,645,921 B Flash and 103,476 B RAM); the deltas above are the measured deltas recorded
 in each commit message. The detail files and the current totals are in
-[docs/optimize/README.md](../docs/optimize/README.md).
+[docs/optimize/README.md](optimize/README.md).
 
 ## Quick checklist
 
