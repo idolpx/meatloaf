@@ -52,6 +52,7 @@ NetworkProtocolHTTP::NetworkProtocolHTTP(std::string *rx_buf, std::string *tx_bu
 
 NetworkProtocolHTTP::~NetworkProtocolHTTP()
 {
+    end_dir_response(false);
     if (client)
         delete(client);
 }
@@ -156,9 +157,14 @@ bool NetworkProtocolHTTP::open_file_handle()
     return false;
 }
 
+// Bytes of a PROPFIND response to parse at a time
+#define DAV_READ_SIZE 2048
+
 bool NetworkProtocolHTTP::open_dir_handle()
 {
-    int len, actual_len;
+    end_dir_response();
+    webDAV.clear();
+    dirEntryCursor = 0;
 
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::open_dir_handle()\r\n");
@@ -205,90 +211,85 @@ bool NetworkProtocolHTTP::open_dir_handle()
         return true;
     }
 
-    std::vector<uint8_t> buf;
-
-    // Process all response chunks
-    while ( !client->is_transaction_done() || client->available() > 0)
-    {
-        len = client->available();
-        if (len > 0)
-        {
-#ifdef VERBOSE_PROTOCOL
-            Debug_printf("data available %d ...\n", len);
-#endif
-            // increase chunk buffer if necessary
-            if (len >= buf.size())
-                buf.resize(len+1); // +1 for '\0'
-
-            // Grab the buffer
-            actual_len = client->read(buf.data(), len);
-
-            if (actual_len != len)
-            {
-#ifdef VERBOSE_PROTOCOL
-                Debug_printf("Expected %d bytes, actually got %d bytes.\r\n", len, actual_len);
-#endif
-                error = NETWORK_ERROR_GENERAL;
-                break;
-            }
-            buf[len] = '\0'; // make buffer C string compatible for Debug_printf()
-
-            // Parse the buffer
-            if (webDAV.parse((char *)buf.data(), len, false))
-            {
-#ifdef VERBOSE_PROTOCOL
-                Debug_printf("Could not parse buffer, returning 144\r\n");
-#endif
-                error = NETWORK_ERROR_GENERAL;
-                break;
-            }
-        }
-        else if (len == 0)
-        {
-#ifdef VERBOSE_PROTOCOL
-            Debug_println("waiting for data\r\n");
-#endif
+    // The C64 can stop to read for as long as it wants
 #ifdef ESP_PLATFORM
-            vTaskDelay(100 / portTICK_PERIOD_MS); // TBD !!!
+    client->wait_for_consumer();
 #endif
-        }
-        else // if (len < 0)
-        {
-#ifdef VERBOSE_PROTOCOL
-            Debug_println("ERROR: negative length returned from client->available()\r\n");
-#endif
-            error = NETWORK_ERROR_GENERAL;
-            break;
-        }
-    }
+    dirEntryCursor = 0;
+    dirReading = true;
 
-    if (error != NETWORK_ERROR_SUCCESS)
+    // Get the first entries, to tell now if this is not a directory listing. The
+    // others are read by read_dir_entry(), while the first ones are being sent
+    while (dirReading && webDAV.entries.empty())
+    {
+        if (read_dir_response())
+            return true;
+    }
+    return false;
+}
+
+bool NetworkProtocolHTTP::read_dir_response()
+{
+    // read() sleeps until there is data and returns less than what was asked only
+    // at the end. Do not poll available(): at the end of each chunk (2 KB with
+    // many servers) it is 0 until the header of the next one, and waiting for
+    // that made large directories very slow.
+    std::vector<uint8_t> buf(DAV_READ_SIZE + 1); // +1 for '\0'
+    int len = client->read(buf.data(), DAV_READ_SIZE);
+
+    if (len < 0)
     {
 #ifdef VERBOSE_PROTOCOL
-        Debug_printf("NetworkProtocolHTTP::open_dir_handle() - error %u\r\n", error);
+        Debug_println("ERROR: could not read the PROPFIND response\r\n");
 #endif
-        webDAV.end_parser(true); // release parser resources + clear collected entries
+        error = NETWORK_ERROR_GENERAL;
+        end_dir_response();
+        return true;
+    }
+    buf[len] = '\0'; // make buffer C string compatible for Debug_printf()
+
+    // Parse the buffer
+    if (len > 0 && webDAV.parse((char *)buf.data(), len, false))
+    {
+#ifdef VERBOSE_PROTOCOL
+        Debug_printf("Could not parse buffer, returning 144\r\n");
+#endif
+        error = NETWORK_ERROR_GENERAL;
+        end_dir_response();
         return true;
     }
 
-    // finish parsing (not sure if this is necessary)
-    webDAV.parse(nullptr, 0, true);
+    if (len < DAV_READ_SIZE)
+    {
+        // finish parsing (not sure if this is necessary)
+        webDAV.parse(nullptr, 0, true);
+        end_dir_response();
+    }
+    return false;
+}
+
+void NetworkProtocolHTTP::end_dir_response(bool renew)
+{
+    if (!dirReading)
+        return;
+    dirReading = false;
 
     // Release parser resources (keep directory entries)
     webDAV.end_parser();
 
-    // Scoot to beginning of directory entries.
-    dirEntryCursor = webDAV.rewind();
-
     if (client != nullptr)
     {
-        delete client;
-        client = new HTTP_CLIENT_CLASS();
-        client->begin(opened_url->url);
+#ifdef ESP_PLATFORM
+        if (!client->is_transaction_done())
+            client->cancel();
+#endif
+        if (renew)
+        {
+            delete client;
+            client = new HTTP_CLIENT_CLASS();
+            client->begin(opened_url->url);
+        }
     }
-
-    // Directory parsed, ready to be returned by read_dir_entry()
-    return false;
 }
 
 bool NetworkProtocolHTTP::mount(PeoplesUrlParser *url)
@@ -529,17 +530,27 @@ bool NetworkProtocolHTTP::read_dir_entry(char *buf, unsigned short len)
 {
     bool err = false;
 
-#ifdef VERBOSE_PROTOCOL
+#ifdef VERBOSE_WEBDAV // once per file
     Debug_printf("NetworkProtocolHTTP::read_dir_entry(%p,%u)\r\n", buf, len);
 #endif
 
-    if (dirEntryCursor != webDAV.entries.end())
+    // All were given: they are not needed anymore, get some more
+    while (dirReading && dirEntryCursor >= webDAV.entries.size())
     {
-        strlcpy(buf, dirEntryCursor->filename.c_str(), len);
-        fileSize = atoi(dirEntryCursor->fileSize.c_str());
-        is_directory = dirEntryCursor->isDir;
-        ++dirEntryCursor;
-#ifdef VERBOSE_PROTOCOL
+        webDAV.entries.clear();
+        dirEntryCursor = 0;
+        if (read_dir_response())
+            return true;
+    }
+
+    if (dirEntryCursor < webDAV.entries.size())
+    {
+        const WebDAV::DAVEntry &entry = webDAV.entries[dirEntryCursor++];
+
+        strlcpy(buf, entry.filename.c_str(), len);
+        fileSize = atoi(entry.fileSize.c_str());
+        is_directory = entry.isDir;
+#ifdef VERBOSE_WEBDAV // once per file
         Debug_printf("Returning: %s, %u, %s\r\n", buf, fileSize, is_directory ? "DIR" : "FILE");
 #endif
     }
@@ -575,6 +586,7 @@ bool NetworkProtocolHTTP::close_dir_handle()
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::close_dir_handle()\r\n");
 #endif
+    end_dir_response(); // it could be closed before the end
     webDAV.clear(); // release directory entries
     return false;
 }

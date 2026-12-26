@@ -574,6 +574,21 @@ class ViceMonitor:
         body = struct.pack("<BHB", 1 if run else 0, index, len(raw)) + raw
         self.request(CMD_AUTOSTART, body)
 
+    def dump(self, path: str, *, save_roms: bool = True, save_disks: bool = True) -> None:
+        """Write a VICE snapshot (.vsf). save_disks keeps the attached image state."""
+        raw = str(path).encode("utf-8")
+        if len(raw) > 255:
+            raise ViceMonitorError("snapshot path longer than 255 bytes")
+        body = bytes([1 if save_roms else 0, 1 if save_disks else 0, len(raw)]) + raw
+        self.request(CMD_DUMP, body)
+
+    def undump(self, path: str) -> None:
+        """Restore a snapshot previously written by dump()."""
+        raw = str(path).encode("utf-8")
+        if len(raw) > 255:
+            raise ViceMonitorError("snapshot path longer than 255 bytes")
+        self.request(CMD_UNDUMP, bytes([len(raw)]) + raw)
+
     # -- input --------------------------------------------------------------
     def keyboard_feed(self, text: str | bytes) -> None:
         """Push PETSCII bytes into the keyboard buffer (255 bytes max per call)."""

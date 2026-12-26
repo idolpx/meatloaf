@@ -20,6 +20,7 @@
 #include <vector>
 
 #define ENTRY_BUFFER_SIZE 256
+#define DIR_STREAM_SIZE 512 // bytes of listing to prepare at a time, about 12 entries
 
 NetworkProtocolFS::NetworkProtocolFS(std::string *rx_buf, std::string *tx_buf, std::string *sp_buf)
     : NetworkProtocol(rx_buf, tx_buf, sp_buf)
@@ -100,10 +101,24 @@ bool NetworkProtocolFS::open_dir()
         return true;
     }
 
+    dirComplete = false;
+    fill_dir_buffer(is_dir_streamed() ? DIR_STREAM_SIZE : SIZE_MAX);
+
+    return error != NETWORK_ERROR_SUCCESS;
+}
+
+void NetworkProtocolFS::fill_dir_buffer(size_t want)
+{
     std::vector<uint8_t> entryBuffer(ENTRY_BUFFER_SIZE);
 
-    while (read_dir_entry((char *)entryBuffer.data(), ENTRY_BUFFER_SIZE - 1) == false)
+    while (dirBuffer.length() < want)
     {
+        if (read_dir_entry((char *)entryBuffer.data(), ENTRY_BUFFER_SIZE - 1) == true)
+        {
+            dirComplete = true;
+            break;
+        }
+
         if (entryBuffer.at(0) == '.' || entryBuffer.at(0) == '/')
             continue;
 
@@ -126,6 +141,9 @@ bool NetworkProtocolFS::open_dir()
         std::fill(entryBuffer.begin(), entryBuffer.end(), 0); // fenrock was right.
     }
 
+    if (!dirComplete)
+        return;
+
 #ifdef BUILD_ATARI
     // Finally, drop a FREE SECTORS trailer.
     dirBuffer += "999+FREE SECTORS\x9b";
@@ -133,8 +151,6 @@ bool NetworkProtocolFS::open_dir()
 
     if (error == NETWORK_ERROR_END_OF_FILE)
         error = NETWORK_ERROR_SUCCESS;
-
-    return error != NETWORK_ERROR_SUCCESS;
 }
 
 void NetworkProtocolFS::update_dir_filename(PeoplesUrlParser *url)
@@ -243,6 +259,8 @@ bool NetworkProtocolFS::read_dir(unsigned short len)
 
     if (receiveBuffer->length() == 0)
     {
+        if (dirBuffer.empty() && !dirComplete)
+            fill_dir_buffer(DIR_STREAM_SIZE);
         *receiveBuffer = dirBuffer.substr(0, len);
         dirBuffer.erase(0, len);
         dirBuffer.shrink_to_fit();
@@ -319,6 +337,9 @@ bool NetworkProtocolFS::status_file(NetworkStatus *status)
 
 bool NetworkProtocolFS::status_dir(NetworkStatus *status)
 {
+    if (receiveBuffer->length() == 0 && dirBuffer.empty() && !dirComplete)
+        fill_dir_buffer(DIR_STREAM_SIZE);
+
     status->rxBytesWaiting = dirBuffer.length();
     status->connected = dirBuffer.length() > 0 ? 1 : 0;
     status->error = dirBuffer.length() > 0 ? error : NETWORK_ERROR_END_OF_FILE;

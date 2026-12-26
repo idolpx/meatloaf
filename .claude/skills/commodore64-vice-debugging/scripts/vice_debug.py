@@ -38,9 +38,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from vice_monitor import (  # noqa: E402
+    MEMSPACE_DRIVE8, MEMSPACE_DRIVE9, MEMSPACE_DRIVE10, MEMSPACE_DRIVE11,
     MEMSPACE_MAIN, OP_EXEC, OP_LOAD, OP_STORE, ViceMonitor, ViceMonitorError,
     ViceNotRunning, ascii_to_petscii, petscii_to_ascii,
 )
+
+DRIVE_MEMSPACE = {
+    8: MEMSPACE_DRIVE8,
+    9: MEMSPACE_DRIVE9,
+    10: MEMSPACE_DRIVE10,
+    11: MEMSPACE_DRIVE11,
+}
 from vice_toolchain import (  # noqa: E402
     BuildResult, Toolchain, ToolchainError, build, discover, load_labels,
     make_d64, prg_load_address, resolve_address,
@@ -212,11 +220,13 @@ class ViceSession:
     # -- checkpoints --------------------------------------------------------
     def brk(self, where: str | int, end: str | int | None = None, *,
             operation: int = OP_EXEC, temporary: bool = False,
-            stop: bool = True, condition: str | None = None):
+            stop: bool = True, condition: str | None = None,
+            memspace: int = MEMSPACE_MAIN):
         start = self.addr(where)
         stop_addr = self.addr(end) if end is not None else start
         cp = self.mon.set_checkpoint(start, stop_addr, operation=operation,
-                                     temporary=temporary, stop_when_hit=stop)
+                                     temporary=temporary, stop_when_hit=stop,
+                                     memspace=memspace)
         if condition:
             self.mon.set_condition(cp.number, condition)
             cp = self.mon.get_checkpoint(cp.number)
@@ -228,15 +238,18 @@ class ViceSession:
         self.mon.resume()
         return self.mon.wait_for_stop(timeout)
 
-    def where(self) -> dict:
-        regs = self.mon.registers()
-        pc = regs.get("PC", self.mon.last_pc)
+    def where(self, memspace: int = MEMSPACE_MAIN) -> dict:
+        regs = self.mon.registers(memspace)
+        pc = regs.get("PC", self.mon.last_pc if memspace == MEMSPACE_MAIN else None)
         out = {"registers": regs, "pc": pc}
+        if memspace != MEMSPACE_MAIN:
+            out["memspace"] = memspace
         if pc is not None:
             out["pc_hex"] = f"${pc:04x}"
-            match = [n for n, a in self.labels.items() if a == pc]
-            if match:
-                out["symbol"] = match[0]
+            if memspace == MEMSPACE_MAIN:
+                match = [n for n, a in self.labels.items() if a == pc]
+                if match:
+                    out["symbol"] = match[0]
         return out
 
 
@@ -254,7 +267,8 @@ def port_open(host: str, port: int, timeout: float = 0.4) -> bool:
 
 def launch_vice(tc: Toolchain, *, prg: str | None = None, warp: bool = False,
                 run: bool = True, extra: list[str] | None = None,
-                wait: float = 25.0) -> dict:
+                wait: float = 25.0, headless: bool = False,
+                disk: str | None = None, truedrive: bool = False) -> dict:
     """Start the emulator with the binary monitor enabled and wait for it."""
     emulator = tc.require(
         "emulator",
@@ -272,9 +286,19 @@ def launch_vice(tc: Toolchain, *, prg: str | None = None, warp: bool = False,
     ]
     if warp:
         cmd += ["-warp"]
+    if disk or truedrive:
+        cmd += ["-drive8type", "1541", "-drive8truedrive"]
+    if disk:
+        cmd += ["-8", str(Path(disk).resolve())]
     if prg:
         cmd += ["-autostart" if run else "-autoload", str(Path(prg).resolve())]
     cmd += list(extra or [])
+
+    env = None
+    if headless:
+        env = os.environ.copy()
+        env["SDL_VIDEODRIVER"] = "dummy"
+        env["SDL_AUDIODRIVER"] = "dummy"
 
     # VICE aborts during startup (Windows exit code 0xe0464645) if it cannot
     # bind the monitor address. The usual cause is a previous instance that was
@@ -282,7 +306,7 @@ def launch_vice(tc: Toolchain, *, prg: str | None = None, warp: bool = False,
     # single immediate exit is worth retrying rather than reporting as fatal.
     attempts = 2
     for attempt in range(attempts):
-        proc = _spawn(cmd)
+        proc = _spawn(cmd, env=env)
         deadline = time.time() + wait
         while time.time() < deadline:
             if port_open(tc.monitor_host, tc.monitor_port):
@@ -312,17 +336,27 @@ def launch_vice(tc: Toolchain, *, prg: str | None = None, warp: bool = False,
     )
 
 
-def _spawn(cmd: list[str]) -> subprocess.Popen:
+def _spawn(cmd: list[str], env: dict | None = None) -> subprocess.Popen:
     """Start the emulator detached so it outlives this CLI invocation."""
     creation = 0
     if os.name == "nt":
         creation = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(
             subprocess, "DETACHED_PROCESS", 0)
     return subprocess.Popen(
-        cmd, creationflags=creation,
+        cmd, creationflags=creation, env=env,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=(os.name != "nt"),
     )
+
+
+def memspace_of(args) -> int:
+    drive = getattr(args, "drive", None)
+    if drive is None:
+        return MEMSPACE_MAIN
+    try:
+        return DRIVE_MEMSPACE[int(drive)]
+    except (KeyError, TypeError, ValueError):
+        raise SystemExit(f"error: --drive expects 8, 9, 10 or 11, got {drive!r}")
 
 
 def kill_vice(tc: Toolchain) -> dict:
@@ -467,7 +501,8 @@ def cmd_launch(args) -> int:
     if prg and Path(prg).suffix.lower() not in (".prg", ".d64", ".t64", ".crt", ".tap"):
         prg = build(prg, toolchain=tc).prg
     print_json(launch_vice(tc, prg=prg, warp=args.warp, run=not args.no_run,
-                           extra=args.extra or []))
+                           extra=args.extra or [], headless=args.headless,
+                           disk=args.disk, truedrive=args.truedrive))
     return 0
 
 
@@ -572,16 +607,17 @@ def cmd_regs(args) -> int:
                 if not _:
                     raise SystemExit(f"error: --set expects NAME=VALUE, got {item!r}")
                 values[name] = s.addr(value)
-            print_json(s.mon.set_registers(values))
+            print_json(s.mon.set_registers(values, memspace_of(args)))
         else:
-            print_json(s.where())
+            print_json(s.where(memspace_of(args)))
     return 0
 
 
 def cmd_mem(args) -> int:
     with _session(args) as s:
         start = s.addr(args.address)
-        data = s.mon.read_memory(start, args.len, side_effects=args.side_effects)
+        data = s.mon.read_memory(start, args.len, memspace=memspace_of(args),
+                                 side_effects=args.side_effects)
         if args.raw:
             sys.stdout.buffer.write(data)
         elif args.ascii:
@@ -601,8 +637,24 @@ def cmd_poke(args) -> int:
         else:
             data = bytes(int(v, 16) if not v.startswith("#") else int(v[1:])
                          for v in args.bytes)
-        written = s.mon.write_memory(start, data)
+        written = s.mon.write_memory(start, data, memspace=memspace_of(args))
         print_json({"address": f"${start:04x}", "written": written})
+    return 0
+
+
+def cmd_dump(args) -> int:
+    with _session(args) as s:
+        path = str(Path(args.file).resolve())
+        s.mon.dump(path, save_roms=not args.no_roms, save_disks=not args.no_disks)
+        print_json({"dumped": path})
+    return 0
+
+
+def cmd_undump(args) -> int:
+    with _session(args) as s:
+        path = str(Path(args.file).resolve())
+        s.mon.undump(path)
+        print_json({"undumped": path})
     return 0
 
 
@@ -616,7 +668,8 @@ def cmd_brk(args) -> int:
         if args.exec_ or op == 0:
             op |= OP_EXEC
         cp = s.brk(args.address, args.end, operation=op, temporary=args.temp,
-                   stop=not args.trace, condition=args.cond)
+                   stop=not args.trace, condition=args.cond,
+                   memspace=memspace_of(args))
         print(cp.describe())
         print_json(cp.__dict__)
     return 0
@@ -789,6 +842,8 @@ def cmd_batch(args) -> int:
         print(f"\n$ {line}")
         try:
             sub = parser.parse_args(argv)
+            if getattr(args, "drive", None) and getattr(sub, "drive", None) is None:
+                sub.drive = args.drive
         except SystemExit:
             status = 2
             if args.stop_on_error:
@@ -835,6 +890,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Drive VICE's binary monitor for unattended C64 debugging.")
     p.add_argument("--machine", help="c64 (default), c128, vic20, plus4, pet")
     p.add_argument("--port", type=int, help="binary monitor port (default 6502)")
+    p.add_argument("--drive", type=int, choices=[8, 9, 10, 11],
+                   help="use this drive's memspace for mem/poke/regs/brk")
     sub = p.add_subparsers(dest="command", required=True)
 
     def add(name, fn, help_text):
@@ -851,6 +908,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-run", action="store_true", help="load but do not RUN")
     sp.add_argument("--extra", nargs=argparse.REMAINDER,
                     help="extra arguments passed straight to VICE")
+    sp.add_argument("--headless", action="store_true",
+                    help="no window: SDL dummy video and audio")
+    sp.add_argument("--disk", help="attach this .d64/.g64 on drive 8 with true drive emulation")
+    sp.add_argument("--truedrive", action="store_true",
+                    help="enable 1541 true drive emulation on drive 8")
 
     add("kill", cmd_kill, "quit the running emulator")
     add("ping", cmd_ping, "check the monitor connection")
@@ -926,6 +988,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--timeout", type=float, default=15.0)
 
     add("cont", cmd_cont, "resume execution")
+
+    sp = add("dump", cmd_dump, "write a VICE snapshot (.vsf)")
+    sp.add_argument("file")
+    sp.add_argument("--no-roms", action="store_true", help="omit ROM images from the snapshot")
+    sp.add_argument("--no-disks", action="store_true", help="omit attached disk state")
+
+    sp = add("undump", cmd_undump, "restore a VICE snapshot written by dump")
+    sp.add_argument("file")
 
     sp = add("wait", cmd_wait, "block until the emulator stops")
     sp.add_argument("--timeout", type=float, default=30.0)

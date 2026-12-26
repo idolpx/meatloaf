@@ -55,8 +55,12 @@
 #define SP3_FLAG_FULLSECT (1<<7)
 #define SP3_FLAG_CONTREC  (1<<6)
 
+#ifndef DRAM_ATTR
+#define DRAM_ATTR   // only ESP-IDF needs the table kept out of flash
+#endif
+
 // 3.x shuffles its bits in a different order from 2.x
-static const uint8_t s_sp3Encoding[8] = {
+static const DRAM_ATTR uint8_t s_sp3Encoding[8] = {
   1<<3, 1<<1, 1<<2, 1<<0, 1<<4, 1<<5, 1<<6, 1<<7
 };
 
@@ -86,7 +90,14 @@ static uint8_t sp3NextSector(const uint8_t cmd[3], uint8_t s)
 }
 
 
-bool IECBusHandler::spindleV3WriteByte(uint8_t b, uint32_t timeoutMs)
+// IRAM is nearly full on the original ESP32
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#define SP3_WRITE_FUNC(name) name
+#else
+#define SP3_WRITE_FUNC(name) RAMFUNC(name)
+#endif
+
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WriteByte)(uint8_t b, uint32_t timeoutMs)
 {
   for(uint8_t i=0; i<8; i+=2)
     {
@@ -97,7 +108,7 @@ bool IECBusHandler::spindleV3WriteByte(uint8_t b, uint32_t timeoutMs)
       if( i & 2 )
         { if( !fastWaitATN(LOW, timeoutMs) ) return false; }
       else
-        { if( !fastWaitATN(HIGH, 0) ) return false; }
+        { if( !fastWaitATN(HIGH, timeoutMs) ) return false; }
 
       writePinCLK (o & 1);
       writePinDATA(o & 2);
@@ -107,25 +118,80 @@ bool IECBusHandler::spindleV3WriteByte(uint8_t b, uint32_t timeoutMs)
 }
 
 
+// Offer the next unit and wait for the computer to take it. Returns with
+// interrupts off: the computer reads the first bits about 45us after it
+// releases ATN. It may still be decrunching, hence no timeout.
+//
+// If it wants another job instead, it leaves DATA alone and pulls CLK. It
+// pulls ATN again after about 40us and then takes DATA low as "busy", without
+// checking that it ever changed (a 1541 does that in hardware). So DATA has to
+// go low here and now. CLK high as well means a reset: returns false.
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WaitComputer)(bool &async)
+{
+  async = false;
+  noInterrupts();
+  timer_reset();
+  writePinDATA(HIGH);
+  if( !fastWaitATN(HIGH, 0) ) return false;
+  delayMicrosecondsISafe(5);
+  timer_reset();
+
+  if( readPinDATA() )
+    {
+      if( readPinCLK() ) return false;
+      writePinDATA(LOW);
+      async = true;
+    }
+
+  return true;
+}
+
+
+// The unit's length, its bytes from the last to the first, and the status. The
+// computer never waits: it reads the lines about 14us after each ATN edge,
+// the status included, so nothing in here may have to come from flash first.
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3SendUnit)(const uint8_t *unit, uint8_t len, bool chain, bool more)
+{
+  if( !clockedWriteByte(len, 1000) ) return false;
+
+  while( len>0 )
+    if( !spindleV3WriteByte((uint8_t)(unit[--len] ^ 0x7F), 1000) ) return false;
+
+  if( !fastWaitATN(HIGH, 1000) ) return false;
+  writePinDATA(!more);
+  writePinCLK(!chain);
+
+  if( !fastWaitATN(LOW, 1000) ) return false;
+  writePinDATA(LOW);
+  writePinCLK(HIGH);
+  return true;
+}
+
+
 // A SEVEN-bit job number, clocked on ATN with CLK carrying the data, most
 // significant bit first. Returns 0x80 on timeout, which no real job number is.
-uint8_t IECBusHandler::spindleReceiveJobNo()
+// Each bit is on CLK for only about 40us, hence no interrupts.
+uint8_t SP3_WRITE_FUNC(IECBusHandler::spindleReceiveJobNo)()
 {
   uint8_t b = 0;
+
+  noInterrupts();
+  timer_reset();
 
   for(uint8_t i=7; i!=0; i--)
     {
       writePinDATA(HIGH);
 
-      if( !fastWaitATN(HIGH, 0) ) return 0x80;
+      if( !fastWaitATN(HIGH, 0) ) { interrupts(); return 0x80; }
       delayMicrosecondsISafe(2);
 
       b = (uint8_t)((b << 1) | (readPinCLK() ? 0 : 1));
       writePinDATA(LOW);
 
-      if( !fastWaitATN(LOW, 1000) ) return 0x80;
+      if( !fastWaitATN(LOW, 1000) ) { interrupts(); return 0x80; }
     }
 
+  interrupts();
   return b;
 }
 
@@ -162,6 +228,28 @@ uint8_t IECBusHandler::spindleCopyCR(Spindle3Session &s)
 }
 
 
+// The computer asks for a postponed unit by pulling CLK. The demo is running
+// meanwhile, so this can take any time, but ATN stays low throughout: once it
+// goes high the computer was reset, which not every cable or board shows on
+// the RESET line.
+bool IECBusHandler::spindleV3WaitRequest()
+{
+  uint32_t start = micros();
+
+  while( readPinCLK() )
+    {
+      if( !isResetPinIdle() ) return false;
+
+      if( !readPinATN() )
+        start = micros();
+      else if( (micros()-start) > 1000 )
+        return false;
+    }
+
+  return true;
+}
+
+
 // Send either the regular units out of the sector buffer or the postponed ones
 // out of ppUnits. Sets s.async when the computer interrupts with a request.
 bool IECBusHandler::spindleSendUnits(Spindle3Session &s, uint8_t pos, bool pp)
@@ -175,45 +263,26 @@ bool IECBusHandler::spindleSendUnits(Spindle3Session &s, uint8_t pos, bool pp)
 
       pos = (uint8_t)(pos - unitLen);
 
-      if( pp )
-        while( readPinCLK() )
-          if( !isResetPinIdle() ) return false;
+      if( pp && !spindleV3WaitRequest() ) return false;
 
-      writePinDATA(HIGH);
-      if( !fastWaitATN(HIGH, 0) ) return false;
-      delayMicrosecondsISafe(2);
-
-      if( readPinDATA() ) { s.async = true; return true; }   // async or reset
+      if( !spindleV3WaitComputer(s.async) ) { interrupts(); return false; }
+      if( s.async ) { interrupts(); return true; }
 
       // a "chain head" is a postponed unit of length 2; otherwise the computer
       // releasing CLK is what asks for the status
       bool chain = (pp && unitLen==2) || readPinCLK();
 
-      noInterrupts();
-      bool ok = clockedWriteByte(unitLen, 1000);
-
-      while( ok && unitLen>0 )
-        {
-          unitLen--;
-          uint8_t b = data[pos + unitLen];
-          s.jobCrc = iecCrc16Update(s.jobCrc, b);
-          ok = spindleV3WriteByte((uint8_t)(b ^ 0x7F), 2500);
-        }
-
-      if( ok ) ok = fastWaitATN(HIGH, 0);
-
+      const uint8_t *unit = data + pos;
+      uint8_t len = unitLen;
       unitLen = (pos>1) ? data[--pos] : 0;
 
-      writePinCLK(!chain);
-      // DATA means "more follows", except on the last unit of a job
-      writePinDATA(unitLen==0 && pp && (s.nextCmd[0] & SP3_CMD_NEWJOB));
+      // DATA means "no more", which only the last unit of a job says
+      bool more = !(unitLen==0 && pp && (s.nextCmd[0] & SP3_CMD_NEWJOB));
+      bool ok = spindleV3SendUnit(unit, len, chain, more);
       interrupts();
-
       if( !ok ) return false;
-      if( !fastWaitATN(LOW, 1000) ) return false;
 
-      writePinDATA(LOW);
-      writePinCLK(HIGH);
+      while( len>0 ) s.jobCrc = iecCrc16Update(s.jobCrc, unit[--len]);
 
       if( s.blockDelay>0 ) delay(s.blockDelay);
     }
@@ -275,8 +344,9 @@ bool IECBusHandler::runSpindleV3Loader()
                       memcpy(s.nextId, m_buffer+0xF9, SP3_SIDE_ID_LEN);
                     }
 
+                  // go on with the continuation record in here: it has the
+                  // command for track 1
                   s.track = 1;
-                  restart = true;
                   break;
 
                 case SP3_FLIP_SECTOR:
@@ -328,12 +398,9 @@ bool IECBusHandler::runSpindleV3Loader()
           s.async = false;
           if( !spindleSendUnits(s, unitStart, false) ) goto done;
 
-          if( readPinDATA() )
+          if( s.async )
             {
-              if( readPinCLK() ) goto done;   // reset
-
               // abandon this transfer and go read the async sector
-              writePinDATA(LOW);
               s.track = SP3_INIT_TRACK;
               sp3FakeCommand(s.cmd, SP3_ASYNC_SECTOR);
               restart = true;
@@ -346,7 +413,17 @@ bool IECBusHandler::runSpindleV3Loader()
       if( restart ) continue;
 
       // the postponed units close the job; copyCR() guarantees at least one
+      s.async = false;
       if( !spindleSendUnits(s, SP3_PP_LEN-1, true) ) goto done;
+
+      // This is where the computer sits between jobs, so it is also where a
+      // request for another job is most likely to come in.
+      if( s.async )
+        {
+          s.track = SP3_INIT_TRACK;
+          sp3FakeCommand(s.cmd, SP3_ASYNC_SECTOR);
+          continue;
+        }
 
       switch( s.nextCmd[0] & (SP3_CMD_NEXTTRACK|SP3_CMD_ONDEMAND) )
         {

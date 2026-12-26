@@ -150,6 +150,16 @@ int WiFiManager::start()
         printf("MAC Address: %s\r\n", _mac_to_string(macStr, mac));
     }
 
+    // Disabled ([WiFi] enabled=0) is a choice the user made: boot still needs
+    // the netif, the event loop and the driver set up above (Ethernet, the
+    // SessionBroker and network drives use them), but the radio stays off
+    // until WIFI:ENABLE or "wifi enable" turns it on.
+    if (!Config.get_wifi_enabled())
+    {
+        Debug_printf("WiFi is disabled: not starting the radio\r\n");
+        return 0;
+    }
+
     // TODO: Provide way to change WiFi region/country?
     // Default is to automatically set the value based on the AP the device is talking to
 
@@ -216,6 +226,12 @@ int WiFiManager::start()
 // Attempts to connect using information in Config (if any)
 int WiFiManager::connect()
 {
+    // As join(): don't turn WiFi back on behind a disable.
+    if (!Config.get_wifi_enabled())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
     if (Config.have_wifi_info()) {
         _all_stored_failed = false;
         _stored_index = 0;
