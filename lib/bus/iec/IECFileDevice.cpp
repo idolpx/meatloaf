@@ -421,6 +421,14 @@ uint8_t IECFileDevice::read(uint8_t *buffer, uint8_t bufferSize)
 {
   processPending();
 
+  // a failed open leaves the channel marked with -128; reading it would
+  // only reach the drive's "unopened channel" path
+  if( m_channel>=15 || m_readBufferLen[m_channel]==-128 )
+    {
+      m_eoi = true;
+      return 0;
+    }
+
   uint8_t res = 0;
 
   // get data from our own 2-byte buffer (if any)

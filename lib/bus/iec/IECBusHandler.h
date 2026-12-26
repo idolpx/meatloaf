@@ -543,9 +543,9 @@ class IECBusHandler
 #endif
 
 #if defined(IEC_FP_KRILL) && defined(IEC_IMPL_SOFTLOAD)
-  bool krillReadByte(uint8_t rxtx, uint8_t &data);
+  bool krillReadByte(uint8_t rxtx, uint8_t &data, bool atnData = false);
   bool krillSendByte(uint8_t rxtx, uint8_t b);
-  bool krillLoadDrivecode(uint8_t rxtx);
+  bool krillLoadDrivecode(uint8_t rxtx, uint8_t variant);
   int16_t krillReadFilename(uint8_t rxtx, uint8_t variant, char *name,
                             uint8_t maxLen, bool firstFile);
   void krillBlockHeader(uint8_t variant, uint8_t bi, uint8_t lastUsed,

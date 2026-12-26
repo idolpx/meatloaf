@@ -402,6 +402,10 @@ protected:
   virtual uint8_t sectorsPerTrack(uint8_t track);
   virtual uint8_t imageType();
   virtual uint32_t mediaGeneration() { return m_mediaGeneration; }
+#if defined(IEC_FP_KRILL)
+  virtual bool krillDriveCheck();
+  virtual bool krillDriveCheckProbe();
+#endif
 #endif
 #endif
 
