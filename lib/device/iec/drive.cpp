@@ -3591,6 +3591,29 @@ uint8_t iecDrive::sectorsPerTrack(uint8_t track)
 }
 
 
+#if defined(IEC_FP_KRILL)
+// drvchkme: the M-E program complements the byte at $0300, which the host
+// reads back with M-R (sd2iec answers with a custom magic value instead).
+bool iecDrive::krillDriveCheck()
+{
+    uint8_t v = 0;
+    if ( m_memory.read(0x0300, &v, 1) != 1 ) return false;
+    v = (uint8_t)~v;
+    m_memory.write(0x0300, &v, 1);
+    return true;
+}
+
+// The installer's second M-E probe leaves $0300 = $7F when executed on a
+// 1541; the host only checks that bit 7 is clear.
+bool iecDrive::krillDriveCheckProbe()
+{
+    uint8_t v = 0x7F;
+    m_memory.write(0x0300, &v, 1);
+    return true;
+}
+#endif
+
+
 uint8_t iecDrive::imageType()
 {
     if ( m_vdrive != nullptr )
