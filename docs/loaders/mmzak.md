@@ -1,6 +1,6 @@
 # Maniac Mansion / Zak McKracken (MMZak)
 
-**Status:** Fixed on branch `fix/mmzak-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested against Maniac Mansion and Zak McKracken during the loader loop; commits `8e9b428d` and `d1c30315`, 2026-12-21. Re-verified on `fix/all-protocols` 2026-12-25 (Maniac Mansion Side A character select).
+**Status:** Fixed on branch `fix/mmzak-loader`, merged into combined branch `fix/all-protocols` (2026-12-25; originally based on `9f89f6f8`, before PR #113). Hardware-tested against Maniac Mansion and Zak McKracken during the loader loop; commits `8e9b428d` and `d1c30315`, 2026-12-21. Re-verified on `fix/all-protocols` 2026-12-25: Maniac Mansion Side A and Side B ran with write protection off and neither disk image changed; Zak McKracken passed its insert-Side-1 prompt with `zakm3.d64` selected as Side 1. Short C64 reset pulses now end the loader session.
 **Family:** software session loader (block server) | **Source:** `lib/bus/iec/protocol/mmzak.cpp` | **Branch:** `fix/mmzak-loader` (merged into `fix/all-protocols`)
 
 ## Detection
@@ -23,7 +23,7 @@
   - anything else: send error marker `0x01 0x11`.
 - `0x01` is the marker byte: a data byte equal to `0x01` is sent twice. The error marker is `0x01 0x11`; a good end is `0x01 0x81`.
 - Byte transfer is handshake-clocked, two bits per CLK cycle, most significant first, with a 3 us sample delay; no absolute timing.
-- `mmzakWaitCLK`, `transmitMMZakByte` and `receiveMMZakByte` are `RAMFUNC`; `mmzakResetHeld`, `transmitMMZakError`, sector routines and `runMMZakLoader` are in flash. `mmzakWaitCLK` calls the shared filtered `isResetPinIdle()` in IRAM first and only calls the flash `mmzakResetHeld()` slow path when RESET appears low, which recovered 201 bytes of IRAM for the combined branch.
+- `mmzakWaitCLK`, `transmitMMZakByte` and `receiveMMZakByte` are `RAMFUNC`; `transmitMMZakError`, sector routines and `runMMZakLoader` are in flash. The transfer and idle waits check the shared filtered `isResetPinIdle()` directly, so a C64 reset pulse ends the loader at once. An earlier 2 ms `mmzakResetHeld()` debounce ignored the U64's short reset pulse and left the session on the bus.
 - On exit the loader releases both lines, restores the ATN interrupt and calls `atnRequest()` if ATN is asserted.
 
 ## Current state and history
@@ -42,22 +42,29 @@
     - Small cleanups in `mmzak.cpp` (remove a redundant read result variable and initializers).
 - Test media: `/sd/loaders/mmzm` contains Maniac Mansion Side A/B and `SideA.backup.d64`, plus four Zak McKracken disks. The backup was made because a run before write protect executed the game's `N:` command and formatted the disk.
 - The branch was merged into `fix/all-protocols` on 2026-12-25; its base is `9f89f6f8`, so `git diff main..fix/mmzak-loader` shows unrelated reverse changes from later `main` commits. Note that the branch's diff also appears to revert PR #113 files for that reason; only the two commits above are its work.
-- Re-verified on `fix/all-protocols` on 2026-12-25 with `/sd/loaders/mmzm/Maniac-Mansion-SideA-FISS-KGAH.d64` after `W-1` and RUN: passed the cracktro with SPACE and reached the Maniac Mansion character-select screen, with no new source changes (log `/tmp/runs/mm_after_space.log`, screenshot `/tmp/runs/mm_after_s20.png`, temporary).
+- Earlier `fix/all-protocols` verification on 2026-12-25 (with `W-1`) passed the cracktro with SPACE and reached the Maniac Mansion character-select screen (log `/tmp/runs/mm_after_space.log`, screenshot `/tmp/runs/mm_after_s20.png`, temporary).
+- On `fix/all-protocols` on 2026-12-25:
+  - Removed the 2 ms `mmzakResetHeld()` debounce and its declaration (commit `cb3a529c`). The extra debounce ignored short U64 reset pulses: the loader stayed active, the drive `reset()` calls did not run, and the next boot was stuck on the bus. With the change, a U64 reset logs `iecDrive::reset(#8..#15,#30)` and ends the session.
+  - Decoded the Maniac Mansion format check. The FISS cracktro at `$080D` copies the payload from `$08AE` down to `$0801`, sums it up to the loaded end pointer, and requires the sum to be `$C2` and the KERNAL load/verify flag `$9D` to be 0. On failure it opens command channel 15 and sends `N: ` (format). The D64 zero-block size walk makes `MANIAC MANSION` load all 7,821 bytes and `MM1` all 38,718 bytes; the computed sum is `$C2`. Tested after a clean reset with write protection off (no `W-0` or `W-1`) and the other IEC devices active: reached character select, pressed START, swapped to Side B with `cd`, and reached the mansion intro. The serial log had no `N:`/`cmdNew`, and both Side A and Side B SHA-256 hashes were unchanged.
+  - Mapped the Zak images. The insert-Side-1 prompt compares the first byte of track 1 sector 0 with `'1'` (`$31`): `zakm3.d64` has `$31` (Side 1), `zakm4.d64` has `$32` (Side 2), `zakm1.d64` is the Boot Disk (`$01`), and `zakm2.d64` ("FILES ZAK MCKRAK", `$5A`) does not have the `'1'` byte and is not accepted (inferred from the side check; not hardware-tested). Swapping drive 8 to `zakm3.d64` (with `use 8` and `cd`, or `mount 8 /sd/loaders/mmzm/zakm3.d64`) and pressing joystick fire on port 1 advances to the Lucasfilm intro. `cd` alone changes only the console path; run `use 8` first so the drive follows the new image. Tested from a clean reset by both swap paths, with no format command and no image change.
 
 ## Known issues, fixes tried, and next steps
 
-- Tried and fixed: disk A's `N:` format (write protect), exact file size when directory block count is zero, `U3` startup dispatch, long pauses killing the session via RESET noise, U jumps being claimed by catch-all rows.
-- Write protect is runtime-only and per drive; `m_writeProtected` is not persisted. Coordinate with `feature/vms-write-protect` (separate branch, not on `main`) before merging both.
+- Tried and fixed: disk A's `N:` format (write protection and the zero-block file size that makes the cracktro check pass), `U3` startup dispatch, long pauses killing the session, U jumps being claimed by catch-all rows, and the 2 ms reset debounce that ignored short reset pulses.
+- Maniac Mansion no longer needs `W-1` to pass its check; keep `W-1`/`W-0` for saving and general write protection. Write protect is runtime-only and per drive; `m_writeProtected` is not persisted. Coordinate with `feature/vms-write-protect` (separate branch, not on `main`) before merging both.
 - The write-protect checks were added across many DOS commands; each path should be re-checked for gaps (VDrive, `link:`, `partition:dump`, tape `T-I` were mentioned during review). Commit `d1c30315` followed a review, but no automated test covers these paths.
-- No regression run is recorded after the branch commits in the repository; the test images and backup are the evidence trail.
-- Next: rebase onto current `main`, resolve overlap with the write-protect branch, re-test Maniac Mansion Side A/B and Zak McKracken disk changes, then merge.
+- Next: test Side B saves and the Zak Side 2 swap (`zakm4.d64`), then rebase onto current `main`, resolve overlap with the write-protect branch, and merge.
 
 ## Test media and references
 
 - `/sd/loaders/mmzm`:
-  - `Maniac-Mansion-SideA-FISS-KGAH.d64`
-  - `Maniac-Mansion-SideB-FISS-KGAH.d64`
+  - `Maniac-Mansion-SideA-FISS-KGAH.d64` (Side 1, T1/S0 starts `31 0A`)
+  - `Maniac-Mansion-SideB-FISS-KGAH.d64` (Side 2, T1/S0 starts `32 01`)
   - `Maniac-Mansion-SideA-FISS-KGAH.backup.d64`
-  - `Zak McKracken & The Alien Mindbenders (Lucasfilm)(Disk 1 of 4)[cr esi-ss].d64` through `(Disk 4 of 4)`.
+  - `zakm1.d64` — Boot Disk (T1/S0 starts `01 0A`)
+  - `zakm3.d64` — Game Disk Side 1 (T1/S0 starts `31 0A`)
+  - `zakm4.d64` — Game Disk Side 2 (T1/S0 starts `32 01`)
+  - `zakm2.d64` — "FILES ZAK MCKRAK" (T1/S0 starts `5A C3`); not Side 1 (inferred from T1/S0; not hardware-tested).
+  - The four Zak images are from the ESI four-disk set; the game sides are `zakm3.d64` and `zakm4.d64`, not the two lowest-numbered files.
 - sd2iec: `src/fl-mmzak.c`.
 - Meatloaf notes: `AGENTS.md` entries on MMZak/CLK-clocked loaders and the per-drive write-protect work.
