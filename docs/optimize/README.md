@@ -1,0 +1,127 @@
+# Optimization summary
+
+Status: 2026-12-26. Reference board: `freenove-esp32-s3-wroom-1` (10,485,760 B Flash,
+327,680 B RAM). All numbers are from release builds with `build_type = release` and
+`--disable-auto-clean`.
+
+The work has two parts:
+
+- **Layer cleanups** on strings, encoding, text, parsers and IEC code. They are on the
+  `phase3-size-cleanup` line (17 commits after `5a1022b0`, ending at `8d7c217d`) and cut
+  the design baseline from 4,741,097 B to 4,642,261 B of Flash.
+- **Ten component optimizations**, one commit on each `opt/<component>` branch, all based
+  on `8d7c217d`. Each was measured on its own release build. Detail files are in this
+  folder.
+
+## Overall result
+
+| Milestone | Commit | Flash (B) | Delta (B) | RAM (B) |
+| --- | --- | ---: | ---: | ---: |
+| Design baseline (2026-12-23) | - | 4,741,097 | - | 102,892 |
+| Phase 1 end: strings and encoding | `b549cea5` | 4,735,849 | −5,248 | 102,884 |
+| Phase 2 end snapshot: text and CRC-32 | `ea59f159` | 4,646,117 | −89,732 | 102,884 |
+| Console SQL cut (fresh build) | `5a1022b0` | 4,645,333 | −784 | 102,884 |
+| Phase 3 end: hot paths (review cut) | `5e36d382` | 4,642,833 | −2,500 | 102,884 |
+| Layer 6 end: IEC and fast-loader | `8d7c217d` | 4,642,261 | −572 | 102,884 |
+| **Layer work total** | `8d7c217d` | **4,642,261** | **−98,836** | **102,884** |
+| Component branches, sum of deltas | ten branches | - | **−295,644** | - |
+
+- Layer work: Flash 4,741,097 → 4,642,261 B (−98,836 B, −2.1 %); RAM 102,892 → 102,884 B
+  (−8 B). `.iram0.text` stays at 120,819 B; `.dram0.data` (55,676 B) and `.dram0.bss`
+  (47,208 B) are unchanged.
+- Component branches: the ten measured deltas add up to −295,644 B (288.7 KiB). Layer work
+  plus this sum is −394,480 B (385.2 KiB) from the design baseline (−8.3 %). This is an
+  arithmetic estimate only: the ten component branches are separate and no image with all
+  of them combined has been built yet.
+- Rebuilds of the same tree can move the total by hundreds of bytes (about 1.6 KB in the
+  zstd rebuild) because of link-order drift. Treat small deltas as approximate.
+- At the time of writing, the layer line is not merged into `main` and no component branch
+  is merged.
+
+## Layer cleanups
+
+| Phase | Scope | End commit | Flash end (B) | Delta (B) |
+| --- | --- | --- | ---: | ---: |
+| 1 | strings and encoding, shared base64, SHA-1, ROM MD5 | `b549cea5` | 4,735,849 | −5,248 |
+| 2 | nlohmann assert text, console SQL, ROM CRC-32 | `5a1022b0` | 4,645,333 | −90,516 |
+| 3 | `mstr` helpers, URL parser, path and stream open hot paths | `5e36d382` | 4,642,833 | −2,500 |
+| 4 (layer 6) | IEC open/directory formatting, fast-loader tables and helpers | `8d7c217d` | 4,642,261 | −572 |
+| **Total** | | `8d7c217d` | **4,642,261** | **−98,836** |
+
+Phase 2 is the `ea59f159` snapshot (4,646,117 B, −89,732 B) plus the console SQL cut at
+`5a1022b0` (4,645,333 B on the fresh phase 3 baseline build, −784 B).
+
+- **Phase 1, strings and encoding (`3cc8e322` → `b549cea5`).** `mstr::toHex` builds its
+  result directly; `mstr::urlEncode` and `urlDecode` drop `stringstream` and temp buffers;
+  duplicate `toLower`/`trim` helpers are merged into `mstr`; string helpers take
+  `const&`; ws and adb use the shared base64 encoder; ws SHA-1 uses mbedtls on the device;
+  the config hash and `Hash` use ESP ROM MD5.
+- **Phase 2, text and CRC-32 (`5a1022b0`).** nlohmann `JSON_ASSERT` aborts without the
+  `__PRETTY_FUNCTION__` assert text, removing about 81 KB of assert strings from
+  `.flash.rodata`; repeated SQL fragments in the locate console commands are shared; the
+  console status table no longer builds SQL strings at runtime; PNG and P64 CRC-32 use
+  `esp_rom_crc32_le`.
+- **Phase 3, hot paths (`3eb33189` → `5e36d382`).** `mstr` split/join, prefix/suffix
+  compare and wildcard matching avoid temporary strings and heap arrays;
+  `openStreamWithCache` drops an unconditional URL dump; `MFSOwner::File` skips path
+  copies; `PeoplesUrlParser` and URL lookup remove copies, vector splits and duplicate
+  canonicalization.
+- **Phase 4, layer 6, IEC and fast-loader (`b4c8e8d5` → `8d7c217d`).** Open parsing takes
+  a `string_view`; directory and NFO line formatting makes fewer copies; the fast-loader
+  handler table drops two unreachable 0x0205 rows and eight repeated claim blocks use one
+  flash-resident helper; Punycode skips invalid UTF-8 instead of emitting NUL; dead guards
+  and a redundant parse flag are removed. Timed IRAM byte loops are not touched
+  (`.iram0.text` stays 120,819 B). Characterisation tests were added for OPEN parsing and
+  fast-loader rows.
+
+No layer build was flashed to hardware. C64 checks are pending.
+
+## Component optimizations
+
+| Component | Branch / commit | Change | Flash delta | Detail |
+| --- | --- | --- | ---: | --- |
+| mlff | `opt/mlff` `46b65471` | shared NVS setup, merged prints | −52 B | [mlff.md](mlff.md) |
+| ps2 | `opt/ps2` `36b69e36` | 95-entry typing table, shared mouse helpers | −1,256 B | [ps2.md](ps2.md) |
+| gumbo-query | `opt/gumbo-query` `bf5a8bca` | const references, append matches in place | −796 B | [gumbo-query.md](gumbo-query.md) |
+| tapclean | `opt/tapclean` `bc61eddb` | smaller loader tables, no report text in embedded build | −10,476 B | [tapclean.md](tapclean.md) |
+| libarchive | `opt/libarchive` `c2e5ba01` | dead NFD path and program-filter code removed on ESP32 | −13,968 B | [libarchive.md](libarchive.md) |
+| gumbo | `opt/gumbo` `99130544` | sorted character-reference table with binary search | −138,396 B | [gumbo.md](gumbo.md) |
+| zstd | `opt/zstd` `2355c025` | one Huffman decoder and one sequence decoder | −20,080 B | [zstd.md](zstd.md) |
+| mdns | `opt/mdns` `76790d86` | component built with `-Os` | −2,284 B | [mdns.md](mdns.md) |
+| libssh | `opt/libssh` `01d37e0c` | packed ed25519 base-point table | −81,460 B | [libssh.md](libssh.md) |
+| expat | `opt/expat` `fea9ff1a` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | [expat.md](expat.md) |
+| **Total** | | | **−295,644 B** | |
+
+- Each branch's parent is a fresh release build of `8d7c217d`. The parent totals in the
+  detail files vary between 4,641,969 B and 4,642,509 B because of link-order drift.
+- The recorded branch measurements show no growth in Flash, RAM or `.iram0.text`. zstd and
+  mdns show 8 B less BSS alignment padding; the other eight show RAM unchanged.
+- Trade-offs: mDNS may run a little slower; expat XML parsing is slower (about 1.4× the
+  old time on a 1.6 MB WebDAV response on the host); libssh signing is slightly slower;
+  zstd large literal blocks and long histories may decode a little slower.
+- Verification: `native/test_html_query` passes for gumbo-query. gumbo, zstd, libssh and
+  expat were checked with host differential tests against the old code. No component was
+  flashed to hardware; C64 not checked.
+
+## Constraints and method
+
+- No release growth in Flash, RAM, `.iram0.text` or IRAM fast-loader symbol sizes; C64
+  behavior must stay the same.
+- Every component task was built as a release build for `freenove-esp32-s3-wroom-1` with
+  `--disable-auto-clean`; `platformio.ini` line 124 was restored to
+  `build_type = debug ;debug ;release` after measurements.
+- Totals alone can mislead when the linker changes order. The component tasks also compare
+  sections and symbols, and state the link-order drift separately.
+- Workflow and levers are in [doc/OPTIMIZE.md](../../doc/OPTIMIZE.md). The design and phase
+  plans are in `docs/superpowers/`.
+
+## Related documents
+
+- [doc/OPTIMIZE.md](../../doc/OPTIMIZE.md): how to measure, choose levers, verify and commit
+  component optimizations.
+- [Design: code size and cleanup](../../docs/superpowers/specs/2026-12-24-code-size-and-cleanup-design.md):
+  baseline, goals, constraints and layers.
+- Phase plans on `main`: [phase 1](../../docs/superpowers/plans/2026-12-24-code-size-cleanup-phase1.md)
+  and [phase 2](../../docs/superpowers/plans/2026-12-24-code-size-cleanup-phase2.md).
+  The phase 3 and phase 4 plans (`2026-12-24-code-size-cleanup-phase3.md` and
+  `phase4.md`) are on the `phase3-size-cleanup` branch.
