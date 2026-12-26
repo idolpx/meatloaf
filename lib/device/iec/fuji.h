@@ -173,6 +173,9 @@ protected:
     scan_result_t net_scan_result(int scan_num);
     void net_scan_result_basic();
     void wifi_basic();
+    // The status numbers WIFI and SETSSID answer with (see wifi_basic()).
+    enum { WIFI_OK = 0, WIFI_BAD_ARGS = 1, WIFI_NOT_FOUND = 2, WIFI_NOT_CONNECTED = 3, WIFI_DISABLED = 4 };
+    void basic_answer(int code, const std::string &fields);
     void net_scan_result_raw();
 
     // 0xFB
