@@ -9,9 +9,10 @@ The work has two parts:
 - **Layer cleanups** on strings, encoding, text, parsers and IEC code. They are on the
   `phase3-size-cleanup` line (17 commits after `5a1022b0`, ending at `8d7c217d`) and cut
   the design baseline from 4,741,097 B to 4,642,261 B of Flash.
-- **Ten component optimizations**, one commit on each `opt/<component>` branch, all based
-  on `8d7c217d`. Each was measured on its own release build. Detail files are in this
-  folder.
+- **Eleven component optimizations**. Ten are one commit each on `opt/<component>`
+  branches based on `8d7c217d`; libnfs is one commit on `opt/libnfs`, based on the layer
+  work rebased onto `main` (which has newer changes after `8d7c217d`). Each was measured
+  on its own release build. Detail files are in this folder.
 
 ## Overall result
 
@@ -24,15 +25,16 @@ The work has two parts:
 | Phase 3 end: hot paths (review cut) | `5e36d382` | 4,642,833 | −2,500 | 102,884 |
 | Layer 6 end: IEC and fast-loader | `8d7c217d` | 4,642,261 | −572 | 102,884 |
 | **Layer work total** | `8d7c217d` | **4,642,261** | **−98,836** | **102,884** |
-| Component branches, sum of deltas | ten branches | - | **−295,644** | - |
+| Component branches, sum of deltas | eleven branches | - | **−309,540** | - |
 
 - Layer work: Flash 4,741,097 → 4,642,261 B (−98,836 B, −2.1 %); RAM 102,892 → 102,884 B
   (−8 B). `.iram0.text` stays at 120,819 B; `.dram0.data` (55,676 B) and `.dram0.bss`
   (47,208 B) are unchanged.
-- Component branches: the ten measured deltas add up to −295,644 B (288.7 KiB). Layer work
-  plus this sum is −394,480 B (385.2 KiB) from the design baseline (−8.3 %). This is an
-  arithmetic estimate only: the ten component branches are separate and no image with all
-  of them combined has been built yet.
+- Component branches: the eleven measured deltas add up to −309,540 B (302.3 KiB). Layer
+  work plus this sum is −408,376 B (398.8 KiB) from the design baseline (−8.6 %). This is
+  an arithmetic estimate only: the component branches are separate and no image with all
+  of them combined has been built yet. libnfs is measured on a newer `main` base than the
+  other ten branches.
 - Rebuilds of the same tree can move the total by hundreds of bytes (about 1.6 KB in the
   zstd rebuild) because of link-order drift. Treat small deltas as approximate.
 - At the time of writing, the layer line is not merged into `main` and no component branch
@@ -90,18 +92,27 @@ No layer build was flashed to hardware. C64 checks are pending.
 | mdns | `opt/mdns` `76790d86` | component built with `-Os` | −2,284 B | [mdns.md](mdns.md) |
 | libssh | `opt/libssh` `01d37e0c` | packed ed25519 base-point table | −81,460 B | [libssh.md](libssh.md) |
 | expat | `opt/expat` `fea9ff1a` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | [expat.md](expat.md) |
-| **Total** | | | **−295,644 B** | |
+| libnfs | `opt/libnfs` | component built with `-Os`, const null verifier | −13,896 B | [libnfs.md](libnfs.md) |
+| **Total** | | | **−309,540 B** | |
 
-- Each branch's parent is a fresh release build of `8d7c217d`. The parent totals in the
-  detail files vary between 4,641,969 B and 4,642,509 B because of link-order drift.
+- For the ten older branches, the parent is a fresh release build of `8d7c217d`; their
+  parent totals vary between 4,641,969 B and 4,642,509 B because of link-order drift.
+  `opt/libnfs` sits on the layer work rebased on the newer `main`; its fresh parent build
+  measured 4,645,921 B Flash and 103,476 B RAM. The `opt/libnfs` commit hash changes when
+  the branch is rebased on `main`.
 - The recorded branch measurements show no growth in Flash, RAM or `.iram0.text`. zstd and
-  mdns show 8 B less BSS alignment padding; the other eight show RAM unchanged.
+  mdns show 8 B less RAM (BSS alignment padding), libnfs 16 B less; the other eight show
+  RAM unchanged. A later rebuild of gumbo measured 8 B more RAM; see
+  [gumbo.md](gumbo.md).
 - Trade-offs: mDNS may run a little slower; expat XML parsing is slower (about 1.4× the
   old time on a 1.6 MB WebDAV response on the host); libssh signing is slightly slower;
-  zstd large literal blocks and long histories may decode a little slower.
+  zstd large literal blocks and long histories may decode a little slower; libnfs NFS
+  transfers may run a little slower (no timing measured).
 - Verification: `native/test_html_query` passes for gumbo-query. gumbo, zstd, libssh and
-  expat were checked with host differential tests against the old code. No component was
-  flashed to hardware; C64 not checked.
+  expat were checked with host differential tests against the old code. libnfs was checked
+  with a host differential XDR test (5 NFSv3/NFSv4 messages, `-Og` vs `-Os`: identical
+  bytes and decoded fields) with stubbed RPC helpers; it does not test RPC transport or
+  the NFS client. No component was flashed to hardware; C64 not checked.
 
 ## Constraints and method
 
