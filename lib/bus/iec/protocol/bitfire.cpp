@@ -113,18 +113,10 @@ static inline void bitfireFeedWatchdog()
 }
 
 
-// The original ESP32 has about 1.3KB of IRAM left on the tightest boards. The
-// transmit side (clocked.cpp) needs it more: there the computer samples the
-// lines at a fixed time after its own ATN edge.
-#if defined(CONFIG_IDF_TARGET_ESP32)
-#define BF_RECEIVE_FUNC(name) name
-#else
-#define BF_RECEIVE_FUNC(name) RAMFUNC(name)
-#endif
 
 // One bit per edge of the request line, the other line carrying the data.
 // Returns BF_RESET_CMD on abort, which makes the caller's loop exit.
-bool BF_RECEIVE_FUNC(IECBusHandler::receiveBitfireByte)(uint8_t rxtx, uint8_t &data)
+bool RAMFUNC(IECBusHandler::receiveBitfireByte)(uint8_t rxtx, uint8_t &data)
 {
   // The rx/tx names (from sd2iec) say which line carries the DATA bits; the
   // other one is the request/clock line.
