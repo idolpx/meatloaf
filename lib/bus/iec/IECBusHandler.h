@@ -547,7 +547,7 @@ class IECBusHandler
   bool krillSendByte(uint8_t rxtx, uint8_t b);
   bool krillLoadDrivecode(uint8_t rxtx, uint8_t variant);
   int16_t krillReadFilename(uint8_t rxtx, uint8_t variant, char *name,
-                            uint8_t maxLen, bool firstFile);
+                            uint8_t maxLen, bool allowTS);
   void krillBlockHeader(uint8_t variant, uint8_t bi, uint8_t lastUsed,
                         bool eoi, uint8_t hd[2]);
   bool krillSendFile(uint8_t rxtx, uint8_t variant, const char *name,

@@ -172,7 +172,7 @@ bool IECBusHandler::krillLoadDrivecode(uint8_t rxtx, uint8_t variant)
     {
     case IEC_FLV_KRILL_R184: busyAt = 0x386; break;
     case IEC_FLV_KRILL_R186: busyAt = 0x3a3; break;
-    case IEC_FLV_KRILL_R164: busyAt = 0x1c7; break;
+    case IEC_FLV_KRILL_R164: busyAt = 0x435; break;
     case IEC_FLV_KRILL_R146: busyAt = 0x3fb; break;
     case IEC_FLV_KRILL_R58:  busyAt = 0x344; break;
     default:                 busyAt = 0x0F1; break;
@@ -209,7 +209,7 @@ bool IECBusHandler::krillLoadDrivecode(uint8_t rxtx, uint8_t variant)
 // valid track and sector are taken as a block address instead -- see the
 // header comment about the one-character-filename case that misreads.
 int16_t IECBusHandler::krillReadFilename(uint8_t rxtx, uint8_t variant,
-                                         char *name, uint8_t maxLen, bool firstFile)
+                                         char *name, uint8_t maxLen, bool allowTS)
 {
   uint8_t limit = (variant >= IEC_FLV_KRILL_R192) ? (KR_R192_NAME_LENGTH+2) : maxLen;
 
@@ -225,8 +225,9 @@ int16_t IECBusHandler::krillReadFilename(uint8_t rxtx, uint8_t variant,
       if( b==0 ) break;
 
       // A plausible track/sector pair ends the request early. Only <= r146
-      // supports track/sector addressing; later revisions always use names.
-      if( i==1 && firstFile && variant <= IEC_FLV_KRILL_R146 )
+      // supports track/sector addressing; once it starts it stays for the
+      // rest of the session (sd2iec ts_load). Later revisions use names.
+      if( i==1 && allowTS && variant <= IEC_FLV_KRILL_R146 )
         {
           uint8_t t = (uint8_t) name[0], sec = (uint8_t) name[1];
           uint8_t spt = m_currentDevice->sectorsPerTrack(t);
@@ -537,6 +538,7 @@ bool IECBusHandler::runKrillLoader(uint8_t rxtx, uint8_t variant,
   bool reqOnData = (variant==IEC_FLV_KRILL_R159 || variant >= IEC_FLV_KRILL_R184);
   uint16_t fileCrc = 0xFFFF;
   bool firstFile = true;
+  bool tsLoad = false;
   char name[KR_R192_NAME_LENGTH+4];
 
   while( !readPinATN() )
@@ -563,13 +565,14 @@ bool IECBusHandler::runKrillLoader(uint8_t rxtx, uint8_t variant,
       // which is not supported -- see the header comment
       if( variant >= IEC_FLV_KRILL_R186 && !readPinCLK() ) break;
 
-      int16_t len = krillReadFilename(rxtx, variant, name, maxLen, firstFile);
+      int16_t len = krillReadFilename(rxtx, variant, name, maxLen, tsLoad || firstFile);
       if( len < 0 ) break;
 
       // more than 17 bytes can only be r192 announcing a drive-code upload
       if( len > KR_R192_NAME_LENGTH ) break;
 
-      bool byTS = (len==2 && firstFile && variant <= IEC_FLV_KRILL_R146);
+      bool byTS = (len==2 && (tsLoad || firstFile) && variant <= IEC_FLV_KRILL_R146);
+      if( byTS ) tsLoad = true;
       firstFile = false;
 
       if( !krillSendFile(rxtx, variant, name, byTS, fileCrc) ) break;
