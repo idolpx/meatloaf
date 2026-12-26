@@ -34,43 +34,14 @@
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
-#if defined(ESP_PLATFORM)
-#include "esp_timer.h"
-static inline uint32_t mmzakMillis() { return (uint32_t)(esp_timer_get_time() / 1000); }
-#define MMZAK_RESET_LIMIT 2
-#else
-// Called with interrupts off, where millis() does not advance. A bounded
-// loop of pin reads is enough to debounce the reset check.
-static inline uint32_t mmzakMillis()
-{
-  static uint32_t ticks;
-  return ++ticks;
-}
-#define MMZAK_RESET_LIMIT 20000
-#endif
 
 #if defined(IEC_FP_MMZAK) && defined(IEC_IMPL_SOFTLOAD)
-
-// A floating or noisy RESET input must not end the session mid-transfer. Only
-// treat RESET as asserted after the line stays low for 2 ms. Not RAMFUNC:
-// mmzakWaitCLK checks the shared filtered isResetPinIdle() in IRAM first and
-// calls this slow path only when RESET is actually low.
-bool IECBusHandler::mmzakResetHeld()
-{
-  if( isResetPinIdle() ) return false;
-  uint32_t t0 = mmzakMillis();
-  while( !isResetPinIdle() )
-  {
-    if( mmzakMillis() - t0 > MMZAK_RESET_LIMIT ) return true;
-  }
-  return false;
-}
 
 bool RAMFUNC(IECBusHandler::mmzakWaitCLK)(bool state)
 {
   while( readPinCLK()!=state )
     {
-      if( !isResetPinIdle() && mmzakResetHeld() ) return false;
+      if( !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -220,7 +191,7 @@ bool IECBusHandler::runMMZakLoader()
   // wait for the computer to release both lines
   while( !readPinCLK() || !readPinDATA() )
   {
-    if( mmzakResetHeld() ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }
+    if( !isResetPinIdle() ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }
   }
 
   bool done = false;
@@ -235,7 +206,7 @@ bool IECBusHandler::runMMZakLoader()
       // cutscenes), so this wait stays open until the next command or reset.
       while( readPinDATA() )
       {
-        if( mmzakResetHeld() ) { done = true; break; }
+        if( !isResetPinIdle() ) { done = true; break; }
       }
       if( done ) break;
 
