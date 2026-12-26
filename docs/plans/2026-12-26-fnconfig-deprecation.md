@@ -1,4 +1,6 @@
-# fnConfig → mlConfig Deprecation Plan
+fnConfig → mlConfig Deprecation Plan
+
+**Important**: `.config` files (JSON format) are a separate feature from `fnConfig`. This plan deprecates `fnConfig` — the **INI-style** config format (`.ini` files) — and replaces it with `mlConfig`. JSON config files (`config.json`, `devices.json`) are already in use and will continue to be used.
 
 ## Overview
 
@@ -7,7 +9,7 @@ Deprecate `fnConfig` (INI-based config) and replace with `mlConfig` (JSON-based 
 ### Key Constraints
 
 - **Subset migration**: Only actively used fnConfig features need migration
-- **JSON only**: Drop INI-style .config files entirely
+- **JSON only**: JSON config files (`config.json`, `devices.json`) are the target format; no migration of `.config` files is needed
 - **No tool needed**: Users will manually recreate configs if needed
 - **Acceptable breaking changes**: Some structure changes allowed if they improve clarity
 - **Transparent**: Users see no warning; fnConfig removed as soon as replacements exist
