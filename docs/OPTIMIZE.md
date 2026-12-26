@@ -488,7 +488,7 @@ Build the optimized release ELF and compare it with the saved base ELF:
 | `opt/expat` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | XML parsing about 1.4× slower on host |
 | `opt/libnfs` | build with `-Os`, const null verifier | −13,896 B | host XDR test; not on hardware |
 | `opt/libsmb2` | build with `-Os`, sorted error-name table | −16,248 B | host differential test, 201,535 checks |
-| `opt/zlib` | build with `-Os`, byte-wise CRC-32 | −6,804 B | host test incl. `gz*`; CRC-32 4.3×, inflate 1.3× slower on host |
+| `opt/zlib` | build with `-Os`, byte-wise CRC-32 | −6,804 B | host test incl. `gz*`; console check on `fujiloaf-rev0` (debug); CRC-32 4.3×, inflate 1.3× slower on host |
 
 Baselines differ between branches (each branch was measured against its own base; the ten
 older branches used a fresh `8d7c217d` build, and `opt/libnfs`, `opt/libsmb2` and

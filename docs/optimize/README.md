@@ -39,8 +39,8 @@ The work has two parts:
   `main` base than the other ten branches.
 - Rebuilds of the same tree can move the total by hundreds of bytes (about 1.6 KB in the
   zstd rebuild) because of link-order drift. Treat small deltas as approximate.
-- At the time of writing, the layer line is not merged into `main` and no component branch
-  is merged.
+- The layer work (rebased onto `main`) and `opt/zlib` are in local `main`; the other twelve
+  component branches are not merged.
 
 ## Layer cleanups
 
@@ -78,7 +78,9 @@ Phase 2 is the `ea59f159` snapshot (4,646,117 B, −89,732 B) plus the console S
   (`.iram0.text` stays 120,819 B). Characterisation tests were added for OPEN parsing and
   fast-loader rows.
 
-No layer build was flashed to hardware. C64 checks are pending.
+The layer work and `opt/zlib` on `main` were flashed on `fujiloaf-rev0` in a debug build for
+a console-only check (see [zlib.md](zlib.md)). C64 checks are pending. Other component
+branches were not flashed to hardware.
 
 ## Component optimizations
 
@@ -126,7 +128,8 @@ No layer build was flashed to hardware. C64 checks are pending.
   trips at levels 0, 1, 6 and 9 (200 output lines identical), and 28
   `gzopen`/`gzwrite`/`gzread`/`gzseek`/`gztell`/`gzclose` cases at levels 0, 1, 6 and 9
   over sizes from 0 to 200,000 bytes (compressed bytes and read-back data identical, 29
-  output lines). No component was flashed to hardware; C64 not checked.
+  output lines). No C64 test was done; see [zlib.md](zlib.md) for the `fujiloaf-rev0`
+  console check of `opt/zlib` on `main`. The other components were not flashed to hardware.
 
 ## Constraints and method
 
