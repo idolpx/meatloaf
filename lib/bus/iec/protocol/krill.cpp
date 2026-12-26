@@ -414,10 +414,11 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
 
       if( variant >= IEC_FLV_KRILL_R192 )
         {
-          // r192 can ask only whether a file EXISTS, without loading it:
-          // host holds ATN low and sets CLK low before the metadata goes out.
-          // Let the released CLK line rise before sampling it (the ESP32
-          // open-collector emulation otherwise reads its own pull-down).
+          // This check runs before every r192 block. r192 can also ask only
+          // whether a file EXISTS, without loading it: host holds ATN low and
+          // sets CLK low before the metadata goes out. Let the released CLK
+          // line rise before sampling it (the ESP32 open-collector emulation
+          // otherwise reads its own pull-down).
           delayMicrosecondsISafe(20);
           while( !readPinATN() && readPinCLK() )
             if( !isResetPinIdle() ) { ok = false; break; }
