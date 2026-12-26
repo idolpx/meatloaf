@@ -45,10 +45,11 @@ The firmware uses PlatformIO with ESP-IDF 5.5.3 and GCC 14.2.0.
   `freenove-esp32-s3-wroom-1`) select `CONFIG_COMPILER_OPTIMIZATION_DEBUG=y`. Both debug
   and release builds then compile with `-Og`, not `-O2` or `-Os`. A component gets `-Os`
   only when its CMake target asks for it: `opt/expat` adds it in
-  `components/expat/CMakeLists.txt`, and `opt/mdns` adds it in
+  `components/expat/CMakeLists.txt`, `opt/mdns` adds it in
   `components/mdns/CMakeLists.txt` (see
-  `git show opt/mdns:components/mdns/CMakeLists.txt`). Each completed change lives only on
-  its own `opt/<name>` branch, not in the base tree.
+  `git show opt/mdns:components/mdns/CMakeLists.txt`), and `opt/libnfs` and `opt/libsmb2`
+  add it in their component `CMakeLists.txt`. Each completed change lives only on its own
+  `opt/<name>` branch, not in the base tree.
 - `build_type = release` in `platformio.ini` (line 124) selects the release build type. Use
   it for all size measurements.
 - The reference board for size work is `freenove-esp32-s3-wroom-1` (ESP32-S3-WROOM-1-N16R8).
@@ -205,11 +206,11 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `lib/device` | 94,542 | first-party source |
 | `lib/bus` | 83,513 | first-party source; IEC timing code is protected |
 | `components/expat` | 77,950 | `opt/expat` done (−26,876 B from its base) |
-| `components/libnfs` | 73,704 | |
+| `components/libnfs` | 73,704 | `opt/libnfs` done (−13,896 B from its base) |
 | `lib/vdrive` | 71,117 | first-party source |
 | `lib/console` | 68,021 | first-party source |
 | `components/wpa_supplicant` | 66,438 | |
-| `components/libsmb2` | 60,700 | |
+| `components/libsmb2` | 60,700 | `opt/libsmb2` done (−16,248 B from its base) |
 | `components/zstd` | 59,794 | `opt/zstd` done (−20,080 B from its base) |
 | `lib/www` | 37,384 | first-party source |
 | `components/mdns` | 34,144 | `opt/mdns` done (−2,284 B from its base) |
@@ -221,8 +222,10 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 
 The remaining `opt/<component>` branches already exist at `8d7c217d` with no commits:
 ArduinoJson, afpfs-ng, bzip2, esp32-I2Cbus, esp_littlefs, fsplib, hagl, hagl_esp_mipi,
-hagl_hal, led_strip, libiscsi, liblzma, libnfs, libsmb2, lz4, lzma, monocypher, nlohmann,
-openai, retropixels, sqlite3, st7789, tjpgd3, zlib.
+hagl_hal, led_strip, libiscsi, liblzma, lz4, lzma, monocypher, nlohmann, openai,
+retropixels, sqlite3, st7789, tjpgd3, zlib. The completed `opt/libnfs` and `opt/libsmb2`
+branches are rebased on `main` instead; see
+[docs/optimize/README.md](../docs/optimize/README.md).
 
 ## Choose a lever
 
@@ -483,9 +486,14 @@ Build the optimized release ELF and compare it with the saved base ELF:
 | `opt/mdns` | component built with `-Os` | −2,284 B | may run a little slower |
 | `opt/libssh` | packed ed25519 base-point table | −81,460 B | signing slightly slower |
 | `opt/expat` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | XML parsing about 1.4× slower on host |
+| `opt/libnfs` | build with `-Os`, const null verifier | −13,896 B | rebased on `main`; host XDR test; not on hardware |
+| `opt/libsmb2` | build with `-Os`, sorted error-name table | −16,248 B | rebased on `main`; host differential test, 201,535 checks |
 
-Baselines differ slightly between branches (each branch starts from its own base); the
-deltas above are the measured deltas recorded in each commit message.
+Baselines differ between branches (each branch starts from its own base; `opt/libnfs` and
+`opt/libsmb2` sit on the layer work rebased on `main`, so their base is
+4,645,921 B Flash and 103,476 B RAM); the deltas above are the measured deltas recorded
+in each commit message. The detail files and the current totals are in
+[docs/optimize/README.md](../docs/optimize/README.md).
 
 ## Quick checklist
 

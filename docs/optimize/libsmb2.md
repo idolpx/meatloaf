@@ -40,7 +40,7 @@ Release build, `freenove-esp32-s3-wroom-1`:
   `.iram0.text` (122,471 B) is unchanged.
 - libsmb2 symbols in the ELF: 60,700 → 48,675 B (−12,025 B). `errors.c` 11,067 → 4,949 B;
   `nterror_to_str` 9,793 → 54 B, `nterror_to_errno` 1,274 → 831 B; the name table is
-  4,064 B. All other files shrink by 5,907 B in total with `-Os`.
+  4,064 B. All other files shrink by 5,907 B net with `-Os` (`lib/compat.c` grows 12 B).
 - The rest of the net change is link-order drift: +173 B in libarchive, −384 B in zstd,
   −40 B in libnfs, −8 B in lib/www, and −3,964 B of unnamed literal-pool and alignment
   bytes; −12,025 − 259 − 3,964 = −16,248 B.
