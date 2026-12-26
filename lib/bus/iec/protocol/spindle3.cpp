@@ -90,7 +90,14 @@ static uint8_t sp3NextSector(const uint8_t cmd[3], uint8_t s)
 }
 
 
-bool RAMFUNC(IECBusHandler::spindleV3WriteByte)(uint8_t b, uint32_t timeoutMs)
+// IRAM is nearly full on the original ESP32
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#define SP3_WRITE_FUNC(name) name
+#else
+#define SP3_WRITE_FUNC(name) RAMFUNC(name)
+#endif
+
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WriteByte)(uint8_t b, uint32_t timeoutMs)
 {
   for(uint8_t i=0; i<8; i+=2)
     {
@@ -119,7 +126,7 @@ bool RAMFUNC(IECBusHandler::spindleV3WriteByte)(uint8_t b, uint32_t timeoutMs)
 // pulls ATN again after about 40us and then takes DATA low as "busy", without
 // checking that it ever changed (a 1541 does that in hardware). So DATA has to
 // go low here and now. CLK high as well means a reset: returns false.
-bool RAMFUNC(IECBusHandler::spindleV3WaitComputer)(bool &async)
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WaitComputer)(bool &async)
 {
   async = false;
   noInterrupts();
@@ -143,7 +150,7 @@ bool RAMFUNC(IECBusHandler::spindleV3WaitComputer)(bool &async)
 // The unit's length, its bytes from the last to the first, and the status. The
 // computer never waits: it reads the lines about 14us after each ATN edge,
 // the status included, so nothing in here may have to come from flash first.
-bool RAMFUNC(IECBusHandler::spindleV3SendUnit)(const uint8_t *unit, uint8_t len, bool chain, bool more)
+bool SP3_WRITE_FUNC(IECBusHandler::spindleV3SendUnit)(const uint8_t *unit, uint8_t len, bool chain, bool more)
 {
   if( !clockedWriteByte(len, 1000) ) return false;
 
@@ -164,7 +171,7 @@ bool RAMFUNC(IECBusHandler::spindleV3SendUnit)(const uint8_t *unit, uint8_t len,
 // A SEVEN-bit job number, clocked on ATN with CLK carrying the data, most
 // significant bit first. Returns 0x80 on timeout, which no real job number is.
 // Each bit is on CLK for only about 40us, hence no interrupts.
-uint8_t RAMFUNC(IECBusHandler::spindleReceiveJobNo)()
+uint8_t SP3_WRITE_FUNC(IECBusHandler::spindleReceiveJobNo)()
 {
   uint8_t b = 0;
 
