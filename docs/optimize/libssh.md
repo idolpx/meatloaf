@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/libssh` |
-| Commit | `01d37e0c` `libssh: pack the ed25519 base-point table` |
+| Commit | `libssh: pack the ed25519 base-point table` |
 | Component | `components/libssh/` |
 | Parent | `8d7c217d` |
 

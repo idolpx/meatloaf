@@ -220,12 +220,12 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `components/liblzma` | 21,077 | |
 | `components/bzip2` | 15,482 | |
 
-The remaining `opt/<component>` branches already exist at `8d7c217d` with no commits:
-ArduinoJson, afpfs-ng, bzip2, esp32-I2Cbus, esp_littlefs, fsplib, hagl, hagl_esp_mipi,
-hagl_hal, led_strip, libiscsi, liblzma, lz4, lzma, monocypher, nlohmann, openai,
-retropixels, sqlite3, st7789, tjpgd3, zlib. The completed `opt/libnfs` and `opt/libsmb2`
-branches are rebased on `main` instead; see
-[docs/optimize/README.md](optimize/README.md).
+All 34 `opt/<component>` branches are rebased on `main` and share the same 17 layer
+commits. The 22 branches without a component commit yet (ArduinoJson, afpfs-ng, bzip2,
+esp32-I2Cbus, esp_littlefs, fsplib, hagl, hagl_esp_mipi, hagl_hal, led_strip, libiscsi,
+liblzma, lz4, lzma, monocypher, nlohmann, openai, retropixels, sqlite3, st7789, tjpgd3,
+zlib) sit at that layer tip. The 12 completed branches add one component commit on top;
+see [docs/optimize/README.md](optimize/README.md).
 
 ## Choose a lever
 
@@ -442,9 +442,9 @@ Build the optimized release ELF and compare it with the saved base ELF:
 
 ## Branch, commit and close-out
 
-- Start from the current optimization base (`phase3-size-cleanup`, currently `8d7c217d`).
-  Use one component per branch, `opt/<component>`. The empty `opt/<component>` branches
-  already exist for the remaining components. Do not put optimization work on `main`.
+- Start from the current optimization base (`main`). Use one component per branch,
+  `opt/<component>`. All `opt/*` branches share the same 17 layer commits on `main`; the
+  empty ones sit at that layer tip. Do not put optimization work on `main`.
 - Keep each commit small and reversible. The commit message records what changed, why, the
   trade-offs, the measured numbers, the verification, and what was not checked.
 - Follow the commit-message rule in `AGENTS.md` (on `main`): no AI agent attribution, no
@@ -486,13 +486,14 @@ Build the optimized release ELF and compare it with the saved base ELF:
 | `opt/mdns` | component built with `-Os` | −2,284 B | may run a little slower |
 | `opt/libssh` | packed ed25519 base-point table | −81,460 B | signing slightly slower |
 | `opt/expat` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | XML parsing about 1.4× slower on host |
-| `opt/libnfs` | build with `-Os`, const null verifier | −13,896 B | rebased on `main`; host XDR test; not on hardware |
-| `opt/libsmb2` | build with `-Os`, sorted error-name table | −16,248 B | rebased on `main`; host differential test, 201,535 checks |
+| `opt/libnfs` | build with `-Os`, const null verifier | −13,896 B | host XDR test; not on hardware |
+| `opt/libsmb2` | build with `-Os`, sorted error-name table | −16,248 B | host differential test, 201,535 checks |
 
-Baselines differ between branches (each branch starts from its own base; `opt/libnfs` and
-`opt/libsmb2` sit on the layer work rebased on `main`, so their base is
-4,645,921 B Flash and 103,476 B RAM); the deltas above are the measured deltas recorded
-in each commit message. The detail files and the current totals are in
+Baselines differ between branches (each branch was measured against its own base; the ten
+older branches used a fresh `8d7c217d` build, and `opt/libnfs` and `opt/libsmb2` used the
+layer work rebased on `main`, 4,645,921 B Flash and 103,476 B RAM); the deltas above are
+the measured deltas recorded in each commit message. All `opt/*` branches now sit on the
+layer work rebased on `main`. The detail files and the current totals are in
 [docs/optimize/README.md](optimize/README.md).
 
 ## Quick checklist

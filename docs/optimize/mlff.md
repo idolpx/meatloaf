@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/mlff` |
-| Commit | `46b65471` `mlff: share NVS setup and trim duplicate printf blocks` |
+| Commit | `mlff: share NVS setup and trim duplicate printf blocks` |
 | Component | `components/mlff/` |
 | Parent | `8d7c217d` |
 

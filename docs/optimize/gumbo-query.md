@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/gumbo-query` |
-| Commit | `bf5a8bca` `gumbo-query: pass selector inputs by reference and append matches in place` |
+| Commit | `gumbo-query: pass selector inputs by reference and append matches in place` |
 | Component | `components/gumbo-query/` |
 | Parent | `8d7c217d` |
 

@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/tapclean` |
-| Commit | `bc61eddb` `tapclean: shrink loader tables and drop report text in the embedded build` |
+| Commit | `tapclean: shrink loader tables and drop report text in the embedded build` |
 | Component | `components/tapclean/` |
 | Parent | `8d7c217d` |
 

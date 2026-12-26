@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/expat` |
-| Commit | `fea9ff1a` `expat: build for size with one generic tokenizer` |
+| Commit | `expat: build for size with one generic tokenizer` |
 | Component | `components/expat/` |
 | Parent | `8d7c217d` |
 

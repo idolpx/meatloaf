@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/mdns` |
-| Commit | `76790d86` `mdns: build the component with -Os` |
+| Commit | `mdns: build the component with -Os` |
 | Component | `components/mdns/` |
 | Parent | `8d7c217d` |
 

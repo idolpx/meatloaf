@@ -9,11 +9,12 @@ The work has two parts:
 - **Layer cleanups** on strings, encoding, text, parsers and IEC code. They are on the
   `phase3-size-cleanup` line (17 commits after `5a1022b0`, ending at `8d7c217d`) and cut
   the design baseline from 4,741,097 B to 4,642,261 B of Flash.
-- **Twelve component optimizations**. Ten are one commit each on `opt/<component>`
-  branches based on `8d7c217d`; libnfs and libsmb2 are one commit each on `opt/libnfs` and
-  `opt/libsmb2`, based on the layer work rebased onto `main` (which has newer changes
-  after `8d7c217d`). Each was measured on its own release build. Detail files are in this
-  folder.
+- **Twelve component optimizations**. Each is one commit on its own `opt/<component>`
+  branch: ten were measured against a fresh build of `8d7c217d`; libnfs and libsmb2 were
+  measured against the layer work rebased onto `main` (which has newer changes after
+  `8d7c217d`). Each was measured on its own release build. Detail files are in this
+  folder. All 34 `opt/*` branches are rebased on `main` and share the same 17 layer
+  commits; the 22 branches without a component commit yet sit at that layer tip.
 
 ## Overall result
 
@@ -81,27 +82,28 @@ No layer build was flashed to hardware. C64 checks are pending.
 
 ## Component optimizations
 
-| Component | Branch / commit | Change | Flash delta | Detail |
+| Component | Branch | Change | Flash delta | Detail |
 | --- | --- | --- | ---: | --- |
-| mlff | `opt/mlff` `46b65471` | shared NVS setup, merged prints | −52 B | [mlff.md](mlff.md) |
-| ps2 | `opt/ps2` `36b69e36` | 95-entry typing table, shared mouse helpers | −1,256 B | [ps2.md](ps2.md) |
-| gumbo-query | `opt/gumbo-query` `bf5a8bca` | const references, append matches in place | −796 B | [gumbo-query.md](gumbo-query.md) |
-| tapclean | `opt/tapclean` `bc61eddb` | smaller loader tables, no report text in embedded build | −10,476 B | [tapclean.md](tapclean.md) |
-| libarchive | `opt/libarchive` `c2e5ba01` | dead NFD path and program-filter code removed on ESP32 | −13,968 B | [libarchive.md](libarchive.md) |
-| gumbo | `opt/gumbo` `99130544` | sorted character-reference table with binary search | −138,396 B | [gumbo.md](gumbo.md) |
-| zstd | `opt/zstd` `2355c025` | one Huffman decoder and one sequence decoder | −20,080 B | [zstd.md](zstd.md) |
-| mdns | `opt/mdns` `76790d86` | component built with `-Os` | −2,284 B | [mdns.md](mdns.md) |
-| libssh | `opt/libssh` `01d37e0c` | packed ed25519 base-point table | −81,460 B | [libssh.md](libssh.md) |
-| expat | `opt/expat` `fea9ff1a` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | [expat.md](expat.md) |
+| mlff | `opt/mlff` | shared NVS setup, merged prints | −52 B | [mlff.md](mlff.md) |
+| ps2 | `opt/ps2` | 95-entry typing table, shared mouse helpers | −1,256 B | [ps2.md](ps2.md) |
+| gumbo-query | `opt/gumbo-query` | const references, append matches in place | −796 B | [gumbo-query.md](gumbo-query.md) |
+| tapclean | `opt/tapclean` | smaller loader tables, no report text in embedded build | −10,476 B | [tapclean.md](tapclean.md) |
+| libarchive | `opt/libarchive` | dead NFD path and program-filter code removed on ESP32 | −13,968 B | [libarchive.md](libarchive.md) |
+| gumbo | `opt/gumbo` | sorted character-reference table with binary search | −138,396 B | [gumbo.md](gumbo.md) |
+| zstd | `opt/zstd` | one Huffman decoder and one sequence decoder | −20,080 B | [zstd.md](zstd.md) |
+| mdns | `opt/mdns` | component built with `-Os` | −2,284 B | [mdns.md](mdns.md) |
+| libssh | `opt/libssh` | packed ed25519 base-point table | −81,460 B | [libssh.md](libssh.md) |
+| expat | `opt/expat` | `-Os` plus `XML_MIN_SIZE` | −26,876 B | [expat.md](expat.md) |
 | libnfs | `opt/libnfs` | component built with `-Os`, const null verifier | −13,896 B | [libnfs.md](libnfs.md) |
 | libsmb2 | `opt/libsmb2` | component built with `-Os`, sorted error-name table | −16,248 B | [libsmb2.md](libsmb2.md) |
 | **Total** | | | **−325,788 B** | |
 
-- For the ten older branches, the parent is a fresh release build of `8d7c217d`; their
-  parent totals vary between 4,641,969 B and 4,642,509 B because of link-order drift.
-  `opt/libnfs` and `opt/libsmb2` sit on the layer work rebased on the newer `main`; their
-  fresh parent build measured 4,645,921 B Flash and 103,476 B RAM. Their commit hashes
-  change when the branches are rebased on `main`.
+- For the ten older branches, the measured parent is a fresh release build of `8d7c217d`;
+  their parent totals vary between 4,641,969 B and 4,642,509 B because of link-order
+  drift. `opt/libnfs` and `opt/libsmb2` were measured against the layer work rebased on
+  the newer `main`; their fresh parent build measured 4,645,921 B Flash and 103,476 B RAM.
+  All 34 `opt/*` branches are now rebased on `main`; branch commit hashes change and are
+  not listed here. The ten older branches keep their original measurements.
 - The recorded branch measurements show no growth in Flash, RAM or `.iram0.text`. zstd and
   mdns show 8 B less RAM (BSS alignment padding), libnfs 16 B less, libsmb2 40 B less
   (`.dram0.data` −32 B, `.dram0.bss` −8 B); the other eight show RAM unchanged. A later

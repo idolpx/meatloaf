@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/libarchive` |
-| Commit | `c2e5ba01` `libarchive: drop dead NFD path and program-filter machinery on ESP32` |
+| Commit | `libarchive: drop dead NFD path and program-filter machinery on ESP32` |
 | Component | `components/libarchive/` |
 | Parent | `8d7c217d` |
 

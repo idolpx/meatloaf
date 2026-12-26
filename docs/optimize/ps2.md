@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/ps2` |
-| Commit | `36b69e36` `ps2: table-drive ASCII typing and share mouse helpers` |
+| Commit | `ps2: table-drive ASCII typing and share mouse helpers` |
 | Component | `components/ps2/` |
 | Parent | `8d7c217d` |
 

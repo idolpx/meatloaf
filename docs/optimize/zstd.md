@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/zstd` |
-| Commit | `2355c025` `zstd: build only one Huffman and sequence decoder` |
+| Commit | `zstd: build only one Huffman and sequence decoder` |
 | Component | `components/zstd/` |
 | Parent | `8d7c217d` |
 

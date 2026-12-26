@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Branch | `opt/gumbo` |
-| Commit | `99130544` `gumbo: replace gperf char-ref table with compact sorted table` |
+| Commit | `gumbo: replace gperf char-ref table with compact sorted table` |
 | Component | `components/gumbo/` |
 | Parent | `8d7c217d` |
 
