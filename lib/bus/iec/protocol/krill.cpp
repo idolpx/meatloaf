@@ -125,7 +125,7 @@ bool IECBusHandler::krillSendByte(uint8_t rxtx, uint8_t b)
           if( i & 2 )
             { if( !fastWaitATN(LOW, 1000) ) return false; }
           else
-            { if( !fastWaitATN(HIGH, 0) ) return false; }
+            { if( !fastWaitATN(HIGH, 1000) ) return false; }
 
           writePinCLK (o & 1);
           writePinDATA(o & 2);
@@ -425,7 +425,7 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
 
           if( ok && !readPinCLK() )
             {
-              if( !fastWaitATN(HIGH, 0) ) ok = false;
+              if( !fastWaitATN(HIGH, 1000) ) ok = false;
               writePinDATA(found);
               // The host pulls ATN low again to go on with the session.
               // Returning with ATN high ends the session in the outer loop,
@@ -437,7 +437,7 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
         }
       else if( variant <= IEC_FLV_KRILL_R146 )
         {
-          if( !fastWaitATN(LOW, 0) ) ok = false;
+          if( !fastWaitATN(LOW, 1000) ) ok = false;
         }
 
       if( ok ) ok = krillSendByte(rxtx, hd[0]);
@@ -452,8 +452,10 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
             }
         }
 
-      // the two-bit sender leaves the last pair unacknowledged
-      if( ok ) ok = fastWaitATN(HIGH, 0);
+      // the two-bit sender leaves the last pair unacknowledged. Keep a bound:
+      // this runs with interrupts off, so a host that stops clocking would
+      // otherwise wedge the whole board until reset.
+      if( ok ) ok = fastWaitATN(HIGH, 1000);
 
       // busy
       writePinCLK (variant == IEC_FLV_KRILL_R164);
@@ -465,7 +467,7 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
 
       if( !found )
         {
-          if( variant==IEC_FLV_KRILL_R58PRE && !fastWaitATN(LOW, 0) ) ok = false;
+          if( variant==IEC_FLV_KRILL_R58PRE && !fastWaitATN(LOW, 1000) ) ok = false;
           if( ok ) fastWaitATN(LOW, 1000);
           break;
         }
