@@ -351,6 +351,9 @@ build_flags =
     -I components/libnfs/include
     ; test_qrcode: qrmanager.h, which codec/qr.h includes by name
     -I lib/qrcode
+    ; test_tnfs_wait: lib/TNFSlib and the socket classes it includes by name
+    -I lib/tcpip
+    -I lib/TNFSlib
     -I test/native/test_archive_extract/host
     -include test/native/test_archive_extract/host/host_posix_compat.h
     ;-lgcov
