@@ -101,6 +101,47 @@ void test_link_with_only_a_version_uses_high()
     TEST_ASSERT_EQUAL_INT(2, link_version("qr:/2/HELLO WORLD"));
 }
 
+// The PETSCII output of a qr: link, and of the encoder given its parts directly.
+struct Url : PeoplesUrlParser {};
+
+static std::vector<uint8_t> link_output(std::string link)
+{
+    // Through the URL parser, as QRMFile does
+    Url url;
+    url.resetURL(link);
+    std::string path = url.url;
+    QRMStream stream(path, std::ios_base::in);
+    std::vector<uint8_t> out(stream.size());
+    if (!out.empty())
+        stream.read(out.data(), out.size());
+    return out;
+}
+
+static std::vector<uint8_t> text_output(uint8_t version, qr_ecc_t ecc, const char *text)
+{
+    QRManager qr(version, ecc, QR_OUTPUT_MODE_PETSCII);
+    qr.data = text;
+    return qr.encode();
+}
+
+static void check_link(const char *link, uint8_t version, qr_ecc_t ecc, const char *text)
+{
+    auto want = text_output(version, ecc, text);
+    TEST_ASSERT_FALSE_MESSAGE(want.empty(), link);
+    TEST_ASSERT_TRUE_MESSAGE(want == link_output(link), link);
+}
+
+void test_link_text_keeps_its_slashes()
+{
+    const char *web = "https://meatloaf.cc/a/b?q=1/2#c";
+    check_link("qr:https://meatloaf.cc/a/b?q=1/2#c", 0, QR_ECC_LOW, web);
+    check_link("qr:0/https://meatloaf.cc/a/b?q=1/2#c", 0, QR_ECC_LOW, web);
+    check_link("qr:0/3/https://meatloaf.cc/a/b?q=1/2#c", 0, QR_ECC_HIGH, web);
+    check_link("qr:6/https://meatloaf.cc/a/b?q=1/2#c", 6, QR_ECC_HIGH, web);
+    check_link("qr:6/1/https://meatloaf.cc/a/b?q=1/2#c", 6, QR_ECC_MEDIUM, web);
+    check_link("qr:0/2/A/B/", 0, QR_ECC_QUARTILE, "A/B/");
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -111,5 +152,6 @@ int main()
     RUN_TEST(test_link_without_a_level_gives_the_smallest_code);
     RUN_TEST(test_link_with_a_level_keeps_it);
     RUN_TEST(test_link_with_only_a_version_uses_high);
+    RUN_TEST(test_link_text_keeps_its_slashes);
     return UNITY_END();
 }
