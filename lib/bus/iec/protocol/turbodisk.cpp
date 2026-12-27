@@ -279,6 +279,11 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
       return runSamsJourneyLoader();
 #endif
 
+#if defined(IEC_FP_BKSLOAD) && defined(IEC_IMPL_SOFTLOAD)
+    case IEC_FLV_BKSLOAD:
+      return runBksLoader();
+#endif
+
 #if defined(IEC_FP_FC3) && defined(IEC_IMPL_SOFTLOAD)
     case IEC_FLV_FC3_OLDFREEZED:
       return runFC3OldFreezeLoader(rxtx);
