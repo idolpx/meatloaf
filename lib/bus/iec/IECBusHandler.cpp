@@ -1441,6 +1441,9 @@ uint32_t IECBusHandler::getSupportedFastLoaders()
 #ifdef IEC_FP_TRANSWARP
   mask |= (1UL<<IEC_FP_TRANSWARP);
 #endif
+#ifdef IEC_FP_BKSLOAD
+  mask |= (1UL<<IEC_FP_BKSLOAD);
+#endif
   return mask;
 }
 

@@ -675,6 +675,15 @@ class IECBusHandler
   bool runN0SDOSLoader();
 #endif
 
+#if defined(IEC_FP_BKSLOAD) && defined(IEC_IMPL_SOFTLOAD)
+  bool bksWaitATN(bool state);
+  bool receiveBksByte(uint8_t &data);
+  bool transmitBksBlock(const uint8_t *gcr);
+  bool bksSendSector();
+  bool bksSendTrack(uint8_t track);
+  bool runBksLoader();
+#endif
+
 #if defined(IEC_FP_GIJOE) && defined(IEC_IMPL_SOFTLOAD)
   bool gijoeAbort();
   bool gijoeWaitCLK(bool state);

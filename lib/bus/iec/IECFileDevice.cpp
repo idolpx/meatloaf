@@ -236,6 +236,9 @@ void IECFileDevice::begin()
 #ifdef IEC_FP_TRANSWARP
   IECDevice::enableFastLoader(IEC_FP_TRANSWARP, true);
 #endif
+#ifdef IEC_FP_BKSLOAD
+  IECDevice::enableFastLoader(IEC_FP_BKSLOAD, true);
+#endif
 
   m_statusBufferPtr = 0;
   m_statusBufferLen = 0;
