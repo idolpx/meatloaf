@@ -2324,6 +2324,7 @@ bool D64MStream::seekPath(std::string path)
     next_sector = 0;
     sector_offset = 0;
     _position = 0;
+    _sizeExtendable = false;
 
     entry_index = 0;
 
@@ -2394,15 +2395,19 @@ bool D64MStream::seekPath(std::string path)
         // Calculate file size
         uint8_t t = entry.start_track;
         uint8_t s = entry.start_sector;
-        // A protected disk can have a zero block count in the directory entry,
-        // while the chain still has data (the boot program checksums the exact
-        // file length). With _size 0 the growth in readFile() stops before the
-        // last block, so walk the chain to get the real size instead.
-        // An empty file (t == 0) has no chain to walk; its size stays 0.
+        // A protected disk can have a wrong block count in the directory entry
+        // (Bitfire demos use 1 block for a 10-block boot file). CBM DOS reads
+        // until the sector chain ends, so the count is only an estimate: keep
+        // the fast size for the initial report, and let read() follow the chain
+        // past it (readFile() grows _size as it goes). A zero count has no
+        // usable estimate, so walk the chain for that case (boot programs that
+        // checksum the exact file length). An empty file (t == 0) stays size 0.
         if ( entry.blocks == 0 && t != 0 )
             _size = seekFileSize(t, s);
         else
             _size = (uint32_t)entry.blocks * (block_size - 2);
+        if ( t != 0 )
+            _sizeExtendable = true;
 
         // Set position to beginning of file
         bool r = seekSector(t, s);
