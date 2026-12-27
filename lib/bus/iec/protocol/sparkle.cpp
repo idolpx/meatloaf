@@ -390,19 +390,50 @@ bool IECBusHandler::sparkleFindDirEntry(SparkleSession &s, uint8_t *dirBuf, uint
 
 // One byte clocked by the computer on CLK, with the data on ATN, least
 // significant bit first and the line's sense inverted. sd2iec's 1-bit
-// receive for Sparkle reads ATN, not DATA.
+// receive for Sparkle reads ATN, not DATA. timeoutMs 0 waits without a
+// timeout: the first request after a disk flip has none, because the
+// computer can take a long time to clock its byte after the ack.
+//
+// The callers run with interrupts off. While the wait is quiet (no CLK edge
+// yet), briefly enable them to feed the interrupt watchdog, or the board
+// reboots if the computer takes longer than the 800 ms watchdog limit.
 bool IECBusHandler::sparkleReadByte(uint8_t &data, uint32_t timeoutMs)
 {
   uint8_t b = 0;
   bool prevClk = readPinCLK();
+#ifdef ESP_PLATFORM
+  // Cycle counter rather than micros(): this runs with interrupts off in a
+  // tight poll loop, and micros() (esp_timer_get_time()) can call into flash
+  // and stall on a cache conflict with the other core.
+  const uint32_t quietCycles = 2000UL * 2UL * timer_cycles_per_us_div2;
+  const uint32_t feedCycles = (uint32_t)IWDT_FEED_TIME * 2UL * timer_cycles_per_us_div2;
+  const uint32_t timeoutCycles = timeoutMs ? (uint32_t)timeoutMs * 2000UL * timer_cycles_per_us_div2 : 0;
+  const bool feed = !haveInterrupts;
+  uint32_t lastFeed = esp_cpu_get_cycle_count();
+#else
+  const uint32_t timeoutUs = timeoutMs * 1000UL;
+#endif
 
   for(uint8_t i=8; i!=0; i--)
     {
+#ifdef ESP_PLATFORM
+      uint32_t start = esp_cpu_get_cycle_count();
+#else
       uint32_t start = micros();
+#endif
       while( readPinCLK()==prevClk )
         {
           if( !isResetPinIdle() ) return false;
-          if( timeoutMs!=0 && (micros()-start) > timeoutMs*1000UL ) return false;
+#ifdef ESP_PLATFORM
+          uint32_t now = esp_cpu_get_cycle_count();
+          if( timeoutCycles!=0 && (uint32_t)(now-start) > timeoutCycles ) return false;
+          if( feed
+              && (uint32_t)(now-start) > quietCycles
+              && (uint32_t)(now-lastFeed) > feedCycles )
+            { interrupts(); noInterrupts(); timer_reset(); lastFeed = now; }
+#else
+          if( timeoutUs!=0 && (micros()-start) > timeoutUs ) return false;
+#endif
         }
 
       delayMicrosecondsISafe(2);
@@ -617,7 +648,10 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
                   // the computer held CLK: it is asking for a random bundle
                   noInterrupts();
                   writePinDATA(LOW);
-                  bool ok = sparkleReadByte(bundle, 90);
+                  // sd2iec: no timeout for the first request (bundle 0, just
+                  // after an init or a disk flip); the computer can take
+                  // longer than 90 ms to clock its byte after the ack.
+                  bool ok = sparkleReadByte(bundle, bundle != 0 ? 90 : 0);
                   interrupts();
                   if( !ok ) { why = "rand"; goto done; }
 
