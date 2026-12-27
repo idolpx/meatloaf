@@ -264,7 +264,7 @@ class IECBusHandler
   bool atnHostReady();
   bool waitTimeout(uint16_t timeout, uint8_t cond = 0);
 
-  void waitPinATN(bool state);
+  bool waitPinATN(bool state, uint32_t timeoutMs = 0);
   bool waitPinCLK(bool state, uint16_t timeout = 1000);
   bool waitPinDATA(bool state, uint16_t timeout = 1000);
   bool waitPinSRQ(bool state, uint16_t timeout = 1000);
@@ -272,6 +272,8 @@ class IECBusHandler
 
   void attachATNInterrupt();
   void atnRequest();
+  void markAtnStuck();
+  bool waitAtnRelease();
   bool receiveIECByteATN(uint8_t &data, uint8_t bytenum);
   bool receiveIECByte(bool canWriteOk);
   bool transmitIECByte(uint8_t numData);
@@ -319,6 +321,11 @@ class IECBusHandler
   volatile uint32_t m_timeoutStart;
   volatile bool m_inTask;
   volatile bool m_atnClkLowSeen;
+  // Set when ATN is left low by a host that stopped clocking (for example a
+  // Krill transfer that timed out). While set, task() ignores the low level
+  // and waits for ATN to be released so the board keeps serving the system.
+  volatile bool m_atnStuck;
+  uint32_t m_atnHighSince;
   // RESET line debounce. A computer reset holds the line low for
   // milliseconds; bus crosstalk can pull an unbuffered input low for a few
   // microseconds. isResetPinIdle() and task() require the line to stay low
@@ -545,6 +552,9 @@ class IECBusHandler
 #if defined(IEC_FP_KRILL) && defined(IEC_IMPL_SOFTLOAD)
   bool krillReadByte(uint8_t rxtx, uint8_t &data, bool atnData = false);
   bool krillSendByte(uint8_t rxtx, uint8_t b);
+  bool krillSendBlock(uint8_t rxtx, uint8_t variant, const uint8_t *hdr,
+                      uint8_t hdrLen, const uint8_t *data, uint16_t dataLen,
+                      uint16_t &crc);
   bool krillLoadDrivecode(uint8_t rxtx, uint8_t variant);
   int16_t krillReadFilename(uint8_t rxtx, uint8_t variant, char *name,
                             uint8_t maxLen, bool allowTS);
