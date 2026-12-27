@@ -9,12 +9,15 @@ The work has two parts:
 - **Layer cleanups** on strings, encoding, text, parsers and IEC code. They are on the
   `phase3-size-cleanup` line (17 commits after `5a1022b0`, ending at `8d7c217d`) and cut
   the design baseline from 4,741,097 B to 4,642,261 B of Flash.
-- **Thirteen component optimizations**. Each is one commit on its own `opt/<component>`
+- **Fourteen component optimizations**. Each is one commit on its own `opt/<component>`
   branch: ten were measured against a fresh build of `8d7c217d`; libnfs, libsmb2 and zlib
   were measured against the layer work rebased onto `main` (which has newer changes after
-  `8d7c217d`). Each was measured on its own release build. Detail files are in this
-  folder. All 34 `opt/*` branches are rebased on `main` and share the same 17 layer
-  commits; the 21 branches without a component commit yet sit at that layer tip.
+  `8d7c217d`); afpfs-ng was measured against a fresh build of the layer tip with the
+  current `platformio.ini` (parent 4,724,125 B Flash, 104,300 B RAM, which includes
+  afpfs-ng for the reference board). Each was measured on its own release build. Detail
+  files are in this folder. All 34 `opt/*` branches are rebased on `main` and share the
+  same 17 layer commits; the 20 branches without a component commit yet sit at that layer
+  tip.
 
 ## Overall result
 
@@ -27,13 +30,13 @@ The work has two parts:
 | Phase 3 end: hot paths (review cut) | `5e36d382` | 4,642,833 | −2,500 | 102,884 |
 | Layer 6 end: IEC and fast-loader | `8d7c217d` | 4,642,261 | −572 | 102,884 |
 | **Layer work total** | `8d7c217d` | **4,642,261** | **−98,836** | **102,884** |
-| Component branches, sum of deltas | thirteen branches | - | **−332,592** | - |
+| Component branches, sum of deltas | fourteen branches | - | **−336,664** | - |
 
 - Layer work: Flash 4,741,097 → 4,642,261 B (−98,836 B, −2.1 %); RAM 102,892 → 102,884 B
   (−8 B). `.iram0.text` stays at 120,819 B; `.dram0.data` (55,676 B) and `.dram0.bss`
   (47,208 B) are unchanged.
-- Component branches: the thirteen measured deltas add up to −332,592 B (324.8 KiB). Layer
-  work plus this sum is −431,428 B (421.3 KiB) from the design baseline (−9.1 %). This is
+- Component branches: the fourteen measured deltas add up to −336,664 B (328.8 KiB). Layer
+  work plus this sum is −435,500 B (425.3 KiB) from the design baseline (−9.2 %). This is
   an arithmetic estimate only: the component branches are separate and no image with all
   of them combined has been built yet. libnfs, libsmb2 and zlib are measured on a newer
   `main` base than the other ten branches.
@@ -99,7 +102,8 @@ branches were not flashed to hardware.
 | libnfs | `opt/libnfs` | component built with `-Os`, const null verifier | −13,896 B | [libnfs.md](libnfs.md) |
 | libsmb2 | `opt/libsmb2` | component built with `-Os`, sorted error-name table | −16,248 B | [libsmb2.md](libsmb2.md) |
 | zlib | `opt/zlib` | component built with `-Os`, byte-wise CRC-32 | −6,804 B | [zlib.md](zlib.md) |
-| **Total** | | | **−332,592 B** | |
+| afpfs-ng | `opt/afpfs-ng` | component built with `-Os` | −4,072 B | [afpfs-ng.md](afpfs-ng.md) |
+| **Total** | | | **−336,664 B** | |
 
 - For the ten older branches, the measured parent is a fresh release build of `8d7c217d`;
   their parent totals vary between 4,641,969 B and 4,642,509 B because of link-order

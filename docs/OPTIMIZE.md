@@ -210,6 +210,7 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `lib/vdrive` | 71,117 | first-party source |
 | `lib/console` | 68,021 | first-party source |
 | `components/wpa_supplicant` | 66,438 | |
+| `components/afpfs-ng` | 62,786 | `opt/afpfs-ng` done (−4,072 B from its base) |
 | `components/libsmb2` | 60,700 | `opt/libsmb2` done (−16,248 B from its base) |
 | `components/zstd` | 59,794 | `opt/zstd` done (−20,080 B from its base) |
 | `lib/www` | 37,384 | first-party source |
@@ -221,10 +222,10 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `components/bzip2` | 15,482 | |
 
 All 34 `opt/<component>` branches are rebased on `main` and share the same 17 layer
-commits. The 21 branches without a component commit yet (ArduinoJson, afpfs-ng, bzip2,
+commits. The 20 branches without a component commit yet (ArduinoJson, bzip2,
 esp32-I2Cbus, esp_littlefs, fsplib, hagl, hagl_esp_mipi, hagl_hal, led_strip, libiscsi,
 liblzma, lz4, lzma, monocypher, nlohmann, openai, retropixels, sqlite3, st7789, tjpgd3)
-sit at that layer tip. The 13 completed branches add one component commit on top;
+sit at that layer tip. The 14 completed branches add one component commit on top;
 see [docs/optimize/README.md](optimize/README.md).
 
 ## Choose a lever
@@ -489,6 +490,7 @@ Build the optimized release ELF and compare it with the saved base ELF:
 | `opt/libnfs` | build with `-Os`, const null verifier | −13,896 B | host XDR test; not on hardware |
 | `opt/libsmb2` | build with `-Os`, sorted error-name table | −16,248 B | host differential test, 201,535 checks |
 | `opt/zlib` | build with `-Os`, byte-wise CRC-32 | −6,804 B | host test incl. `gz*`; console check on `fujiloaf-rev0` (debug); CRC-32 4.3×, inflate 1.3× slower on host |
+| `opt/afpfs-ng` | component built with `-Os` | −4,072 B | not flashed to hardware; C64 not checked |
 
 Baselines differ between branches (each branch was measured against its own base; the ten
 older branches used a fresh `8d7c217d` build, and `opt/libnfs`, `opt/libsmb2` and
