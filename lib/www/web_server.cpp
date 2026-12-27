@@ -436,7 +436,9 @@ static void send_file(httpd_req_t *req, const char *filename)
 
     uint32_t fsize = stream->size();
 
-    if (fsize > 0)
+    // An estimated size (a disk image entry's directory block count) is not
+    // a buffer length: stream chunks until the chain ends instead.
+    if (fsize > 0 && !stream->sizeIsEstimate())
     {
         char *buf = (char *)psram_malloc((size_t)fsize);
         if (buf != nullptr)

@@ -1056,12 +1056,16 @@ int Server::doGet(Request &req, Response &resp)
 
     uint64_t size = stream->size();
     uint32_t first_read = 0;
-    bool known = true;
-    if (size == 0)
+    // A disk image entry's size is only a directory estimate: stream it
+    // chunked (no Content-Length, no ranges) until the block chain ends.
+    bool known = !stream->sizeIsEstimate();
+    if (!known || size == 0)
     {
         // Either a 0-byte file or a stream that does not know its size.
         first_read = stream->read(chunk, chunkSize);
         known = (first_read == 0);
+        if (known)
+            size = 0;
     }
 
     int status = 200;

@@ -253,9 +253,10 @@ uint32_t MMediaStream::read(uint8_t* buf, uint32_t size) {
         // cap it keeps streaming the *following* files' bytes past _size. That
         // only "worked" for the last entry (its data ends at the container end,
         // so over-reading hit EOF immediately) and corrupted every other file.
-        // Formats whose directory size is only an estimate set _sizeExtendable:
-        // their readFile() follows the sector chain and updates _size itself.
-        if( _size > 0 && !_sizeExtendable )
+        // Formats whose size() is only an estimate (a disk directory block
+        // count) say so via sizeIsEstimate(): their readFile() follows the
+        // block chain and sets the exact _size at the chain end.
+        if( _size > 0 && !sizeIsEstimate() )
         {
             if( _position >= _size )
                 return 0;

@@ -258,9 +258,14 @@ size_t archdep_fread(void* buffer, size_t size, size_t count, ADFILE *stream)
   MStream *s = ((std::shared_ptr<MStream> *) stream)->get();
   size_t pos = 0;
   count = size*count;
-  while( count>0 && s->available()>0 && s->error()==0 )
+  // Read until EOF, not until available()==0: a disk image entry's size()
+  // is only a directory estimate and available() hits 0 at that estimate
+  // while the block chain still has data.
+  while( count>0 && s->error()==0 )
     {
       size_t n = s->read(((uint8_t *) buffer)+pos, count);
+      if( n == 0 || n == _MEAT_NO_DATA_AVAIL )
+        break;
       count -= n;
       pos += n;
     }
