@@ -21,6 +21,9 @@
 //
 // version: 0-40    0 = Automatically select minimum version to fit data
 // ecc:     0-3     ECC_LOW, ECC_MEDIUM, ECC_QUARTILE, ECC_HIGH
+//                  With version 0 this is the lowest level allowed: the best one
+//                  that fits the chosen version is used. Default ECC_LOW for
+//                  version 0 (smallest code), ECC_HIGH for a fixed version.
 // output:  0       BINARY, ANSI, BITMAP, SVG, ATASCII, PETSCII
 // data             Null terminated data to be encoded
 //
@@ -46,7 +49,7 @@ class QRMStream: public MStream
     uint32_t generate(std::string data)
     {
         uint8_t version = 0; // default version
-        uint8_t ecc = ECC_HIGH;     // default ecc
+        uint8_t ecc = ECC_LOW;      // default ecc for an automatic version
 
         //Debug_printv("data[%s]", data.c_str());
         auto d = util_tokenize(data, '/');
@@ -61,6 +64,8 @@ class QRMStream: public MStream
                 }
                 else
                 {
+                    if (version)
+                        ecc = ECC_HIGH; // default ecc for a fixed version
                     data = d[1];
                 }
             }
