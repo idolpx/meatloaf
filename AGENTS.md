@@ -99,11 +99,15 @@ tapclean, sd2iec ports and the like): never replace or add to it. A file ported 
 names its origin and license below the Meatloaf header. Generated files (fixtures, tables
 produced by a script) need no header.
 
-## Commit messages
+## No AI attribution
 
-Do not add AI agent attributions to commit messages. Never add a "Generated with ..." line or a
-`Co-Authored-By` trailer for an AI assistant or AI tool (for example, `🤖 Generated with Freebuff`
-or `Co-Authored-By: Freebuff <noreply@freebuff.com>`). The commit message describes only the change.
+Name no AI tool or its vendor in anything that lands in the repo or on GitHub: code, comments,
+docs, file and directory names, branch names, commit messages, pull request titles and
+descriptions, issues and review comments. That includes the `Co-Authored-By` trailer,
+"Generated with" footers and session links that some assistants add by default. A commit message
+or pull request describes only the change.
+
+The files that configure an assistant (`AGENTS.md`, `CLAUDE.md`, `.claude/`) are exempt.
 
 ## What is Meatloaf?
 
