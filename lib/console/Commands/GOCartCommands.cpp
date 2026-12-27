@@ -35,7 +35,10 @@
 static int usage()
 {
     Serial.printf("gocart status\r\n"
-                  "gocart send [-n] {file|url}   (-n: store only, do not start)\r\n");
+                  "gocart send [-n|-s] {file|url}\r\n"
+                  "   -n: store on the SD card only, do not start\r\n"
+                  "   -s: start, and store on the SD card also with the PSRAM\r\n"
+                  "       (the CRT is then in the menu of the cartridge)\r\n");
     return EXIT_FAILURE;
 }
 
@@ -60,7 +63,7 @@ static int gocart_status()
     return EXIT_SUCCESS;
 }
 
-static int gocart_send(const char *arg, bool start)
+static int gocart_send(const char *arg, bool start, bool store)
 {
     std::unique_ptr<MFile> file(ESP32Console::resolveConsolePath(arg));
     auto in = file ? file->getSourceStream(std::ios_base::in) : nullptr;
@@ -103,7 +106,7 @@ static int gocart_send(const char *arg, bool start)
             next += step;
             Serial.printf("\r%lu / %lu KB", (unsigned long)(bytes / 1024), (unsigned long)(size / 1024));
             return !ESP32Console::cancel_requested();
-        });
+        }, true, store);
 
     in->setSequentialAccess(false);
     in->close();
@@ -113,7 +116,9 @@ static int gocart_send(const char *arg, bool start)
         return gocart_error(link);
 
     Serial.printf("%s in %.2f seconds, %lu transactions, %lu without answer\r\n",
-                  start ? "started" : "stored", (esp_timer_get_time() - t0) / 1e6,
+                  !start ? "stored" :
+                  (link.lastFlags() & GOCartLink::FLAG_IN_PSRAM) ? "started from the PSRAM" : "stored and started",
+                  (esp_timer_get_time() - t0) / 1e6,
                   (unsigned long)link.transactions(), (unsigned long)link.lost());
     return EXIT_SUCCESS;
 }
@@ -123,9 +128,11 @@ static int gocart(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "status") == 0)
         return gocart_status();
     if (argc == 3 && strcmp(argv[1], "send") == 0)
-        return gocart_send(argv[2], true);
+        return gocart_send(argv[2], true, false);
     if (argc == 4 && strcmp(argv[1], "send") == 0 && strcmp(argv[2], "-n") == 0)
-        return gocart_send(argv[3], false);
+        return gocart_send(argv[3], false, false);
+    if (argc == 4 && strcmp(argv[1], "send") == 0 && strcmp(argv[2], "-s") == 0)
+        return gocart_send(argv[3], true, true);
     return usage();
 }
 

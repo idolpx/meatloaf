@@ -54,6 +54,7 @@
 #define CMD_ABORT           0x13
 
 #define BEGIN_FLAG_START    0x01
+#define BEGIN_FLAG_STORE    0x02    // on the SD card also with the PSRAM
 #define BEGIN_NAME_OFFSET   8
 #define MAX_NAME_BYTES      127
 
@@ -76,7 +77,7 @@ static const char *error_names[] = {
     "not a CRT file",
     "SD card missing or not writable",
     "SD card full",
-    "wrong CRC of the file",
+    "wrong CRC of the file (or of the PSRAM)",
     "file stored, but the cartridge cannot be started",
     "wrong session",
     "timeout",
@@ -345,7 +346,8 @@ void GOCartLink::abort()
 }
 
 bool GOCartLink::send(const std::string &name, uint32_t size, bool start,
-                      const Reader &read, const Progress &progress, bool wait_start)
+                      const Reader &read, const Progress &progress, bool wait_start,
+                      bool store)
 {
     Response rsp = {};
     bool valid = false;
@@ -405,7 +407,7 @@ bool GOCartLink::send(const std::string &name, uint32_t size, bool start,
     if (name.size() > MAX_NAME_BYTES)
         return fail("file name too long");
     begin_payload[0] = PROTOCOL_VERSION;
-    begin_payload[1] = start ? BEGIN_FLAG_START : 0;
+    begin_payload[1] = (start ? BEGIN_FLAG_START : 0) | (store ? BEGIN_FLAG_STORE : 0);
     put32(begin_payload + 4, size);
     memcpy(begin_payload + BEGIN_NAME_OFFSET, name.c_str(), name.size());
 
@@ -462,6 +464,8 @@ bool GOCartLink::send(const std::string &name, uint32_t size, bool start,
             offset = rsp.next_offset;
     }
 
+    _last_flags = rsp.flags;
+
     // the cartridge starts now: it has received the request of this response
     if (rsp.state == STARTING && !wait_start)
         return true;
@@ -473,6 +477,7 @@ bool GOCartLink::send(const std::string &name, uint32_t size, bool start,
             return false;
     }
 
+    _last_flags = rsp.flags;
     if (rsp.state == FAILED)
         return fail(rsp.error < sizeof(error_names) / sizeof(error_names[0]) ? error_names[rsp.error] : "unknown error");
     return true;
