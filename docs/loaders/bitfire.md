@@ -107,7 +107,7 @@ Hardware: `lolin-d32-pro` (original ESP32) + C64 Ultimate, PAL, stock C64 Kernal
 - **Bitfire 1.1 (*50 Plasmas for Free*):** `/tmp/runs/bitfire_plasmas6.log` shows `M-E/U address[0700] crc[1C3D] - bitfire 11`; the `USUAL / 50 PLASMAS FOR FREE` screens appear (`_run15.png`, `_run45.png`, `_run.png`) with no error lines.
 - **Bitfire 0.7 (*The Dragonbond*):** `/tmp/runs/bitfire_dragon2.log` shows `M-E/U address[0700] crc[B8E6] - bitfire 07`; the intro graphics (`_run15.png`) and the credits with the dragon logo (`_run45.png`, `_run.png`) appear with no error lines.
 
-**Note on `bitfire.cpp` (2026-12-27, uncommitted on `fix/all-protocols`):** the disk-change wait loop now tolerates an unreadable directory (see Protocol and implementation). This was not re-tested with Bitfire itself; the three images above were last run before this change.
+**Note on `bitfire.cpp` (2026-12-27, commit `d42819e6` on `fix/all-protocols`):** the disk-change wait loop now tolerates an unreadable directory (see Protocol and implementation). This was not re-tested with Bitfire itself; the three images above were last run before this change.
 
 **Re-verified after the D64 review on 2026-12-27** with the reviewed `D64MStream` change (`sizeIsEstimate()`, chain-bounded `readFile()`, fixed `seek()`): the same three images run again on `lolin-d32-pro`: `/tmp/runs/bitfire_xmas3_review.log` shows `M-E/U address[0700] crc[2141] - bitfire 12` and the demo reached its snowy village scene; `/tmp/runs/bitfire_plasmas_review2.log` shows `crc[1C3D] - bitfire 11` with the OSWALD / `HIT SPACE` screens; `/tmp/runs/bitfire_dragon_review.log` shows `crc[B8E6] - bitfire 07` with the credits and dragon logo. No error lines in any log.
 

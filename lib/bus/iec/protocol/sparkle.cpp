@@ -332,7 +332,7 @@ bool IECBusHandler::sparkleInitDisk(SparkleSession &s, uint8_t *dirBuf, uint16_t
           // The computer is busy for about two seconds after the swap and
           // ignores a handshake given earlier (the read then times out or
           // aborts). Let it reach its next request first.
-          for(uint16_t i=0; i<2000; i++) delay(1);
+          delay(2000);
           Debug_printv("sparkle: disk flip ready");
         }
     }
