@@ -117,6 +117,8 @@ extra_scripts =
     ; Applies fixes to the ESP-IDF package that upstream has not released yet.
     ; Idempotent; see the script for what and why.
     pre:patch_framework.py
+    ; Compiles the selected first-party sources with -Os via one forced include.
+    pre:os_optimize.py
 ;    post:build_firmwarezip.py
 
 [env]
