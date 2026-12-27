@@ -141,6 +141,7 @@ static const IECFastLoadCrcEntry s_crcTable[] =
 #endif
 #ifdef IEC_FP_N0SDOS
   { 0x327d, IEC_FLV_N0SDOS_FILEREAD,   IEC_FLRX_NONE,             }, // CRC up to 0x65f to avoid junk data
+  { 0x0abe, IEC_FLV_N0SDOS_IFFL,       IEC_FLRX_NONE,             }, // V1.4, 1541 code. Not from sd2iec
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   { 0x6af4, IEC_FLV_SAMSJOURNEY,       IEC_FLRX_NONE,             }, // CRC of penultimate M-W
@@ -324,6 +325,8 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
 #endif
 #ifdef IEC_FP_N0SDOS
   { 0x041b, IEC_FLV_N0SDOS_FILEREAD,   0 },
+  { 0x075a, IEC_FLV_N0SDOS_IFFL,       0 },
+  { 0x0165, IEC_FLV_N0SDOS_IFFL,       1 }, // send all of the file first
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   { 0x0400, IEC_FLV_SAMSJOURNEY,       0 },
@@ -508,6 +511,7 @@ uint8_t iecFastLoadFamily(uint8_t variant)
   IEC_FP_SPARKLE,
   IEC_FP_TRANSWARP,
   IEC_FP_BKSLOAD,
+  IEC_FP_N0SDOS,
   };
 
   if( variant >= (sizeof(families)/sizeof(families[0])) ) return 0xFF;
@@ -586,7 +590,8 @@ const char *iecFastLoadName(uint8_t variant)
     "sparkle 21",
     "sparkle 32",
     "transwarp sleep",
-    "bks speedload"
+    "bks speedload",
+    "n0sdos iffl"
   };
 
   if( variant >= (sizeof(names)/sizeof(names[0])) ) return names[0];
