@@ -307,12 +307,33 @@ bool IECBusHandler::sparkleInitDisk(SparkleSession &s, uint8_t *dirBuf, uint16_t
       // this is the wrong disk -- wait for the user to swap and look again.
       uint8_t pidOffs = s_spkParams[s.variant - IEC_FLV_SPARKLE_10][SPK_PRODID];
 
-      while( s.nextId != sparkleDecode(s.enc, sparkleParam(s, dirBuf, SPK_DISKID)) ||
-             (pidOffs!=0 && memcmp(s.prodId, dirBuf+pidOffs, SPK_PRODID_LEN)!=0) )
+      bool valid = true;
+      bool waited = false;
+      while( true )
         {
+          if( valid &&
+              s.nextId == sparkleDecode(s.enc, sparkleParam(s, dirBuf, SPK_DISKID)) &&
+              (pidOffs==0 || memcmp(s.prodId, dirBuf+pidOffs, SPK_PRODID_LEN)==0) )
+            break;
+
+          Debug_printv("sparkle: disk flip wait nextId[%02X]", s.nextId);
           if( !waitForDiskChange() ) return false;
-          if( !m_currentDevice->epyxReadSector(SPK_INIT_TRACK, SPK_BAM_SECTOR, dirBuf) )
-            return false;
+          waited = true;
+
+          // A directory (the "/" step of a mount) has no medium to read: keep
+          // waiting for the image that comes next.
+          valid = m_currentDevice->epyxReadSector(SPK_INIT_TRACK, SPK_BAM_SECTOR, dirBuf);
+          if( valid )
+            Debug_printv("sparkle: disk changed, id[%02X]",
+                         sparkleDecode(s.enc, sparkleParam(s, dirBuf, SPK_DISKID)));
+        }
+      if( waited )
+        {
+          // The computer is busy for about two seconds after the swap and
+          // ignores a handshake given earlier (the read then times out or
+          // aborts). Let it reach its next request first.
+          for(uint16_t i=0; i<2000; i++) delay(1);
+          Debug_printv("sparkle: disk flip ready");
         }
     }
 
@@ -367,8 +388,9 @@ bool IECBusHandler::sparkleFindDirEntry(SparkleSession &s, uint8_t *dirBuf, uint
 }
 
 
-// One byte, clocked by the computer on the request line, least significant bit
-// first, with the data line's sense inverted.
+// One byte clocked by the computer on CLK, with the data on ATN, least
+// significant bit first and the line's sense inverted. sd2iec's 1-bit
+// receive for Sparkle reads ATN, not DATA.
 bool IECBusHandler::sparkleReadByte(uint8_t &data, uint32_t timeoutMs)
 {
   uint8_t b = 0;
@@ -385,7 +407,7 @@ bool IECBusHandler::sparkleReadByte(uint8_t &data, uint32_t timeoutMs)
 
       delayMicrosecondsISafe(2);
       prevClk = readPinCLK();
-      b = (uint8_t)((b >> 1) | (readPinDATA() ? 0 : 0x80));
+      b = (uint8_t)((b >> 1) | (readPinATN() ? 0 : 0x80));
     }
 
   data = b;
@@ -484,8 +506,9 @@ bool IECBusHandler::sparkleSendBundle(SparkleSession &s, uint8_t *dirBuf, uint8_
     }
   while( !eob );
 
-  // this can take a long time on 1.0
-  return fastWaitATN(HIGH, 0);
+  // Wait for the next request (ATN low). This can take a long time on 1.0,
+  // so unlike the per-block waits it has no timeout (sd2iec: while (IEC_ATN)).
+  return fastWaitATN(LOW, 0);
 }
 
 
@@ -494,17 +517,25 @@ bool IECBusHandler::sparkleHandleSave(SparkleSession &s)
 {
   if( s.remaining==0 ) return false;
 
-  if( !fastWaitATN(LOW, 1000) ) return false;
+  // Acknowledge on DATA and receive the block clocked on CLK, data on ATN.
+  // Below 3.2 the host sends the bytes in reverse order (sd2iec handle_save).
+  writePinDATA(LOW);
 
-  writePinDATA(HIGH);
-  while( !readPinDATA() )
-    if( !isResetPinIdle() ) return false;
+  bool ok = true;
+  uint8_t i = 0;
+  const uint8_t step = (s.variant >= IEC_FLV_SPARKLE_32) ? 1 : (uint8_t)-1;
 
   noInterrupts();
-  bool ok = true;
-  for(uint16_t i=0; i<256 && ok; i++)
-    ok = sparkleReadByte(m_buffer[i], 1000);
+  do
+    {
+      if( !sparkleReadByte(m_buffer[i], 90) ) { ok = false; break; }
+      if( i == (uint8_t)(0 - step) ) break;
+      i = (uint8_t)(i + step);
+    }
+  while( true );
   interrupts();
+
+  writePinDATA(HIGH);
   if( !ok ) return false;
 
   if( !m_currentDevice->epyxWriteSector(s.track, s.sector, m_buffer) ) return false;
@@ -537,24 +568,32 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
   s.enc        = SPK_ENC_NONE;
   s.currentDir = 0xFF;
 
-  if( !sparkleInitDisk(s, dirBuf, crc) ) goto done;
+  const char *why = "loop";
+  uint8_t bundle = 0;
+  if( !sparkleInitDisk(s, dirBuf, crc) ) { why = "init0"; goto done; }
 
   claimBusExclusive(m_currentDevice, s.variant);
-
   {
-  uint8_t bundle = 0;
   writePinDATA(LOW);   // drive ready
 
   while( true )
     {
-      if( !fastWaitATN(LOW, 1000) ) break;
+      if( !fastWaitATN(LOW, 1000) ) { why = "atnwait"; break; }
 
       if( s.variant != IEC_FLV_SPARKLE_10 )
         {
           writePinDATA(HIGH);
 
+          // Wait for the computer to release DATA for its request. ATN going
+          // high here is not the end of the session: after a disk swap the
+          // computer lets go of the bus for a while before it asks again.
+          bool request = true;
           while( !readPinDATA() )
-            if( readPinATN() || !isResetPinIdle() ) goto done;
+            {
+              if( !isResetPinIdle() ) { why = "reset"; goto done; }
+              if( readPinATN() ) { request = false; break; }
+            }
+          if( !request ) continue;
 
           if( s.variant >= IEC_FLV_SPARKLE_20 )
             {
@@ -562,12 +601,25 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
 
               if( !readPinCLK() )
                 {
+                  // The computer holds CLK low for a random request. It also
+                  // leaves the lines in that state for a moment while it
+                  // finishes clocking out a byte, so make sure the state is
+                  // held before acknowledging: an ack given in that moment is
+                  // missed and the read then times out (seen on hardware).
+                  bool held = true;
+                  for(uint8_t i=0; i<4 && held; i++)
+                    {
+                      delayMicrosecondsISafe(10);
+                      held = !readPinATN() && readPinDATA() && !readPinCLK();
+                    }
+                  if( !held ) continue;
+
                   // the computer held CLK: it is asking for a random bundle
                   noInterrupts();
                   writePinDATA(LOW);
-                  bool ok = sparkleReadByte(bundle, bundle!=0 ? 90 : 0);
+                  bool ok = sparkleReadByte(bundle, 90);
                   interrupts();
-                  if( !ok ) goto done;
+                  if( !ok ) { why = "rand"; goto done; }
 
                   writePinDATA(HIGH);
 
@@ -576,11 +628,11 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
 
                   if( bundle & 0x80 )
                     {
-                      if( bundle==0xFF ) goto done;   // reset
+                      if( bundle==0xFF ) { why = "bye"; goto done; }   // reset
 
                       s.nextId = (uint8_t)(bundle & 0x7F);
                       if( s.variant >= IEC_FLV_SPARKLE_32 ) s.nextId <<= 1;
-                      if( !sparkleInitDisk(s, dirBuf, crc) ) goto done;
+                      if( !sparkleInitDisk(s, dirBuf, crc) ) { why = "init"; goto done; }
                       bundle = 0;
                       continue;
                     }
@@ -591,27 +643,27 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
       if( s.saveActive )
         {
           if( bundle != 0 )
-            { if( !sparkleHandleSave(s) ) goto done; }
+            { if( !sparkleHandleSave(s) ) { why = "save"; goto done; } }
           else
             s.saveActive = false;   // the computer must now ask for a bundle
         }
       else if( s.bundleLen==0 && bundle==SPK_SEQ_BUNDLE )
         {
-          if( s.nextId & 0x80 ) goto done;   // no more disks
-          if( !sparkleInitDisk(s, dirBuf, crc) ) goto done;
+          if( s.nextId & 0x80 ) { why = "more"; goto done; }   // no more disks
+          if( !sparkleInitDisk(s, dirBuf, crc) ) { why = "init"; goto done; }
           bundle = 0;
         }
       else
         {
-          if( !sparkleSendBundle(s, dirBuf, bundle) ) goto done;
+          if( !sparkleSendBundle(s, dirBuf, bundle) ) { why = "send"; goto done; }
 
           if( s.variant < IEC_FLV_SPARKLE_20 )
             {
               // 1.x counts the bundles down and flips when it runs out
               if( --dirBuf[SPK_BNDCNT_OFFS] == 0 )
                 {
-                  if( s.nextId==0 ) goto done;
-                  if( !sparkleInitDisk(s, dirBuf, crc) ) goto done;
+                  if( s.nextId==0 ) { why = "zero"; goto done; }
+                  if( !sparkleInitDisk(s, dirBuf, crc) ) { why = "init"; goto done; }
                   bundle = 0;
                   continue;
                 }
@@ -621,7 +673,7 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
               (s.hasSaver || s.variant >= IEC_FLV_SPARKLE_32) )
             {
               uint8_t bptr;
-              if( !sparkleFindDirEntry(s, dirBuf, SPK_SAVE_FILE, bptr) ) goto done;
+              if( !sparkleFindDirEntry(s, dirBuf, SPK_SAVE_FILE, bptr) ) { why = "dir"; goto done; }
               if( s.variant < IEC_FLV_SPARKLE_32 ) s.saveActive = true;
             }
 
@@ -634,6 +686,8 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
   writePinCLK(HIGH);
   writePinDATA(HIGH);
   setATNInterruptEnabled(atnInterruptWasEnabled);
+
+  Debug_printv("sparkle: end variant[%u] enc[%u] nextId[%02X] why[%s]", s.variant, s.enc, s.nextId, why);
 
   if( !readPinATN() ) atnRequest();
 

@@ -3142,15 +3142,14 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
 
     std::string old_url = m_cwd->url;
 
-#ifdef IEC_SUPPORT_SECTOROPS
-    // The container may be about to change; a cached block stream on the old
-    // one would serve the wrong disk.
-    releaseSectorStream();
-#endif
-
     Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "Changing directory to [%s][%s]", m_cwd ? m_cwd->url.c_str() : "<null>", path.c_str());
     if ( m_cwd->url == path)
     {
+        // Re-selecting the same path is still an explicit request to look at
+        // the medium again (a file replaced on the SD card, for example).
+#ifdef IEC_SUPPORT_SECTOROPS
+        releaseSectorStream();
+#endif
         Debug_printv("Already in directory [%s]", path.c_str());
         setStatusCode(ST_OK);
         return;
@@ -3165,6 +3164,12 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
             m_cwd.reset(n);
             selectDos();
             setStatusCode(ST_OK);
+#ifdef IEC_SUPPORT_SECTOROPS
+            // Announce the new medium only now that the working directory
+            // points at it: a loader waiting for a disk swap must read the new
+            // image, never the one that was mounted when the change began.
+            releaseSectorStream();
+#endif
             persistConfig();
             notify_activity(activitySource(), "path", m_cwd->url);
         } else {
@@ -3176,6 +3181,7 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
     std::unique_ptr<MFile> root(fromRoot ? MFSOwner::File("/", true) : nullptr);
     MFile *from = fromRoot ? root.get() : m_cwd.get();
     MFile *n = from ? from->cd( path ) : nullptr;
+    bool mediumChanged = false;
     if( n != nullptr )
     {
         // bug in HTTPMFile: must call isDirectory() before getSourceStream(), otherwise
@@ -3210,11 +3216,13 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
                 // we were able to creata a VDrive => this is a valid disk image
                 Debug_printv("Created VDrive for URL %s", vdrive_url.c_str());
                 setStatusCode(ST_OK);
+                releaseSectorStream();
                 delete n;
             }
             else if( n->exists() && (isDirectory || haveStream) )
             {
                 m_cwd.reset( n );
+                mediumChanged = true;
                 setStatusCode(ST_OK);
             }
             else
@@ -3227,6 +3235,7 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
         else if( n->exists() && (isDirectory || haveStream) )
         {
             m_cwd.reset( n );
+            mediumChanged = true;
             setStatusCode(ST_OK);
         }
         else
@@ -3238,6 +3247,14 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
     }
     else
         setStatusCode(ST_SYNTAX_INVALID);
+
+#ifdef IEC_SUPPORT_SECTOROPS
+    // A loader waiting for a disk swap wakes on this counter. Bump it only after
+    // the working directory points at the new medium, so the wake never reads
+    // the image or directory that was current when the change began.
+    if ( mediumChanged )
+        releaseSectorStream();
+#endif
 
     // Don't persist if new working directory is OTHER
     // QR://, HASH://, etc. are not persistent across reboots
