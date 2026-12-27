@@ -18,6 +18,7 @@
 
 #include "peoples_url_parser.h"
 
+#include <cctype>
 #include <cstdint>
 #include <memory>
 #include <sstream>
@@ -35,24 +36,48 @@ std::string get_value_from_pairs(const std::string& data, const std::string& key
         return "";
     }
 
-    std::string matchKey = caseInsensitive ? util_tolower(key) : key;
-    auto parts = util_tokenize(data, '&');
-    for (const auto& part : parts) {
-        auto kv = util_tokenize(part, '=');
-        if (kv.size() < 2) {
-            continue;
+    size_t pos = 0;
+    while (pos < data.size()) {
+        size_t amp = data.find('&', pos);
+        size_t pairEnd = (amp == std::string::npos) ? data.size() : amp;
+        size_t eq = data.find('=', pos);
+
+        // One key part, one non-empty value part. A pair ending at '=' has
+        // only one token, so it is skipped as before.
+        if (eq != std::string::npos && eq < pairEnd && eq + 1 < pairEnd) {
+            bool match;
+            if (caseInsensitive) {
+                size_t keyLength = eq - pos;
+                match = (keyLength == key.size());
+                for (size_t i = 0; match && i < keyLength; i++) {
+                    match = std::tolower(static_cast<unsigned char>(data[pos + i])) ==
+                            std::tolower(static_cast<unsigned char>(key[i]));
+                }
+            } else {
+                match = (eq - pos == key.size()) && data.compare(pos, key.size(), key) == 0;
+            }
+
+            if (match) {
+                size_t valueStart = eq + 1;
+                size_t valueEnd = data.find('=', valueStart);
+                if (valueEnd == std::string::npos || valueEnd > pairEnd) {
+                    valueEnd = pairEnd;
+                }
+                return data.substr(valueStart, valueEnd - valueStart);
+            }
         }
-        std::string candidateKey = caseInsensitive ? util_tolower(kv[0]) : kv[0];
-        if (candidateKey == matchKey) {
-            return kv[1];
+
+        if (amp == std::string::npos) {
+            break;
         }
+        pos = amp + 1;
     }
 
     return "";
 }
 }
 
-void PeoplesUrlParser::processHostPort(std::string hostPort) {
+void PeoplesUrlParser::processHostPort(const std::string &hostPort) {
     auto byColon = mstr::split(hostPort,':',2);
     host = byColon[0];
     if(byColon.size()>1) {
@@ -60,7 +85,7 @@ void PeoplesUrlParser::processHostPort(std::string hostPort) {
     }
 }
 
-void PeoplesUrlParser::processAuthorityPath(std::string authorityPath) {
+void PeoplesUrlParser::processAuthorityPath(const std::string &authorityPath) {
     //             /path
     // authority:80/path
     // authority:100
@@ -80,7 +105,7 @@ void PeoplesUrlParser::processAuthorityPath(std::string authorityPath) {
     }
 }
 
-void PeoplesUrlParser::processUserPass(std::string userPass) {
+void PeoplesUrlParser::processUserPass(const std::string &userPass) {
     // user:pass
     auto byColon = mstr::split(userPass,':',2);
     if(byColon.size()==1) {
@@ -92,7 +117,7 @@ void PeoplesUrlParser::processUserPass(std::string userPass) {
     }
 }
 
-void PeoplesUrlParser::processAuthority(std::string pastTheColon) {
+void PeoplesUrlParser::processAuthority(const std::string &pastTheColon) {
     // //user:password@/path
     // //user:password@host:80/path
     // //          host:100
@@ -171,17 +196,17 @@ void PeoplesUrlParser::processPath()
     else
     {
         // file name (without path), empty for directory
-        auto pathParts = mstr::split(path, '/');
-        if(pathParts.size() > 1)
-            name = *(--pathParts.end());
+        auto slash = path.rfind('/');
+        if(slash != std::string::npos)
+            name = path.substr(slash + 1);
         else
             name = path;
     }
 
     // file extension
-    auto nameParts = mstr::split(name, '.');
-    if(nameParts.size() > 1)
-        extension = *(--nameParts.end());
+    auto dot = name.rfind('.');
+    if(dot != std::string::npos)
+        extension = name.substr(dot + 1);
 
     // file base name
     if (extension.size() > 0)
@@ -280,7 +305,7 @@ std::unique_ptr<PeoplesUrlParser> PeoplesUrlParser::parseURL(const std::string &
     return parser;
 }
 
-void PeoplesUrlParser::resetURL(const std::string u) {
+void PeoplesUrlParser::resetURL(const std::string &u) {
 
     if ( u.empty() )
         return;
@@ -335,7 +360,6 @@ void PeoplesUrlParser::resetURL(const std::string u) {
     processPath();
 
     // Clean things up before exiting
-    cleanPath();
     rebuildUrl();
 
     //dump();

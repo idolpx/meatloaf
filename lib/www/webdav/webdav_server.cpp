@@ -57,13 +57,6 @@ static time_t lockNow()
 }
 
 
-static std::string toLowerCopy(std::string value)
-{
-    for (char &ch : value)
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    return value;
-}
-
 static std::string getLeafName(const std::string &path)
 {
     if (path.empty())
@@ -85,7 +78,7 @@ static bool isJunkLeafName(const std::string &leafName)
     if (leafName.empty())
         return false;
 
-    std::string lowerLeaf = toLowerCopy(leafName);
+    std::string lowerLeaf = mstr::toLowerCopy(leafName);
 
     if (lowerLeaf.rfind("._", 0) == 0)
         return true;

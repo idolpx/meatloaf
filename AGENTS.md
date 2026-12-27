@@ -99,6 +99,12 @@ tapclean, sd2iec ports and the like): never replace or add to it. A file ported 
 names its origin and license below the Meatloaf header. Generated files (fixtures, tables
 produced by a script) need no header.
 
+## Commit messages
+
+Do not add AI agent attributions to commit messages. Never add a "Generated with ..." line or a
+`Co-Authored-By` trailer for an AI assistant or AI tool (for example, `🤖 Generated with Freebuff`
+or `Co-Authored-By: Freebuff <noreply@freebuff.com>`). The commit message describes only the change.
+
 ## What is Meatloaf?
 
 Meatloaf is an ESP32-based hardware device that emulates a floppy drive and other peripherals for Commodore computers (C64/C128/VIC20/+4). It connects to the IEC serial port and enables loading software from internal flash, SD cards, or via WiFi from various network protocols (HTTP, SMB, FTP, WebDAV, etc.). It also functions as a WiFi modem for telnet BBS access and provides a JSON parser for web service integration directly from BASIC v2.

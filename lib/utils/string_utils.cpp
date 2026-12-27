@@ -138,48 +138,64 @@ namespace mstr {
     }
 
 
-    std::string drop(std::string str, size_t count) {
+    std::string drop(const std::string &str, size_t count) {
         if(count>str.length())
             return "";
         else
             return str.substr(count);
     }
 
-    std::string dropLast(std::string str, size_t count) {
+    std::string dropLast(const std::string &str, size_t count) {
         if(count>str.length())
             return "";
         else
             return str.substr(0, str.length()-count);
     }
 
-    bool startsWith(std::string s, const char *pattern, bool case_sensitive)
+    bool compare_char(const char &c1, const char &c2);
+    bool compare_char_insensitive(const char &c1, const char &c2);
+
+    bool startsWith(const std::string &s, const char *pattern, bool case_sensitive)
     {
         if (s.empty() && pattern == nullptr)
             return true;
         if (s.empty() || pattern == nullptr)
             return false;
-        if(s.length()<strlen(pattern))
+        size_t length = strlen(pattern);
+        if(s.length()<length)
             return false;
 
-        std::string ss = s.substr(0, strlen(pattern));
-        std::string pp = pattern;
-
-        return equals(ss, pp, case_sensitive);
+        for(size_t i = 0; i < length; i++)
+        {
+            bool match = case_sensitive
+                ? compare_char(s[i], pattern[i])
+                : compare_char_insensitive(s[i], pattern[i]);
+            if(!match)
+                return false;
+        }
+        return true;
     }
 
-    bool endsWith(std::string s, const char *pattern, bool case_sensitive)
+    bool endsWith(const std::string &s, const char *pattern, bool case_sensitive)
     {
         if (s.empty() && pattern == nullptr)
             return true;
         if (s.empty() || pattern == nullptr)
             return false;
-        if(s.length()<strlen(pattern))
+        size_t length = strlen(pattern);
+        if(s.length()<length)
             return false;
 
-        std::string ss = s.substr((s.length() - strlen(pattern)));
-        std::string pp = pattern;
-
-        return equals(ss, pp, case_sensitive);
+        size_t offset = s.length() - length;
+        for(size_t i = 0; i < length; i++)
+        {
+            bool match = case_sensitive
+                ? compare_char(s[offset + i], pattern[i])
+                : compare_char_insensitive(s[offset + i], pattern[i]);
+            if(!match)
+                return false;
+        }
+        return true;
     }
 
 
@@ -243,22 +259,41 @@ namespace mstr {
                 std::equal(s1.begin(), s1.end(), s2, &compare_char_insensitive) );
     }
     
-    bool contains(std::string &content, const char *match, bool case_sensitive)
+    static bool containsChars(const char *content, size_t content_length,
+                              const char *match, size_t match_length,
+                              bool case_sensitive)
     {
-        std::string sn = match;
-        std::string::iterator it;
-        if(case_sensitive)
-            it = ( std::search(content.begin(), content.end(), sn.begin(), sn.end(), &compare_char) );
-        else
-            it = ( std::search(content.begin(), content.end(), sn.begin(), sn.end(), &compare_char_insensitive) );
+        if (match_length == 0)
+            return content_length > 0;
+        if (content_length < match_length)
+            return false;
 
-        return ( it != content.end() );
+        size_t last = content_length - match_length;
+        for(size_t i = 0; i <= last; i++)
+        {
+            size_t j = 0;
+            for(; j < match_length; j++)
+            {
+                bool same = case_sensitive
+                    ? compare_char(content[i + j], match[j])
+                    : compare_char_insensitive(content[i + j], match[j]);
+                if(!same)
+                    break;
+            }
+            if(j == match_length)
+                return true;
+        }
+        return false;
+    }
+
+    bool contains(const std::string &content, const char *match, bool case_sensitive)
+    {
+        return containsChars(content.data(), content.size(), match, strlen(match), case_sensitive);
     }
 
     bool contains(const char *content, const char *match, bool case_sensitive)
     {
-        std::string ss1 = content;
-        return contains(ss1, match, case_sensitive);
+        return containsChars(content, strlen(content), match, strlen(match), case_sensitive);
     }
 
 
@@ -273,50 +308,36 @@ namespace mstr {
                 std::tolower(static_cast<unsigned char>(b));
         };
 
-        const size_t n = pattern.size();
-        const size_t m = content.size();
+        size_t c = 0;
+        size_t p = 0;
+        size_t star = std::string::npos;
+        size_t retry = 0;
 
-        // dp[i][j] == true  means  pattern[0..i) matches content[0..j)
-        // We use two 1-D arrays to save space (prev / curr)
-        bool* prev = new bool[m + 1]{};
-        bool* curr = new bool[m + 1]{};
-
-        prev[0] = true;                     // empty pattern matches empty text
-
-        // Initialise first row: empty pattern doesn't match any non-empty text
-        for (size_t j = 1; j <= m; ++j) {
-            prev[j] = false;
-        }
-
-        for (size_t i = 1; i <= n; ++i) {
-            curr[0] = (pattern[i - 1] == '*') ? prev[0] : false;
-
-            for (size_t j = 1; j <= m; ++j) {
-                if (pattern[i - 1] == '*') {
-                    // * matches zero chars  OR  one or more chars
-                    bool zero = prev[j];                 // skip '*'
-                    bool one  = curr[j - 1];             // consume one char
-                    curr[j] = zero || one;
-                }
-                else if (pattern[i - 1] == '?') {
-                    // '?' matches exactly one char
-                    curr[j] = prev[j - 1];
-                }
-                else {
-                    // ordinary char – must match (case-insensitive if requested)
-                    curr[j] = eq(pattern[i - 1], content[j - 1]) && prev[j - 1];
-                }
+        while (c < content.size()) {
+            if (p < pattern.size() && (pattern[p] == '?' || eq(pattern[p], content[c]))) {
+                c++;
+                p++;
             }
-            std::swap(prev, curr);          // prev becomes the just-filled row
+            else if (p < pattern.size() && pattern[p] == '*') {
+                star = p++;
+                retry = c;
+            }
+            else if (star != std::string::npos) {
+                p = star + 1;
+                c = ++retry;
+            }
+            else {
+                return false;
+            }
         }
 
-        bool result = prev[m];
-        delete[] prev;
-        delete[] curr;
-        return result;
+        while (p < pattern.size() && pattern[p] == '*')
+            p++;
+
+        return p == pattern.size();
     }
 
-    bool compareFilename(std::string &entry, std::string &filename, bool wildcard, bool case_sensitive)
+    bool compareFilename(const std::string &entry, std::string &filename, bool wildcard, bool case_sensitive)
     {
         if ( filename == entry ) // Match exact
         {
@@ -345,6 +366,13 @@ namespace mstr {
     {
         std::transform(s.begin(), s.end(), s.begin(),
                     [](unsigned char c) { return std::tolower(c); });
+    }
+
+    std::string toLowerCopy(const std::string &s)
+    {
+        std::string out = s;
+        toLower(out);
+        return out;
     }
 
     // convert to uppercase (in place)
@@ -402,10 +430,16 @@ namespace mstr {
     // convert bytes to hex
     std::string toHex(const uint8_t *input, size_t size)
     {
-        std::stringstream ss;
-        for(int i=0; i<size; ++i)
-            ss << std::uppercase << std::setfill('0') << std::setw(2) << std::hex << (int)input[i];
-        return ss.str();
+        static const char HEX[] = "0123456789ABCDEF";
+        std::string out;
+        out.reserve(size * 2);
+        for (size_t i = 0; i < size; ++i)
+        {
+            uint8_t b = input[i];
+            out.push_back(HEX[b >> 4]);
+            out.push_back(HEX[b & 0x0F]);
+        }
+        return out;
     }
     // convert string to hex
     std::string toHex(const std::string &input)
@@ -497,43 +531,48 @@ namespace mstr {
     }
 
 
-    std::vector<std::string> split(std::string toSplit, char ch, int limit) {
+    std::vector<std::string> split(const std::string &toSplit, char ch, int limit) {
         std::vector<std::string> parts;
+        size_t start = 0;
 
         limit--;
 
-        while(limit > 0 && toSplit.size()>0) {
-            auto pos = toSplit.find(ch);
-            if(pos == std::string::npos) {
-                parts.push_back(toSplit);
+        while(limit > 0 && start < toSplit.size()) {
+            size_t pos = start;
+            while(pos < toSplit.size() && toSplit[pos] != ch)
+                ++pos;
+            if(pos == toSplit.size()) {
+                parts.push_back(toSplit.substr(start));
                 return parts;
             }
-            parts.push_back(toSplit.substr(0, pos));
+            parts.push_back(toSplit.substr(start, pos - start));
 
-            toSplit = toSplit.substr(pos+1);
+            start = pos + 1;
 
             limit--;
         }
-        parts.push_back(toSplit);
+        parts.push_back(toSplit.substr(start));
 
         return parts;
     }
 
-    std::string joinToString(std::vector<std::string>::iterator* start, std::vector<std::string>::iterator* end, std::string separator) {
+    static inline __attribute__((always_inline)) std::string joinRange(
+                                 std::vector<std::string>::const_iterator start,
+                                 std::vector<std::string>::const_iterator end,
+                                 const std::string &separator) {
         std::string res;
 
-        if((*start)>=(*end))
+        if(start>=end)
         {
             //Debug_printv("start >= end");
             return std::string();
         }
-            
 
-        for(auto i = (*start); i<(*end); i++) 
+        for(auto i = start; i<end; i++)
         {
             //Debug_printv("b %d res [%s]", i, res.c_str());
             res+=(*i);
-            if(i<(*end))
+            if(i<end)
                 res+=separator;
 
             //Debug_printv("a %d res [%s]", i, res.c_str());
@@ -546,44 +585,35 @@ namespace mstr {
         return res;
     }
 
-    std::string joinToString(std::vector<std::string> strings, std::string separator) {
-        auto st = strings.begin();
-        auto ed = strings.end();
-        return joinToString(&st, &ed, separator);
+    std::string joinToString(std::vector<std::string>::iterator* start, std::vector<std::string>::iterator* end, const std::string &separator) {
+        return joinRange(*start, *end, separator);
+    }
+
+    std::string joinToString(const std::vector<std::string> &strings, const std::string &separator) {
+        return joinRange(strings.begin(), strings.end(), separator);
     }
 
 
     std::string urlEncode(const std::string &s) {
-        std::ostringstream escaped;
-        escaped.fill('0');
-        escaped << std::hex;
-
-        for (std::string::const_iterator i = s.begin(), n = s.end(); i != n; ++i)
+        static const char HEX[] = "0123456789ABCDEF";
+        std::string out;
+        out.reserve(s.size());
+        for (unsigned char c : s)
         {
-            std::string::value_type c = (*i);
-
-            // Change space to '+'
-            // if ( c == ' ')
-            // {
-            //     escaped << '+';
-            //     continue;
-            // }
-
             // Keep alphanumeric and other accepted characters intact
-            //if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/' || c == ' ')
-            if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/' || c == '+')
+            if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/' || c == '+')
             {
-                escaped << c;
+                out.push_back((char)c);
                 continue;
             }
 
             // Any other characters are percent-encoded
-            escaped << std::uppercase;
-            escaped << '%' << std::setw(2) << int((unsigned char)c);
-            escaped << std::nouppercase;
+            out.push_back('%');
+            out.push_back(HEX[c >> 4]);
+            out.push_back(HEX[c & 0x0F]);
         }
 
-        return escaped.str();
+        return out;
     }
 
     void urlDecode(char *s, size_t size, bool alter_pluses)
@@ -621,18 +651,32 @@ namespace mstr {
 
     std::string urlDecode(const std::string& s, bool alter_pluses)
     {
-        if (s.empty()) return s;
-
-        size_t size = s.size() + 1; // +1 for null terminator
-        char* buffer = new char[size];
-        std::copy(s.begin(), s.end(), buffer);
-        buffer[s.size()] = '\0'; // Ensure null termination
-
-        urlDecode(buffer, size, alter_pluses);
-
-        std::string result(buffer);
-        delete[] buffer;
-        return result;
+        std::string out;
+        out.reserve(s.size());
+        size_t i = 0;
+        while (i < s.size() && s[i] != '\0')
+        {
+            if (alter_pluses && s[i] == '+')
+            {
+                out.push_back(' ');
+                i++;
+            }
+            else if (s[i] == '%' && i + 2 < s.size() &&
+                     isxdigit((unsigned char)s[i + 1]) &&
+                     isxdigit((unsigned char)s[i + 2]))
+            {
+                char ch = (char)((fromHex(s[i + 1]) << 4) | fromHex(s[i + 2]));
+                i += 3;
+                if (ch == '\0')
+                    break;
+                out.push_back(ch);
+            }
+            else
+            {
+                out.push_back(s[i++]);
+            }
+        }
+        return out;
     }
 
 #ifndef TEST_NATIVE
@@ -811,7 +855,7 @@ namespace mstr {
     }
 
 
-    std::string parent(std::string path, std::string plus) 
+    std::string parent(const std::string &path, const std::string &plus) 
     {
         //Debug_printv("url[%s] path[%s]", url.c_str(), path.c_str());
 
@@ -833,7 +877,7 @@ namespace mstr {
         }
     }
 
-    std::string localParent(std::string path, std::string plus) 
+    std::string localParent(const std::string &path, const std::string &plus) 
     {
         //Debug_printv("url[%s] path[%s]", url.c_str(), path.c_str());
         // drop last dir

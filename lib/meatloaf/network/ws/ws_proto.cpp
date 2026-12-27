@@ -16,18 +16,30 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include "ws_proto.h"
+#include "string_utils.h"
+#include "../../../encoding/base64.h"
 
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+#include <mbedtls/sha1.h>
+#endif
 
 // The protocol layer has no device dependencies; the gate only keeps it out of builds that drop ws://.
 #if !defined(DISABLE_WS) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 
+#if !defined(ESP_PLATFORM) || defined(TEST_NATIVE)
 static uint32_t rol(uint32_t v, int n) { return (v << n) | (v >> (32 - n)); }
+#endif
 
 std::string wsSha1(const std::string &data)
 {
+#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+    unsigned char digest[20];
+    mbedtls_sha1((const unsigned char *)data.data(), data.size(), digest);
+    return std::string(reinterpret_cast<const char *>(digest), 20);
+#else
     uint32_t h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
     std::string m = data;
     uint64_t bits = (uint64_t)data.size() * 8;
@@ -62,29 +74,16 @@ std::string wsSha1(const std::string &data)
         for (int s = 24; s >= 0; s -= 8)
             out += (char)((h[i] >> s) & 0xFF);
     return out;
+#endif
 }
 
 std::string wsBase64(const std::string &raw)
 {
-    static const char *T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    size_t i = 0;
-    for (; i + 2 < raw.size(); i += 3)
-    {
-        uint32_t v = ((uint8_t)raw[i] << 16) | ((uint8_t)raw[i + 1] << 8) | (uint8_t)raw[i + 2];
-        out += T[(v >> 18) & 63]; out += T[(v >> 12) & 63]; out += T[(v >> 6) & 63]; out += T[v & 63];
-    }
-    if (i + 1 == raw.size())
-    {
-        uint32_t v = (uint8_t)raw[i] << 16;
-        out += T[(v >> 18) & 63]; out += T[(v >> 12) & 63]; out += "==";
-    }
-    else if (i + 2 == raw.size())
-    {
-        uint32_t v = ((uint8_t)raw[i] << 16) | ((uint8_t)raw[i + 1] << 8);
-        out += T[(v >> 18) & 63]; out += T[(v >> 12) & 63]; out += T[(v >> 6) & 63]; out += '=';
-    }
-    return out;
+    size_t len = 0;
+    std::unique_ptr<char[]> out = base64.encode(raw.data(), raw.size(), &len);
+    if (!out)
+        return "";
+    return std::string(out.get(), len);
 }
 
 std::string wsAcceptKey(const std::string &key_b64)
@@ -109,13 +108,6 @@ std::string wsHandshakeRequest(const std::string &host, uint16_t port, bool tls,
     return r + "\r\n";
 }
 
-static std::string lower(std::string s)
-{
-    for (auto &c : s)
-        c = (char)tolower((unsigned char)c);
-    return s;
-}
-
 static std::string trim(const std::string &s)
 {
     size_t b = s.find_first_not_of(" \t"), e = s.find_last_not_of(" \t");
@@ -132,7 +124,7 @@ static std::string headerValue(const std::string &head, const std::string &name)
         if (end == std::string::npos || end == start) break;
         std::string line = head.substr(start, end - start);
         size_t colon = line.find(':');
-        if (colon != std::string::npos && lower(trim(line.substr(0, colon))) == name)
+        if (colon != std::string::npos && mstr::toLowerCopy(trim(line.substr(0, colon))) == name)
             return trim(line.substr(colon + 1));
         pos = end;
     }
@@ -141,7 +133,7 @@ static std::string headerValue(const std::string &head, const std::string &name)
 
 static bool hasToken(const std::string &value, const std::string &token)
 {
-    std::string v = lower(value);
+    std::string v = mstr::toLowerCopy(value);
     size_t p = 0;
     while (p <= v.size())
     {

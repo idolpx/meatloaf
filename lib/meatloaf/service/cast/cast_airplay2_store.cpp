@@ -22,12 +22,17 @@
 #include "cast_driver.h"
 #include "cast_hap_crypto.h"
 
-#include <json.hpp>
-
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+// This build has no -DNDEBUG, so nlohmann's default JSON_ASSERT -> assert()
+// pulls __PRETTY_FUNCTION__ strings into .flash.rodata. Keep the abort on a
+// failed invariant, without the assert text.
+#ifndef JSON_ASSERT
+#define JSON_ASSERT(x) do { if (!(x)) std::abort(); } while (0)
+#endif
+#include <json.hpp>
 
 #ifndef TEST_NATIVE
 #include <sys/stat.h>

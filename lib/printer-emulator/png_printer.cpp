@@ -2,6 +2,10 @@
 
 #include "../../include/debug.h"
 
+#ifdef ESP_PLATFORM
+#include <esp_rom_crc.h>
+#endif
+
 
 // rewrite of TinyPngOut https://www.nayuki.io/page/tiny-png-output
 
@@ -33,6 +37,9 @@ uint32_t pngPrinter::update_adler32(uint32_t adler, uint8_t data)
 uint32_t pngPrinter::rc_crc32(uint32_t crc, const uint8_t *buf, size_t len)
 // https://rosettacode.org/wiki/CRC-32#Implementation_2
 {
+#ifdef ESP_PLATFORM
+    return esp_rom_crc32_le(crc, buf, len);
+#else
     static uint32_t table[256];
     static int have_table = 0;
     uint32_t rem;
@@ -70,6 +77,7 @@ uint32_t pngPrinter::rc_crc32(uint32_t crc, const uint8_t *buf, size_t len)
         crc = (crc >> 8) ^ table[(crc & 0xff) ^ octet];
     }
     return ~crc;
+#endif
 }
 
 // uint32_t pngPrinter::rc_crc32(uint32_t crc, uint8_t c)

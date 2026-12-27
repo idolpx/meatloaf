@@ -28,8 +28,14 @@
 
 #include "p64.h"
 
-static p64_uint32_t P64CRC32(p64_uint8_t* Data, p64_uint32_t Len) {
+#ifdef ESP_PLATFORM
+#include <esp_rom_crc.h>
+#endif
 
+static p64_uint32_t P64CRC32(p64_uint8_t* Data, p64_uint32_t Len) {
+#ifdef ESP_PLATFORM
+    return esp_rom_crc32_le(0, Data, Len);
+#else
     const p64_uint32_t CRC32Table[16] = {
         0x00000000UL, 0x1db71064UL, 0x3b6e20c8UL, 0x26d930acUL,
         0x76dc4190UL, 0x6b6b51f4UL, 0x4db26158UL, 0x5005713cUL,
@@ -50,6 +56,7 @@ static p64_uint32_t P64CRC32(p64_uint8_t* Data, p64_uint32_t Len) {
     }
 
     return value ^ 0xffffffffUL;
+#endif
 }
 
 typedef p64_uint32_t* PP64RangeCoderProbabilities;

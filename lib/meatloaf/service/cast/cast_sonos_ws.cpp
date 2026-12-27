@@ -19,8 +19,15 @@
 
 #include "cast_sonos_ws.h"
 
-#include <json.hpp>
 #include <cctype>
+#include <cstdlib>
+// This build has no -DNDEBUG, so nlohmann's default JSON_ASSERT -> assert()
+// pulls __PRETTY_FUNCTION__ strings into .flash.rodata. Keep the abort on a
+// failed invariant, without the assert text.
+#ifndef JSON_ASSERT
+#define JSON_ASSERT(x) do { if (!(x)) std::abort(); } while (0)
+#endif
+#include <json.hpp>
 
 using json = nlohmann::json;
 

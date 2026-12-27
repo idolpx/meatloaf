@@ -182,7 +182,11 @@ size_t U8Char::toUnicode32(std::string& input_utf8, uint32_t* output_unicode32, 
     while(i<input_length && output_length<max_output_length) {
         U8Char ch(' ');
         size_t skip = ch.fromCharArray(asChar+i);
-        output_unicode32[output_length++] = ch.ch;
+        // Invalid or 4-byte UTF-8 returns ch==0 after consuming one byte.
+        // Skip it instead of encoding a NUL code point, which produced an
+        // embedded NUL followed by a stray Punycode delimiter.
+        if(!(skip==1 && (unsigned char)asChar[i]>0x7f && ch.ch==0))
+            output_unicode32[output_length++] = ch.ch;
         i += skip;
     }
     return output_length;

@@ -918,15 +918,21 @@ iecChannelHandlerDir::~iecChannelHandlerDir()
 }
 
 
-void iecChannelHandlerDir::addExtraInfo(std::string title, std::string text)
+void iecChannelHandlerDir::addExtraInfo(const std::string& title, const std::string& text)
 {
-    { std::string h; h.reserve(6 + title.size()); h = "NFO ["; h += title; h += ']'; m_headers.push_back(h); }
-    while( text.size()>0 )
+    m_headers.emplace_back();
+    std::string &h = m_headers.back();
+    h.reserve(6 + title.size());
+    h = "NFO ["; h += title; h += ']';
+    for( size_t pos = 0; pos < text.size(); )
     {
-        std::string s = text.substr(0, 16);
-        std::string h; h.reserve(4 + s.size()); h = "NFO "; h += s;
-        m_headers.push_back(h);
-        text.erase(0, s.size());
+        size_t n = std::min<size_t>(16, text.size() - pos);
+        m_headers.emplace_back();
+        std::string &line = m_headers.back();
+        line.reserve(4 + n);
+        line = "NFO ";
+        line.append(text, pos, n);
+        pos += n;
     }
 }
 
@@ -985,9 +991,9 @@ uint8_t iecChannelHandlerDir::readBufferData()
         }
         // Exactly 5 chars ("ID" + DOS version) to keep the browser line aligned
         if ( id.size() > 5 )
-            id = id.substr(0, 5);
+            id.resize(5);
         else if ( id.size() < 5 )
-            id += std::string(5 - id.size(), ' ');
+            id.append(5 - id.size(), ' ');
         memcpy(m_data+26, id.data(), 5);
         m_data[31] = 0;
         m_len = 32;
@@ -1001,13 +1007,13 @@ uint8_t iecChannelHandlerDir::readBufferData()
         m_data[2] = 0;  // Block count low byte
         m_data[3] = 0;  // Block count high byte
 
-        std::string name = m_headers[m_headerLine-2];
-        std::string ext  = name.substr(0, 3);
-
-        name = "   \"" + name.substr(4, 16) + "\"";
-        if( name.size()<21 ) name += std::string(21-name.size(), ' ');
-        name += " " + ext + "  ";
-        strcpy((char *) m_data+4, name.c_str());
+        const std::string &header = m_headers[m_headerLine-2];
+        size_t n = header.size() > 4 ? std::min<size_t>(16, header.size() - 4) : 0;
+        memset(m_data + 4, ' ', 27);
+        m_data[7] = '"';
+        memcpy(m_data + 8, header.data() + 4, n);
+        m_data[8 + n] = '"';
+        memcpy(m_data + 26, header.data(), 3);
         m_data[31] = 0;
         m_len = 32;
         m_headerLine++;
@@ -1102,16 +1108,17 @@ uint8_t iecChannelHandlerDir::readBufferData()
             m_data[m_len++] = '"';
 
             // File name
-            std::string name = entry->name;
-            std::string ext = entry->extension;
-            if ( !mstr::contains(entry->pathInStream, name.c_str()) && entry->pathInStream.size() )
-                name = entry->pathInStream;
+            std::string name;
             if ( x00_letter )
             {
                 // listed by the CBM name in its P00 header, with its CBM type
                 name = x00_name;
-                ext = x00TypeName(x00_letter);
             }
+            else if ( !entry->pathInStream.empty() && !mstr::contains(entry->pathInStream, entry->name.c_str()) )
+                name = entry->pathInStream;
+            else
+                name = entry->name;
+            std::string ext = x00_letter ? x00TypeName(x00_letter) : entry->extension;
             if ( ext[0] == '_' )
                 ext.clear();
             // A cast:// entry's type is the kind of player (roku, sonos...), not a host file
@@ -1141,9 +1148,9 @@ uint8_t iecChannelHandlerDir::readBufferData()
                 if( ext.size() )  // Enhanced directory entries with real file extension
                 {
                     if( ext.size() >= 3 )
-                        ext = ext.substr(0, 3);
+                        ext.resize(3);
                     else
-                        ext += std::string(3 - ext.size(), ' ');
+                        ext.append(3 - ext.size(), ' ');
                 }
                 else if( entry->isDirectory() )
                 {
@@ -1153,7 +1160,8 @@ uint8_t iecChannelHandlerDir::readBufferData()
                 {
                     ext = "PRG";
                 }
-                ext = " " + ext + " "; // Clear closed and locked status display
+                ext.insert(0, 1, ' '); // Clear closed and locked status display
+                ext.push_back(' ');
             }
             else
             {
@@ -1166,9 +1174,9 @@ uint8_t iecChannelHandlerDir::readBufferData()
                 // std::string NUL terminator into the middle of the directory
                 // line, corrupting the C64 BASIC listing (truncates on relink).
                 if( ext.size() < 5 )
-                    ext += std::string(5 - ext.size(), ' ');
+                    ext.append(5 - ext.size(), ' ');
                 else if( ext.size() > 5 )
-                    ext = ext.substr(0, 5);
+                    ext.resize(5);
             }
 
             // The IEC boundary: everything upstream of here is UTF-8. A CBM
@@ -1420,8 +1428,8 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 //#endif
     {
         // determine file name, mode (read/write) and overwrite flag
-        OpenRequest req = parseOpenSpec(channel, std::string(cname));
-        std::string name = req.name;
+        OpenRequest req = parseOpenSpec(channel, std::string_view(cname));
+        std::string name = std::move(req.name);
         const std::ios_base::openmode mode = req.mode;
         const bool overwrite = req.overwrite;
 
@@ -3429,7 +3437,14 @@ std::shared_ptr<MStream> iecDrive::sectorStream()
 
     // Read-write where the medium allows it; read-only where it cannot be
     // written in place (FTP, FSP refuse in|out) - block reads still work.
-    auto s = f->getSourceStream( std::ios_base::in | std::ios_base::out );
+    //
+    // Web images are read-only from the start: opened in|out, an HTTP stream is
+    // a request still to be built. That open succeeds, but the first read()
+    // issues a new GET from byte 0 and discards the seek before it, so the
+    // first sector read was always 1/0.
+    std::shared_ptr<MStream> s;
+    if ( strncasecmp( m_cwd->url.c_str(), "http", 4 ) != 0 )
+        s = f->getSourceStream( std::ios_base::in | std::ios_base::out );
     if ( s == nullptr || !s->isOpen() )
         s = f->getSourceStream( std::ios_base::in );
     if ( s == nullptr || !s->isOpen() )

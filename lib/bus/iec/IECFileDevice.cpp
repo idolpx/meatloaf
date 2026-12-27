@@ -215,6 +215,27 @@ void IECFileDevice::begin()
 #ifdef IEC_FP_SAMSJOURNEY
   IECDevice::enableFastLoader(IEC_FP_SAMSJOURNEY, true);
 #endif
+#ifdef IEC_FP_ULTRABOOT
+  IECDevice::enableFastLoader(IEC_FP_ULTRABOOT, true);
+#endif
+#ifdef IEC_FP_KRILL
+  IECDevice::enableFastLoader(IEC_FP_KRILL, true);
+#endif
+#ifdef IEC_FP_BOOZE
+  IECDevice::enableFastLoader(IEC_FP_BOOZE, true);
+#endif
+#ifdef IEC_FP_SPINDLE
+  IECDevice::enableFastLoader(IEC_FP_SPINDLE, true);
+#endif
+#ifdef IEC_FP_BITFIRE
+  IECDevice::enableFastLoader(IEC_FP_BITFIRE, true);
+#endif
+#ifdef IEC_FP_SPARKLE
+  IECDevice::enableFastLoader(IEC_FP_SPARKLE, true);
+#endif
+#ifdef IEC_FP_TRANSWARP
+  IECDevice::enableFastLoader(IEC_FP_TRANSWARP, true);
+#endif
 
   m_statusBufferPtr = 0;
   m_statusBufferLen = 0;
@@ -907,22 +928,14 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
 #if DEBUG>0
       Serial.println(F("ACTION REPLAY 6 FASTLOAD DETECTED"));
 #endif
-      fastLoadRequest(IEC_FP_AR6, IEC_FL_PROT_LOAD);
-      m_uploadCtr = 0;
-      m_eoi = false;
-      m_channel = 0;
-      return true;
+      return claimFastLoader(IEC_FP_AR6, IEC_FL_PROT_LOAD, 0);
     }
   else if( m_uploadCtr==202 && strncmp_P(cmd, PSTR("M-E\xf4\x05"), 5)==0 )
     {
 #if DEBUG>0
       Serial.println(F("ACTION REPLAY 6 FASTSAVE DETECTED"));
 #endif
-      fastLoadRequest(IEC_FP_AR6, IEC_FL_PROT_SAVE);
-      m_uploadCtr = 0;
-      m_eoi = false;
-      m_channel = 1;
-      return true;
+      return claimFastLoader(IEC_FP_AR6, IEC_FL_PROT_SAVE, 1);
     }
   else if( checkMWcmds(ar3ImageLoaderSig, 6, 210) )
     return true;
@@ -935,11 +948,7 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
 #if DEBUG>0
       Serial.println(F("ACTION REPLAY 3 IMAGE LOADER DETECTED"));
 #endif
-      fastLoadRequest(IEC_FP_AR6, IEC_FL_PROT_LOADIMG);
-      m_uploadCtr = 0;
-      m_eoi = false;
-      m_channel = 0;
-      return true;
+      return claimFastLoader(IEC_FP_AR6, IEC_FL_PROT_LOADIMG, 0);
     }
 #endif
 
@@ -977,22 +986,14 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
 #if DEBUG>0
       Serial.println(F("FINAL CARTRIDGE 3 FASTLOAD DETECTED"));
 #endif
-      fastLoadRequest(IEC_FP_FC3, IEC_FL_PROT_LOAD);
-      m_uploadCtr = 0;
-      m_eoi = false;
-      m_channel = 0;
-      return true;
+      return claimFastLoader(IEC_FP_FC3, IEC_FL_PROT_LOAD, 0);
     }
   else if( m_uploadCtr==156 && strncmp_P(cmd, PSTR("M-E\x03\x04"), 5)==0 )
     {
 #if DEBUG>0
       Serial.println(F("FINAL CARTRIDGE 3 SNAPSHOT FASTLOAD DETECTED"));
 #endif
-      fastLoadRequest(IEC_FP_FC3, IEC_FL_PROT_LOADIMG);
-      m_uploadCtr = 0;
-      m_eoi = false;
-      m_channel = 0;
-      return true;
+      return claimFastLoader(IEC_FP_FC3, IEC_FL_PROT_LOADIMG, 0);
     }
   else if( m_uploadCtr==176 && (strncmp_P(cmd, PSTR("M-E\x9c\x05"), 5)==0 || strncmp_P(cmd, PSTR("M-E\xaf\x05"), 5)==0) )
     {
@@ -1000,11 +1001,7 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
 #if DEBUG>0
       Serial.println(F("FINAL CARTRIDGE 3 FASTSAVE DETECTED"));
 #endif
-      fastLoadRequest(IEC_FP_FC3, IEC_FL_PROT_SAVE);
-      m_uploadCtr = 0;
-      m_eoi = false;
-      m_channel = 1;
-      return true;
+      return claimFastLoader(IEC_FP_FC3, IEC_FL_PROT_SAVE, 1);
     }
 #endif
 
@@ -1030,14 +1027,10 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
     }
   else if( m_uploadCtr==239 && strncmp_P(cmd, PSTR("M-E\x8b\x04"), 5)==0 )
     {
-      fastLoadRequest(IEC_FP_HYPRALOAD, IEC_FL_PROT_LOAD);
 #if DEBUG>0
       Serial.println(F("HYPRALOAD FASTLOAD DETECTED"));
 #endif
-      m_uploadCtr = 0;
-      m_eoi = false;
-      m_channel = 0;
-      return true;
+      return claimFastLoader(IEC_FP_HYPRALOAD, IEC_FL_PROT_LOAD, 0);
     }
 #endif
 
@@ -1060,11 +1053,7 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
 #if DEBUG>0
       Serial.println(F("SPEEDDOS FASTLOAD DETECTED"));
 #endif
-      fastLoadRequest(IEC_FP_SPEEDDOS, IEC_FL_PROT_LOAD);
-      m_uploadCtr = 0;
-      m_eoi = false;
-      m_channel = 0;
-      return true;
+      return claimFastLoader(IEC_FP_SPEEDDOS, IEC_FL_PROT_LOAD, 0);
     }
 #endif
 
@@ -1122,6 +1111,16 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
 
   m_uploadCtr = 0;
   return false;
+}
+
+
+__attribute__((noinline)) bool IECFileDevice::claimFastLoader(uint8_t family, uint8_t protocol, uint8_t channel)
+{
+  fastLoadRequest(family, protocol);
+  m_uploadCtr = 0;
+  m_eoi = false;
+  m_channel = channel;
+  return true;
 }
 
 

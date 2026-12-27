@@ -184,6 +184,7 @@ void iecFuji::process_cmd()
     responseV.clear();
     response.clear();
     is_raw_command = false;
+    basic_handled = false;
     if (current_fuji_cmd == -1) {
         // this is a new command being sent
         is_raw_command = (payload.size() == 2 && payload[0] == 0x01); // marker uint8_t
@@ -281,6 +282,7 @@ void iecFuji::process_basic_commands()
     pt = util_tokenize(payload, ',');
 
     Debug_printv("payload[%s]", payload.c_str());
+    basic_handled = true;
     // WIFI first and as a whole word: "wifi:scan" would otherwise go to
     // "scan" below. The old wifienable, wifistatus... are other words.
     if (payload.size() >= 4 && strncasecmp(payload.c_str(), "wifi", 4) == 0 &&
@@ -396,6 +398,10 @@ void iecFuji::process_basic_commands()
             return;
 
         //IEC.setBitTiming(pt[1], atoi(pt[2].c_str()), atoi(pt[3].c_str()), atoi(pt[4].c_str()), atoi(pt[5].c_str()));
+    }
+    else
+    {
+        basic_handled = false;
     }
 }
 
@@ -655,8 +661,6 @@ void iecFuji::net_scan_networks_basic()
 // argument is a comma.
 void iecFuji::wifi_basic()
 {
-    enum { WIFI_OK = 0, WIFI_BAD_ARGS = 1, WIFI_NOT_FOUND = 2, WIFI_NOT_CONNECTED = 3, WIFI_DISABLED = 4 };
-
     auto answer = [&](int code, const std::string &fields) {
         response = mstr::toPETSCII2(std::to_string(code) + "," + fields);
         set_fuji_iec_status(code, fields);
@@ -873,12 +877,19 @@ void iecFuji::net_get_ssid_raw()
 }
 
 
+// A BASIC answer as WIFI gives it: "<code>,<fields>" in PETSCII, read with
+// INPUT#15,E,E$. Sets no fuji status, which raw commands keep reading.
+void iecFuji::basic_answer(int code, const std::string &fields)
+{
+    response = mstr::toPETSCII2(std::to_string(code) + "," + fields);
+}
+
 void iecFuji::net_set_ssid_basic(bool store)
 {
     if (pt.size() != 2)
     {
         Debug_printv("error: bad args");
-        response = "BAD SSID ARGS";
+        basic_answer(WIFI_BAD_ARGS, "bad ssid or password");
         return;
     }
 
@@ -898,7 +909,7 @@ void iecFuji::net_set_ssid_basic(bool store)
     std::string passphrase = mstr::urlDecode(pt[1], false);
 
     if (ssid.length() > MAX_SSID_LEN || passphrase.length() > MAX_PASSPHRASE_LEN || ssid.length() == 0 || passphrase.length() == 0) {
-        response = "ERROR: BAD SSID/PASSPHRASE";
+        basic_answer(WIFI_BAD_ARGS, "bad ssid or password");
         return;
     }
 
@@ -2574,6 +2585,7 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
     // test_connect() would start the radio behind a disable.
     if (!Config.get_wifi_enabled())
     {
+        basic_answer(WIFI_DISABLED, "wifi is disabled");
         set_fuji_iec_status(NETWORK_ERROR_NOT_CONNECTED, "wifi is disabled");
         return;
     }
@@ -2599,6 +2611,8 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
     // and get errors if we're not up yet.
     fnSystem.delay(4000);
 
+    basic_answer(test_result == 0 ? WIFI_OK : WIFI_NOT_CONNECTED,
+                 test_result == 0 ? "ssid set" : "could not connect");
     set_fuji_iec_status(
         // this was using NETWORK_ERROR_SUCCESS (1) for a success, but in iec_status, 0 is success, anything else is an error
         // I don't think we should use network codes for FUJI device success status, same goes for the ERROR really...
