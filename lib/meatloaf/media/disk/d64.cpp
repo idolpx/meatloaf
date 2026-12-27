@@ -1952,10 +1952,13 @@ bool D64MStream::seek(uint32_t offset)
     uint8_t s = entry.start_sector;
     uint32_t remaining = offset;
 
-    // Walk the chain from the file's first block. Bounded by the entry's own
-    // block count where it has one, so a corrupt link cannot spin forever on
-    // the IEC task.
-    uint32_t guard = entry.blocks ? (uint32_t) entry.blocks + 2 : 10000;
+    // Walk the chain from the file's first block. Bounded by the size of the
+    // image, so a corrupt link cannot spin forever on the IEC task. Not by the
+    // entry's block count: that can be too small (0 or 1 on disks with a
+    // decorated listing), and a 1541 only follows the links.
+    uint32_t guard = containerStream->size() / block_size;
+    if ( guard == 0 )
+        guard = 10000;      // size not known
     while ( remaining >= data_per_block )
     {
         if ( !seekSector( t, s ) )
@@ -1986,6 +1989,20 @@ bool D64MStream::seek(uint32_t offset)
 
     readContainer( &next_track, 1 );
     readContainer( &next_sector, 1 );
+
+    // readFile() sets _size from the link of the last block, which it will not
+    // read here, so do the same: the file ends inside this block, or goes on
+    // after it.
+    const uint32_t block_start = offset - remaining;
+    if ( next_track == 0 )
+    {
+        const uint32_t end = block_start + ( next_sector > 1 ? next_sector - 1 : 0 );
+        if ( offset > end )
+            return false;
+        _size = end;
+    }
+    else if ( _size < block_start + data_per_block )
+        _size = block_start + data_per_block;
 
     track  = t;
     sector = s;
