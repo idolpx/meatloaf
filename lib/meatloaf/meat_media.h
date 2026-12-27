@@ -59,6 +59,7 @@ public:
         seekCalled = false;
         _position = 0;
         _size = block_size;
+        _sizeExtendable = false;
         //m_load_address = {0, 0};
     }
 
@@ -99,6 +100,10 @@ public:
 protected:
 
     bool seekCalled = false;
+    // A disk format whose file size is only a directory estimate: read() must
+    // not stop at _size, because readFile() follows the sector chain and grows
+    // _size until the chain ends.
+    bool _sizeExtendable = false;
     std::shared_ptr<MStream> containerStream;
 
     bool _is_open = false;

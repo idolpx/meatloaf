@@ -1,6 +1,6 @@
 # Bitfire loader
 
-**Status:** Fixed on `main` by PR #113 (commits `876562ea` and `c435ee40`) and hardware-tested with **Bitfire 1.2** (*Commodore Christmas Demo 2026*) on an ESP32-S3 N16R8 and a real C64. There is no local `fix/bitfire-loader` branch.
+**Status:** Fixed on `main` by PR #113 (commits `876562ea` and `c435ee40`) and hardware-tested with **Bitfire 1.2** (*Commodore Christmas Demo 2026*) on an ESP32-S3 N16R8 and a real C64. Hardware-verified again on `fix/all-protocols` on 2026-12-26 on an **original ESP32** (`lolin-d32-pro` + C64 Ultimate, PAL, stock Kernal): Bitfire 0.7 (*The Dragonbond*), 1.1 (*50 Plasmas for Free*) and 1.2 (*Commodore Christmas Demo 2026*) all start their sessions and run their intros. This pass added the D64 read change described under Hardware verification. There is no local `fix/bitfire-loader` branch.
 
 **Family:** software session loader | **Source:** `lib/bus/iec/protocol/bitfire.cpp`, shared `clocked.cpp` and dispatch in `turbodisk.cpp` | **Branch:** PR #113 on `main`
 
@@ -99,11 +99,22 @@ The logged runs were cut off after the first files (up to 9 of 60). Separately, 
 
 Builds: `freenove-esp32-s3-wroom-1`, `lolin-d32-pro` and `fujiloaf-rev0` build; IRAM is tight on the original ESP32 (489 bytes free on `lolin-d32-pro`, 333 on `fujiloaf-rev0`); `test_fastload_detect`: 9 of 9 pass.
 
-### Explicitly not tested by PR #113
+### Hardware verification on `fix/all-protocols` (2026-12-26)
 
-- Any hardware with the original ESP32. There `receiveBitfireByte()` runs from flash (and the drive-code upload has no handshake between bytes), so it should be checked first. The new Spindle 3 functions are in flash there too, but that is separate from Bitfire.
-- Bitfire versions other than 1.2 (0.1 through 1.3 and the pre-release 0.7 variants are detected and implemented but not run in this test).
-- Disk changes on real hardware, and productions other than *Commodore Christmas Demo 2026*.
+Hardware: `lolin-d32-pro` (original ESP32) + C64 Ultimate, PAL, stock C64 Kernal `kernal-901227-03.bin`, U64 SoftIEC drive and Command Interface disabled, Meatloaf drives 9, 10, 16, 29 and 30 slept. Firmware `20261226.23` carries the D64 fix below.
+
+- **Bitfire 1.2 (*Commodore Christmas Demo 2026*):** `/tmp/runs/bitfire_xmas3.log` shows `M-E/U address[0700] crc[2141] - bitfire 12`; the loading screen with the Santa hat logo, the `C` logo in falling snow (`_run45.png`) and the snowflake animation (`_run80.png`) appear with no error lines.
+- **Bitfire 1.1 (*50 Plasmas for Free*):** `/tmp/runs/bitfire_plasmas6.log` shows `M-E/U address[0700] crc[1C3D] - bitfire 11`; the `USUAL / 50 PLASMAS FOR FREE` screens appear (`_run15.png`, `_run45.png`, `_run.png`) with no error lines.
+- **Bitfire 0.7 (*The Dragonbond*):** `/tmp/runs/bitfire_dragon2.log` shows `M-E/U address[0700] crc[B8E6] - bitfire 07`; the intro graphics (`_run15.png`) and the credits with the dragon logo (`_run45.png`, `_run.png`) appear with no error lines.
+
+Before the D64 fix, `RUN` did nothing and no `M-W` upload appeared. The demo disks store a deliberately wrong block count of 1 in the directory entry for the 10-sector boot file (CBM DOS reads until the sector chain ends). Meatloaf computed `_size = blocks * 254`, so `LOAD"*",8,1` sent only the first 254 bytes and the Exomizer-style boot stub stopped after starting its decruncher. Fix: `MMediaStream` has a `_sizeExtendable` flag, set by `D64MStream::seekPath()` for a real file; `MMediaStream::read()` then skips the `_size` cap and `readFile()` follows the sector chain, growing `_size` as it goes and setting the exact size at the last block. The directory block count stays the fast estimate, so no chain walk is added to normal opens.
+
+Also needed for these runs: U64's SoftIEC drive / Command Interface must be off, or the Bitfire boot stub prints `MORE THAN 1 DRIVE ON BUS, TURN OFF PLZ!`. Meatloaf drives 9 and 10 were enabled in `.sys/devices.json`, so the earlier `sleep 16,29,30` list missed them.
+
+### Explicitly not tested
+
+- Bitfire versions other than 0.7, 1.1 and 1.2 (0.1, 0.3, 0.4, 0.6, 0.7 pre/debug, 1.0, 1.2 pre1/pre2, 1.3).
+- Disk changes on real hardware, the `0x80`/`0xED` custom-drivecode refusal, `0xEE` skip, the sleep variant (`bitfire sleep`) and the remaining productions under `/sd/loaders/bitfire` (`next_round_performers_2026`, `the-lab`).
 
 ## Known issues, fixes tried, and next steps
 
@@ -121,8 +132,8 @@ Issues that stopped Bitfire before PR #113, all now addressed on `main`:
 
 Remaining gaps / next steps:
 
-- Test on original ESP32 hardware first (receive is in flash there; the drive-code upload has no per-byte handshake).
-- Run other productions from `/sd/loaders/bitfire` (the 0.7 *The Dragonbond*, 1.1 *50 Plasmas for Free*, 1.3 *Next Round* / *The Lab* subdirectories) to exercise the other header layouts, directory formats, and the 0.x/1.0/1.1/1.3 code paths.
+- Original ESP32 (receive in flash there) is now hardware-verified with 0.7, 1.1 and 1.2.
+- Run the remaining productions from `/sd/loaders/bitfire` (`next_round_performers_2026` and `the-lab`) to exercise the other header layouts
 - Test real disk changes (the id-comparison path) and the 0.80/0.ED custom-drivecode refusal.
 - `bitfireLoadFile()` is in flash everywhere: if a timing-sensitive case shows CRC/bytes problems on an S3 board, inspect whether any flash access slipped back into the timed block loop (the payload loop does no CRC work now, and the CRC loop runs after `interrupts()`). The `fastWaitATN()`/`clockedWriteByte()` helpers are in IRAM.
 - No local `fix/bitfire-loader` branch exists; PR #113 is the current state.
@@ -134,7 +145,7 @@ Remaining gaps / next steps:
   - `the-dragonbond.d64` (Bitfire 0.7 per sd2iec list)
   - `50-Plasmas-for-Free.d64` (Bitfire 1.1)
   - `bitfire-1.1.tar.gz`
-- PR #113 hardware demo: *Commodore Christmas Demo 2026* (Bitfire 1.2), `https://csdb.dk/release/download.php?id=328912`.
+- PR #113 hardware demo: *Commodore Christmas Demo 2026* (Bitfire 1.2), `https://csdb.dk/release/download.php?id=328912`. Copied to `/sd/loaders/bitfire/commodore_christmas_demo_2026.d64` on the test board for the 2026-12-26 runs.
 - sd2iec reference: `/tmp/sd2iec/doc/bitfire.txt`, `/tmp/sd2iec/src/fl-bitfire.c`.
 - Meatloaf source: `lib/bus/iec/protocol/bitfire.cpp`, `clocked.cpp`, `fastload.cpp`, `fastload.h`, `IECConfig.h`, `IECBusHandler.h/.cpp`, `IECFileDevice.cpp`, `lib/device/iec/drive.cpp`, `turbodisk.cpp`, `lib/server/tcpsvr.cpp`.
 - PR #113 description and issue #112; commits `876562ea`, `34ed075b`, `cb4003f5`, `c435ee40`, `dc0887c7`, `b488c314`, `9ae1ecae` (the last four are Spindle 3 and the last three do not change Bitfire).
