@@ -1335,7 +1335,8 @@ void iecDrive::begin()
 
 #ifdef PIN_GOCART_CS
 // LOAD of a CRT file with a GOCart.64 cartridge connected: the file is sent to
-// the cartridge, that stores and starts it. The C64 waits in the LOAD until the
+// the cartridge, that starts it from its PSRAM (or stores it on its SD card and
+// starts it, without PSRAM). The C64 waits in the LOAD until the
 // cartridge resets it.
 // Returns false if there is no cartridge: the file is loaded as any other one.
 // Otherwise error is empty if the cartridge is starting
@@ -1365,7 +1366,8 @@ static bool gocartLoad(MFile *f, const std::string &path, std::string &error)
     stream->setSequentialAccess(false);
     stream->close();
 
-    Debug_printv("GOCart.64: %s, %lu transactions, %lu without answer", ok ? "starting" : link.error().c_str(),
+    Debug_printv("GOCart.64: %s%s, %lu transactions, %lu without answer", ok ? "starting" : link.error().c_str(),
+                 ok && (link.lastFlags() & GOCartLink::FLAG_IN_PSRAM) ? " from the PSRAM" : "",
                  (unsigned long) link.transactions(), (unsigned long) link.lost());
     if( !ok )
     {
