@@ -32,7 +32,7 @@ Read `AGENTS.md` first; its rules still apply.
   Build files (`components/<name>/CMakeLists.txt`) and Meatloaf port headers may be edited.
 - New Meatloaf source files need the GPL v3 header from `AGENTS.md`.
 - Commit messages have no AI agent attribution: no "Generated with ..." line and no
-  `Co-Authored-By` trailer. See `AGENTS.md` on `main`, section "Commit messages".
+  `Co-Authored-By` trailer. See `AGENTS.md` on `main`, section "No AI attribution".
 - `platformio.ini` is untracked and must end at `build_type = debug ;debug ;release` (line
   124). Do not commit it. Do not commit `sdkconfig.*` changes from a build.
 - Do not push commits unless the user asks.
