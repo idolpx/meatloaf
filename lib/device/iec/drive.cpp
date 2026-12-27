@@ -470,7 +470,7 @@ uint8_t iecChannelHandlerFile::readBufferData()
                 Debug_printv("Error: read failed: got[%lu]", (unsigned long)got);
                 return ST_DRIVE_NOT_READY;
             }
-        } while( m_len<BUFFER_SIZE && !m_stream->eos() );
+        } while( m_len<BUFFER_SIZE && (!m_stream->eos() || m_stream->sizeIsEstimate()) );
 
         m_byteCount += m_len;
 

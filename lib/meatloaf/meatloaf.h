@@ -160,6 +160,13 @@ public:
         return _size;
     };
 
+    // True when size() is only an estimate (e.g. a disk directory block count)
+    // and the real end is found by reading the block chain until it ends.
+    // MMediaStream::read() then lets readFile() find the end instead of
+    // stopping at _size, and callers that must not trust the size (HTTP
+    // Content-Length, read loops) can fall back to streaming until EOF.
+    virtual bool sizeIsEstimate() { return false; };
+
     // Declare the extent of a stream that cannot work it out for itself. A
     // media stream opened with NO entry selected (direct access, "#") is the
     // raw container, and nothing sets _size for that view -- which leaves
