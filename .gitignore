@@ -46,6 +46,7 @@ include/version.h
 .superpowers/
 .captures/
 .codegraph/
+.repowise/
 graphify-out/
 
 **/*.pyc
