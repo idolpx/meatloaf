@@ -24,12 +24,12 @@ class CQueryUtil
 {
 	public:
 
-		static std::string tolower(std::string s);
+		static void tolower(std::string& s);
 
-		static std::vector<GumboNode*> unionNodes(std::vector<GumboNode*> aNodes1,
-				std::vector<GumboNode*> aNode2);
+		static void unionNodes(std::vector<GumboNode*>& aNodes1,
+				const std::vector<GumboNode*>& aNode2);
 
-		static bool nodeExists(std::vector<GumboNode*> aNodes, GumboNode* apNode);
+		static bool nodeExists(const std::vector<GumboNode*>& aNodes, GumboNode* apNode);
 
 		static std::string nodeText(GumboNode* apNode);
     

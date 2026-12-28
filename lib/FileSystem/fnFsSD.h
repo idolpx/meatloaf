@@ -39,8 +39,7 @@ private:
 public:
 #ifdef ESP_PLATFORM
     bool start();
-    // Flushes FATFS's cached FAT/directory sectors and releases the card.
-    // Must run before any reset/reboot or the filesystem is left dirty.
+    // Unmounts and releases the card. Does not save open files: close them first.
     bool stop();
 #else
     bool start(const char *sd_path = nullptr);

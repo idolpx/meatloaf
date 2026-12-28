@@ -102,12 +102,12 @@ private:
     /**
      * The libssh session structure
      */
-    ssh_session session;
+    ssh_session session = nullptr;
 
     /**
      * The libssh communication channel
      */
-    ssh_channel channel;
+    ssh_channel channel = nullptr;
 
     /**
      * The underlying TCP client
@@ -134,6 +134,11 @@ private:
      * @return number of bytes available
      */
     unsigned short available();
+
+    /**
+     * Close and free the channel and the session, if there are any.
+     */
+    void disconnect();
 };
 
 #endif /* NETWORKPROTOCOL_SSH */

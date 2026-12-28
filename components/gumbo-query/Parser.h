@@ -24,7 +24,7 @@ class CParser
 {
 	private:
 
-		CParser(std::string aInput);
+		CParser(const std::string& aInput);
 
 	public:
 
@@ -32,7 +32,7 @@ class CParser
 
 	public:
 
-		static CSelector* create(std::string aInput);
+		static CSelector* create(const std::string& aInput);
 
 	private:
 

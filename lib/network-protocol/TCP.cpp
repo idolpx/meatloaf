@@ -114,7 +114,7 @@ bool NetworkProtocolTCP::close()
  */
 bool NetworkProtocolTCP::read(unsigned short len)
 {
-    unsigned short actual_len = 0;
+    int actual_len = 0;
     std::vector<uint8_t> newData = std::vector<uint8_t>(len);
 
     Debug_printf("NetworkProtocolTCP::read(%u)\r\n", len);
@@ -123,33 +123,31 @@ bool NetworkProtocolTCP::read(unsigned short len)
     {
         // Check for client connection. Bytes that available() already took
         // from the socket are still readable after the peer has closed.
-        if (!client.connected() && client.available() == 0)
+        if (!client_connected() && client_available() == 0)
         {
             error = NETWORK_ERROR_NOT_CONNECTED;
             return true; // error
         }
 
         // Do the read from client socket.
-        actual_len = client.read(newData.data(), len);
+        actual_len = client_read(newData.data(), len);
 
-        // bail if the connection is reset.
-        if (errno == ECONNRESET)
+        if (actual_len <= 0) // Nothing arrived.
         {
-            error = NETWORK_ERROR_CONNECTION_RESET;
-            return true;
-        }
-        else if (actual_len != len) // Read was short and timed out.
-        {
-            Debug_printf("Short receive. We got %u bytes, returning %u bytes and ERROR\r\n", actual_len, len);
-            error = NETWORK_ERROR_SOCKET_TIMEOUT;
+            error = client_connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_NOT_CONNECTED;
             return true;
         }
 
-        // Add new data to buffer.
-        receiveBuffer->insert(receiveBuffer->end(), newData.begin(), newData.end());
-    }    
+        // Add new data to buffer. A short read is whatever has arrived so far.
+        receiveBuffer->insert(receiveBuffer->end(), newData.begin(), newData.begin() + actual_len);
+
+        // Translate the new data, once.
+        return NetworkProtocol::read(actual_len);
+    }
+
+    // What is already in the buffer has been translated.
     error = 1;
-    return NetworkProtocol::read(len);
+    return false;
 }
 
 /**
@@ -164,34 +162,32 @@ bool NetworkProtocolTCP::write(unsigned short len)
     Debug_printf("NetworkProtocolTCP::write(%u)\r\n", len);
 
     // Check for client connection
-    if (!client.connected())
+    if (!client_connected())
     {
+        transmitBuffer->clear();
         error = NETWORK_ERROR_NOT_CONNECTED;
-        return len; // error
+        return true; // error
     }
 
     // Call base class to do translation.
     len = translate_transmit_buffer();
 
     // Do the write to client socket.
-    actual_len = client.write((uint8_t *)transmitBuffer->data(), len);
+    actual_len = client_write((uint8_t *)transmitBuffer->data(), len);
 
-    // bail if the connection is reset.
-    if (errno == ECONNRESET)
-    {
-        error = NETWORK_ERROR_CONNECTION_RESET;
-        return len;
-    }
-    else if (actual_len != len) // write was short.
+    // Sent or not, the next write must not send it again.
+    transmitBuffer->clear();
+
+    if (actual_len != len) // write was short.
     {
         Debug_printf("Short send. We sent %u bytes, but asked to send %u bytes.\r\n", actual_len, len);
-        error = NETWORK_ERROR_SOCKET_TIMEOUT;
+        // The client stops itself on a send error, so a dead one was reset, not stalled.
+        error = client_connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_CONNECTION_RESET;
         return true;
     }
 
     // Return success
     error = 1;
-    transmitBuffer->erase(0, len);
 
     return false;
 }
@@ -215,9 +211,29 @@ bool NetworkProtocolTCP::status(NetworkStatus *status)
 
 void NetworkProtocolTCP::status_client(NetworkStatus *status)
 {
-    status->rxBytesWaiting = (client.available() > 65535) ? 65535 : client.available();
-    status->connected = client.connected();
-    status->error = client.connected() ? error : 136;
+    status->rxBytesWaiting = (client_available() > 65535) ? 65535 : client_available();
+    status->connected = client_connected();
+    status->error = client_connected() ? error : 136;
+}
+
+bool NetworkProtocolTCP::client_connected()
+{
+    return client.connected();
+}
+
+size_t NetworkProtocolTCP::client_available()
+{
+    return client.available();
+}
+
+int NetworkProtocolTCP::client_read(uint8_t *buf, size_t size)
+{
+    return client.read(buf, size);
+}
+
+size_t NetworkProtocolTCP::client_write(const uint8_t *buf, size_t size)
+{
+    return client.write(buf, size);
 }
 
 void NetworkProtocolTCP::status_server(NetworkStatus *status)
@@ -303,6 +319,12 @@ bool NetworkProtocolTCP::open_server(unsigned short port)
 {
     Debug_printf("Binding to port %d\r\n", port);
 
+    if (port == 0) // not a port number
+    {
+        error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        return true;
+    }
+
     server = new fnTcpServer(port);
     int res = server->begin(port);
     connectionIsServer = true;      // set even if we're in error
@@ -341,8 +363,9 @@ bool NetworkProtocolTCP::open_client(std::string hostname, unsigned short port)
         errno_to_error();
         return true; // Error.
     }
-    else
-        return false; // We're connected.
+
+    client.setNoDelay(true); // Send small writes at once.
+    return false; // We're connected.
 }
 
 /**
@@ -357,10 +380,17 @@ bool NetworkProtocolTCP::special_accept_connection()
         return true; // Error
     }
 
+    if (client.connected())
+    {
+        Debug_printf("Attempted accept connection with a client connected.\r\n");
+        error = NETWORK_ERROR_CONNECTION_ALREADY_IN_PROGRESS;
+        return true; // Error
+    }
+
     if (server->hasClient())
     {
         in_addr_t remoteIP;
-        unsigned char remotePort;
+        uint16_t remotePort;
         char *remoteIPString;
 
         client = server->client();
@@ -371,6 +401,7 @@ bool NetworkProtocolTCP::special_accept_connection()
             remotePort = client.remotePort();
             remoteIPString = compat_inet_ntoa(remoteIP);
             Debug_printf("Accepted connection from %s:%u\r\n", remoteIPString, remotePort);
+            error = 1;
             return false;
         }
         else
@@ -392,14 +423,14 @@ bool NetworkProtocolTCP::special_accept_connection()
 bool NetworkProtocolTCP::special_close_client_connection()
 {
     in_addr_t remoteIP;
-    unsigned char remotePort;
+    uint16_t remotePort;
     char *remoteIPString;
 
     if (server == nullptr)
     {
         Debug_printf("Attempted close client connection on NULL server socket. Aborting.\r\n");
         error = NETWORK_ERROR_SERVER_NOT_RUNNING;
-        return false;
+        return true; // Error
     }
 
     if (!client.connected())

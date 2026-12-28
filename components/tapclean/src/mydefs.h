@@ -451,7 +451,7 @@ extern char c16;
 extern char c20;
 extern char c64;
 
-extern const char knam[][48];
+extern const char *const knam[];
 
 extern int quiet;
 
@@ -503,6 +503,12 @@ extern char sortbycrc;
 extern char exportcyberloaders;
 extern char skewadapt;
 
+#ifdef TAPCLEAN_EMBEDDED
+struct ldrswt_t		/* Loader -no/-do switches */
+{
+	char exclude;	/* Set to TRUE to exclude loader */
+};
+#else
 struct ldrswt_t		/* Loader -no/-do switches */
 {
 	char desc[32];	/* Human readable description of loader */
@@ -510,6 +516,7 @@ struct ldrswt_t		/* Loader -no/-do switches */
 			   to include or exclude a loader */
 	char exclude;	/* Set to TRUE to exclude loader */
 };
+#endif
 
 /* Note: the position of each enum IS relevant for uses in 'ldrswt' array in main file. */
 enum {

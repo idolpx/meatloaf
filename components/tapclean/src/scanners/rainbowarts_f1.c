@@ -172,8 +172,10 @@ int rainbowf1_describe (int row)
 	for (i = 0; i < HEADERSIZE; i++)
 		hd[i] = readttbyte(s + i * BITSINABYTE, lp, sp, tp, en);
 
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Block Number : $%02X", hd[BLKNUMOFFSET]);
 	strcat(info, lin);
+#endif
 
 	/* Read/compute C64 memory location for load/end address, and read data size */
 	blk[row]->cs = hd[LOADOFFSETL] + (hd[LOADOFFSETH] << 8);
@@ -216,8 +218,10 @@ int rainbowf1_describe (int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -228,8 +232,10 @@ int rainbowf1_describe (int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

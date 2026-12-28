@@ -97,8 +97,10 @@ int ik_describe(int row)
 	blk[row]->ce = hd[3] + (hd[4] << 8);
 	blk[row]->cx = (blk[row]->ce - blk[row]->cs) + 1;
 
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Exe Address : $%04X", hd[5] + (hd[6] << 8));
 	strcat(info, lin);
+#endif
 
 	/* get pilot & trailer lengths... */
 	blk[row]->pilot_len = (blk[row]->p2 - blk[row]->p1);

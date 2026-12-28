@@ -211,8 +211,10 @@ int atlantis_describe (int row)
 
 	/* $036F is default and means return from custom Load RAM, so it's of no interest */
 	if (exec != 0x036F) {
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Exe address : $%04X (SYS %d)", exec, exec);
 		strcat(info, lin);
+#endif
 	}
 
 	/* Extract data and test checksum... */
@@ -237,8 +239,10 @@ int atlantis_describe (int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -249,8 +253,10 @@ int atlantis_describe (int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

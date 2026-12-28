@@ -75,10 +75,9 @@ static void putEntry(std::vector<uint8_t>& img, uint16_t index,
 //   "HIMEM"  $C000  (256 bytes, fill $BB)
 //
 // `pad` is the filename field's padding byte. The T64 spec says $20, but most
-// files in the wild are $00-padded, and T64MStream only resolves a name in the
-// $00 case - see test_space_padded_name_lookup below. The load-address tests
-// use $00 so they measure the load address and nothing else.
-static void writeImage(uint8_t pad = 0x00)
+// files in the wild are $00-padded. The load-address tests use $00 so they
+// measure the load address and nothing else.
+static void writeImage(uint8_t pad = 0x00, const char* first = "BASIC", const char* second = "HIMEM")
 {
     std::vector<uint8_t> img(DATA_OFFSET + 512, 0x00);
 
@@ -92,8 +91,8 @@ static void writeImage(uint8_t pad = 0x00)
     for (size_t i = 0; i < 24; i++)
         img[0x28 + i] = 0x20;   // name, space padded
 
-    putEntry(img, 0, 0x0801, 0x0901, DATA_OFFSET, "BASIC", pad);
-    putEntry(img, 1, 0xC000, 0xC100, DATA_OFFSET + 256, "HIMEM", pad);
+    putEntry(img, 0, 0x0801, 0x0901, DATA_OFFSET, first, pad);
+    putEntry(img, 1, 0xC000, 0xC100, DATA_OFFSET + 256, second, pad);
 
     memset(img.data() + DATA_OFFSET, 0xAA, 256);
     memset(img.data() + DATA_OFFSET + 256, 0xBB, 256);
@@ -221,32 +220,50 @@ void test_header_and_directory_are_read(void)
     TEST_ASSERT_FALSE(image->seekEntry((uint16_t)3));
 }
 
-// KNOWN ISSUE, separate from the load-address fix and deliberately not fixed
-// here. T64MStream::seekEntry(std::string) compares the query against the raw
-// 16-byte filename field, which it never trims - the rtrimA0() call is
-// commented out in t64.cpp. For a $00-padded file the std::string constructor
-// stops at the first NUL and the name comes out clean, which is why this has
-// gone unnoticed; for a $20-padded file (what the T64 spec actually specifies)
-// the entry compares as "himem           " and no exact-name LOAD can match it.
-// Only LOAD"*" and wildcards work on those images.
-//
-// It is left open because the fix is a behaviour change with a real trade-off:
-// trailing spaces can be part of a CBM name, which is precisely why
-// mstr::rtrimA0() strips only $A0 and mstr::rtrimPad() exists as the separate
-// opt-in for fixed-width fields. Lift the guard and re-run to verify a fix.
+// The T64 spec pads names with $20, and the padding is not part of the name.
 void test_space_padded_name_lookup(void)
 {
-    TEST_IGNORE_MESSAGE("open finding: T64 does not trim the 16-byte filename field, so exact-name lookup fails on $20-padded images");
-
     writeImage(0x20);
     auto image = openImage();
     TEST_ASSERT_NOT_NULL(image.get());
 
     TEST_ASSERT_TRUE(image->seekPath(q("HIMEM")));
+    TEST_ASSERT_EQUAL_UINT16(0xC000, image->entry.start_address);
 }
 
-// The wildcard path works regardless of padding, which is the workaround for
-// the finding above and worth pinning so a future fix does not break it.
+// Only the padding goes: a space within a name stays, and so does a 16th character.
+void test_names_keep_their_own_spaces_and_full_length(void)
+{
+    writeImage(0x20, "TWO WORDS", "SIXTEEN CHARS 16");
+    auto image = openImage();
+    TEST_ASSERT_NOT_NULL(image.get());
+
+    TEST_ASSERT_FALSE(image->seekPath(q("TWO")));
+    TEST_ASSERT_TRUE(image->seekPath(q("TWO WORDS")));
+    TEST_ASSERT_TRUE(image->seekPath(q("SIXTEEN CHARS 16")));
+}
+
+// A reader may take one byte at a time, also over the load address.
+void test_single_byte_reads_return_the_whole_file(void)
+{
+    auto image = openImage();
+    TEST_ASSERT_NOT_NULL(image.get());
+
+    TEST_ASSERT_TRUE(image->seekPath(q("BASIC")));
+
+    uint8_t buf[258];
+    memset(buf, 0, sizeof(buf));
+    for (uint32_t i = 0; i < sizeof(buf); i++)
+        TEST_ASSERT_EQUAL_UINT32(1, image->read(buf + i, 1));
+
+    uint8_t extra;
+    TEST_ASSERT_EQUAL_UINT32(0, image->read(&extra, 1));
+    TEST_ASSERT_EQUAL_HEX8(0x01, buf[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x08, buf[1]);
+    TEST_ASSERT_EACH_EQUAL_HEX8(0xAA, buf + 2, 256);
+}
+
+// The wildcard path works regardless of padding.
 void test_wildcard_lookup_works_on_space_padded_names(void)
 {
     writeImage(0x20);
@@ -271,6 +288,8 @@ int main(int argc, char** argv)
     RUN_TEST(test_entry_struct_is_exactly_32_bytes);
     RUN_TEST(test_header_and_directory_are_read);
     RUN_TEST(test_space_padded_name_lookup);
+    RUN_TEST(test_names_keep_their_own_spaces_and_full_length);
+    RUN_TEST(test_single_byte_reads_return_the_whole_file);
     RUN_TEST(test_wildcard_lookup_works_on_space_padded_names);
     return UNITY_END();
 }

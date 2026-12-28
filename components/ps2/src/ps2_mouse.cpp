@@ -2,13 +2,29 @@
 #include "ps2_mouse.h"
 #include "esp_log.h"
 #include <nvs_flash.h>   // ps2_mouse.cpp calls nvs_flash_init()
-#include <string>
+#include <stdio.h>
 
 namespace ps2dev
 {
 //
 // PS2 Mouse
 //
+static void save_nvs_u8(nvs_handle_t handle, const char *key, uint8_t value)
+{
+  if (nvs_set_u8(handle, key, value) != ESP_OK)
+  {
+    ESP_LOGE("PS2Mouse", "PS2Mouse::_save_internal_state_to_nvs: nvs_set_u8 failed to save %s.", key);
+  }
+}
+
+static void load_nvs_u8(nvs_handle_t handle, const char *key, uint8_t *value)
+{
+  if (nvs_get_u8(handle, key, value) != ESP_OK)
+  {
+    ESP_LOGE("PS2Mouse", "PS2Mouse::_load_internal_state_from_nvs: nvs_get_u8 failed to load %s.", key);
+  }
+}
+
 void _taskfn_poll_mouse_count(void *arg)
 {
   PS2Mouse *ps2mouse = (PS2Mouse *)arg;
@@ -26,70 +42,22 @@ void _taskfn_poll_mouse_count(void *arg)
 
 void PS2Mouse::_save_internal_state_to_nvs()
 {
-  auto ret = nvs_set_u8(_nvs_handle, "hasWheel", _has_wheel);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_save_internal_state_to_nvs: nvs_set_u8 failed to save hasWheel.");
-  }
-  ret = nvs_set_u8(_nvs_handle, "has4and5Btn", _has_4th_and_5th_buttons);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_save_internal_state_to_nvs: nvs_set_u8 failed to save has4and5Btn.");
-  }
-  ret = nvs_set_u8(_nvs_handle, "dataRepEn", _data_reporting_enabled);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_save_internal_state_to_nvs: nvs_set_u8 failed to save dataRepEn.");
-  }
-  ret = nvs_set_u8(_nvs_handle, "resolution", (uint8_t)_resolution);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_save_internal_state_to_nvs: nvs_set_u8 failed to save resolution.");
-  }
-  ret = nvs_set_u8(_nvs_handle, "scale", (uint8_t)_scale);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_save_internal_state_to_nvs: nvs_set_u8 failed to save scale.");
-  }
-  ret = nvs_set_u8(_nvs_handle, "mode", (uint8_t)_mode);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_save_internal_state_to_nvs: nvs_set_u8 failed to save mode.");
-  }
+  save_nvs_u8(_nvs_handle, "hasWheel", _has_wheel);
+  save_nvs_u8(_nvs_handle, "has4and5Btn", _has_4th_and_5th_buttons);
+  save_nvs_u8(_nvs_handle, "dataRepEn", _data_reporting_enabled);
+  save_nvs_u8(_nvs_handle, "resolution", (uint8_t)_resolution);
+  save_nvs_u8(_nvs_handle, "scale", (uint8_t)_scale);
+  save_nvs_u8(_nvs_handle, "mode", (uint8_t)_mode);
 }
 
 void PS2Mouse::_load_internal_state_from_nvs()
 {
-  auto ret = nvs_get_u8(_nvs_handle, "hasWheel", (uint8_t *)&_has_wheel);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_load_internal_state_from_nvs: nvs_get_u8 failed to load hasWheel.");
-  }
-  nvs_get_u8(_nvs_handle, "has4and5Btn", (uint8_t *)&_has_4th_and_5th_buttons);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_load_internal_state_from_nvs: nvs_get_u8 failed to load has4and5Btn.");
-  }
-  nvs_get_u8(_nvs_handle, "dataRepEn", (uint8_t *)&_data_reporting_enabled);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_load_internal_state_from_nvs: nvs_get_u8 failed to load dataRepEn.");
-  }
-  nvs_get_u8(_nvs_handle, "resolution", (uint8_t *)&_resolution);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_load_internal_state_from_nvs: nvs_get_u8 failed to load resolution.");
-  }
-  nvs_get_u8(_nvs_handle, "scale", (uint8_t *)&_scale);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_load_internal_state_from_nvs: nvs_get_u8 failed to load scale.");
-  }
-  nvs_get_u8(_nvs_handle, "mode", (uint8_t *)&_mode);
-  if (ret != ESP_OK)
-  {
-    ESP_LOGE(TAG, "PS2Mouse::_load_internal_state_from_nvs: nvs_get_u8 failed to load mode.");
-  }
+  load_nvs_u8(_nvs_handle, "hasWheel", (uint8_t *)&_has_wheel);
+  load_nvs_u8(_nvs_handle, "has4and5Btn", (uint8_t *)&_has_4th_and_5th_buttons);
+  load_nvs_u8(_nvs_handle, "dataRepEn", (uint8_t *)&_data_reporting_enabled);
+  load_nvs_u8(_nvs_handle, "resolution", (uint8_t *)&_resolution);
+  load_nvs_u8(_nvs_handle, "scale", (uint8_t *)&_scale);
+  load_nvs_u8(_nvs_handle, "mode", (uint8_t *)&_mode);
 }
 
 
@@ -104,8 +72,9 @@ void PS2Mouse::begin(bool restore_internal_state = 1)
   {
     ESP_LOGE(TAG, "PS2Mouse::begin: nvs_flash_init failed");
   }
-  const auto nvs_ns = std::string("ps2dev") + std::to_string(_ps2clk) + std::to_string(_ps2data);
-  ret = nvs_open(nvs_ns.c_str(), NVS_READWRITE, &_nvs_handle);
+  char nvs_ns[24];
+  snprintf(nvs_ns, sizeof(nvs_ns), "ps2dev%d%d", (int)_ps2clk, (int)_ps2data);
+  ret = nvs_open(nvs_ns, NVS_READWRITE, &_nvs_handle);
   if (ret != ESP_OK)
   {
     ESP_LOGE(TAG, "PS2Mouse::begin: nvs_open failed");
@@ -404,52 +373,37 @@ void PS2Mouse::move(int16_t x, int16_t y, int8_t wheel)
   _count_z -= wheel;
   xTaskNotifyGive(_task_poll_mouse_count);
 }
-void PS2Mouse::press(Button button)
+void PS2Mouse::_set_button(Button button, uint8_t value)
 {
   switch (button)
   {
   case Button::LEFT:
-    _button_left = 1;
+    _button_left = value;
     break;
   case Button::RIGHT:
-    _button_right = 1;
+    _button_right = value;
     break;
   case Button::MIDDLE:
-    _button_middle = 1;
+    _button_middle = value;
     break;
   case Button::BUTTON_4:
-    _button_4th = 1;
+    _button_4th = value;
     break;
   case Button::BUTTON_5:
-    _button_5th = 1;
+    _button_5th = value;
     break;
   default:
     break;
   }
+}
+void PS2Mouse::press(Button button)
+{
+  _set_button(button, 1);
   xTaskNotifyGive(_task_poll_mouse_count);
 }
 void PS2Mouse::release(Button button)
 {
-  switch (button)
-  {
-  case Button::LEFT:
-    _button_left = 0;
-    break;
-  case Button::RIGHT:
-    _button_right = 0;
-    break;
-  case Button::MIDDLE:
-    _button_middle = 0;
-    break;
-  case Button::BUTTON_4:
-    _button_4th = 0;
-    break;
-  case Button::BUTTON_5:
-    _button_5th = 0;
-    break;
-  default:
-    break;
-  }
+  _set_button(button, 0);
   xTaskNotifyGive(_task_poll_mouse_count);
 }
 void PS2Mouse::click(Button button)
@@ -466,28 +420,16 @@ void PS2Mouse::_report()
     int16_t *p[2] = {&_count_x, &_count_y};
     for (size_t i = 0; i < 2; i++)
     {
+      static const uint8_t scale2[] = {1, 1, 3, 6, 9};
       bool positive = *p[i] >= 0;
       uint16_t abs_value = positive ? *p[i] : -*p[i];
-      switch (abs_value)
+      if (abs_value >= 1 && abs_value <= 5)
       {
-      case 1:
-        abs_value = 1;
-        break;
-      case 2:
-        abs_value = 1;
-        break;
-      case 3:
-        abs_value = 3;
-        break;
-      case 4:
-        abs_value = 6;
-        break;
-      case 5:
-        abs_value = 9;
-        break;
-      default:
+        abs_value = scale2[abs_value - 1];
+      }
+      else
+      {
         abs_value *= 2;
-        break;
       }
       if (!positive)
         *p[i] = -abs_value;

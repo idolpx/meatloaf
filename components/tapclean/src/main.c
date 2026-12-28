@@ -74,10 +74,10 @@ char ntsc			= FALSE;
  * See enum for this table in mydefs.h: these must be kept in sync.
  */
 #ifdef TAPCLEAN_EMBEDDED
-/* never written in the embedded build (the -no/-do CLI options are
-   compiled out) - const keeps the ~4.4 KB table in flash, not DRAM */
-const
-#endif
+/* The -no/-do CLI options are compiled out of the embedded build, so every
+   loader is always enabled; the description/parameter strings are not needed. */
+const struct ldrswt_t ldrswt[] = { [0 ... noturbofast] = {FALSE} };
+#else
 struct ldrswt_t ldrswt[] = {
 	/* description (max 31 chars),   parameter (max 15 chars),     exclude? */
 	{"C64 ROM loader"		,"c64"		,FALSE},
@@ -167,6 +167,7 @@ struct ldrswt_t ldrswt[] = {
 	{"Turbotape 64 Fast"		,"turbofast"	,FALSE}
 	/* description (max 31 chars),   parameter (max 15 chars),     exclude? */
 };
+#endif
 
 static int read_errors[NUM_READ_ERRORS];	/* storage for 1st NUM_READ_ERRORS read error addresses */
 static char note_errors;	/* set true only when decoding identified files, */
@@ -431,77 +432,77 @@ const void *tapclean_ft_defaults(size_t *size)
  * See enum for this table in mydefs.h: these must be kept in sync.
  */
 
-const char knam[][48] = {
+const char *const knam[] = {
 	/*
 	 * Only loaders with a LID_ entry in mydefs.h enums. Do not list
 	 * them all here!
 	 */
-	{"n/a"},
-	{"Freeload (or clone)"},
-	{"Odeload"},
-	{"Bleepload"},
-	{"Mega-Save"},
-	{"Burner"},
-	{"Wildload"},
-	{"US Gold loader"},
-	{"Microload"},
-	{"Ace of Aces loader"},
-	{"Turbotape 250"},
-	{"Rack-It loader"},
-	{"Ocean/Imagine (ns)"},
-	{"Rasterload"},
-	{"Super Pavloda"},
-	{"Hit-Load"},
-	{"Anirog loader (or clone)"},
-	{"Visiload T1"},
-	{"Visiload T2"},
-	{"Visiload T3"},
-	{"Visiload T4"},
-	{"Visiload T5"},
-	{"Visiload T6"},
-	{"Visiload T7"},
-	{"Firebird loader"},
-	{"Novaload (ns)"},
-	{"IK loader"},
-	{"Pavloda"},
-	{"Cyberload"},
-	{"Virgin"},
-	{"Hi-Tec"},
-	{"Flashload"},
-	{"Supertape"},
-	{"Ocean New 1 T1"},
-	{"Ocean New 1 T2"},
-	{"Atlantis loader"},
-	{"Snakeload"},
-	{"Ocean New 2"},
-	{"Audiogenic"},
-	{"Freeze Machine tape"},
-	{"Accolade (or clone)"},
-	{"Rainbow Arts (F1/F2)"},
-	{"Burner (Mastertronic Variant)"},
-	{"Ocean New 4"},
-	{"108DE0A5"},
-	{"Freeload Slowload"},
-	{"Go For The Gold"},
-	{"Jiffy Load"},
-	{"Freeze Frame Tape"},
-	{"TES Tape"},
-	{"Tequila Sunrise"},
-	{"GAC Save tape"},
-	{"Chuckie Egg"},
-	{"Alternative SW (DK)"},
-	{"Power Load"},
-	{"Gremlin (F1/F2)"},
-	{"Easy-Tape System C"},
-	{"Creative Sparks"},
-	{"Trilogic"},
-	{"Glass Tape"},
-	{"Microload (Blue Ribbon Variant)"},
-	{"Lexpeed Fastsave System"},
-	{"MMS Tape"},
-	{"Gremlin GBH"},
-	{"Gyrospeed"},
-	{"Turbotape 64 Fast"},
+	"n/a",
+	"Freeload (or clone)",
+	"Odeload",
+	"Bleepload",
+	"Mega-Save",
+	"Burner",
+	"Wildload",
+	"US Gold loader",
+	"Microload",
+	"Ace of Aces loader",
+	"Turbotape 250",
+	"Rack-It loader",
+	"Ocean/Imagine (ns)",
+	"Rasterload",
+	"Super Pavloda",
+	"Hit-Load",
+	"Anirog loader (or clone)",
+	"Visiload T1",
+	"Visiload T2",
+	"Visiload T3",
+	"Visiload T4",
+	"Visiload T5",
+	"Visiload T6",
+	"Visiload T7",
+	"Firebird loader",
+	"Novaload (ns)",
+	"IK loader",
+	"Pavloda",
+	"Cyberload",
+	"Virgin",
+	"Hi-Tec",
+	"Flashload",
+	"Supertape",
+	"Ocean New 1 T1",
+	"Ocean New 1 T2",
+	"Atlantis loader",
+	"Snakeload",
+	"Ocean New 2",
+	"Audiogenic",
+	"Freeze Machine tape",
+	"Accolade (or clone)",
+	"Rainbow Arts (F1/F2)",
+	"Burner (Mastertronic Variant)",
+	"Ocean New 4",
+	"108DE0A5",
+	"Freeload Slowload",
+	"Go For The Gold",
+	"Jiffy Load",
+	"Freeze Frame Tape",
+	"TES Tape",
+	"Tequila Sunrise",
+	"GAC Save tape",
+	"Chuckie Egg",
+	"Alternative SW (DK)",
+	"Power Load",
+	"Gremlin (F1/F2)",
+	"Easy-Tape System C",
+	"Creative Sparks",
+	"Trilogic",
+	"Glass Tape",
+	"Microload (Blue Ribbon Variant)",
+	"Lexpeed Fastsave System",
+	"MMS Tape",
+	"Gremlin GBH",
+	"Gyrospeed",
+	"Turbotape 64 Fast",
 	/*
 	 * Only loaders with a LID_ entry in mydefs.h enums. Do not list
 	 * them all here!

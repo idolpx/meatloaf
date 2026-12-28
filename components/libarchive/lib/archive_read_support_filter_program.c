@@ -384,15 +384,26 @@ child_read(struct archive_read_filter *self, char *buf, size_t buf_len)
 	}
 }
 
+#if !defined(ESP_PLATFORM)
 static const struct archive_read_filter_vtable
 program_reader_vtable = {
 	.read = program_filter_read,
 	.close = program_filter_close,
 };
+#endif
 
 int
 __archive_read_program(struct archive_read_filter *self, const char *cmd)
 {
+#if defined(ESP_PLATFORM)
+	/*
+	 * ESP32 has no child processes, so every external-program filter
+	 * fails here. Report the same error a failed spawn would.
+	 */
+	archive_set_error(&self->archive->archive, EINVAL,
+	    "Can't initialize filter; unable to run program \"%s\"", cmd);
+	return (ARCHIVE_FATAL);
+#else
 	struct program_filter	*state;
 	static const size_t out_buf_len = 65536;
 	char *out_buf;
@@ -440,6 +451,7 @@ __archive_read_program(struct archive_read_filter *self, const char *cmd)
 
 	/* XXX Check that we can read at least one byte? */
 	return (ARCHIVE_OK);
+#endif /* !ESP_PLATFORM */
 }
 
 static int

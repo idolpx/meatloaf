@@ -204,6 +204,7 @@ bool NetworkProtocolTNFS::write_file_handle(uint8_t *buf, unsigned short len)
         if ((tnfs_error = tnfs_write(&mountInfo, fd, buf, block_len, &actual_len)) != 0)
         {
             fserror_to_error();
+            return true; // error.
         }
         else
         {
@@ -266,7 +267,8 @@ bool NetworkProtocolTNFS::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
     if (NetworkProtocolFS::rename(url, cmdFrame) == true)
         return true;
 
-    mount(url);
+    if (mount(url) == true)
+        return true;
 
     tnfs_error = tnfs_rename(&mountInfo, filename.c_str(), destFilename.c_str());
 
@@ -280,7 +282,8 @@ bool NetworkProtocolTNFS::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
 bool NetworkProtocolTNFS::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    mount(url);
+    if (mount(url) == true)
+        return true;
 
     tnfs_error = tnfs_unlink(&mountInfo, url->path.c_str());
 
@@ -296,24 +299,30 @@ bool NetworkProtocolTNFS::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
     Debug_printf("NetworkProtocolTNFS::mkdir(%s,%s)", url->host.c_str(), url->path.c_str());
 
-    mount(url);
+    if (mount(url) == true)
+        return true;
 
     tnfs_error = tnfs_mkdir(&mountInfo, url->path.c_str());
 
     if (tnfs_error != TNFS_RESULT_SUCCESS)
         fserror_to_error();
 
+    umount();
+
     return tnfs_error != TNFS_RESULT_SUCCESS;
 }
 
 bool NetworkProtocolTNFS::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    mount(url);
+    if (mount(url) == true)
+        return true;
 
     tnfs_error = tnfs_rmdir(&mountInfo, url->path.c_str());
 
     if (tnfs_error != TNFS_RESULT_SUCCESS)
         fserror_to_error();
+
+    umount();
 
     return tnfs_error != TNFS_RESULT_SUCCESS;
 }
@@ -333,20 +342,31 @@ bool NetworkProtocolTNFS::stat()
 bool NetworkProtocolTNFS::lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
     Debug_printf("lock: %s\r\n", url->path.c_str());
+
+    if (mount(url) == true)
+        return true;
+
     tnfs_error = tnfs_chmod(&mountInfo, url->path.c_str(), 0444);
 
     if (tnfs_error != TNFS_RESULT_SUCCESS)
         fserror_to_error();
+
+    umount();
 
     return tnfs_error != TNFS_RESULT_SUCCESS;
 }
 
 bool NetworkProtocolTNFS::unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
+    if (mount(url) == true)
+        return true;
+
     tnfs_error = tnfs_chmod(&mountInfo, url->path.c_str(), 0644);
 
     if (tnfs_error != TNFS_RESULT_SUCCESS)
         fserror_to_error();
+
+    umount();
 
     return tnfs_error != TNFS_RESULT_SUCCESS;
 }
