@@ -23,15 +23,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-// This build has no -DNDEBUG, so nlohmann's default JSON_ASSERT -> assert()
-// pulls __PRETTY_FUNCTION__ strings into .flash.rodata. Keep the abort on a
-// failed invariant, without the assert text.
-#ifndef JSON_ASSERT
-#define JSON_ASSERT(x) do { if (!(x)) std::abort(); } while (0)
-#endif
-#include <json.hpp>
+#include "mlConfig.h"
 
-using json = nlohmann::json;
+using json = psram_json;
 
 static bool parseObj(const std::string &s, json &j)
 {
