@@ -33,29 +33,34 @@ NetworkProtocolFS::~NetworkProtocolFS()
 {
 }
 
-bool NetworkProtocolFS::open(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::open(PeoplesUrlParser *url, fileAccessMode_t access, netProtoTranslation_t translation)
 {
     // Call base class.
-    NetworkProtocol::open(url, cmdFrame);
+    NetworkProtocol::open(url, access, translation);
     fileSize = 0;
+    streamMode = access;
+    dirFormat = (dirFormat_t)translation;
 
-    update_dir_filename(opened_url);
+    update_dir_filename(file_path(url));
 
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
-    bool failed;
+    // mount() may have changed the path.
+    opened_path = file_path(url);
 
-    if (cmdFrame->aux1 == 6 || cmdFrame->aux1 == 7)
+    fujiError_t err;
+
+    if (access == ACCESS_MODE::DIRECTORY || access == ACCESS_MODE::DIRECTORY_ALT)
     {
-        failed = open_dir();
+        err = open_dir();
     }
     else
     {
-        failed = open_file();
+        err = open_file();
     }
 
-    if (failed)
+    if (err != FUJI_ERROR::NONE)
     {
         // Nothing will close this, so disconnect now, and keep the reason.
         auto open_error = error;
@@ -63,37 +68,44 @@ bool NetworkProtocolFS::open(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
         error = open_error;
     }
 
-    return failed;
+    return err;
 }
 
-bool NetworkProtocolFS::open_file()
+void NetworkProtocolFS::set_open_params(fileAccessMode_t access, netProtoTranslation_t translation)
 {
-    update_dir_filename(opened_url);
+    NetworkProtocol::set_open_params(access, translation);
+    streamMode = access;
+    dirFormat = (dirFormat_t)translation;
+}
 
-    if (aux1_open == 4 || aux1_open == 8)
+fujiError_t NetworkProtocolFS::open_file()
+{
+    update_dir_filename(opened_path);
+
+    if (streamMode == ACCESS_MODE::READ || streamMode == ACCESS_MODE::WRITE)
         resolve();
     else
         stat();
 
-    update_dir_filename(opened_url);
+    update_dir_filename(opened_path);
 
-    openMode = FILE;
+    streamType = streamType_t::FILE;
 
-    if (opened_url->path.empty())
-        return true;
+    if (opened_path.empty())
+        return FUJI_ERROR::UNSPECIFIED;
 
     return open_file_handle();
 }
 
-bool NetworkProtocolFS::open_dir()
+fujiError_t NetworkProtocolFS::open_dir()
 {
-    openMode = DIR;
+    streamType = streamType_t::DIR;
 #ifndef BUILD_ATARI
     this->setLineEnding("\r\n");
 #endif /* BUILD_RS232 */
     dirBuffer.clear();
     dirBuffer.shrink_to_fit();
-    update_dir_filename(opened_url);
+    update_dir_filename(opened_path);
 
     // assume everything if no filename.
     if (filename.empty())
@@ -103,21 +115,21 @@ bool NetworkProtocolFS::open_dir()
     Debug_printf("NetworkProtocolFS::open_dir(%s)\r\n", opened_url->url.c_str());
 #endif
 
-    if (opened_url->path.empty())
+    if (opened_path.empty())
     {
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
-    if (open_dir_handle() == true)
+    if (open_dir_handle() != FUJI_ERROR::NONE)
     {
         fserror_to_error();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     dirComplete = false;
     fill_dir_buffer(is_dir_streamed() ? DIR_STREAM_SIZE : SIZE_MAX);
 
-    return error != NETWORK_ERROR_SUCCESS;
+    return error == NDEV_STATUS::SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
 void NetworkProtocolFS::fill_dir_buffer(size_t want)
@@ -126,7 +138,7 @@ void NetworkProtocolFS::fill_dir_buffer(size_t want)
 
     while (dirBuffer.length() < want)
     {
-        if (read_dir_entry((char *)entryBuffer.data(), ENTRY_BUFFER_SIZE - 1) == true)
+        if (read_dir_entry((char *)entryBuffer.data(), ENTRY_BUFFER_SIZE - 1) != FUJI_ERROR::NONE)
         {
             dirComplete = true;
             break;
@@ -135,10 +147,10 @@ void NetworkProtocolFS::fill_dir_buffer(size_t want)
         if (entryBuffer.at(0) == '.' || entryBuffer.at(0) == '/')
             continue;
 
-        if (aux2_open & 0x80)
+        if ((uint8_t)dirFormat & (uint8_t)DIR_FORMAT::LONG)
         {
             // Long entry
-            if (aux2_open == 0x81) // Apple2 80 col format.
+            if (dirFormat == DIR_FORMAT::A2COL80) // Apple2 80 col format.
                 dirBuffer += util_long_entry_apple2_80col((char *)entryBuffer.data(), fileSize, is_directory) + lineEnding;
             else
                 dirBuffer += util_long_entry((char *)entryBuffer.data(), fileSize, is_directory) + lineEnding;
@@ -162,66 +174,66 @@ void NetworkProtocolFS::fill_dir_buffer(size_t want)
     dirBuffer += "999+FREE SECTORS\x9b";
 #endif /* BUILD_ATARI */
 
-    if (error == NETWORK_ERROR_END_OF_FILE)
-        error = NETWORK_ERROR_SUCCESS;
+    if (error == NDEV_STATUS::END_OF_FILE)
+        error = NDEV_STATUS::SUCCESS;
 }
 
-void NetworkProtocolFS::update_dir_filename(PeoplesUrlParser *url)
+void NetworkProtocolFS::update_dir_filename(const std::string &path)
 {
-    size_t found = url->path.find_last_of("/");
+    size_t found = path.find_last_of("/");
 
-    dir = util_get_canonical_path(url->path.substr(0, found + 1));
-    filename = url->path.substr(found + 1);
+    dir = util_get_canonical_path(path.substr(0, found + 1));
+    filename = path.substr(found + 1);
 
     // transform the possible everything wildcards
     if (filename == "*.*" || filename == "-" || filename == "**" || filename == "*")
         filename = "*";
 }
 
-bool NetworkProtocolFS::close()
+fujiError_t NetworkProtocolFS::close()
 {
-    bool file_closed = false;
+    fujiError_t err;
     // call base class.
     NetworkProtocol::close();
 
-    switch (openMode)
+    switch (streamType)
     {
     case FILE:
-        file_closed = close_file();
+        err = close_file();
         break;
     case DIR:
-        file_closed = close_dir();
+        err = close_dir();
         break;
     default:
-        file_closed = false;
+        err = FUJI_ERROR::NONE;
     }
 
-    if (file_closed == false)
+    if (err == FUJI_ERROR::NONE)
         fserror_to_error();
 
-    if (umount() == true)
-        return true;
+    if (umount() != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFS::close_file()
+fujiError_t NetworkProtocolFS::close_file()
 {
     return close_file_handle();
 }
 
-bool NetworkProtocolFS::close_dir()
+fujiError_t NetworkProtocolFS::close_dir()
 {
     return close_dir_handle();
 }
 
-bool NetworkProtocolFS::read(unsigned short len)
+fujiError_t NetworkProtocolFS::read(unsigned short len)
 {
-    bool ret;
+    fujiError_t ret;
 
     is_write = false;
 
-    switch (openMode)
+    switch (streamType)
     {
     case FILE:
         ret =  read_file(len);
@@ -230,13 +242,13 @@ bool NetworkProtocolFS::read(unsigned short len)
         ret = read_dir(len);
         break;
     default:
-        ret = true;
+        ret = FUJI_ERROR::UNSPECIFIED;
     }
 
     return ret;
 }
 
-bool NetworkProtocolFS::read_file(unsigned short len)
+fujiError_t NetworkProtocolFS::read_file(unsigned short len)
 {
     std::vector<uint8_t> buf = std::vector<uint8_t>(len);
 
@@ -247,12 +259,12 @@ bool NetworkProtocolFS::read_file(unsigned short len)
     if (receiveBuffer->length() == 0)
     {
         // Do block read.
-        if (read_file_handle(buf.data(), len) == true)
+        if (read_file_handle(buf.data(), len) != FUJI_ERROR::NONE)
         {
 #ifdef VERBOSE_PROTOCOL
             Debug_printf("Nothing new from adapter, bailing.\n");
 #endif
-            return true;
+            return FUJI_ERROR::UNSPECIFIED;
         }
 
         // Append to receive buffer.
@@ -262,17 +274,17 @@ bool NetworkProtocolFS::read_file(unsigned short len)
     else
     {
         // What is left of the last read is translated already
-        error = NETWORK_ERROR_SUCCESS;
-        return false;
+        error = NDEV_STATUS::SUCCESS;
+        return FUJI_ERROR::NONE;
     }
 
     // Pass back to base class for translation.
     return NetworkProtocol::read(len);
 }
 
-bool NetworkProtocolFS::read_dir(unsigned short len)
+fujiError_t NetworkProtocolFS::read_dir(unsigned short len)
 {
-    bool ret;
+    fujiError_t ret;
 
     if (receiveBuffer->length() == 0)
     {
@@ -288,26 +300,26 @@ bool NetworkProtocolFS::read_dir(unsigned short len)
     return ret;
 }
 
-bool NetworkProtocolFS::write(unsigned short len)
+fujiError_t NetworkProtocolFS::write(unsigned short len)
 {
     is_write = true;
     len = translate_transmit_buffer();
     return write_file(len); // Do more here? not sure.
 }
 
-bool NetworkProtocolFS::write_file(unsigned short len)
+fujiError_t NetworkProtocolFS::write_file(unsigned short len)
 {
-    if (write_file_handle((uint8_t *)transmitBuffer->data(), len) == true)
-        return true;
+    if (write_file_handle((uint8_t *)transmitBuffer->data(), len) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     transmitBuffer->erase(0, len);
-    error = NETWORK_ERROR_SUCCESS;
-    return false;
+    error = NDEV_STATUS::SUCCESS;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFS::status(NetworkStatus *status)
+fujiError_t NetworkProtocolFS::status(NetworkStatus *status)
 {
-    switch (openMode)
+    switch (streamType)
     {
     case FILE:
         return status_file(status);
@@ -316,7 +328,7 @@ bool NetworkProtocolFS::status(NetworkStatus *status)
         return status_dir(status);
         break;
     default:
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
@@ -326,11 +338,11 @@ bool NetworkProtocolFS::status(NetworkStatus *status)
 #define WAITING_CAP 65534
 #endif
 
-bool NetworkProtocolFS::status_file(NetworkStatus *status)
+fujiError_t NetworkProtocolFS::status_file(NetworkStatus *status)
 {
     unsigned int remaining;
 
-    if (aux1_open == 8) {
+    if (streamMode == ACCESS_MODE::WRITE) {
         status->rxBytesWaiting = 0;
         remaining = fileSize;
     }
@@ -343,28 +355,28 @@ bool NetworkProtocolFS::status_file(NetworkStatus *status)
     if (is_write)
         status->error = error;
     else
-        status->error = remaining > 0 ? error : NETWORK_ERROR_END_OF_FILE;
+        status->error = remaining > 0 ? error : NDEV_STATUS::END_OF_FILE;
 
 #if 0
     // This will reset the status->rxBytesWaiting that we just calculated above
     NetworkProtocol::status(status);
 #endif
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFS::status_dir(NetworkStatus *status)
+fujiError_t NetworkProtocolFS::status_dir(NetworkStatus *status)
 {
     if (receiveBuffer->length() == 0 && dirBuffer.empty() && !dirComplete)
         fill_dir_buffer(DIR_STREAM_SIZE);
 
     status->rxBytesWaiting = dirBuffer.length();
     status->connected = dirBuffer.length() > 0 ? 1 : 0;
-    status->error = dirBuffer.length() > 0 ? error : NETWORK_ERROR_END_OF_FILE;
+    status->error = dirBuffer.length() > 0 ? error : NDEV_STATUS::END_OF_FILE;
 
     NetworkProtocol::status(status);
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 uint8_t NetworkProtocolFS::special_inquiry(uint8_t cmd)
@@ -380,43 +392,43 @@ uint8_t NetworkProtocolFS::special_inquiry(uint8_t cmd)
     return ret;
 }
 
-bool NetworkProtocolFS::special_00(cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::special_00(cmdFrame_t *cmdFrame)
 {
     switch (cmdFrame->comnd)
     {
     default:
-        error = NETWORK_ERROR_NOT_IMPLEMENTED;
-        return true;
+        error = NDEV_STATUS::NOT_IMPLEMENTED;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
-bool NetworkProtocolFS::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
     switch (cmdFrame->comnd)
     {
     default:
-        error = NETWORK_ERROR_NOT_IMPLEMENTED;
-        return true;
+        error = NDEV_STATUS::NOT_IMPLEMENTED;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
-bool NetworkProtocolFS::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
     switch (cmdFrame->comnd)
     {
     default:
-        error = NETWORK_ERROR_NOT_IMPLEMENTED;
-        return true;
+        error = NDEV_STATUS::NOT_IMPLEMENTED;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
 void NetworkProtocolFS::resolve()
 {
 #ifdef VERBOSE_PROTOCOL
-    Debug_printf("NetworkProtocolFS::resolve(%s,%s,%s)\r\n", opened_url->path.c_str(), dir.c_str(), filename.c_str());
+    Debug_printf("NetworkProtocolFS::resolve(%s,%s,%s)\r\n", opened_path.c_str(), dir.c_str(), filename.c_str());
 #endif
 
-    if (stat() == true) // true = error.
+    if (stat() != FUJI_ERROR::NONE)
     {
         // File wasn't found, let's try resolving against the crunched filename
         std::string crunched_filename = util_crunch(filename);
@@ -425,13 +437,13 @@ void NetworkProtocolFS::resolve()
 
         filename = "*"; // Temporarily reset filename to search for all files.
 
-        if (open_dir_handle() == true) // couldn't open dir, return path as is.
+        if (open_dir_handle() != FUJI_ERROR::NONE) // couldn't open dir, return path as is.
         {
             fserror_to_error();
             return;
         }
 
-        while (read_dir_entry(e, 255) == false)
+        while (read_dir_entry(e, 255) == FUJI_ERROR::NONE)
         {
             std::string current_entry = std::string(e);
             std::string crunched_entry = util_crunch(current_entry);
@@ -442,7 +454,7 @@ void NetworkProtocolFS::resolve()
 
             if (crunched_filename == crunched_entry)
             {
-                opened_url->path = dir + current_entry;
+                opened_path = dir + current_entry;
                 stat(); // TODO: see if this assumption of success holds true in all cases?
                 break;
             }
@@ -456,12 +468,12 @@ void NetworkProtocolFS::resolve()
 #endif
 
     // Clear file size, if resolved to write and not append.
-    if (aux1_open == 8)
+    if (streamMode == ACCESS_MODE::WRITE)
         fileSize = 0;
 
 }
 
-bool NetworkProtocolFS::perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolFS::perform_idempotent_80, url: %s cmd: 0x%02X\r\n", url->url.c_str(), cmdFrame->comnd);
@@ -470,35 +482,35 @@ bool NetworkProtocolFS::perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t 
     // HTTP may have a ?, since it sends the whole URL.
     if (url->mRawUrl.find_first_of(mstr::startsWith(url->scheme, "http", false) ? "#" : "?#") != std::string::npos)
     {
-        error = NETWORK_ERROR_INVALID_DEVICESPEC;
-        return true;
+        error = NDEV_STATUS::INVALID_DEVICESPEC;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     switch (cmdFrame->comnd)
     {
     case FUJI_CMD_RENAME:
-        return rename(url, cmdFrame);
+        return rename(url);
     case FUJI_CMD_DELETE:
-        return del(url, cmdFrame);
+        return del(url);
     case FUJI_CMD_LOCK:
-        return lock(url, cmdFrame);
+        return lock(url);
     case FUJI_CMD_UNLOCK:
-        return unlock(url, cmdFrame);
+        return unlock(url);
     case FUJI_CMD_MKDIR:
-        return mkdir(url, cmdFrame);
+        return mkdir(url);
     case FUJI_CMD_RMDIR:
-        return rmdir(url, cmdFrame);
+        return rmdir(url);
     default:
 #ifdef VERBOSE_PROTOCOL
         Debug_printf("Uncaught idempotent command: 0x%02X\r\n", cmdFrame->comnd);
 #endif
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
-bool NetworkProtocolFS::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::rename(PeoplesUrlParser *url)
 {
-    update_dir_filename(url);
+    update_dir_filename(file_path(url));
 
     // Preprocessing routine to parse out comma position.
 
@@ -507,8 +519,8 @@ bool NetworkProtocolFS::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
     // No comma found, return invalid devicespec error.
     if (comma_pos == std::string::npos)
     {
-        error = NETWORK_ERROR_INVALID_DEVICESPEC;
-        return true;
+        error = NDEV_STATUS::INVALID_DEVICESPEC;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     destFilename = dir + filename.substr(comma_pos + 1);
@@ -518,35 +530,35 @@ bool NetworkProtocolFS::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
     Debug_printf("RENAME destfilename, %s, filename, %s\r\n", destFilename.c_str(), filename.c_str());
 #endif
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFS::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::del(PeoplesUrlParser *url)
 {
-    error = NETWORK_ERROR_NOT_IMPLEMENTED;
-    return true;
+    error = NDEV_STATUS::NOT_IMPLEMENTED;
+    return FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolFS::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::mkdir(PeoplesUrlParser *url)
 {
-    error = NETWORK_ERROR_NOT_IMPLEMENTED;
-    return true;
+    error = NDEV_STATUS::NOT_IMPLEMENTED;
+    return FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolFS::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::rmdir(PeoplesUrlParser *url)
 {
-    error = NETWORK_ERROR_NOT_IMPLEMENTED;
-    return true;
+    error = NDEV_STATUS::NOT_IMPLEMENTED;
+    return FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolFS::lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::lock(PeoplesUrlParser *url)
 {
-    error = NETWORK_ERROR_NOT_IMPLEMENTED;
-    return true;
+    error = NDEV_STATUS::NOT_IMPLEMENTED;
+    return FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolFS::unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFS::unlock(PeoplesUrlParser *url)
 {
-    error = NETWORK_ERROR_NOT_IMPLEMENTED;
-    return true;
+    error = NDEV_STATUS::NOT_IMPLEMENTED;
+    return FUJI_ERROR::UNSPECIFIED;
 }

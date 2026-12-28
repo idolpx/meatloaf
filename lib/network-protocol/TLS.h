@@ -33,11 +33,11 @@ public:
 
     /**
      * @brief Connect to host:port; ?verify=0 skips the certificate check.
-     * @return error flag. FALSE if successful, TRUE if error.
+     * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
      */
-    bool open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame) override;
+    fujiError_t open(PeoplesUrlParser *urlParser, fileAccessMode_t access, netProtoTranslation_t translation) override;
 
-    bool close() override;
+    fujiError_t close() override;
 
 protected:
     fnTcpClientSecure _client;

@@ -4,19 +4,28 @@
 #include <string>
 
 #include "bus.h"
+#include "global_types.h"
 #include "networkStatus.h"
 #include "peoples_url_parser.h"
+#include "status_error_codes.h"
 
-enum {
-    PROTOCOL_OPEN_READ          = 4,
-    PROTOCOL_OPEN_HTTP_DELETE   = 5,
-    PROTOCOL_OPEN_DIRECTORY     = 6,
-    PROTOCOL_OPEN_WRITE         = 8,
-    PROTOCOL_OPEN_APPEND        = 9,
-    PROTOCOL_OPEN_READWRITE     = 12,
-    PROTOCOL_OPEN_HTTP_POST     = 13,
-    PROTOCOL_OPEN_HTTP_PUT      = 14,
-};
+typedef enum class ACCESS_MODE : uint8_t {
+    READ          = 4,
+    DIRECTORY     = 6,
+    DIRECTORY_ALT = 7,
+    WRITE         = 8,
+    APPEND        = 9,
+    READWRITE     = 12,
+    INVALID       = 0xFF,
+} fileAccessMode_t;
+
+typedef enum class NETPROTO_TRANS : uint8_t {
+    NONE    = 0,
+    CR      = 1,
+    LF      = 2,
+    CRLF    = 3,
+    PETSCII = 4,
+} netProtoTranslation_t;
 
 enum {
     FUJI_CMD_RENAME            = 0x20,
@@ -104,12 +113,12 @@ public:
     /**
      * @brief Error code to return in status
      */
-    unsigned char error = 0;
+    nDevStatus_t error = (nDevStatus_t)0;
 
     /**
-     * Translation mode: 0=NONE, 1=CR, 2=LF, 3=CR/LF
+     * Translation mode: 0=NONE, 1=CR, 2=LF, 3=CR/LF, 4=PETSCII
      */
-    unsigned char translation_mode = 0;
+    netProtoTranslation_t translation_mode = NETPROTO_TRANS::NONE;
 
     /**
      * Is this being called from inside an interrupt?
@@ -151,35 +160,36 @@ public:
     /**
      * @brief Open connection to the protocol using URL
      * @param urlParser The URL object passed in to open.
-     * @param cmdFrame The command frame to extract aux1/aux2/etc.
+     * @param access The access mode (aux1).
+     * @param translation The translation mode (aux2).
      */
-    virtual bool open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame);
+    virtual fujiError_t open(PeoplesUrlParser *urlParser, fileAccessMode_t access, netProtoTranslation_t translation);
 
     /**
      * @brief Close connection to the protocol.
      */
-    virtual bool close();
+    virtual fujiError_t close();
 
     /**
      * @brief Read len bytes into receiveBuffer, If protocol times out, the buffer should be null padded to length.
      * @param len Number of bytes to read.
      * @return translation successful.
      */
-    virtual bool read(unsigned short len);
+    virtual fujiError_t read(unsigned short len);
 
     /**
      * @brief Write len bytes from tx_buf to protocol.
      * @param len The # of bytes to transmit, len should not be larger than buffer.
      * @return new length.
      */
-    virtual bool write(unsigned short len);
+    virtual fujiError_t write(unsigned short len);
 
     /**
      * @brief Return protocol status information in provided NetworkStatus object.
      * @param status a pointer to a NetworkStatus object to receive status information
-     * @return error flag. FALSE if successful, TRUE if error.
+     * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
      */
-    virtual bool status(NetworkStatus *status);
+    virtual fujiError_t status(NetworkStatus *status);
 
     /**
      * @brief Return a DSTATS byte for a requested COMMAND byte.
@@ -191,31 +201,31 @@ public:
     /**
      * @brief execute a command that returns no payload
      * @param cmdFrame a pointer to the passed in command frame for aux1/aux2/etc
-     * @return error flag. TRUE on error, FALSE on success.
+     * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool special_00(cmdFrame_t *cmdFrame) { return false; };
+    virtual fujiError_t special_00(cmdFrame_t *cmdFrame) { return FUJI_ERROR::NONE; };
 
     /**
      * @brief execute a command that returns a payload to the atari.
      * @param sp_buf a pointer to the special buffer
      * @param len Length of data to request from protocol. Should not be larger than buffer.
-     * @return error flag. TRUE on error, FALSE on success.
+     * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame) { return false; };
+    virtual fujiError_t special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame) { return FUJI_ERROR::NONE; };
 
     /**
      * @brief execute a command that sends a payload to fujinet (most common, XIO)
      * @param sp_buf, a pointer to the special buffer, usually a EOL terminated devicespec.
      * @param len length of the special buffer, typically SPECIAL_BUFFER_SIZE
      */
-    virtual bool special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame) { return false; };
+    virtual fujiError_t special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame) { return FUJI_ERROR::NONE; };
 
     /**
      * @brief perform an idempotent command with DSTATS 0x80, that does not require open channel.
      * @param url The URL object.
      * @param cmdFrame command frame.
      */
-    virtual bool perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
 
     /**
      * @brief return an _atari_ error (>199) based on errno. into error for status reporting.
@@ -225,7 +235,7 @@ public:
     /**
      * @brief change the values passed to open for platforms that need to do it after the open (looking at you IEC)
      */
-    virtual void set_open_params(uint8_t p1, uint8_t p2);
+    virtual void set_open_params(fileAccessMode_t access, netProtoTranslation_t translation);
 
     virtual off_t seek(off_t offset, int whence);
 
@@ -240,16 +250,6 @@ public:
     std::string *password;
 
 protected:
-
-    /**
-     * AUX1 value from open
-     */
-    unsigned char aux1_open = 0;
-
-    /**
-     * AUX2 value from open
-     */
-    unsigned char aux2_open = 0;
 
     /**
      * Perform end of line translation on receive buffer.

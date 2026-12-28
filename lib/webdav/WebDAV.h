@@ -49,7 +49,7 @@ public:
     // return as an error and gives up). So the stubs return FALSE - "fine, carry
     // on" - and the listing then walks an empty entries vector and reports
     // end-of-directory. Returning true here would turn every N: PROPFIND into
-    // NETWORK_ERROR_GENERAL instead of an empty listing.
+    // NDEV_STATUS::GENERAL instead of an empty listing.
     bool begin_parser() { return false; }
     void end_parser(bool clear_entries = false) { if (clear_entries) clear(); }
     bool parse(const char *, int, int) { return false; }

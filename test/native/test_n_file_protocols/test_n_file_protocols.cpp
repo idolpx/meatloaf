@@ -43,6 +43,7 @@
 
 #include "fnSystem.h"
 #include "n_device.h"
+#include "utils.h"
 
 #include "../../../lib/network-protocol/FTP.h"
 #include "../../../lib/network-protocol/SMB.h"
@@ -280,8 +281,31 @@ int tnfs_write(tnfsMountInfo *, int16_t, uint8_t *buf, uint16_t len, uint16_t *w
     srv_write(tnfs_path, files[tnfs_path].size(), buf, len);
     return tnfs_code();
 }
-int tnfs_opendirx(tnfsMountInfo *, const char *, uint8_t, uint8_t, const char *, uint16_t) { return TNFS_RESULT_FILE_NOT_FOUND; }
-int tnfs_readdirx(tnfsMountInfo *, tnfsStat *, char *, int) { return TNFS_RESULT_END_OF_FILE; }
+static std::vector<std::string> tnfs_dir; // paths left to list
+int tnfs_opendirx(tnfsMountInfo *, const char *path, uint8_t, uint8_t, const char *pattern, uint16_t)
+{
+    calls.push_back(std::string("list ") + path + " " + pattern);
+    tnfs_dir.clear();
+    for (auto &d : dirs)
+        tnfs_dir.push_back(d);
+    for (auto &f : files)
+        if (std::string(pattern) == "*" || f.first == std::string(path) + pattern)
+            tnfs_dir.push_back(f.first);
+    done(NONE);
+    return tnfs_code();
+}
+int tnfs_readdirx(tnfsMountInfo *, tnfsStat *st, char *entry, int len)
+{
+    if (tnfs_dir.empty())
+        return TNFS_RESULT_END_OF_FILE;
+    std::string p = tnfs_dir.front();
+    tnfs_dir.erase(tnfs_dir.begin());
+    st->isDir = dirs.count(p);
+    st->filesize = st->isDir ? 0 : files[p].size();
+    st->mode = 0;
+    strlcpy(entry, p.substr(p.rfind('/') + 1).c_str(), len);
+    return TNFS_RESULT_SUCCESS;
+}
 int tnfs_closedir(tnfsMountInfo *) { return 0; }
 int tnfs_lseek(tnfsMountInfo *, int16_t, int32_t, uint8_t, uint32_t *, bool) { return 0; }
 int tnfs_stat(tnfsMountInfo *, tnfsStat *st, const char *path)
@@ -346,6 +370,9 @@ void setUp(void)
 
 void tearDown(void) {}
 
+// The protocols answer with an error, the checks below with a bool
+static bool failed(fujiError_t err) { return err != FUJI_ERROR::NONE; }
+
 // One channel of the N: device: a protocol with its buffers and its URL.
 template <class P>
 struct Channel
@@ -357,28 +384,35 @@ struct Channel
 
     Channel(const std::string &u) : url(PeoplesUrlParser::parseURL(u)) {}
 
-    bool open(uint8_t mode)
+    bool open(uint8_t mode, uint8_t translation = 0)
     {
-        frame.aux1 = mode;
-        return protocol.open(url.get(), &frame);
+        return failed(protocol.open(url.get(), (fileAccessMode_t)mode, (netProtoTranslation_t)translation));
     }
+    void set_params(int access, int translation) { protocol.set_open_params((fileAccessMode_t)access, (netProtoTranslation_t)translation); }
+    bool read(unsigned short len) { return failed(protocol.read(len)); }
     bool command(uint8_t c)
     {
         frame.comnd = c;
-        return protocol.perform_idempotent_80(url.get(), &frame);
+        return failed(protocol.perform_idempotent_80(url.get(), &frame));
     }
     bool write(const std::string &s)
     {
         tx = s;
-        return protocol.write(tx.length());
+        return failed(protocol.write(tx.length()));
     }
     uint8_t status_error()
     {
         NetworkStatus ns;
         protocol.status(&ns);
-        return ns.error;
+        return (uint8_t)ns.error;
     }
-    int error() { return protocol.error; }
+    int error() { return (int)protocol.error; }
+    int waiting()
+    {
+        NetworkStatus ns;
+        protocol.status(&ns);
+        return ns.rxBytesWaiting;
+    }
 };
 
 static const uint8_t RENAME = 0x20, DEL = 0x21, LOCK = 0x23, UNLOCK = 0x24, MKDIR = 0x2A, RMDIR = 0x2B;
@@ -390,6 +424,16 @@ class Device : public iecNetwork
 public:
     Device() : iecNetwork(16) {}
     using iecNetwork::open;
+    using iecNetwork::close;
+    std::string read_all(uint8_t channel)
+    {
+        std::string all;
+        uint8_t byte;
+        bool eoi;
+        while (read(channel, &byte, 1, &eoi) == 1)
+            all += (char)byte;
+        return all;
+    }
     std::string command(const std::string &petscii)
     {
         execute(petscii.c_str());
@@ -403,11 +447,11 @@ public:
 // The status as the device sends it today: iecStatus.error is an int8_t, so an
 // error over 127 is a negative number, and getStatusData() runs the message
 // through toUTF8(). Neither is under test here.
-static std::string status_line(int error, std::string msg)
+static std::string status_line(nDevStatus_t error, std::string msg)
 {
     return std::to_string((int8_t)error) + "," + mstr::toUTF8(msg) + ",00,00\r\n";
 }
-static const std::string STATUS_OK = status_line(0, "ok");
+static const std::string STATUS_OK = status_line((nDevStatus_t)0, "ok");
 
 // ---------------------------------------------------------------- SMB
 
@@ -433,10 +477,10 @@ void test_smb_del()
 
 void test_smb_command_errors()
 {
-    static const struct { Refusal why; int error; } want[] = {
-        {NOT_FOUND, NETWORK_ERROR_FILE_NOT_FOUND}, {EXISTS, NETWORK_ERROR_FILE_EXISTS},
-        {DENIED, NETWORK_ERROR_ACCESS_DENIED}, {FULL, NETWORK_ERROR_NO_SPACE_ON_DEVICE},
-        {BROKEN, NETWORK_ERROR_GENERAL}};
+    static const struct { Refusal why; nDevStatus_t error; } want[] = {
+        {NOT_FOUND, NDEV_STATUS::FILE_NOT_FOUND}, {EXISTS, NDEV_STATUS::FILE_EXISTS},
+        {DENIED, NDEV_STATUS::ACCESS_DENIED}, {FULL, NDEV_STATUS::NO_SPACE_ON_DEVICE},
+        {BROKEN, NDEV_STATUS::GENERAL}};
     for (auto &w : want)
         for (uint8_t c : {RENAME, DEL, MKDIR, RMDIR})
         {
@@ -454,7 +498,7 @@ void test_smb_command_on_the_share_itself()
     {
         Channel<NetworkProtocolSMB> ch("smb://srv/share");
         TEST_ASSERT_TRUE(ch.command(c));
-        TEST_ASSERT_EQUAL(NETWORK_ERROR_INVALID_DEVICESPEC, ch.error());
+        TEST_ASSERT_EQUAL(NDEV_STATUS::INVALID_DEVICESPEC, ch.error());
     }
     TEST_ASSERT_FALSE(called("remove "));
     TEST_ASSERT_EQUAL(0, sessions);
@@ -468,7 +512,7 @@ void test_smb_command_when_the_mount_fails()
         calls.clear();
         Channel<NetworkProtocolSMB> ch("smb://srv/share/a,b");
         TEST_ASSERT_TRUE(ch.command(c));
-        TEST_ASSERT_EQUAL(NETWORK_ERROR_ACCESS_DENIED, ch.error());
+        TEST_ASSERT_EQUAL(NDEV_STATUS::ACCESS_DENIED, ch.error());
         TEST_ASSERT_EQUAL_MESSAGE(1, calls.size(), "went on without a connection");
     }
 }
@@ -477,13 +521,13 @@ void test_smb_open_errors()
 {
     Channel<NetworkProtocolSMB> missing("smb://srv/share/none.prg");
     TEST_ASSERT_TRUE(missing.open(READ));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_FILE_NOT_FOUND, missing.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::FILE_NOT_FOUND, missing.error());
     TEST_ASSERT_EQUAL(0, sessions);
 
     refusal = DENIED;
     Channel<NetworkProtocolSMB> denied("smb://srv/share/new.prg");
     TEST_ASSERT_TRUE(denied.open(WRITE));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_ACCESS_DENIED, denied.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::ACCESS_DENIED, denied.error());
     TEST_ASSERT_EQUAL(0, sessions);
 }
 
@@ -502,21 +546,21 @@ void test_smb_write_error_reaches_the_status()
     Channel<NetworkProtocolSMB> ch("smb://srv/share/a.txt");
     TEST_ASSERT_FALSE(ch.open(WRITE));
     TEST_ASSERT_FALSE(ch.write("one"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SUCCESS, ch.status_error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SUCCESS, ch.status_error());
     refusal = FULL;
     TEST_ASSERT_TRUE(ch.write("two"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_NO_SPACE_ON_DEVICE, ch.status_error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::NO_SPACE_ON_DEVICE, ch.status_error());
     refusal = NONE;
     ch.tx.clear();
     TEST_ASSERT_FALSE(ch.write("three"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SUCCESS, ch.status_error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SUCCESS, ch.status_error());
 }
 
 void test_smb_lock_is_not_implemented()
 {
     Channel<NetworkProtocolSMB> ch("smb://srv/share/a");
     TEST_ASSERT_TRUE(ch.command(LOCK));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_NOT_IMPLEMENTED, ch.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::NOT_IMPLEMENTED, ch.error());
 }
 
 // ---------------------------------------------------------------- FTP
@@ -563,7 +607,7 @@ void test_ftp_command_errors()
         refusal = NOT_FOUND;
         Channel<NetworkProtocolFTP> ch("ftp://srv/a,b");
         TEST_ASSERT_TRUE(ch.command(c));
-        TEST_ASSERT_EQUAL(NETWORK_ERROR_FILE_NOT_FOUND, ch.error());
+        TEST_ASSERT_EQUAL(NDEV_STATUS::FILE_NOT_FOUND, ch.error());
         TEST_ASSERT_EQUAL(0, sessions);
 
         refusal = NONE;
@@ -571,7 +615,7 @@ void test_ftp_command_errors()
         calls.clear();
         Channel<NetworkProtocolFTP> denied("ftp://srv/a,b");
         TEST_ASSERT_TRUE(denied.command(c));
-        TEST_ASSERT_EQUAL(NETWORK_ERROR_INVALID_USERNAME_OR_PASSWORD, denied.error());
+        TEST_ASSERT_EQUAL(NDEV_STATUS::INVALID_USERNAME_OR_PASSWORD, denied.error());
         TEST_ASSERT_EQUAL(1, calls.size());
         connect_refusal = NONE;
     }
@@ -581,7 +625,7 @@ void test_ftp_failed_open_logs_out()
 {
     Channel<NetworkProtocolFTP> ch("ftp://srv/none");
     TEST_ASSERT_TRUE(ch.open(READ));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_FILE_NOT_FOUND, ch.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::FILE_NOT_FOUND, ch.error());
     TEST_ASSERT_EQUAL(0, sessions);
 }
 
@@ -594,7 +638,7 @@ void test_tnfs_write_stops_at_an_error()
     refusal = FULL;
     TEST_ASSERT_TRUE(ch.write("text"));
     TEST_ASSERT_TRUE(called("write /a"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_NO_SPACE_ON_DEVICE, ch.status_error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::NO_SPACE_ON_DEVICE, ch.status_error());
 }
 
 void test_tnfs_commands()
@@ -621,7 +665,7 @@ void test_tnfs_command_when_the_mount_fails()
         calls.clear();
         Channel<NetworkProtocolTNFS> ch("tnfs://srv/a,b");
         TEST_ASSERT_TRUE(ch.command(c));
-        TEST_ASSERT_EQUAL(NETWORK_ERROR_GENERAL_TIMEOUT, ch.error());
+        TEST_ASSERT_EQUAL(NDEV_STATUS::GENERAL_TIMEOUT, ch.error());
         TEST_ASSERT_EQUAL_MESSAGE(1, calls.size(), "went on without a mount");
     }
 }
@@ -630,7 +674,7 @@ void test_tnfs_failed_open_unmounts()
 {
     Channel<NetworkProtocolTNFS> ch("tnfs://srv/none");
     TEST_ASSERT_TRUE(ch.open(READ));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_FILE_NOT_FOUND, ch.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::FILE_NOT_FOUND, ch.error());
     TEST_ASSERT_EQUAL(0, sessions);
 }
 
@@ -683,7 +727,7 @@ void test_device_del()
 void test_device_del_does_not_create_the_file()
 {
     Device n;
-    TEST_ASSERT_EQUAL_STRING(status_line(NETWORK_ERROR_FILE_NOT_FOUND, "file not found").c_str(),
+    TEST_ASSERT_EQUAL_STRING(status_line(NDEV_STATUS::FILE_NOT_FOUND, "file not found").c_str(),
                              n.command("DEL,TNFS://SRV/A").c_str());
     TEST_ASSERT_EQUAL(0, files.size());
 }
@@ -713,14 +757,120 @@ void test_device_reports_a_failure()
 {
     dirs = {"/sub"};
     Device n;
-    TEST_ASSERT_EQUAL_STRING(status_line(NETWORK_ERROR_FILE_EXISTS, "protocol error #151").c_str(),
+    TEST_ASSERT_EQUAL_STRING(status_line(NDEV_STATUS::FILE_EXISTS, "protocol error #151").c_str(),
                              n.command("MKDIR,TNFS://SRV/SUB").c_str());
-    TEST_ASSERT_EQUAL_STRING(status_line(NETWORK_ERROR_NOT_IMPLEMENTED, "protocol error #146").c_str(),
+    TEST_ASSERT_EQUAL_STRING(status_line(NDEV_STATUS::NOT_IMPLEMENTED, "protocol error #146").c_str(),
                              n.command("LOCK,FTP://SRV/A").c_str());
-    TEST_ASSERT_EQUAL_STRING(status_line(NETWORK_ERROR_INVALID_DEVICESPEC, "protocol error #165").c_str(),
+    TEST_ASSERT_EQUAL_STRING(status_line(NDEV_STATUS::INVALID_DEVICESPEC, "protocol error #165").c_str(),
                              n.command("RENAME,TNFS://SRV/A").c_str());
-    TEST_ASSERT_EQUAL_STRING(status_line(NETWORK_ERROR_FILE_NOT_FOUND, "file not found").c_str(),
+    TEST_ASSERT_EQUAL_STRING(status_line(NDEV_STATUS::FILE_NOT_FOUND, "file not found").c_str(),
                              n.command("DEL,NONE://SRV/A").c_str());
+}
+
+// ---------------------------------------------------------------- directories
+static void assert_text(const std::string &want, const std::string &got)
+{
+    TEST_ASSERT_EQUAL_STRING(want.c_str(), got.c_str());
+}
+
+// A listing as fujinet-lib asks for it: 1, the open mode and the translation in
+// front of the URL.
+static std::string listing(const std::string &how, const std::string &url = "TNFS://SRV/D/")
+{
+    dirs = {"/d/sub"};
+    files = {{"/d/a long name.prg", std::string(3000, 'x')}, {"/d/b.txt", "x"}};
+    Device n;
+    std::string name = "\x01" + how + url;
+    n.open(2, name.c_str(), name.size());
+    std::string all = n.read_all(2);
+    n.close(2);
+    TEST_ASSERT_EQUAL(0, sessions);
+    return all;
+}
+
+void test_directory_short_names()
+{
+    assert_text("/ SUB     DIR 001\x9B\n"
+                "  ALONGNB5PRG 011\x9B\n"
+                "  B       TXT 001\x9B\n", listing("\x06\x01"));
+}
+
+static const char *LONG_NAMES = "sub/                               0 \r\n"
+                                "a long name.prg                   2K \r\n"
+                                "b.txt                              1 \r\n";
+
+void test_directory_long_names()
+{
+    assert_text(LONG_NAMES, listing("\x06\x80"));
+}
+
+void test_directory_80_columns()
+{
+    std::string all = listing("\x06\x81");
+    TEST_ASSERT_EQUAL(0, all.find("\xD8\xD9 sub   ")); // the folder icon of an Apple II
+    TEST_ASSERT_EQUAL(3 * 82, all.size());
+}
+
+void test_directory_alternate_mode()
+{
+    assert_text(LONG_NAMES, listing("\x07\x80"));
+}
+
+void test_directory_pattern()
+{
+    listing("\x06\x80", "TNFS://SRV/D/B.TXT");
+    TEST_ASSERT_TRUE(called("list /d/ b.txt"));
+    listing("\x06\x80", "TNFS://SRV/D/*.*");
+    TEST_ASSERT_TRUE(called("list /d/ *"));
+}
+
+// A directory read in parts, as the HTTP one is, takes the format set while it is open
+struct InParts : NetworkProtocolTNFS
+{
+    using NetworkProtocolTNFS::NetworkProtocolTNFS;
+    bool is_dir_streamed() override { return true; }
+};
+
+void test_directory_format_changed_while_reading()
+{
+    for (int i = 100; i < 160; i++)
+        files["/file" + std::to_string(i) + ".prg"] = "x";
+    Channel<InParts> ch("tnfs://srv/");
+    TEST_ASSERT_FALSE(ch.open(6, 0x80));
+    std::string all;
+    while (!ch.read(100))
+    {
+        if (ch.rx.empty())
+            break;
+        all += ch.rx;
+        ch.rx.clear();
+        ch.set_params(6, 1);
+    }
+    TEST_ASSERT_TRUE(all.find("file100.prg                        1") != std::string::npos);
+    TEST_ASSERT_TRUE(all.find("  FILE159 PRG 001") != std::string::npos);
+}
+
+// ---------------------------------------------------------------- short names
+
+void test_short_name_finds_the_long_one()
+{
+    files["/d/a long name.prg"] = "text";
+    Channel<NetworkProtocolTNFS> ch("tnfs://srv/d/" + util_crunch("a long name.prg"));
+    TEST_ASSERT_FALSE(ch.open(READ));
+    assert_text("/d/a long name.prg", tnfs_path);
+    TEST_ASSERT_EQUAL(4, ch.waiting());
+    ch.protocol.close();
+    TEST_ASSERT_EQUAL(0, handles);
+}
+
+void test_short_name_in_append_is_left_alone()
+{
+    files["/d/a long name.prg"] = "text";
+    std::string name = "/d/" + util_crunch("a long name.prg");
+    Channel<NetworkProtocolTNFS> ch("tnfs://srv" + name);
+    TEST_ASSERT_FALSE(ch.open(9));
+    assert_text(name, tnfs_path);
+    TEST_ASSERT_FALSE(called("list "));
 }
 
 int main(int, char **)
@@ -751,5 +901,13 @@ int main(int, char **)
     RUN_TEST(test_device_leaves_an_open_file_alone);
     RUN_TEST(test_device_keeps_capitals);
     RUN_TEST(test_device_reports_a_failure);
+    RUN_TEST(test_directory_short_names);
+    RUN_TEST(test_directory_long_names);
+    RUN_TEST(test_directory_80_columns);
+    RUN_TEST(test_directory_alternate_mode);
+    RUN_TEST(test_directory_pattern);
+    RUN_TEST(test_directory_format_changed_while_reading);
+    RUN_TEST(test_short_name_finds_the_long_one);
+    RUN_TEST(test_short_name_in_append_is_left_alone);
     return UNITY_END();
 }
