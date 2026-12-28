@@ -132,6 +132,25 @@ void test_engine_constructs_with_expected_geometry(void)
     remove(path);
 }
 
+// Sectors count from 0, so one numbered as high as the track's sector count is
+// not on it. It used to pass and reach the first sector of the next track.
+void test_sector_past_the_end_of_a_track_is_refused(void)
+{
+    const char* path = "build_sector_range.d64";
+    const FormatFixture& f = all_formats()[0]; // d64
+    remove(path);
+    {
+        auto src = std::make_shared<FileContainerStream>(path, f.size);
+        auto image = f.make(src);
+
+        TEST_ASSERT_EQUAL_INT(20 * 256, image->sectorByteOffset(1, 20));
+        TEST_ASSERT_EQUAL_INT(-1, image->sectorByteOffset(1, 21));
+        TEST_ASSERT_TRUE(image->seekSector((uint8_t)18, (uint8_t)18));
+        TEST_ASSERT_FALSE(image->seekSector((uint8_t)18, (uint8_t)19));
+    }
+    remove(path);
+}
+
 void test_default_image_sizes(void)
 {
     const char* path = "build_test_sizes.bin";
@@ -2779,6 +2798,45 @@ static bool make_two_file_image(const FormatFixture& f, const std::string& path)
     return open_and_save(f, path, "alpha", a) && open_and_save(f, path, "beta", b);
 }
 
+// A damaged file whose last block links back to its first must still end,
+// whatever block count its directory entry gives.
+void test_looped_block_chain_ends(void)
+{
+    const char* path = "build_looped_chain.d64";
+    const FormatFixture& f = all_formats()[0]; // d64
+    TEST_ASSERT_TRUE(make_two_file_image(f, path));
+
+    std::string raw;
+    TEST_ASSERT_TRUE(c1541_read_raw_file(path, raw));
+    long at = dir_entry_type_offset(raw, "BETA"); // 2 blocks
+    TEST_ASSERT_TRUE(at >= 0);
+
+    uint8_t first_t = raw[at + 1], first_s = raw[at + 2];
+    auto off = [](uint8_t t, uint8_t s) { return ((t - 1) * 21 + s) * 256; }; // tracks 1 to 17
+    TEST_ASSERT_TRUE(first_t <= 17);
+    int first = off(first_t, first_s);
+    int last = off(raw[first], raw[first + 1]);
+    raw[last] = (char) first_t;
+    raw[last + 1] = (char) first_s;
+
+    for (int blocks : { 0, 1, 2, 9 })
+    {
+        raw[at + 28] = (char) blocks;
+        TEST_ASSERT_TRUE(write_raw_file(path, raw));
+
+        auto image = f.make(std::make_shared<FileContainerStream>(path));
+        image->mode = std::ios_base::in;
+        TEST_ASSERT_TRUE(image->seekPath("beta"));
+
+        uint8_t buf[256];
+        int reads = 0;
+        while (reads < 1000 && image->read(buf, sizeof(buf)) > 0)
+            reads++;
+        TEST_ASSERT_TRUE_MESSAGE(reads < 1000, "a looped chain never ended");
+    }
+    remove(path);
+}
+
 // On a consistent image validate changes nothing at all - every byte the same.
 // The rebuild clears the BAM and reallocates what the directory reaches, so a
 // single block it forgets, or one it reserves that format did not, shows here.
@@ -3067,6 +3125,8 @@ void process()
     UNITY_BEGIN();
     RUN_TEST(test_file_container_stream_roundtrip);
     RUN_TEST(test_engine_constructs_with_expected_geometry);
+    RUN_TEST(test_sector_past_the_end_of_a_track_is_refused);
+    RUN_TEST(test_looped_block_chain_ends);
     RUN_TEST(test_default_image_sizes);
     RUN_TEST(test_format_image_creates_sized_image);
     RUN_TEST(test_c1541_validates_our_formatted_image);

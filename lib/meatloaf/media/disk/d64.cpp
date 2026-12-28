@@ -84,7 +84,7 @@ int32_t D64MStream::linearBlock(uint8_t track, uint8_t sector)
         return -1;
 
     // Is this a valid sector?
-    if (sector > getSectorCount(track))
+    if (sector >= getSectorCount(track))
         return -1;
 
     if (dos_version != 0xFF) track--; // D9060/D9090: Track 1 is at index 0, not 1
@@ -114,7 +114,7 @@ bool D64MStream::seekSector(uint8_t track, uint8_t sector, uint8_t offset)
 
     // Is this a valid sector?
     c = getSectorCount(track);
-    if (sector > c)
+    if (sector >= c)
     {
         Debug_printv("Invalid Sector: sector[%d] sectorsPerTrack[%d]", sector, c);
         return false;
