@@ -151,6 +151,49 @@ Compiler warnings in the final non-verbose build: 35 baseline, identical 35 warn
   address so duplicate local names stay distinct: `.iram0.text` is 122,471 B in both, 951
   IRAM symbol entries sum to 111,909 B in both, and there are 0 changes in address, size,
   type or name.
+- Host-test evidence from the three per-area branches (MinGW g++ 16.2.0, host default
+  flags and with `-Os` added through `PLATFORMIO_BUILD_FLAGS`):
+  - Cast: `native/test_cast` passed 154/154 at the host default flags and again with
+    `-Os`. The additional cast suites have pre-existing Windows host issues:
+    `test/native/test_cast_appletv/engine_sources.cpp` and
+    `test/native/test_cast_hap/engine_sources.cpp` include both Monocypher sources in one
+    translation unit and collide on `hash_reduce`; their fixture helpers build paths from
+    `__FILE__`, which contains backslashes here, so path lookup fails; and the HAP host
+    helper invokes `cc`, which is not in the MinGW bin. With temporary, uncommitted
+    test-only workarounds (a Monocypher include rename and a temporary `cc` alias, all
+    reverted) and `-Os` added: `test_cast_appletv` passed 32 cases and failed 9 only on
+    fixture paths; `test_cast_hap` passed 56 cases, failed 11 only on fixture paths, and
+    then exited with SIGSEGV after the last test. The HAP run had the same 56 passed /
+    11 failed / SIGSEGV result at host default flags, so the crash is not caused by
+    `-Os`.
+  - Media: 15 media suites passed at the host default flags, 104 cases passed and 86
+    skipped: `test_rel_stream` (16/16), `test_rel_p00` (16/16), `test_m2i_read` (6/6),
+    `test_spy_read` (2 passed, 7 skipped), `test_wra_read` (5 passed, 9 skipped),
+    `test_t64_read` (6 passed, 1 skipped), `test_csm_read` (26 passed, 1 skipped),
+    `test_nib_read` (1 passed, 11 skipped), `test_p64_read` (1 passed, 12 skipped),
+    `test_p81_read` (1 passed, 9 skipped), `test_g81_read` (0 passed, 8 skipped),
+    `test_g64_read` (0 passed, 6 skipped), `test_g71_read` (0 passed, 6 skipped),
+    `test_container_entries` (12 passed, 7 skipped), `test_archive_extract` (12 passed,
+    9 skipped). Skips are sample-missing cases because the `.data/media` corpus is not
+    present on this machine. The same host run with `-Os` passed `test_rel_stream`,
+    `test_m2i_read`, `test_spy_read`, `test_wra_read`, `test_t64_read`, `test_csm_read`,
+    `test_container_entries` and `test_archive_extract`: 85 passed, 34 skipped. Some
+    media suites could not run on this Windows host for pre-existing reasons:
+    `test_hdd_read` fails to compile because `hd/hdd.cpp:1575` uses `localtime_r`, which
+    the MinGW compiler does not declare; `test_hdd_write` shares that source and was not
+    built; `test_arc_read` fails to compile at
+    `test/native/test_arc_read/test_arc_read.cpp:178` (`KNOWN_BAD[k].data/media`);
+    `test_rel_d64` fails to compile in
+    `test/native/test_disk_write/image_invariants.h:4` (`set: No such file or
+    directory`); `test_disk_write` was not run because `c1541` is not installed. The host
+    suites do not reach `dhd.cpp`, `partition_select.cpp`, `tap.cpp`, `tape_decoder.cpp`
+    or `tcrt.cpp`.
+  - Device: `native/test_dos_parse` passed 42/42 at the host default flags and again with
+    `-Os`. This suite directly includes `drive/dos/open_spec.cpp`. The other 12 linked
+    device sources have no native host suite.
+  The host tests ran against per-file pragma copies of the same sources; this branch
+  compiles the same selected paths, and the `ESP_PLATFORM` guard leaves native code
+  unchanged.
 - Local untracked `platformio.ini` was restored to line 124
   `build_type = debug ;debug ;release` after the build. No hardware test; the build was
   not flashed and the C64 was not checked.
