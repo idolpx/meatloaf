@@ -17,8 +17,8 @@ The work has two parts:
   against a fresh build of the layer tip with the current `platformio.ini` (parent
   4,724,125 B Flash and 104,300 B RAM for the component branches; 4,724,389 B Flash and
   104,300 B RAM for central-os). Each was measured on its own release build. Detail files
-  are in this folder. The 35 `opt/*` branches share the same 17 layer commits; the 12
-  branches without a commit yet sit at that tip.
+  are in this folder. The 35 `opt/*` branches branch from the layer tip `d180e8f9` on
+  `main`; the 12 branches without a commit yet sit at that tip.
 
 ## Overall result
 
@@ -32,7 +32,7 @@ The work has two parts:
 | Layer 6 end: IEC and fast-loader | `8d7c217d` | 4,642,261 | −572 | 102,884 |
 | **Layer work total** | `8d7c217d` | **4,642,261** | **−98,836** | **102,884** |
 | Optimization branches, sum of deltas | twenty-three branches | - | **−433,756** | - |
-| **Combined release build on `main`** (2026-12-28) | all branches | **4,279,453** | **−461,644** | **102,116** |
+| **Combined release build on `main`** (2026-12-28) | all branches | **4,280,933** | **−460,164** | **102,124** |
 
 - Layer work: Flash 4,741,097 → 4,642,261 B (−98,836 B, −2.1 %); RAM 102,892 → 102,884 B
   (−8 B). `.iram0.text` stays at 120,819 B; `.dram0.data` (55,676 B) and `.dram0.bss`
@@ -46,9 +46,12 @@ The work has two parts:
   zstd rebuild) because of link-order drift. Treat small deltas as approximate.
 - The layer work and all 23 optimization branches are applied on local `main`. A combined
   release build on `main` (with `pre:os_optimize.py` added to local `platformio.ini`) passed:
-  Flash 4,279,453 B (−461,644 B, −9.7 % from the design baseline) and RAM 102,116 B
-  (−776 B). This is 70,948 B larger than the arithmetic sum because the branch deltas are
-  not additive. `.iram0.text` stays 122,471 B and all 951 IRAM symbol entries are unchanged.
+  Flash 4,280,933 B (−460,164 B, −9.7 % from the design baseline) and RAM 102,124 B
+  (−768 B), with 35 warnings, the same as the pre-branch build. This is 72,428 B larger
+  than the arithmetic sum because the branch deltas are not additive. `.iram0.text` stays
+  122,471 B and all 951 IRAM symbol entries are unchanged. No runtime test was run on the
+  combined image. A second clean build of the same tree gave 4,279,453 B Flash and
+  102,116 B RAM, so treat small differences as link-order drift.
 
 ## Layer cleanups
 

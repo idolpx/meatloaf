@@ -233,10 +233,11 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `components/liblzma` | 21,077 | |
 | `components/bzip2` | 15,482 | |
 
-The 35 `opt/<name>` branches share the same 17 layer commits. The 12 branches without a
-commit yet (ArduinoJson, esp32-I2Cbus, hagl, hagl_esp_mipi, hagl_hal, libiscsi, lzma,
-nlohmann, openai, retropixels, st7789, tjpgd3) sit at that layer tip. The 23 completed
-branches have their commits applied on `main`; see [docs/optimize/README.md](optimize/README.md).
+The 35 `opt/<name>` branches branch from the layer tip `d180e8f9` on `main`. The 12
+branches without a commit yet (ArduinoJson, esp32-I2Cbus, hagl, hagl_esp_mipi, hagl_hal,
+libiscsi, lzma, nlohmann, openai, retropixels, st7789, tjpgd3) sit at that layer tip. The
+23 completed branches have their commits applied on `main`; see
+[docs/optimize/README.md](optimize/README.md).
 
 ## Choose a lever
 
@@ -454,8 +455,9 @@ Build the optimized release ELF and compare it with the saved base ELF:
 ## Branch, commit and close-out
 
 - Start from the current optimization base (`main`). Use one component per branch,
-  `opt/<component>`. All `opt/*` branches share the same 17 layer commits on `main`; the
-  empty ones sit at that layer tip. Do not put optimization work on `main`.
+  `opt/<component>`. All `opt/*` branches branch from the layer tip `d180e8f9` on `main`;
+  the empty ones sit at that tip. Develop new optimization work on a branch, not directly
+  on `main`; the completed branches from this sweep have now been applied to `main`.
 - Keep each commit small and reversible. The commit message records what changed, why, the
   trade-offs, the measured numbers, the verification, and what was not checked.
 - Follow the commit-message rule in `AGENTS.md` (on `main`): no AI agent attribution, no
@@ -518,9 +520,10 @@ component branches used a fresh layer-tip build with the current `platformio.ini
 4,724,125 B Flash and 104,300 B RAM; `opt/central-os` used 4,724,389 B Flash and 104,300 B
 RAM). The deltas above are the measured deltas recorded in each commit message. All
 completed `opt/*` branches are applied on `main`. A combined release build on `main` with
-all branches applied measured 4,279,453 B Flash and 102,116 B RAM, with `.iram0.text`
-(122,471 B) and all 951 IRAM symbol entries unchanged. The detail files and the current
-totals are in [docs/optimize/README.md](optimize/README.md).
+all branches applied (with `pre:os_optimize.py` added to local `platformio.ini`) measured
+4,280,933 B Flash and 102,124 B RAM, with 35 warnings, the same as the pre-branch build,
+and `.iram0.text` (122,471 B) and all 951 IRAM symbol entries unchanged. The detail files
+and the current totals are in [docs/optimize/README.md](optimize/README.md).
 
 ## Quick checklist
 
