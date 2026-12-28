@@ -437,19 +437,21 @@ public:
     std::string command(const std::string &petscii)
     {
         execute(petscii.c_str());
-        char status[128];
+        return status();
+    }
+    std::string status()
+    {
+        char line[128];
         bool eoi;
-        getStatusData(status, sizeof(status), &eoi);
-        return status;
+        getStatusData(line, sizeof(line), &eoi);
+        return line;
     }
 };
 
-// The status as the device sends it today: iecStatus.error is an int8_t, so an
-// error over 127 is a negative number, and getStatusData() runs the message
-// through toUTF8(). Neither is under test here.
+// The status line the C64 reads.
 static std::string status_line(nDevStatus_t error, std::string msg)
 {
-    return std::to_string((int8_t)error) + "," + mstr::toUTF8(msg) + ",00,00\r\n";
+    return std::to_string((uint8_t)error) + "," + mstr::toPETSCII2(msg) + ",00,00\r\n";
 }
 static const std::string STATUS_OK = status_line((nDevStatus_t)0, "ok");
 
@@ -767,6 +769,27 @@ void test_device_reports_a_failure()
                              n.command("DEL,NONE://SRV/A").c_str());
 }
 
+// Written out byte for byte: PETSCII $41-$5A are the letters a C64 shows as
+// capitals, and an error over 127 is a positive number.
+void test_device_status_is_petscii()
+{
+    Device n;
+    TEST_ASSERT_EQUAL_STRING("0,OK,00,00\r\n", n.command("MKDIR,TNFS://SRV/SUB").c_str());
+    TEST_ASSERT_EQUAL_STRING("151,PROTOCOL ERROR #151,00,00\r\n", n.command("MKDIR,TNFS://SRV/SUB").c_str());
+    TEST_ASSERT_EQUAL_STRING("170,FILE NOT FOUND,00,00\r\n", n.command("DEL,TNFS://SRV/A").c_str());
+
+    // A capital in a name is a shifted letter, and reading the status clears it.
+    TEST_ASSERT_EQUAL_STRING("1,TNFS://SRV/\xC1/,02,00\r\n", n.command("CD,2,TNFS://SRV/\xC1/").c_str());
+    TEST_ASSERT_EQUAL_STRING("0,OK,00,00\r\n", n.status().c_str());
+}
+
+void test_device_status_channel_message()
+{
+    Device n;
+    TEST_ASSERT_EQUAL_STRING("165,CHANNEL # REQUIRED,15,00\r\n", n.command("STATUS").c_str());
+    TEST_ASSERT_EQUAL_STRING("1,ACTIVE STATUS CHANNEL SET,02,00\r\n", n.command("STATUS,2").c_str());
+}
+
 // ---------------------------------------------------------------- directories
 static void assert_text(const std::string &want, const std::string &got)
 {
@@ -901,6 +924,8 @@ int main(int, char **)
     RUN_TEST(test_device_leaves_an_open_file_alone);
     RUN_TEST(test_device_keeps_capitals);
     RUN_TEST(test_device_reports_a_failure);
+    RUN_TEST(test_device_status_is_petscii);
+    RUN_TEST(test_device_status_channel_message);
     RUN_TEST(test_directory_short_names);
     RUN_TEST(test_directory_long_names);
     RUN_TEST(test_directory_80_columns);
