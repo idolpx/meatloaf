@@ -123,18 +123,18 @@ bool NetworkProtocolTCP::read(unsigned short len)
     {
         // Check for client connection. Bytes that available() already took
         // from the socket are still readable after the peer has closed.
-        if (!client.connected() && client.available() == 0)
+        if (!client_connected() && client_available() == 0)
         {
             error = NETWORK_ERROR_NOT_CONNECTED;
             return true; // error
         }
 
         // Do the read from client socket.
-        actual_len = client.read(newData.data(), len);
+        actual_len = client_read(newData.data(), len);
 
         if (actual_len <= 0) // Nothing arrived.
         {
-            error = client.connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_NOT_CONNECTED;
+            error = client_connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_NOT_CONNECTED;
             return true;
         }
 
@@ -162,7 +162,7 @@ bool NetworkProtocolTCP::write(unsigned short len)
     Debug_printf("NetworkProtocolTCP::write(%u)\r\n", len);
 
     // Check for client connection
-    if (!client.connected())
+    if (!client_connected())
     {
         transmitBuffer->clear();
         error = NETWORK_ERROR_NOT_CONNECTED;
@@ -173,7 +173,7 @@ bool NetworkProtocolTCP::write(unsigned short len)
     len = translate_transmit_buffer();
 
     // Do the write to client socket.
-    actual_len = client.write((uint8_t *)transmitBuffer->data(), len);
+    actual_len = client_write((uint8_t *)transmitBuffer->data(), len);
 
     // Sent or not, the next write must not send it again.
     transmitBuffer->clear();
@@ -182,7 +182,7 @@ bool NetworkProtocolTCP::write(unsigned short len)
     {
         Debug_printf("Short send. We sent %u bytes, but asked to send %u bytes.\r\n", actual_len, len);
         // The client stops itself on a send error, so a dead one was reset, not stalled.
-        error = client.connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_CONNECTION_RESET;
+        error = client_connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_CONNECTION_RESET;
         return true;
     }
 
@@ -211,9 +211,29 @@ bool NetworkProtocolTCP::status(NetworkStatus *status)
 
 void NetworkProtocolTCP::status_client(NetworkStatus *status)
 {
-    status->rxBytesWaiting = (client.available() > 65535) ? 65535 : client.available();
-    status->connected = client.connected();
-    status->error = client.connected() ? error : 136;
+    status->rxBytesWaiting = (client_available() > 65535) ? 65535 : client_available();
+    status->connected = client_connected();
+    status->error = client_connected() ? error : 136;
+}
+
+bool NetworkProtocolTCP::client_connected()
+{
+    return client.connected();
+}
+
+size_t NetworkProtocolTCP::client_available()
+{
+    return client.available();
+}
+
+int NetworkProtocolTCP::client_read(uint8_t *buf, size_t size)
+{
+    return client.read(buf, size);
+}
+
+size_t NetworkProtocolTCP::client_write(const uint8_t *buf, size_t size)
+{
+    return client.write(buf, size);
 }
 
 void NetworkProtocolTCP::status_server(NetworkStatus *status)
