@@ -233,17 +233,21 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `components/liblzma` | 21,077 | |
 | `components/bzip2` | 15,482 | |
 
-Thirty-five `opt/<name>` branches exist. The 29 applied branches are applied on `main`:
-23 branch from the layer tip `d180e8f9`, and six newer branches (nlohmann, hagl,
-hagl_esp_mipi, libiscsi, retropixels, esp32-I2Cbus) branch from `dadfa9dd`. `opt/nlohmann`
-cuts 44,728 B Flash in the reference build and does not change RAM, while the other five
-cover components that are off in the reference build. Four newer branches (lzma, openai,
-st7789, tjpgd3) branch from `51678acb` and are not applied yet; none is linked in the
-reference image, so their release delta is 0 B, while their component object text falls by
-12,262 B, 4,794 B, 21,019 B and 1,149 B. A fresh release build of `51678acb` and the
-combined build of those four both measured 4,239,317 B Flash and 102,212 B RAM with 35
-warnings. Two branches still have no commit: ArduinoJson (header-only, unused) and
-hagl_hal (include-path shim, no sources). See
+Thirty-five `opt/<name>` branches were created. The 33 applied branches are applied on
+`main`: 23 branch from the layer tip `d180e8f9`, six newer branches (nlohmann, hagl,
+hagl_esp_mipi, libiscsi, retropixels, esp32-I2Cbus) branch from `dadfa9dd`, and four
+newer branches (lzma, openai, st7789, tjpgd3) branch from `51678acb`. The four applied
+branches were deleted after apply. `opt/nlohmann` cuts 44,728 B Flash in the reference
+build and does not change RAM, while the other applied branches cover components that
+are off in the reference build. The lzma, openai, st7789 and tjpgd3 components are not
+linked in the reference image, so their release delta is 0 B, while their component
+object text falls by 12,262 B, 4,794 B, 21,019 B and 1,149 B. A fresh release build of
+`51678acb` and the combined build of those four both measured 4,239,317 B Flash and
+102,212 B RAM with 35 warnings; a clean release rebuild of `main` with them applied
+measured 4,240,757 B Flash and 102,204 B RAM with 35 warnings (1,440 B of repeat-build
+link-order drift in other symbols, with no linked code from the four components). Two
+branches still have no commit: ArduinoJson (header-only, unused) and hagl_hal
+(include-path shim, no sources); both placeholder branches stay empty at `d180e8f9`. See
 [docs/optimize/README.md](optimize/README.md).
 
 ## Choose a lever
