@@ -485,7 +485,9 @@ bool FlashHandle::dispose() {
     bool ok = true;
     if (file_h != nullptr) {
 
-        ok = fclose( file_h ) == 0;
+        // On Windows fclose() returns 0 even when its last write fails, so flush first
+        ok = fflush( file_h ) == 0;
+        ok = fclose( file_h ) == 0 && ok;
         file_h = nullptr;
         // rc = -255;
     }
