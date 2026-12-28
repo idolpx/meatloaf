@@ -703,6 +703,13 @@ bool D64MStream::seekEntry( std::string filename )
         uint16_t index = 1;
         mstr::replaceAll(filename, "\\", "/");
         bool wildcard = (mstr::contains(filename, "*") || mstr::contains(filename, "?"));
+        // "*" (a pattern of wildcards only) is the "first program" of LOAD"*":
+        // the 1541 opens a LOAD as a PRG file, so it skips the entries of the
+        // other types. Directory art often starts with USR or SEQ separators
+        // (often pointing to the directory track) that must not be loaded. A
+        // pattern with real name characters ("GAM*") is left alone.
+        bool first_program = wildcard &&
+                             filename.find_first_not_of("*?") == std::string::npos;
         while (seekEntry(index))
         {
             if (entry.file_type == 0x00) // Skip deleted/never-used entries
@@ -711,7 +718,13 @@ bool D64MStream::seekEntry( std::string filename )
                 continue;
             }
 
-            if (wildcard && !(entry.file_type & 0b00000111)) // Skip non-PRG files
+            if (wildcard && !(entry.file_type & 0b00000111)) // Skip DEL entries
+            {
+                index++;
+                continue;
+            }
+
+            if (first_program && (entry.file_type & 0b00000111) != 0x02) // only PRG
             {
                 index++;
                 continue;
