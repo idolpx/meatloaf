@@ -70,7 +70,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ## License header on new source files
 
 Every new source file Meatloaf authors (`.c`, `.cpp`, `.h`, `.hpp`, `.py`, `.sh`, under `lib/`,
-`src/`, `include/`, `test/`, `components/` or anywhere else in the repo) starts with the project's
+`src/`, `include/`, `components/` or anywhere else in the repo) starts with the project's
 GPL v3 header, before anything else, including `#pragma once`, include guards and the
 `// MEATLOAF-GATE` line. Use the year the file is created:
 
@@ -98,6 +98,7 @@ Python and shell files use the same text with `#` instead of `//` (after a `#!` 
 tapclean, sd2iec ports and the like): never replace or add to it. A file ported from such code
 names its origin and license below the Meatloaf header. Generated files (fixtures, tables
 produced by a script) need no header.
+Test files (everything under `test/`, and `src/ml_tests.*`) need no header either.
 
 ## No AI attribution
 
