@@ -356,6 +356,11 @@ build_flags =
     -I lib/TNFSlib
     ; test_n_protocols: libssh.h, which SSH.h includes by name (the calls are faked)
     -I components/libssh/include
+    ; test_n_file_protocols: fnFTP.h, and what lib/device/iec/network.cpp includes by name
+    -I lib/ftp
+    -I lib/network-protocol
+    -I lib/fnjson
+    -I lib/display
     -I test/native/test_archive_extract/host
     -include test/native/test_archive_extract/host/host_posix_compat.h
     ;-lgcov

@@ -82,22 +82,6 @@ public:
      */
     virtual bool rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
 
-    /**
-     * @brief lock file specified by incoming devicespec.
-     * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
-     */
-    virtual bool lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
-
-    /**
-     * @brief unlock file specified by incoming devicespec.
-     * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
-     */
-    virtual bool unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
-
     virtual off_t seek(off_t offset, int whence) override;
 
 protected:
@@ -188,6 +172,14 @@ protected:
     virtual bool close_dir_handle() override;
 
 private:
+    /**
+     * @brief Mount, run a libsmb2 command on the path in the URL, and unmount.
+     * @param url pointer to PeoplesUrlParser pointing to the file or directory
+     * @param command the libsmb2 function
+     * @return TRUE on error, FALSE on success
+     */
+    bool path_command(PeoplesUrlParser *url, int (*command)(struct smb2_context *, const char *));
+
     /**
      * SMB2 context
      */

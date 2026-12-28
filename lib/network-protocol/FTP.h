@@ -90,22 +90,6 @@ public:
      */
     virtual bool rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
 
-    /**
-     * @brief lock file specified by incoming devicespec.
-     * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
-     */
-    virtual bool lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
-
-    /**
-     * @brief unlock file specified by incoming devicespec.
-     * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
-     */
-    virtual bool unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
-
 protected:
     /**
      * Is rename implemented?
