@@ -245,6 +245,11 @@ static std::unique_ptr<MFile> webdav_mfile(const std::string &path)
     if (stat(path.c_str(), &st) == 0)
         return std::make_unique<FlashMFile>(path);
 
+    // A redirect makes the path a URL, which would cut the name at its '#'
+    // and answer for another file.
+    if (path.find('#') != std::string::npos)
+        return std::make_unique<FlashMFile>(path);
+
     // A missing path can only be redirected if some parent folder holds a
     // .config; when none does, it is a plain missing local file. Finder asks
     // about missing paths constantly (before every PUT, after every DELETE)
@@ -591,10 +596,10 @@ std::string Server::uriToPath(std::string uri)
     // not the form-encoding of a space.
     std::string decodedUri = mstr::urlDecode(uri, false);
 
-    // MFile parsing treats '#' as a fragment (#cache=sd) and '?' as a query,
-    // so a name containing either would be stored under a SHORTER name than
-    // the client asked for ("a#b.txt" became "a"). Refuse it (403) instead.
-    if (decodedUri.find_first_of("#?") != std::string::npos)
+    // MFile parsing treats '?' as a query, so a name containing one would be
+    // stored under a SHORTER name than the client asked for ("a?b.txt" became
+    // "a"). Refuse it (403) instead; FAT cannot store it either.
+    if (decodedUri.find('?') != std::string::npos)
         return "";
     std::string normalizedUri;
     if (!normalizeAbsolutePath(decodedUri, normalizedUri))

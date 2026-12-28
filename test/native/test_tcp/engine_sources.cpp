@@ -34,7 +34,7 @@
 
 MFile::MFile(std::string path)
 {
-    resetURL(path);
+    resetURL(path, true);
 }
 
 MFileSystem::MFileSystem(const char *s)

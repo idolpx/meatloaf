@@ -149,14 +149,14 @@ void PeoplesUrlParser::cleanPath() {
     path = util_get_canonical_path(path);
 }
 
-void PeoplesUrlParser::processPath()
+void PeoplesUrlParser::processPath(bool isFilePath)
 {
     if(path.size() == 0)
         return;
 
     // find path end
     auto pos = path.find('?');
-    if (pos == std::string::npos) {
+    if (pos == std::string::npos && !(isFilePath && scheme.empty() && host.empty())) {
         pos = path.find('#');
     }
 
@@ -309,7 +309,7 @@ std::unique_ptr<PeoplesUrlParser> PeoplesUrlParser::parseURL(const std::string &
     return parser;
 }
 
-void PeoplesUrlParser::resetURL(const std::string &u) {
+void PeoplesUrlParser::resetURL(const std::string &u, bool isFilePath) {
 
     if ( u.empty() )
         return;
@@ -361,7 +361,7 @@ void PeoplesUrlParser::resetURL(const std::string &u) {
         path = pastTheScheme;
     }
 
-    processPath();
+    processPath(isFilePath);
 
     // Clean things up before exiting
     rebuildUrl();

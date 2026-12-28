@@ -331,7 +331,7 @@ bool FlashMFile::readEntry( std::string filename )
                     if ( apath != "/" )
                         apath += "/";
                     
-                    resetURL(apath + entryFilename);
+                    resetURL(apath + entryFilename, true);
                     //Debug_printv( "Found! file[%s] url[%s]", name.c_str(), url.c_str() );
                     //_exists = true;
                     closedir( d );

@@ -30,7 +30,7 @@ private:
     void processUserPass(const std::string &userPass);
     void processAuthority(const std::string &pastTheColon);
     void cleanPath();
-    void processPath();
+    void processPath(bool isFilePath);
 
 protected:
     PeoplesUrlParser() {};
@@ -70,7 +70,10 @@ public:
     static bool hasScheme(const std::string &u);
 
     static std::unique_ptr<PeoplesUrlParser> parseURL(const std::string &u);
-    void resetURL(const std::string &u);
+
+    // isFilePath: u may be the path of a local file, where a '#' is part of
+    // the name. With a scheme or a host it still starts the fragment.
+    void resetURL(const std::string &u, bool isFilePath = false);
     std::string rebuildUrl(void);
     bool isValidUrl();
 
