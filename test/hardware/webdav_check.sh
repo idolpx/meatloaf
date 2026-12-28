@@ -324,6 +324,31 @@ check_move_cross_fs() {
   dav DELETE /sd/zz_chk_cx.bin >/dev/null; dav DELETE /zz_chk_cx.bin >/dev/null
 }
 
+check_rename_case() {
+  # FAT finds a file under any case, so the new name "exists": it must be
+  # renamed, not deleted as the destination of the move.
+  printf 'case' > "$TMP/cs"; dav DELETE /sd/zz_chk_case.txt >/dev/null; put_file cs /sd/zz_chk_case.txt >/dev/null
+  local s; s=$(move /sd/zz_chk_case.txt /sd/ZZ_Chk_Case.txt); [ "$s" = 201 ] || fail "status $s"
+  dav PROPFIND /sd/ -H "Depth: 1" >/dev/null; grep -q 'ZZ_Chk_Case.txt' "$TMP/b" || fail "new name not listed"
+  [ "$(getlen /sd/ZZ_Chk_Case.txt)" = 4 ] || fail "file lost"
+  dav DELETE /sd/ZZ_Chk_Case.txt >/dev/null
+}
+
+check_copy_move_keep_files() {
+  # Requests that must be refused without deleting anything.
+  printf 'keep' > "$TMP/kp"; rmrf /sd/zz_kp; dav MKCOL /sd/zz_kp >/dev/null
+  put_file kp /sd/zz_kp/a.txt >/dev/null
+  local m s
+  for m in COPY MOVE; do
+    s=$(dav $m /sd/zz_kp/none.txt -H "Destination: $H/sd/zz_kp/a.txt"); [ "$s" = 404 ] || fail "$m of a missing file: $s, want 404"
+    s=$(dav $m /sd/zz_kp/a.txt -H "Destination: $H/sd/zz_kp/a.txt"); [ "$s" = 403 ] || fail "$m onto itself: $s, want 403"
+    s=$(dav $m /sd/zz_kp/a.txt -H "Destination: $H/sd/zz_kp"); [ "$s" = 403 ] || fail "$m onto its own folder: $s, want 403"
+    s=$(dav $m /sd/zz_kp -H "Destination: $H/sd/zz_kp/in"); [ "$s" = 403 ] || fail "$m of a folder into itself: $s, want 403"
+    [ "$(getlen /sd/zz_kp/a.txt)" = 4 ] || fail "file lost by $m"
+  done
+  rmrf /sd/zz_kp
+}
+
 check_delete_status() {
   printf 'd' > "$TMP/dd"; put_file dd /sd/zz_chk_dd.txt >/dev/null
   local s; s=$(dav DELETE /sd/zz_chk_dd.txt); [ "$s" = 204 ] || fail "DELETE existing: $s, want 204"
