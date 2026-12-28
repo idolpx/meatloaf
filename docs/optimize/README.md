@@ -17,8 +17,12 @@ The work has two parts:
   against a fresh build of the layer tip with the current `platformio.ini` (parent
   4,724,125 B Flash and 104,300 B RAM for the component branches; 4,724,389 B Flash and
   104,300 B RAM for central-os). Each was measured on its own release build. Detail files
-  are in this folder. The 35 `opt/*` branches branch from the layer tip `d180e8f9` on
-  `main`; the 12 branches without a commit yet sit at that tip.
+  are in this folder. The 23 applied branches branch from the layer tip `d180e8f9` on
+  `main`. Six newer branches on current `main` (`dadfa9dd`) are ready but not applied:
+  `opt/nlohmann`, `opt/hagl`, `opt/hagl_esp_mipi`, `opt/libiscsi`, `opt/retropixels` and
+  `opt/esp32-I2Cbus`. Six branches still have no commit: ArduinoJson, hagl_hal, lzma,
+  openai, st7789 and tjpgd3; lzma, openai, st7789 and tjpgd3 are not linked in the
+  reference image.
 
 ## Overall result
 
@@ -183,6 +187,30 @@ were not flashed to hardware.
   unchanged. No C64 test was done; see [zlib.md](zlib.md) for the `fujiloaf-rev0` console
   check and [led_strip.md](led_strip.md) for the LED check. The other branches were not
   flashed to hardware.
+
+## Remaining component branches (not yet applied)
+
+These six branches are based on current `main` (`dadfa9dd`) and are not applied to `main`
+yet. A fresh base release build of `dadfa9dd` measured 4,284,717 B Flash, 102,212 B RAM
+and 35 warnings. The combined release build of all six branches measured 4,241,525 B Flash
+(−43,192 B), 102,204 B RAM (−8 B) and the same 35 warnings.
+
+| Component | Branch | Change | Flash delta | Detail |
+| --- | --- | --- | ---: | --- |
+| nlohmann | `opt/nlohmann` | all device JSON uses `psram_json`, `lib/config-ml` built with `-Os` | −43,192 B | [nlohmann.md](nlohmann.md) |
+| hagl | `opt/hagl` | component built with `-Os` | 0 B in reference | [hagl.md](hagl.md) |
+| hagl_esp_mipi | `opt/hagl_esp_mipi` | component built with `-Os` | 0 B in reference | [hagl_esp_mipi.md](hagl_esp_mipi.md) |
+| libiscsi | `opt/libiscsi` | component built with `-Os` | 0 B in reference | [libiscsi.md](libiscsi.md) |
+| retropixels | `opt/retropixels` | component built with `-Os` | 0 B in reference | [retropixels.md](retropixels.md) |
+| esp32-I2Cbus | `opt/esp32-I2Cbus` | component built with `-Os` | 0 B in reference | [esp32-I2Cbus.md](esp32-I2Cbus.md) |
+
+The five `-Os` branches cover components that are off or unreferenced in the reference
+build (display pinmaps without `PIN_TFT_MOSI`, `DISABLE_ISCSI`, `DISABLE_RETROPIXELS` and
+optional GPIOX I2C expanders). They change 0 bytes in the reference ELF and apply when a
+build enables those features. `ArduinoJson`, `hagl_hal`, `lzma`, `openai`, `st7789` and
+`tjpgd3` have no commit; lzma, openai, st7789 and tjpgd3 are not linked in the reference
+image and were left unchanged. `pio test -e native -f native/test_cast` passed 154 cases;
+no hardware flash or C64 test was done.
 
 ## Constraints and method
 
