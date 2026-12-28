@@ -9,3 +9,6 @@ idf_component_register(
                         SRCS ${SOURCES}
                         PRIV_REQUIRES driver
                       )
+
+# Size: the firmware sdkconfig selects -Og; compile the LCD driver and decoders for size.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
