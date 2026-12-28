@@ -26,7 +26,7 @@
 // resetURL() is linked from peoples_url_parser.cpp.
 MFile::MFile(std::string path)
 {
-    resetURL(path);
+    resetURL(path, true);
 }
 
 // utils.cpp carries util_sam_say(), which calls into the SAM speech

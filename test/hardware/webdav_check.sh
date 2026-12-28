@@ -201,11 +201,11 @@ check_propfind_props() {
 }
 
 check_names() {
-  # '#' and '?' cannot be stored (MFile reads them as fragment/query) and must
+  # '?' cannot be stored (MFile reads it as a query, FAT forbids it) and must
   # be refused rather than silently truncated.
-  local s; printf 'h' > "$TMP/hx"; s=$(put_file hx "/sd/zz%20h%23x.txt"); [ "$s" = 403 ] || fail "PUT with # answered $s, want 403"
+  local s; printf 'h' > "$TMP/hx"
   s=$(put_file hx "/sd/zz%20h%3Fx.txt"); [ "$s" = 403 ] || fail "PUT with ? answered $s, want 403"
-  local name='zz a b+c%é┴.txt'
+  local name='zz a#b+c%é┴.txt'
   local enc; enc=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$name")
   printf 'named' > "$TMP/nm"; s=$(put_file nm "/sd/$enc"); case $s in 200|201) ;; *) fail "PUT $s";; esac
   s=$(dav PROPFIND /sd/ -H "Depth: 1"); [ "$s" = 207 ] || fail "PROPFIND $s"

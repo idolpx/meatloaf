@@ -62,9 +62,9 @@ for t in basic copymove props locks http; do ./$t http://meatloaf.local/sd/zz_li
 (`./litmus` looks for the suites in the install prefix; `TESTROOT=$PWD ./litmus URL`
 works too, but stops after the first suite with a failure.) Expected on
 2026-11-28: basic 15/16, copymove 13/13, locks 40/40, http 4/4, props 25/33.
-The two expected failure groups are deliberate: `put_location` PUTs a name
-containing `#`, which the server refuses (MFile reads `#` as a URL fragment),
-and eight `props` tests need dead-property storage, which is not implemented.
+The eight `props` failures are deliberate: they need dead-property storage, which
+is not implemented. `put_location` in basic failed because it PUTs a name
+containing `#`, which the server refused then and stores now.
 
 ## Finder
 

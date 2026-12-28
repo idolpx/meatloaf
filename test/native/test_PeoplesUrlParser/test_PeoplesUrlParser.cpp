@@ -199,6 +199,31 @@ void test_PeoplesUrlParser_query_and_fragment_forms(void)
     }
 }
 
+// In the path of a local file a '#' is part of the name
+void test_PeoplesUrlParser_file_path_keeps_hash(void)
+{
+    auto p = parse("/");
+    p->resetURL("/sd/a#b.d64", true);
+    assertFields(*p, "", "", "", "", "", "/sd/a#b.d64", "a#b.d64", "a#b", "d64", "", "");
+    TEST_ASSERT_EQUAL_STRING("/sd/a#b.d64", p->url.c_str());
+    TEST_ASSERT_EQUAL_STRING("/sd/", p->pathToFile().c_str());
+
+    p->resetURL("/sd/set#1/#2", true);
+    assertFields(*p, "", "", "", "", "", "/sd/set#1/#2", "#2", "#2", "", "", "");
+    TEST_ASSERT_EQUAL_STRING("/sd/set#1/#2", p->url.c_str());
+
+    p->resetURL("/sd/set#1/:a.prg", true);
+    assertFields(*p, "", "", "", "", "", "/sd/set#1/a.prg", "a.prg", "a", "prg", "", "");
+
+    // A URL keeps its fragment
+    p->resetURL("http://host/a.d64#cache=sd", true);
+    assertFields(*p, "http", "", "", "host", "", "/a.d64", "a.d64", "a", "d64", "", "cache=sd");
+    TEST_ASSERT_EQUAL_STRING("http://host/a.d64#cache=sd", p->url.c_str());
+    p->resetURL("//host/a.d64#cache=sd", true);
+    TEST_ASSERT_EQUAL_STRING("/a.d64", p->path.c_str());
+    TEST_ASSERT_EQUAL_STRING("cache=sd", p->fragment.c_str());
+}
+
 void test_PeoplesUrlParser_hasScheme(void)
 {
     TEST_ASSERT_TRUE(PeoplesUrlParser::hasScheme("http://host/path"));
@@ -302,6 +327,7 @@ void process()
     RUN_TEST(test_PeoplesUrlParser_paths_and_cbm_forms);
     RUN_TEST(test_PeoplesUrlParser_canonicalization_and_nested_url);
     RUN_TEST(test_PeoplesUrlParser_query_and_fragment_forms);
+    RUN_TEST(test_PeoplesUrlParser_file_path_keeps_hash);
     RUN_TEST(test_PeoplesUrlParser_hasScheme);
     RUN_TEST(test_PeoplesUrlParser_query_and_fragment_values);
     RUN_TEST(test_util_tokenize_behavior);

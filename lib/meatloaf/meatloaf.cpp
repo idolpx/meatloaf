@@ -868,12 +868,14 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
     // A fragment can carry a whole URL ("cast://tv#http://host/a.mp4"): its '/'s are not path
     // separators, and its names must not be sniffed for a filesystem. Split only the part before
     // it, and put it back on the last component once the filesystems are chosen. A fragment with
-    // no '/' ("#cache=sd", a local "a#b.d64") splits exactly as it always did.
+    // no '/' ("#cache=sd") splits exactly as it always did. A local path has no fragment: there a
+    // '#' is part of a name ("/sd/set#1/a.d64").
     std::string fragment;
     std::vector<std::string> paths;
     {
         size_t hash = path.find('#');
-        if (hash != std::string::npos && path.find('/', hash) != std::string::npos)
+        if (hash != std::string::npos && path.find('/', hash) != std::string::npos &&
+            PeoplesUrlParser::hasScheme(path))
             fragment = path.substr(hash);
         else
             hash = std::string::npos;
@@ -1197,7 +1199,7 @@ MFile::MFile(std::string path) {
     // }
     //Debug_printv("ctor path[%s]", path.c_str());
 
-    resetURL(path);
+    resetURL(path, true);
     //Debug_printv("MFile ctor path[%s] url[%s]", path.c_str(), url.c_str());
 }
 
