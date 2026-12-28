@@ -3087,8 +3087,10 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
 
 #ifdef IEC_SUPPORT_SECTOROPS
     // The container may be about to change; a cached block stream on the old
-    // one would serve the wrong disk.
-    releaseSectorStream();
+    // one would serve the wrong disk. The change itself is announced once the
+    // new one is in place: a loader waiting for a swap reads the disk as soon
+    // as it sees the generation move, and from another task.
+    dropSectorStream();
 #endif
 
     Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "Changing directory to [%s][%s]", m_cwd ? m_cwd->url.c_str() : "<null>", path.c_str());
@@ -3096,6 +3098,9 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
     {
         Debug_printv("Already in directory [%s]", path.c_str());
         setStatusCode(ST_OK);
+#ifdef IEC_SUPPORT_SECTOROPS
+        releaseSectorStream();
+#endif
         return;
     }
 
@@ -3113,6 +3118,9 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
         } else {
             setStatusCode(ST_FILE_NOT_FOUND);
         }
+#ifdef IEC_SUPPORT_SECTOROPS
+        releaseSectorStream();
+#endif
         return;
     }
 
@@ -3191,6 +3199,10 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
         notify_activity(activitySource(), "path", m_cwd->url);
 
     selectDos();
+
+#ifdef IEC_SUPPORT_SECTOROPS
+    releaseSectorStream();
+#endif
 }
 
 
@@ -3235,12 +3247,11 @@ bool iecDrive::synchronizeSdMedia()
         m_vdrive = nullptr;
     }
 
+    m_cwd.reset(MFSOwner::File("/", true));
+    selectDos();
 #ifdef IEC_SUPPORT_SECTOROPS
     releaseSectorStream();
 #endif
-
-    m_cwd.reset(MFSOwner::File("/", true));
-    selectDos();
     setStatusCode(ST_OK);
     notify_activity(activitySource(), "path", "/");
     return true;
@@ -3256,11 +3267,6 @@ bool iecDrive::synchronizeSdMedia()
 mediatype_t iecDrive::mount(fnFile *f, const char *filename, uint32_t disksize, mediatype_t disk_type)
 {
     Debug_printv("filename[%s], disksize[%lu] disktype[%d]", filename, disksize, disk_type);
-
-#ifdef IEC_SUPPORT_SECTOROPS
-    // a different medium: drop the cached block stream and announce the change
-    releaseSectorStream();
-#endif
 
     std::string url;
 
@@ -3456,14 +3462,20 @@ std::shared_ptr<MStream> iecDrive::sectorStream()
 }
 
 
-// Called wherever the medium behind this drive can change -- set_cwd(),
-// mount(), unmount(). Dropping the cached block stream and bumping the
-// generation counter are the same event, so they live together: a loader
-// waiting for a disk swap is waiting for exactly this.
-void iecDrive::releaseSectorStream()
+void iecDrive::dropSectorStream()
 {
     m_sectorStream = nullptr;
     m_sectorStreamUrl.clear();
+}
+
+
+// Called wherever the medium behind this drive has changed -- set_cwd() (and
+// mount() through it), unmount(). Bumping the generation counter is what a
+// loader waiting for a disk swap is waiting for, so the new medium has to be
+// in place by then.
+void iecDrive::releaseSectorStream()
+{
+    dropSectorStream();
     m_mediaGeneration++;
 }
 #endif

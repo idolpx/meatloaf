@@ -392,8 +392,10 @@ protected:
   // whenever the working directory moves, since the container may have.
 #ifdef IEC_IMPL_SOFTLOAD
   std::shared_ptr<MStream> sectorStream();
+  void dropSectorStream();
   void releaseSectorStream();
 #else
+  void dropSectorStream() {}
   void releaseSectorStream() {}
 #endif
 #ifdef IEC_IMPL_SOFTLOAD
