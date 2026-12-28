@@ -72,12 +72,12 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 Every new source file Meatloaf authors (`.c`, `.cpp`, `.h`, `.hpp`, `.py`, `.sh`, under `lib/`,
 `src/`, `include/`, `test/`, `components/` or anywhere else in the repo) starts with the project's
 GPL v3 header, before anything else, including `#pragma once`, include guards and the
-`// MEATLOAF-GATE` line. The year is always 2020:
+`// MEATLOAF-GATE` line. Use the year the file is created:
 
 ```
 // Meatloaf - A Commodore 64/128 multi-device emulator
 // https://github.com/idolpx/meatloaf
-// Copyright(C) 2020 James Johnston
+// Copyright(C) 2026 James Johnston
 //
 // Meatloaf is free software : you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
