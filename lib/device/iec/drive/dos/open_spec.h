@@ -114,4 +114,9 @@ std::string extensionModeStatus(int mode, bool hide);
 int parseUtf8Command(const std::string& command, bool* enable);
 bool isUtf8Command(const std::string& command);
 
+// The DOS status for a stream's error() after a failed write. Disk images set
+// a DOS status (71, 72), but flash, SD, FTP and CFS images set an errno: "no
+// space" becomes 72 DISK FULL and anything else 25 WRITE ERROR.
+uint8_t writeErrorStatus(int error);
+
 #endif

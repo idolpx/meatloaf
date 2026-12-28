@@ -12,6 +12,7 @@
 #include "../../include/debug.h"
 
 #include "status_error_codes.h"
+#include "string_utils.h"
 #include "utils.h"
 
 #include <cstring>
@@ -43,14 +44,26 @@ bool NetworkProtocolFS::open(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
     if (mount(url) == true)
         return true;
 
+    bool failed;
+
     if (cmdFrame->aux1 == 6 || cmdFrame->aux1 == 7)
     {
-        return open_dir();
+        failed = open_dir();
     }
     else
     {
-        return open_file();
+        failed = open_file();
     }
+
+    if (failed)
+    {
+        // Nothing will close this, so disconnect now, and keep the reason.
+        auto open_error = error;
+        umount();
+        error = open_error;
+    }
+
+    return failed;
 }
 
 bool NetworkProtocolFS::open_file()
@@ -247,7 +260,11 @@ bool NetworkProtocolFS::read_file(unsigned short len)
         fileSize -= len;
     }
     else
+    {
+        // What is left of the last read is translated already
         error = NETWORK_ERROR_SUCCESS;
+        return false;
+    }
 
     // Pass back to base class for translation.
     return NetworkProtocol::read(len);
@@ -284,6 +301,7 @@ bool NetworkProtocolFS::write_file(unsigned short len)
         return true;
 
     transmitBuffer->erase(0, len);
+    error = NETWORK_ERROR_SUCCESS;
     return false;
 }
 
@@ -323,7 +341,7 @@ bool NetworkProtocolFS::status_file(NetworkStatus *status)
 
     status->connected = remaining > 0 ? 1 : 0;
     if (is_write)
-        status->error = 1;
+        status->error = error;
     else
         status->error = remaining > 0 ? error : NETWORK_ERROR_END_OF_FILE;
 
@@ -448,6 +466,14 @@ bool NetworkProtocolFS::perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t 
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolFS::perform_idempotent_80, url: %s cmd: 0x%02X\r\n", url->url.c_str(), cmdFrame->comnd);
 #endif
+    // The path ends at a ? or a #, so the command would act on another file.
+    // HTTP may have a ?, since it sends the whole URL.
+    if (url->mRawUrl.find_first_of(mstr::startsWith(url->scheme, "http", false) ? "#" : "?#") != std::string::npos)
+    {
+        error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        return true;
+    }
+
     switch (cmdFrame->comnd)
     {
     case FUJI_CMD_RENAME:
@@ -497,25 +523,30 @@ bool NetworkProtocolFS::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
 bool NetworkProtocolFS::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    error = NETWORK_ERROR_NOT_IMPLEMENTED;
+    return true;
 }
 
 bool NetworkProtocolFS::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    error = NETWORK_ERROR_NOT_IMPLEMENTED;
+    return true;
 }
 
 bool NetworkProtocolFS::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    error = NETWORK_ERROR_NOT_IMPLEMENTED;
+    return true;
 }
 
 bool NetworkProtocolFS::lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    error = NETWORK_ERROR_NOT_IMPLEMENTED;
+    return true;
 }
 
 bool NetworkProtocolFS::unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    error = NETWORK_ERROR_NOT_IMPLEMENTED;
+    return true;
 }

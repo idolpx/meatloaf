@@ -143,21 +143,15 @@ bool TCRTMStream::seekEntry( uint16_t index )
 uint32_t TCRTMStream::readFile(uint8_t* buf, uint32_t size) {
     uint32_t bytesRead = 0;
 
-    if ( _position < 2)
+    // The load address isn't stored with the data, and a caller may ask for one byte of it at a time
+    while ( bytesRead < size && _position + bytesRead < 2 )
     {
-        //Debug_printv("position[%d] load00[%d] load01[%d]", _position, _load_address[0], _load_address[1]);
-        if ( size > 1 )
-        {
-            buf[0] = _load_address[0];
-            buf[1] = _load_address[1];
-            bytesRead += readContainer(buf+2, size - 2);
-        }
-        bytesRead += 2;
+        buf[bytesRead] = _load_address[_position + bytesRead];
+        bytesRead++;
     }
-    else
-    {
-        bytesRead += readContainer(buf, size);
-    }
+
+    if ( bytesRead < size )
+        bytesRead += readContainer(buf + bytesRead, size - bytesRead);
 
     return bytesRead;
 }

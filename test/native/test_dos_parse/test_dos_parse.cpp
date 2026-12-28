@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <unity.h>
 #include <string>
 #include <cstring>
@@ -416,6 +417,16 @@ void test_utf8_command_parse(void)
     TEST_ASSERT_EQUAL(-1, parseUtf8Command("UTF8:", &enable));
 }
 
+void test_write_error_status(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(71, writeErrorStatus(71));
+    TEST_ASSERT_EQUAL_UINT8(72, writeErrorStatus(72));
+    TEST_ASSERT_EQUAL_UINT8(25, writeErrorStatus(25));
+    TEST_ASSERT_EQUAL_UINT8(72, writeErrorStatus(ENOSPC));
+    TEST_ASSERT_EQUAL_UINT8(25, writeErrorStatus(EIO));
+    TEST_ASSERT_EQUAL_UINT8(25, writeErrorStatus(0));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -438,5 +449,6 @@ int main(int, char **)
     RUN_TEST(test_memory_identity_overlay_at_fea4);
     RUN_TEST(test_extension_mode_parse);
     RUN_TEST(test_utf8_command_parse);
+    RUN_TEST(test_write_error_status);
     return UNITY_END();
 }

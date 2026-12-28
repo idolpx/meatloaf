@@ -55,7 +55,7 @@ bool NetworkProtocolSMB::open_file_handle()
         flags = O_RDONLY;
         break;
     case PROTOCOL_OPEN_WRITE:
-        flags = O_WRONLY | O_CREAT;
+        flags = O_WRONLY | O_CREAT | O_TRUNC;
         break;
     case PROTOCOL_OPEN_APPEND:
         flags = O_APPEND | O_CREAT;
@@ -71,6 +71,7 @@ bool NetworkProtocolSMB::open_file_handle()
 
     if (fh == nullptr)
     {
+        smb_error = -nterror_to_errno(smb2_get_nterror(smb));
         Debug_printf("NetworkProtocolSMB::open_file_handle() - SMB Error %s\r\n", smb2_get_error(smb));
         fserror_to_error();
         return true;
@@ -87,6 +88,7 @@ bool NetworkProtocolSMB::open_dir_handle()
 {
     if ((smb_dir = smb2_opendir(smb, smb_url->path)) == nullptr)
     {
+        smb_error = -nterror_to_errno(smb2_get_nterror(smb));
         Debug_printf("NetworkProtocolSMB::open_dir_handle() - ERROR: %s\r\n", smb2_get_error(smb));
         fserror_to_error();
         return true;
@@ -130,6 +132,8 @@ bool NetworkProtocolSMB::mount(PeoplesUrlParser *url)
 
         if ((smb_error = smb2_connect_share(smb, smb_url->server, smb_url->share, login->c_str())) != 0)
         {
+            smb2_destroy_url(smb_url);
+            smb_url = nullptr;
             Debug_printf("aNetworkProtocolSMB::mount(%s) - could not mount, SMB2 error: %s\r\n", openURL.c_str(), smb2_get_error(smb));
             fserror_to_error();
             return true;
@@ -139,6 +143,8 @@ bool NetworkProtocolSMB::mount(PeoplesUrlParser *url)
     {
         if ((smb_error = smb2_connect_share(smb, smb_url->server, smb_url->share, smb_url->user)) != 0)
         {
+            smb2_destroy_url(smb_url);
+            smb_url = nullptr;
             Debug_printf("aNetworkProtocolSMB::mount(%s) - could not mount, SMB2 error: %s\r\n", openURL.c_str(), smb2_get_error(smb));
             fserror_to_error();
             return true;
@@ -159,6 +165,7 @@ bool NetworkProtocolSMB::umount()
         return true;
 
     smb2_destroy_url(smb_url);
+    smb_url = nullptr;
     return false;
 }
 
@@ -166,6 +173,20 @@ void NetworkProtocolSMB::fserror_to_error()
 {
     switch (smb_error)
     {
+    case -ENOENT:
+        error = NETWORK_ERROR_FILE_NOT_FOUND;
+        break;
+    case -EEXIST:
+        error = NETWORK_ERROR_FILE_EXISTS;
+        break;
+    case -EACCES:
+    case -EPERM:
+    case -EROFS:
+        error = NETWORK_ERROR_ACCESS_DENIED;
+        break;
+    case -ENOSPC:
+        error = NETWORK_ERROR_NO_SPACE_ON_DEVICE;
+        break;
     default:
         error = NETWORK_ERROR_GENERAL;
         break;
@@ -178,6 +199,7 @@ bool NetworkProtocolSMB::read_file_handle(uint8_t *buf, unsigned short len)
 
     if ((actual_len = smb2_pread(smb, fh, buf, len, offset)) != len)
     {
+        smb_error = actual_len < 0 ? actual_len : 0;
         fserror_to_error();
         return true;
     }
@@ -225,6 +247,7 @@ bool NetworkProtocolSMB::write_file_handle(uint8_t *buf, unsigned short len)
 
     if ((actual_len = smb2_pwrite(smb, fh, buf, len, offset)) != len)
     {
+        smb_error = actual_len < 0 ? actual_len : 0;
         fserror_to_error();
         return true;
     }
@@ -256,62 +279,86 @@ bool NetworkProtocolSMB::special_80(uint8_t *sp_buf, unsigned short len, cmdFram
 
 bool NetworkProtocolSMB::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    if (mount(url) == true)
+        return true;
+
+    // dir/old,new
+    std::string path = smb_url->path != nullptr ? smb_url->path : "";
+    size_t name = path.find_last_of('/') + 1; // 0 if there is no /
+    size_t comma = path.find(',', name);
+
+    if (comma == std::string::npos)
+    {
+        umount();
+        error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        return true;
+    }
+
+    std::string from = path.substr(0, comma);
+    std::string to = path.substr(0, name) + path.substr(comma + 1);
+
+    smb_error = smb2_rename(smb, from.c_str(), to.c_str());
+
+    if (smb_error != 0)
+    {
+        fserror_to_error();
+        Debug_printf("NetworkProtocolSMB::rename(%s) SMB error: %s\r\n", url->url.c_str(), smb2_get_error(smb));
+    }
+
+    umount();
+
+    return smb_error != 0;
+}
+
+bool NetworkProtocolSMB::path_command(PeoplesUrlParser *url, int (*command)(struct smb2_context *, const char *))
+{
+    if (mount(url) == true)
+        return true;
+
+    if (smb_url->path == nullptr || smb_url->path[0] == '\0')
+    {
+        // The share itself
+        umount();
+        error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        return true;
+    }
+
+    smb_error = command(smb, smb_url->path);
+
+    if (smb_error != 0)
+    {
+        fserror_to_error();
+        Debug_printf("NetworkProtocolSMB::path_command(%s) SMB error: %s\r\n", url->url.c_str(), smb2_get_error(smb));
+    }
+
+    umount();
+
+    return smb_error != 0;
 }
 
 bool NetworkProtocolSMB::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    return path_command(url, smb2_unlink);
 }
 
 bool NetworkProtocolSMB::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    mount(url);
-
-    if (smb2_mkdir(smb, smb_url->path) != 0)
-    {
-        fserror_to_error();
-        Debug_printf("NetworkProtocolSMB::mkdir(%s) SMB error: %s\r\n",url->url.c_str(), smb2_get_error(smb));
-    }
-
-    umount();
-
-    return false;
+    return path_command(url, smb2_mkdir);
 }
 
 bool NetworkProtocolSMB::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    mount(url);
-
-    if (smb2_rmdir(smb, smb_url->path) != 0)
-    {
-        fserror_to_error();
-        Debug_printf("NetworkProtocolSMB::rmdir(%s) SMB error: %s\r\n",url->url.c_str(), smb2_get_error(smb));
-    }
-
-    umount();
-
-    return false;
+    return path_command(url, smb2_rmdir);
 }
 
 bool NetworkProtocolSMB::stat()
 {
-    struct smb2_stat_64 st;
+    struct smb2_stat_64 st = {};
 
     int ret = smb2_stat(smb, smb_url->path, &st);
 
     fileSize = st.smb2_size;
     return ret != 0;
-}
-
-bool NetworkProtocolSMB::lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
-{
-    return false;
-}
-
-bool NetworkProtocolSMB::unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
-{
-    return false;
 }
 
 off_t NetworkProtocolSMB::seek(off_t position, int whence)

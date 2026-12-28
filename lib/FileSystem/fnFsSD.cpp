@@ -791,11 +791,10 @@ bool FileSystemSDFAT::start()
     esp_vfs_fat_mount_config_t mount_config = {};
     mount_config.format_if_mount_failed = false;
     mount_config.max_files = 16;
-    // Use the real ff_disk_status() implementation for the card. Costs a
-    // little IO performance, but it is what lets FATFS notice a card that was
-    // pulled or was not cleanly unmounted, instead of writing on into a stale
-    // mount. ESP-IDF recommends it for exactly these symptoms.
-    mount_config.disk_status_check_enable = true;
+    // Leave disk_status_check_enable off. It sends the card a status command
+    // before every file access, and one failed answer can make FATFS remount the
+    // volume, after which every file already open fails and unsaved data is
+    // lost. A pulled card is noticed without it: its reads and writes fail.
 
     // This is the information we'll be given in return
     sdmmc_card_t *sdcard_info;
@@ -933,10 +932,9 @@ bool FileSystemSDFAT::stop()
     if(!_started)
         return true;
 
-    // Unmounts the FATFS volume, which flushes its cached FAT and directory
-    // sectors, then releases the card. Skipping this (as every reboot used to)
-    // leaves those cached sectors unwritten - the card is then dirty on disk
-    // even though nothing was physically wrong with it.
+    // Unmounts the FATFS volume and releases the card. This writes nothing:
+    // FATFS stores a file's data, FAT and directory entry when the file is
+    // closed or synced, and whatever an open file still holds is lost here.
     esp_err_t e = esp_vfs_fat_sdcard_unmount(_basepath, _sdcard_info);
 
     // The card is gone either way as far as we are concerned; don't leave a

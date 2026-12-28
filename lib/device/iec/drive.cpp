@@ -281,7 +281,7 @@ iecChannelHandlerFile::~iecChannelHandlerFile()
     // Media image writes report errors (e.g. DISK FULL) at close time, when
     // the final block and directory entry are committed.
     if( m_stream->mode == std::ios_base::out && m_stream->error() )
-        m_drive->setStatusCode(m_stream->error());
+        m_drive->setStatusCode(writeErrorStatus(m_stream->error()));
 
     // If a .config file was just saved, drop the cached lookups so its
     // base_url redirect takes effect immediately instead of after the TTL.

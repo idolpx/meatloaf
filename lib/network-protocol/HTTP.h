@@ -61,6 +61,13 @@ public:
      */
     virtual bool special_00(cmdFrame_t *cmdFrame);
 
+    /**
+     * @brief Read len bytes into rx_buf. Headers are not translated.
+     * @param len Number of bytes to read.
+     * @return error flag. FALSE if successful, TRUE if error.
+     */
+    virtual bool read(unsigned short len);
+
 protected:
     /**
      * @brief open a file handle to fd
@@ -245,6 +252,16 @@ private:
      * POST or PUT Data to send.
      */
     std::string postData;
+
+    /**
+     * Was the PUT data written in DATA mode?
+     */
+    bool putBodyInDataMode = false;
+
+    /**
+     * @brief Can there be more data for the PUT to send?
+     */
+    bool is_put_unfinished();
 
     /**
      * WebDAV handler

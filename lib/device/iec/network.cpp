@@ -54,11 +54,6 @@ void iecNetwork::iec_open()
 
     file_not_found = false;
 
-    channel_data.deviceSpec.clear();
-    if (!channel_data.prefix.empty()) {
-        channel_data.deviceSpec += channel_data.prefix;
-    }
-
     Debug_printf("%s", util_hexdump(payload.c_str(), payload.length()).c_str());
 
     // Check if the payload is RAW (i.e. from fujinet-lib) by the presence of "01" as the first uint8_t, which can't happen for BASIC.
@@ -82,7 +77,6 @@ void iecNetwork::iec_open()
         //clean_transform_petscii_to_ascii(payload);
         payload = mstr::toUTF8(payload);
         Debug_printv("transformed payload to %s", payload.c_str());
-        channel_data.deviceSpec += payload;
     }
 
     channel_data.channelMode = NetworkData::PROTOCOL;
@@ -90,31 +84,9 @@ void iecNetwork::iec_open()
     cmdFrame.aux1 = (channel == CHANNEL_LOAD) ? 4 : (channel == CHANNEL_SAVE) ? 8 : channel_aux1;
     cmdFrame.aux2 = (channel == CHANNEL_LOAD || channel == CHANNEL_SAVE) ? 0 : channel_aux2;
 
-    // Reset protocol if it exists
-    channel_data.protocol.reset();
-    channel_data.urlParser = std::move(PeoplesUrlParser::parseURL(channel_data.deviceSpec));
-
-    // Instantiate protocol based on the scheme
-    Debug_printv("Creating protocol for schema [%s]", channel_data.urlParser->scheme.c_str());
-    channel_data.protocol = std::move(NetworkProtocolFactory::createProtocol(channel_data.urlParser->scheme, channel_data));
-
-    if (!channel_data.protocol) {
-        Debug_printv("Invalid protocol: [%s]", channel_data.urlParser->scheme.c_str());
-
-        iecStatus.error = NETWORK_ERROR_FILE_NOT_FOUND;
-        iecStatus.msg = "file not found";
-        iecStatus.connected = 0;
-        iecStatus.channel = commanddata.channel;
-
+    if (!create_protocol(channel_data)) {
         file_not_found = true; // Assuming file_not_found is accessible here
         return;
-    }
-
-    // Set login and password if they exist
-    if (!channel_data.login.empty()) {
-        // TODO: Change the NetworkProtocol password and login to STRINGS FFS
-        channel_data.protocol->login = &channel_data.login;
-        channel_data.protocol->password = &channel_data.password;
     }
 
     Debug_printv("Protocol %s opened.", channel_data.urlParser->scheme.c_str());
@@ -136,6 +108,41 @@ void iecNetwork::iec_open()
     channel_data.json->setProtocol(channel_data.protocol.get());
 
     if( channel_data.protocol->interruptEnable ) sendSRQ();
+}
+
+
+bool iecNetwork::create_protocol(NetworkData &channel_data)
+{
+    channel_data.deviceSpec = channel_data.prefix;
+    if (payload != "$")
+        channel_data.deviceSpec += payload;
+
+    // Reset protocol if it exists
+    channel_data.protocol.reset();
+    channel_data.urlParser = std::move(PeoplesUrlParser::parseURL(channel_data.deviceSpec));
+
+    // Instantiate protocol based on the scheme
+    Debug_printv("Creating protocol for schema [%s]", channel_data.urlParser->scheme.c_str());
+    channel_data.protocol = std::move(NetworkProtocolFactory::createProtocol(channel_data.urlParser->scheme, channel_data));
+
+    if (!channel_data.protocol) {
+        Debug_printv("Invalid protocol: [%s]", channel_data.urlParser->scheme.c_str());
+
+        iecStatus.error = NETWORK_ERROR_FILE_NOT_FOUND;
+        iecStatus.msg = "file not found";
+        iecStatus.connected = 0;
+        iecStatus.channel = commanddata.channel;
+        return false;
+    }
+
+    // Set login and password if they exist
+    if (!channel_data.login.empty()) {
+        // TODO: Change the NetworkProtocol password and login to STRINGS FFS
+        channel_data.protocol->login = &channel_data.login;
+        channel_data.protocol->password = &channel_data.password;
+    }
+
+    return true;
 }
 
 
@@ -578,6 +585,7 @@ void iecNetwork::perform_special_40()
         iecStatus.channel = channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no aux1";
+        return;
     }
 
     cmdFrame.aux1 = atoi(pt[2].c_str());
@@ -588,6 +596,7 @@ void iecNetwork::perform_special_40()
         iecStatus.channel = channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no aux2";
+        return;
     }
 
     cmdFrame.aux2 = atoi(pt[3].c_str());
@@ -948,18 +957,32 @@ void iecNetwork::fsop(unsigned char comnd)
 
     // Overwrite payload, we no longer need command
     payload = pt[1];
+    if (comnd == 0x20 && pt.size() > 2)
+        payload += "," + pt[2]; // rename,<url>,<new name>
 
-    iec_open();
+    // Uses the channel's prefix and login, but not its protocol, which may have a file open
+    auto& channel_data = network_data_map[commanddata.channel];
+    NetworkData op;
+    op.prefix = channel_data.prefix;
+    op.login = channel_data.login;
+    op.password = channel_data.password;
+
+    if (!create_protocol(op))
+        return;
 
     cmdFrame.comnd = comnd;
 
-    int channel = commanddata.channel;
-    auto& channel_data = network_data_map[channel];
+    bool failed = op.protocol->perform_idempotent_80(op.urlParser.get(), &cmdFrame);
 
-    if (channel_data.protocol)
-        channel_data.protocol->perform_idempotent_80(channel_data.urlParser.get(), &cmdFrame);
-
-    iec_close();
+    iecStatus.error = failed ? op.protocol->error : 0;
+    iecStatus.channel = commanddata.channel;
+    iecStatus.connected = 0;
+    if (!failed)
+        iecStatus.msg = "ok";
+    else if (op.protocol->error == NETWORK_ERROR_FILE_NOT_FOUND)
+        iecStatus.msg = "file not found";
+    else
+        iecStatus.msg = "protocol error #" + std::to_string(op.protocol->error);
 }
 
 void iecNetwork::set_open_params()

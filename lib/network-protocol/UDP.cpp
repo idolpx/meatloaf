@@ -109,17 +109,18 @@ bool NetworkProtocolUDP::read(unsigned short len)
         }
 
         // Do the read.
-        udp.read(newData.data(), len);
+        int actual_len = udp.read(newData.data(), len);
 
         // Add new data to buffer.
-        receiveBuffer->insert(receiveBuffer->end(),newData.begin(),newData.end());
+        receiveBuffer->insert(receiveBuffer->end(), newData.begin(), newData.begin() + actual_len);
+
+        // Translate the new data, once.
+        return NetworkProtocol::read(actual_len);
     }
 
-    // Return success
-    Debug_printf("errno = %u\r\n", errno);
+    // What is already in the buffer has been translated.
     error = 1;
-    
-    return NetworkProtocol::read(len);
+    return false;
 }
 
 bool NetworkProtocolUDP::write(unsigned short len)
@@ -133,7 +134,7 @@ bool NetworkProtocolUDP::write(unsigned short len)
     if (dest.empty())
     {
         error = NETWORK_ERROR_NOT_CONNECTED;
-        return len; // error
+        return true; // error
     }
 
     // Do the write to client socket.
@@ -165,18 +166,12 @@ bool NetworkProtocolUDP::status(NetworkStatus *status)
         status->rxBytesWaiting = receiveBuffer->length();
     else
     {
-        in_addr_t addr = udp.remoteIP();
+        status->rxBytesWaiting = udp.available();
 
-        status->rxBytesWaiting = udp.parsePacket();
-        
-        // Only change dest if we need to.
-#ifdef ESP_PLATFORM
-        if (udp.remoteIP() != IPADDR_NONE)
-#else
-        if (status->rxBytesWaiting > 0 && addr != IPADDR_NONE)
-#endif
+        // Reply to whoever sent the packet that just arrived.
+        if (status->rxBytesWaiting > 0)
         {
-            dest = std::string(compat_inet_ntoa(addr));
+            dest = std::string(compat_inet_ntoa(udp.remoteIP()));
             port = udp.remotePort();
         }
     }
@@ -197,10 +192,8 @@ uint8_t NetworkProtocolUDP::special_inquiry(uint8_t cmd)
     {
     case 'D':           // set destination
         return 0x80;
-#ifndef ESP_PLATFORM
     case 'r':           // get remote
         return 0x40;
-#endif
     }
 
     return 0xFF;
@@ -213,9 +206,6 @@ bool NetworkProtocolUDP::special_00(cmdFrame_t *cmdFrame)
 
 bool NetworkProtocolUDP::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
-#ifdef ESP_PLATFORM
-    return true; // none implemented.
-#else
     switch (cmdFrame->comnd)
     {
     case 'r':
@@ -223,7 +213,6 @@ bool NetworkProtocolUDP::special_40(uint8_t *sp_buf, unsigned short len, cmdFram
     default:
         return true;
     }
-#endif
 }
 
 bool NetworkProtocolUDP::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
@@ -271,19 +260,17 @@ bool NetworkProtocolUDP::set_destination(uint8_t *sp_buf, unsigned short len)
     return false; // no error.
 }
 
-#ifndef ESP_PLATFORM
 bool NetworkProtocolUDP::get_remote(uint8_t *sp_buf, unsigned short len)
 {
     char port_part[8];
 
-    snprintf(port_part, sizeof port_part, ":%d\x9b", udp.remotePort());
+    snprintf(port_part, sizeof port_part, ":%d", udp.remotePort());
     strlcpy((char *)sp_buf, compat_inet_ntoa(udp.remoteIP()), len);
     strlcat((char *)sp_buf, port_part, len);
     Debug_printf("UDP remote is %s\n", sp_buf);
 
     return false; // no error.
 }
-#endif
 
 bool NetworkProtocolUDP::is_multicast()
 {

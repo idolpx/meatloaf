@@ -285,6 +285,8 @@ uint32_t FTPMStream::read(uint8_t* buf, uint32_t size) {
 #else
     size_t rd = _impl->fh->read(buf, 1, size);
 #endif
+    if (rd == 0 && size > 0 && _position < _size)
+        _error = EIO; // the server broke off the download
     _position += rd;
     return (uint32_t)rd;
 }

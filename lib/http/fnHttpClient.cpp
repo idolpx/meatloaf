@@ -12,6 +12,7 @@
 #include "../fn_esp_http_client/fn_esp_http_client.h"
 
 #include "utils.h"
+#include "compat_string.h"
 
 using namespace fujinet;
 
@@ -91,6 +92,11 @@ int fnHttpClient::available()
 #endif
         return 0;
     }
+
+    // These have no body, but can have the length of one
+    int status = esp_http_client_get_status_code(_handle);
+    if (status == 204 || status == 304)
+        return 0;
 
     int result = 0;
     int len = -1;
@@ -500,7 +506,17 @@ int fnHttpClient::_perform()
 
     // Start a new task to perform the http client work
     _delete_subtask_if_running();
-    xTaskCreate(_perform_subtask, "perform_subtask", 4096, this, 5, &_taskh_subtask);
+
+    // A task of an earlier request could have notified us when nobody waited for
+    // it. It would be taken for the answer to this one.
+    ulTaskNotifyTake(pdTRUE, 0);
+
+    if (xTaskCreate(_perform_subtask, "perform_subtask", 4096, this, 5, &_taskh_subtask) != pdPASS)
+    {
+        Debug_printf("fnHttpClient::_perform() could not start the task\r\n");
+        _taskh_subtask = nullptr;
+        return -1;
+    }
 #ifdef VERBOSE_HTTP
     // Debug_printf("%08lx _perform subtask created\r\n", fnSystem.millis());
 #endif
@@ -847,7 +863,8 @@ char *fnHttpClient::get_header(int index, char *buffer, int buffer_len)
 
     auto vi = _stored_headers.begin();
     std::advance(vi, index);
-    return strncpy(buffer, vi->second.c_str(), buffer_len);
+    strlcpy(buffer, vi->second.c_str(), buffer_len);
+    return buffer;
 }
 
 const std::string fnHttpClient::get_header(int index)

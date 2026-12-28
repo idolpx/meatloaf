@@ -444,14 +444,15 @@ bool NetworkProtocolHTTP::status_file(NetworkStatus *status)
     {
     case DATA:
     {
-        if (!fromInterrupt && resultCode == 0 && aux1_open != OPEN_MODE_HTTP_PUT_H)
+        if (!fromInterrupt && resultCode == 0 && !is_put_unfinished())
         {
 #ifdef VERBOSE_PROTOCOL
             Debug_printf("calling http_transaction\r\n");
 #endif
             http_transaction();
         }
-        auto available = client->available();
+        // with what the protocol adapter has read and the C64 has not
+        auto available = client->available() + receiveBuffer->size();
         status->rxBytesWaiting = available > 65535 ? 65535 : available;
         status->connected = client->is_transaction_done() ? 0 : 1;
 
@@ -470,17 +471,37 @@ bool NetworkProtocolHTTP::status_file(NetworkStatus *status)
         // Debug_printf("NetworkProtocolHTTP::status_file SH/CH/SPD, s.rxBW: %d, s.conn: %d, s.err: %d\r\n", status->rxBytesWaiting, status->connected, status->error);
         return false;
     case GET_HEADERS:
-        if (resultCode == 0)
+        if (resultCode == 0 && !is_put_unfinished())
             http_transaction();
-        status->rxBytesWaiting = (returned_header_cursor < collect_headers.size() ? returned_headers[returned_header_cursor].size() : 0);
+        status->rxBytesWaiting = receiveBuffer->size() + (returned_header_cursor < returned_headers.size() ? returned_headers[returned_header_cursor].size() : 0);
         status->connected = 0; // so that we always ask in this mode.
-        status->error = returned_header_cursor == collect_headers.size() && error == NETWORK_ERROR_SUCCESS ? NETWORK_ERROR_END_OF_FILE : error;
+        status->error = status->rxBytesWaiting == 0 && error == NETWORK_ERROR_SUCCESS ? NETWORK_ERROR_END_OF_FILE : error;
         // Debug_printf("NetworkProtocolHTTP::status_file GH, s.rxBW: %d, s.conn: %d, s.err: %d\r\n", status->rxBytesWaiting, status->connected, status->error);
         return false;
     default:
         Debug_printf("ERROR: Unknown httpChannelMode: %d\r\n", httpChannelMode);
         return true;
     }
+}
+
+bool NetworkProtocolHTTP::is_put_unfinished()
+{
+    // A body written in DATA mode ends when the channel is closed. The one written
+    // in SEND_POST_DATA mode ends when the channel is set back to DATA.
+    return (httpOpenMode == PUT || aux1_open == OPEN_MODE_HTTP_PUT_H) && (postData.empty() || putBodyInDataMode);
+}
+
+bool NetworkProtocolHTTP::read(unsigned short len)
+{
+    if (httpChannelMode != GET_HEADERS)
+        return NetworkProtocolFS::read(len);
+
+    // Only the body is translated, not the CR at the end of a header
+    unsigned char mode = translation_mode;
+    translation_mode = 0;
+    bool err = NetworkProtocolFS::read(len);
+    translation_mode = mode;
+    return err;
 }
 
 bool NetworkProtocolHTTP::read_file_handle(uint8_t *buf, unsigned short len)
@@ -506,8 +527,17 @@ bool NetworkProtocolHTTP::read_file_handle(uint8_t *buf, unsigned short len)
 
 bool NetworkProtocolHTTP::read_file_handle_header(uint8_t *buf, unsigned short len)
 {
-    memcpy(buf, returned_headers[returned_header_cursor++].data(), len);
-    return returned_header_cursor > returned_headers.size();
+    if (returned_header_cursor >= returned_headers.size())
+    {
+        error = NETWORK_ERROR_END_OF_FILE;
+        return true;
+    }
+
+    const std::string &header = returned_headers[returned_header_cursor++];
+    if (len > header.size())
+        return true;
+    memcpy(buf, header.data(), len);
+    return false;
 }
 
 bool NetworkProtocolHTTP::read_file_handle_data(uint8_t *buf, unsigned short len)
@@ -572,7 +602,7 @@ bool NetworkProtocolHTTP::close_file_handle()
 
     if (client != nullptr)
     {
-        if (httpOpenMode == PUT || aux1_open == OPEN_MODE_HTTP_PUT_H)
+        if (resultCode == 0 && (httpOpenMode == PUT || aux1_open == OPEN_MODE_HTTP_PUT_H))
             http_transaction();
         client->close();
         fserror_to_error();
@@ -655,15 +685,8 @@ bool NetworkProtocolHTTP::write_file_handle_set_header(uint8_t *buf, unsigned sh
     if (pos == std::string::npos)
         return true;
 
-#ifdef ESP_PLATFORM
-#ifdef VERBOSE_PROTOCOL
-    Debug_printf("NetworkProtocolHTTP::write_file_set_header(%s,%s)\r\n", incomingHeader.substr(0, pos).c_str(), incomingHeader.substr(pos + 2).c_str());
-#endif
-
-    client->set_header(incomingHeader.substr(0, pos).c_str(), incomingHeader.substr(pos + 2).c_str());
-#else // TODO merge
     std::string key(incomingHeader.substr(0, pos));
-    std::string val(incomingHeader.substr(pos + 2));
+    std::string val(incomingHeader.substr(pos + 1));
     util_string_trim(key);
     util_string_trim(val);
 
@@ -672,7 +695,6 @@ bool NetworkProtocolHTTP::write_file_handle_set_header(uint8_t *buf, unsigned sh
 #endif
 
     client->set_header(key.c_str(), val.c_str());
-#endif
     return false;
 }
 
@@ -693,6 +715,7 @@ bool NetworkProtocolHTTP::write_file_handle_data(uint8_t *buf, unsigned short le
     if (httpOpenMode == PUT || aux1_open == OPEN_MODE_HTTP_PUT_H)
     {
         postData += std::string((char *)buf, len);
+        putBodyInDataMode = true;
         return false; // come back here later.
     }
 
@@ -747,6 +770,11 @@ void NetworkProtocolHTTP::http_transaction()
         client->create_empty_stored_headers(collect_headers);
     }
 
+    // The C64 can stop to read for as long as it wants
+#ifdef ESP_PLATFORM
+    client->wait_for_consumer();
+#endif
+
     switch (httpOpenMode)
     {
     case GET:
@@ -774,7 +802,7 @@ void NetworkProtocolHTTP::http_transaction()
 #endif
 
         for (const auto& header_pair : client->get_stored_headers()) {
-            std::string header = header_pair.second + "\x9b"; // TODO: can we use platform specific value rather than ATARI default?
+            std::string header = header_pair.second + "\r"; // where INPUT# ends
             returned_headers.push_back(header);
         }
     }
@@ -792,6 +820,7 @@ bool NetworkProtocolHTTP::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
         return true;
 
     url->path = url->path.substr(0, url->path.find(","));
+    url->rebuildUrl();
 
     mount(url);
 
@@ -800,7 +829,7 @@ bool NetworkProtocolHTTP::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return resultCode > 399;
+    return resultCode <= 0 || resultCode > 399; // -1: no answer
 }
 
 bool NetworkProtocolHTTP::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
@@ -815,7 +844,7 @@ bool NetworkProtocolHTTP::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return resultCode > 399;
+    return resultCode <= 0 || resultCode > 399; // -1: no answer
 }
 
 bool NetworkProtocolHTTP::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
@@ -827,10 +856,11 @@ bool NetworkProtocolHTTP::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
     mount(url);
 
     resultCode = client->MKCOL();
+    fserror_to_error();
 
     umount();
 
-    return resultCode > 399;
+    return resultCode <= 0 || resultCode > 399; // -1: no answer
 }
 
 bool NetworkProtocolHTTP::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)

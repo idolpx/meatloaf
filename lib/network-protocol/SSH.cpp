@@ -6,6 +6,7 @@
 #include "SSH.h"
 
 #include "../../include/debug.h"
+#include "../../include/global_defines.h"
 
 #include "status_error_codes.h"
 
@@ -27,6 +28,7 @@ NetworkProtocolSSH::NetworkProtocolSSH(std::string *rx_buf, std::string *tx_buf,
 NetworkProtocolSSH::~NetworkProtocolSSH()
 {
     Debug_printf("NetworkProtocolSSH::~NetworkProtocolSSH()\r\n");
+    disconnect(); // An open() that failed is not followed by close().
 #ifdef ESP_PLATFORM
     heap_caps_free(rxbuf);
 #else
@@ -83,6 +85,8 @@ bool NetworkProtocolSSH::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
     ssh_options_set(session, SSH_OPTIONS_PORT, &port);
 #ifdef ESP_PLATFORM // apc: access to private member!
     session->opts.config_processed = true;
+    // There is no home directory to find ~/.ssh in, and ssh_connect() fails without one.
+    ssh_options_set(session, SSH_OPTIONS_SSH_DIR, SYSTEM_DIR "/ssh");
 #endif
 
     ret = ssh_connect(session);
@@ -112,6 +116,7 @@ bool NetworkProtocolSSH::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
         error = NETWORK_ERROR_GENERAL;
         const char *message = ssh_get_error(session);
         Debug_printf("NetworkProtocolSSH::open() - Could not get server ssh public key hash, error: %s.\r\n", message);
+        ssh_key_free(srv_pubkey);
         return true;
     }
     
@@ -170,8 +175,7 @@ bool NetworkProtocolSSH::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
         error = NETWORK_ERROR_ACCESS_DENIED;
         const char *message = ssh_get_error(session);
         Debug_printf("NetworkProtocolSSH::open() - Unable to authorise with given password, error: %s.\r\n", message);
-        ssh_disconnect(session);
-        ssh_free(session);
+        return true;
     }
 
     channel = ssh_channel_new(session);
@@ -216,9 +220,29 @@ bool NetworkProtocolSSH::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
 
 bool NetworkProtocolSSH::close()
 {
-    ssh_disconnect(session);
-    ssh_free(session);
+    // Call base class first, it may still have something to send.
+    NetworkProtocol::close();
+
+    disconnect();
     return false;
+}
+
+void NetworkProtocolSSH::disconnect()
+{
+    if (channel != nullptr)
+    {
+        ssh_channel_send_eof(channel);
+        ssh_channel_close(channel);
+        ssh_channel_free(channel);
+        channel = nullptr;
+    }
+
+    if (session != nullptr)
+    {
+        ssh_disconnect(session);
+        ssh_free(session);
+        session = nullptr;
+    }
 }
 
 bool NetworkProtocolSSH::read(unsigned short len)
@@ -275,10 +299,10 @@ unsigned short NetworkProtocolSSH::available()
 {
     if (receiveBuffer->length() == 0)
     {
-        if (ssh_channel_is_eof(channel) == 0)
+        if (rxbuf != nullptr && ssh_channel_is_eof(channel) == 0)
         {
             int len = ssh_channel_read(channel, rxbuf, RXBUF_SIZE, 0);
-            if (len != SSH_AGAIN)
+            if (len > 0) // not SSH_AGAIN or an error
             {
                 receiveBuffer->append(rxbuf, len);
                 translate_receive_buffer();
