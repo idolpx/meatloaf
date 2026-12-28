@@ -49,11 +49,12 @@ NetworkProtocolTCP::~NetworkProtocolTCP()
 /**
  * @brief Open connection to the protocol using URL
  * @param urlParser The URL object passed in to open.
- * @param cmdFrame The command frame to extract aux1/aux2/etc.
+ * @param access The access mode (aux1).
+ * @param translation The translation mode (aux2).
  */
-bool NetworkProtocolTCP::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTCP::open(PeoplesUrlParser *urlParser, fileAccessMode_t access, netProtoTranslation_t translation)
 {
-    bool ret = true; // assume error until proven ok
+    fujiError_t ret = FUJI_ERROR::UNSPECIFIED; // assume error until proven ok
 
     Debug_printf("NetworkProtocolTCP::open(%s:%s)\r\n", urlParser->host.c_str(), urlParser->port.c_str());
 
@@ -65,7 +66,7 @@ bool NetworkProtocolTCP::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
         else
         {
             Debug_printf("Empty socket enabled.\r\n");
-            ret = false; // No error.
+            ret = FUJI_ERROR::NONE; // No error.
         }
     }
     else
@@ -78,7 +79,7 @@ bool NetworkProtocolTCP::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
     }
 
     // call base class
-    NetworkProtocol::open(urlParser, cmdFrame);
+    NetworkProtocol::open(urlParser, access, translation);
 
     return ret;
 }
@@ -86,7 +87,7 @@ bool NetworkProtocolTCP::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
 /**
  * @brief Close connection to the protocol.
  */
-bool NetworkProtocolTCP::close()
+fujiError_t NetworkProtocolTCP::close()
 {
     Debug_printf("NetworkProtocolTCP::close()\r\n");
 
@@ -104,15 +105,15 @@ bool NetworkProtocolTCP::close()
         server->stop();
     }
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 /**
  * @brief Read len bytes into rx_buf, If protocol times out, the buffer should be null padded to length.
  * @param len number of bytes to read.
- * @return error flag. FALSE if successful, TRUE if error.
+ * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
  */
-bool NetworkProtocolTCP::read(unsigned short len)
+fujiError_t NetworkProtocolTCP::read(unsigned short len)
 {
     int actual_len = 0;
     std::vector<uint8_t> newData = std::vector<uint8_t>(len);
@@ -125,8 +126,8 @@ bool NetworkProtocolTCP::read(unsigned short len)
         // from the socket are still readable after the peer has closed.
         if (!client_connected() && client_available() == 0)
         {
-            error = NETWORK_ERROR_NOT_CONNECTED;
-            return true; // error
+            error = NDEV_STATUS::NOT_CONNECTED;
+            return FUJI_ERROR::UNSPECIFIED; // error
         }
 
         // Do the read from client socket.
@@ -134,8 +135,8 @@ bool NetworkProtocolTCP::read(unsigned short len)
 
         if (actual_len <= 0) // Nothing arrived.
         {
-            error = client_connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_NOT_CONNECTED;
-            return true;
+            error = client_connected() ? NDEV_STATUS::SOCKET_TIMEOUT : NDEV_STATUS::NOT_CONNECTED;
+            return FUJI_ERROR::UNSPECIFIED;
         }
 
         // Add new data to buffer. A short read is whatever has arrived so far.
@@ -146,8 +147,8 @@ bool NetworkProtocolTCP::read(unsigned short len)
     }
 
     // What is already in the buffer has been translated.
-    error = 1;
-    return false;
+    error = NDEV_STATUS::SUCCESS;
+    return FUJI_ERROR::NONE;
 }
 
 /**
@@ -155,7 +156,7 @@ bool NetworkProtocolTCP::read(unsigned short len)
  * @param len The # of bytes to transmit, len should not be larger than buffer.
  * @return Number of bytes written.
  */
-bool NetworkProtocolTCP::write(unsigned short len)
+fujiError_t NetworkProtocolTCP::write(unsigned short len)
 {
     int actual_len = 0;
 
@@ -165,8 +166,8 @@ bool NetworkProtocolTCP::write(unsigned short len)
     if (!client_connected())
     {
         transmitBuffer->clear();
-        error = NETWORK_ERROR_NOT_CONNECTED;
-        return true; // error
+        error = NDEV_STATUS::NOT_CONNECTED;
+        return FUJI_ERROR::UNSPECIFIED; // error
     }
 
     // Call base class to do translation.
@@ -182,22 +183,22 @@ bool NetworkProtocolTCP::write(unsigned short len)
     {
         Debug_printf("Short send. We sent %u bytes, but asked to send %u bytes.\r\n", actual_len, len);
         // The client stops itself on a send error, so a dead one was reset, not stalled.
-        error = client_connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_CONNECTION_RESET;
-        return true;
+        error = client_connected() ? NDEV_STATUS::SOCKET_TIMEOUT : NDEV_STATUS::CONNECTION_RESET;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     // Return success
-    error = 1;
+    error = NDEV_STATUS::SUCCESS;
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 /**
  * @brief Return protocol status information in provided NetworkStatus object.
  * @param status a pointer to a NetworkStatus object to receive status information
- * @return error flag. FALSE if successful, TRUE if error.
+ * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
  */
-bool NetworkProtocolTCP::status(NetworkStatus *status)
+fujiError_t NetworkProtocolTCP::status(NetworkStatus *status)
 {
     if (connectionIsServer == true)
         status_server(status);
@@ -206,14 +207,14 @@ bool NetworkProtocolTCP::status(NetworkStatus *status)
 
     NetworkProtocol::status(status);
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 void NetworkProtocolTCP::status_client(NetworkStatus *status)
 {
     status->rxBytesWaiting = (client_available() > 65535) ? 65535 : client_available();
     status->connected = client_connected();
-    status->error = client_connected() ? error : 136;
+    status->error = client_connected() ? error : NDEV_STATUS::END_OF_FILE;
 }
 
 bool NetworkProtocolTCP::client_connected()
@@ -270,9 +271,9 @@ uint8_t NetworkProtocolTCP::special_inquiry(uint8_t cmd)
 /**
  * @brief execute a command that returns no payload
  * @param cmdFrame a pointer to the passed in command frame for aux1/aux2/etc
- * @return error flag. TRUE on error, FALSE on success.
+ * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
  */
-bool NetworkProtocolTCP::special_00(cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTCP::special_00(cmdFrame_t *cmdFrame)
 {
     Debug_printf("NetworkProtocolTCP::special_00(%c)\n",cmdFrame->comnd);
 
@@ -286,18 +287,18 @@ bool NetworkProtocolTCP::special_00(cmdFrame_t *cmdFrame)
         return special_close_client_connection();
         break;
     }
-    return true; // error
+    return FUJI_ERROR::UNSPECIFIED; // error
 }
 
 /**
  * @brief execute a command that returns a payload to the atari.
  * @param sp_buf a pointer to the special buffer
  * @param len Length of data to request from protocol. Should not be larger than buffer.
- * @return error flag. TRUE on error, FALSE on success.
+ * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
  */
-bool NetworkProtocolTCP::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTCP::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 /**
@@ -305,24 +306,24 @@ bool NetworkProtocolTCP::special_40(uint8_t *sp_buf, unsigned short len, cmdFram
  * @param sp_buf, a pointer to the special buffer, usually a EOL terminated devicespec.
  * @param len length of the special buffer, typically SPECIAL_BUFFER_SIZE
  */
-bool NetworkProtocolTCP::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTCP::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 /**
  * Open a server (listening) connection.
  * @param port bind to port #
- * @return error flag. TRUE on error. FALSE on success.
+ * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
  */
-bool NetworkProtocolTCP::open_server(unsigned short port)
+fujiError_t NetworkProtocolTCP::open_server(unsigned short port)
 {
     Debug_printf("Binding to port %d\r\n", port);
 
     if (port == 0) // not a port number
     {
-        error = NETWORK_ERROR_INVALID_DEVICESPEC;
-        return true;
+        error = NDEV_STATUS::INVALID_DEVICESPEC;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     server = new fnTcpServer(port);
@@ -332,19 +333,19 @@ bool NetworkProtocolTCP::open_server(unsigned short port)
     {
         Debug_printf("errno = %u\r\n", errno);
         errno_to_error();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 /**
  * Open a client connection to host and port.
  * @param hostname The hostname to connect to.
  * @param port the port number to connect to.
- * @return error flag. TRUE on erorr. FALSE on success.
+ * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
  */
-bool NetworkProtocolTCP::open_client(std::string hostname, unsigned short port)
+fujiError_t NetworkProtocolTCP::open_client(std::string hostname, unsigned short port)
 {
     int res = 0;
 
@@ -361,30 +362,30 @@ bool NetworkProtocolTCP::open_client(std::string hostname, unsigned short port)
     if (res == 0)
     {
         errno_to_error();
-        return true; // Error.
+        return FUJI_ERROR::UNSPECIFIED; // Error.
     }
 
     client.setNoDelay(true); // Send small writes at once.
-    return false; // We're connected.
+    return FUJI_ERROR::NONE; // We're connected.
 }
 
 /**
  * Special: Accept a server connection, transfer to client socket.
  */
-bool NetworkProtocolTCP::special_accept_connection()
+fujiError_t NetworkProtocolTCP::special_accept_connection()
 {
     if (server == nullptr)
     {
         Debug_printf("Attempted accept connection on NULL server socket. Aborting.\r\n");
-        error = NETWORK_ERROR_SERVER_NOT_RUNNING;
-        return true; // Error
+        error = NDEV_STATUS::SERVER_NOT_RUNNING;
+        return FUJI_ERROR::UNSPECIFIED; // Error
     }
 
     if (client.connected())
     {
         Debug_printf("Attempted accept connection with a client connected.\r\n");
-        error = NETWORK_ERROR_CONNECTION_ALREADY_IN_PROGRESS;
-        return true; // Error
+        error = NDEV_STATUS::CONNECTION_ALREADY_IN_PROGRESS;
+        return FUJI_ERROR::UNSPECIFIED; // Error
     }
 
     if (server->hasClient())
@@ -401,26 +402,26 @@ bool NetworkProtocolTCP::special_accept_connection()
             remotePort = client.remotePort();
             remoteIPString = compat_inet_ntoa(remoteIP);
             Debug_printf("Accepted connection from %s:%u\r\n", remoteIPString, remotePort);
-            error = 1;
-            return false;
+            error = NDEV_STATUS::SUCCESS;
+            return FUJI_ERROR::NONE;
         }
         else
         {
-            error = NETWORK_ERROR_CONNECTION_RESET;
+            error = NDEV_STATUS::CONNECTION_RESET;
             Debug_printf("Client immediately disconnected.\r\n");
-            return true;
+            return FUJI_ERROR::UNSPECIFIED;
         }
     }
 
     // Otherwise, we are calling accept on a connection that isn't available.
-    error = NETWORK_ERROR_NO_CONNECTION_WAITING;
-    return true;
+    error = NDEV_STATUS::NO_CONNECTION_WAITING;
+    return FUJI_ERROR::UNSPECIFIED;
 }
 
 /**
  * Special: Accept a server connection, transfer to client socket.
  */
-bool NetworkProtocolTCP::special_close_client_connection()
+fujiError_t NetworkProtocolTCP::special_close_client_connection()
 {
     in_addr_t remoteIP;
     uint16_t remotePort;
@@ -429,15 +430,15 @@ bool NetworkProtocolTCP::special_close_client_connection()
     if (server == nullptr)
     {
         Debug_printf("Attempted close client connection on NULL server socket. Aborting.\r\n");
-        error = NETWORK_ERROR_SERVER_NOT_RUNNING;
-        return true; // Error
+        error = NDEV_STATUS::SERVER_NOT_RUNNING;
+        return FUJI_ERROR::UNSPECIFIED; // Error
     }
 
     if (!client.connected())
     {
         Debug_printf("Attempted close client with no client connected.\r\n");
-        error = NETWORK_ERROR_NOT_CONNECTED;
-        return false;
+        error = NDEV_STATUS::NOT_CONNECTED;
+        return FUJI_ERROR::NONE;
     }
 
     remoteIP = client.remoteIP();
@@ -453,5 +454,5 @@ bool NetworkProtocolTCP::special_close_client_connection()
 
     client.stop();
 
-    return false;
+    return FUJI_ERROR::NONE;
 }

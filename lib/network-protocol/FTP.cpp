@@ -33,40 +33,42 @@ NetworkProtocolFTP::~NetworkProtocolFTP()
     ftp = nullptr;
 }
 
-bool NetworkProtocolFTP::open_file_handle()
+fujiError_t NetworkProtocolFTP::open_file_handle()
 {
     bool res;
 
-    switch (aux1_open)
+    switch (streamMode)
     {
-    case PROTOCOL_OPEN_READ:
+    case ACCESS_MODE::READ:
         stor = false;
         break;
-    case PROTOCOL_OPEN_WRITE:
+    case ACCESS_MODE::WRITE:
         stor = true;
         break;
-    case PROTOCOL_OPEN_APPEND:
-    case PROTOCOL_OPEN_READWRITE:
-        error = NETWORK_ERROR_NOT_IMPLEMENTED;
-        return true;
+    case ACCESS_MODE::APPEND:
+    case ACCESS_MODE::READWRITE:
+        error = NDEV_STATUS::NOT_IMPLEMENTED;
+        return FUJI_ERROR::UNSPECIFIED;
+        break;
+    default:
         break;
     }
 
-    res = ftp->open_file(opened_url->path, stor);
+    res = ftp->open_file(opened_path, stor);
     fserror_to_error();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::open_dir_handle()
+fujiError_t NetworkProtocolFTP::open_dir_handle()
 {
     bool res;
 
     res = ftp->open_directory(dir, filename);
     fserror_to_error();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::mount(PeoplesUrlParser *url)
+fujiError_t NetworkProtocolFTP::mount(PeoplesUrlParser *url)
 {
     bool res;
 
@@ -89,12 +91,12 @@ bool NetworkProtocolFTP::mount(PeoplesUrlParser *url)
     // Path isn't used
     res = ftp->login(user, pass, url->host, port != 0 ? port : 21);
     fserror_to_error();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::umount()
+fujiError_t NetworkProtocolFTP::umount()
 {
-    return ftp->logout();
+    return ftp->logout() ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
 void NetworkProtocolFTP::fserror_to_error()
@@ -128,29 +130,29 @@ void NetworkProtocolFTP::fserror_to_error()
     case 331:
     case 332:
     case 350:
-        error = NETWORK_ERROR_SUCCESS;
+        error = NDEV_STATUS::SUCCESS;
         break;
     case 226:
-        error = NETWORK_ERROR_END_OF_FILE;
+        error = NDEV_STATUS::END_OF_FILE;
         break;
     case 421:
-        error = NETWORK_ERROR_SERVICE_NOT_AVAILABLE;
+        error = NDEV_STATUS::SERVICE_NOT_AVAILABLE;
         break;
     case 400:
     case 425:
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
         break;
     case 430:
     case 530:
-        error = NETWORK_ERROR_INVALID_USERNAME_OR_PASSWORD;
+        error = NDEV_STATUS::INVALID_USERNAME_OR_PASSWORD;
         break;
     case 434:
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
         break;
     case 450:
     case 451:
     case 452:
-        error = NETWORK_ERROR_ACCESS_DENIED;
+        error = NDEV_STATUS::ACCESS_DENIED;
         break;
     case 500:
     case 501:
@@ -162,27 +164,27 @@ void NetworkProtocolFTP::fserror_to_error()
     case 551:
     case 552:
     case 553:
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
         break;
     case 550:
-        error = NETWORK_ERROR_FILE_NOT_FOUND;
+        error = NDEV_STATUS::FILE_NOT_FOUND;
         break;
     default:
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
         break;
     }
 }
 
-bool NetworkProtocolFTP::read_file_handle(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolFTP::read_file_handle(uint8_t *buf, unsigned short len)
 {
     bool res;
 
     res = ftp->read_file(buf, len);
     fserror_to_error();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::read_dir_entry(char *buf, unsigned short len)
+fujiError_t NetworkProtocolFTP::read_dir_entry(char *buf, unsigned short len)
 {
     bool res;
     std::string filename;
@@ -198,36 +200,36 @@ bool NetworkProtocolFTP::read_dir_entry(char *buf, unsigned short len)
         is_directory = is_dir;
     }
     fserror_to_error();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::close_file_handle()
+fujiError_t NetworkProtocolFTP::close_file_handle()
 {
     bool res;
 
     res = ftp->close();
     fserror_to_error();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::close_dir_handle()
+fujiError_t NetworkProtocolFTP::close_dir_handle()
 {
     bool res;
 
     res = ftp->close();
     fserror_to_error();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::write_file_handle(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolFTP::write_file_handle(uint8_t *buf, unsigned short len)
 {
     bool res;
     
     res = ftp->write_file(buf, len);
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::status_file(NetworkStatus *status)
+fujiError_t NetworkProtocolFTP::status_file(NetworkStatus *status)
 {
     status->rxBytesWaiting = ftp->data_available() > 65535 ? 65535 : ftp->data_available();
     status->connected = ftp->data_connected();
@@ -235,7 +237,7 @@ bool NetworkProtocolFTP::status_file(NetworkStatus *status)
     status->error = error;
 
     NetworkProtocol::status(status);
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 uint8_t NetworkProtocolFTP::special_inquiry(uint8_t cmd)
@@ -257,70 +259,70 @@ uint8_t NetworkProtocolFTP::special_inquiry(uint8_t cmd)
     return ret;
 }
 
-bool NetworkProtocolFTP::special_00(cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFTP::special_00(cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFTP::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFTP::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFTP::rename(PeoplesUrlParser *url)
 {
     // Splits the devicespec into filename and destFilename
-    if (NetworkProtocolFS::rename(url, cmdFrame) == true)
-        return true;
+    if (NetworkProtocolFS::rename(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     bool res = ftp->rename_file(filename, destFilename);
     fserror_to_error();
     umount();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFTP::del(PeoplesUrlParser *url)
 {
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     bool res = ftp->delete_file(url->path);
     fserror_to_error();
     umount();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFTP::mkdir(PeoplesUrlParser *url)
 {
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     bool res = ftp->make_directory(url->path);
     fserror_to_error();
     umount();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolFTP::rmdir(PeoplesUrlParser *url)
 {
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     bool res = ftp->remove_directory(url->path);
     fserror_to_error();
     umount();
-    return res;
+    return res ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolFTP::stat()
+fujiError_t NetworkProtocolFTP::stat()
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }

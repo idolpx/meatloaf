@@ -36,7 +36,7 @@ void iecNetwork::init()
   iecStatus.channel = CHANNEL_COMMAND;
   iecStatus.connected = 0;
   iecStatus.msg = "fujinet network device";
-  iecStatus.error = NETWORK_ERROR_SUCCESS;
+  iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
 
   commanddata.init();
   active_status_channel = 0;
@@ -91,11 +91,11 @@ void iecNetwork::iec_open()
 
     Debug_printv("Protocol %s opened.", channel_data.urlParser->scheme.c_str());
 
-    if (channel_data.protocol->open(channel_data.urlParser.get(), &cmdFrame)) {
+    if (channel_data.protocol->open(channel_data.urlParser.get(), (fileAccessMode_t)cmdFrame.aux1, (netProtoTranslation_t)cmdFrame.aux2) != FUJI_ERROR::NONE) {
         Debug_printv("Protocol unable to make connection.");
         channel_data.protocol.reset(); // Clean up the protocol
 
-        iecStatus.error = NETWORK_ERROR_FILE_NOT_FOUND;
+        iecStatus.error = (uint8_t)NDEV_STATUS::FILE_NOT_FOUND;
         iecStatus.msg = "file not found";
         iecStatus.connected = 0;
         iecStatus.channel = commanddata.channel;
@@ -128,7 +128,7 @@ bool iecNetwork::create_protocol(NetworkData &channel_data)
     if (!channel_data.protocol) {
         Debug_printv("Invalid protocol: [%s]", channel_data.urlParser->scheme.c_str());
 
-        iecStatus.error = NETWORK_ERROR_FILE_NOT_FOUND;
+        iecStatus.error = (uint8_t)NDEV_STATUS::FILE_NOT_FOUND;
         iecStatus.msg = "file not found";
         iecStatus.connected = 0;
         iecStatus.channel = commanddata.channel;
@@ -156,7 +156,7 @@ void iecNetwork::iec_close()
     /*
     // setting this status wipes out any other error status set previously
     iecStatus.channel = commanddata.channel;
-    iecStatus.error = NETWORK_ERROR_SUCCESS;
+    iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
     iecStatus.connected = 0;
     iecStatus.msg = "closed";
     */
@@ -183,7 +183,7 @@ void iecNetwork::set_login_password()
 
     if (pt.size() == 1)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.msg = "usage login,chan,username,password";
         iecStatus.connected = 0;
         iecStatus.channel = commanddata.channel;
@@ -202,7 +202,7 @@ void iecNetwork::set_login_password()
 
         snprintf(reply, 40, "login cleared for channel %u", channel);
 
-        iecStatus.error = NETWORK_ERROR_SUCCESS;
+        iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
         iecStatus.msg = string(reply);
         iecStatus.connected = 0;
         iecStatus.channel = channel;
@@ -215,11 +215,11 @@ void iecNetwork::set_login_password()
         auto& channel_data = network_data_map[channel];
 
         channel_data.login = pt[2];
-        channel_data.password = pt[3];
+        channel_data.password = pt.size() > 3 ? pt[3] : "";
 
         snprintf(reply, 40, "login set for channel %u", channel);
 
-        iecStatus.error = NETWORK_ERROR_SUCCESS;
+        iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
         iecStatus.msg = string(reply);
         iecStatus.connected = 0;
         iecStatus.channel = channel;
@@ -234,7 +234,7 @@ void iecNetwork::parse_json()
     if (pt.size() < 2)
     {
         Debug_printf("parse_json - no channel specified");
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.msg = "no channel specified";
         iecStatus.channel = 0;
         iecStatus.connected = 0;
@@ -244,13 +244,22 @@ void iecNetwork::parse_json()
     channel = atoi(pt[1].c_str());
     auto& channel_data = network_data_map[channel];
 
+    if (!channel_data.json)
+    {
+        iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
+        iecStatus.channel = channel;
+        iecStatus.connected = 0;
+        iecStatus.msg = "no active protocol";
+        return;
+    }
+
     if (channel_data.protocol)
         channel_data.protocol->status(&ns);
 
     if (!channel_data.json->parse())
     {
         Debug_printf("could not parse json");
-        iecStatus.error = NETWORK_ERROR_GENERAL;
+        iecStatus.error = (uint8_t)NDEV_STATUS::GENERAL;
         iecStatus.channel = channel;
         iecStatus.connected = ns.connected;
         iecStatus.msg = "could not parse json";
@@ -258,7 +267,7 @@ void iecNetwork::parse_json()
     else
     {
         Debug_printf("json parsed");
-        iecStatus.error = NETWORK_ERROR_SUCCESS;
+        iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
         iecStatus.channel = channel;
         iecStatus.connected = ns.connected;
         iecStatus.msg = "json parsed";
@@ -275,7 +284,7 @@ void iecNetwork::query_json()
 
     if (pt.size() < 2)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.msg = "invalid # of parameters";
         iecStatus.channel = 0;
         iecStatus.connected = 0;
@@ -290,6 +299,15 @@ void iecNetwork::query_json()
 
     Debug_printv("Channel: %u", channel);
 
+    if (!channel_data.json)
+    {
+        iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
+        iecStatus.channel = channel;
+        iecStatus.connected = 0;
+        iecStatus.msg = "no active protocol";
+        return;
+    }
+
     // Clear stale data so the JSON query result isn't appended after
     // previously buffered bytes (e.g. "Co" from "Content-Type" header).
     channel_data.receiveBuffer.clear();
@@ -298,7 +316,7 @@ void iecNetwork::query_json()
 
     if (!channel_data.json->readValueLen())
     {
-        iecStatus.error = NETWORK_ERROR_COULD_NOT_ALLOCATE_BUFFERS;
+        iecStatus.error = (uint8_t)NDEV_STATUS::COULD_NOT_ALLOCATE_BUFFERS;
         iecStatus.channel = channel;
         iecStatus.connected = 0;
         iecStatus.msg = "query not found";
@@ -311,7 +329,7 @@ void iecNetwork::query_json()
     channel_data.receiveBuffer += std::string(buffer.begin(), buffer.end());
 
     snprintf(reply, 80, "query set to %s", s.c_str());
-    iecStatus.error = NETWORK_ERROR_SUCCESS;
+    iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
     iecStatus.channel = channel;
     iecStatus.connected = true;
     iecStatus.msg = string(reply);
@@ -327,7 +345,7 @@ void iecNetwork::parse_bite()
     if (pt.size() < 2)
     {
         Debug_printf("parse_bite - no channel specified");
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.msg = "no channel specified";
         iecStatus.channel = 0;
         iecStatus.connected = 0;
@@ -340,6 +358,15 @@ void iecNetwork::parse_bite()
     {
         bite_size = atoi(pt[2].c_str()) - 2; // index starts at 0 and shave 1 for CR
         Debug_printv("bite_size[%d]", bite_size);
+
+        if (bite_size < 1)
+        {
+            iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
+            iecStatus.msg = "bite size too small";
+            iecStatus.channel = channel;
+            iecStatus.connected = 0;
+            return;
+        }
     }
 
     if (channel_data.protocol)
@@ -399,7 +426,7 @@ void iecNetwork::set_translation_mode()
     if (pt.size() < 2)
     {
         Debug_printf("no channel");
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = commanddata.channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no channel specified";
@@ -408,10 +435,11 @@ void iecNetwork::set_translation_mode()
     else if (pt.size() < 3)
     {
         Debug_printf("no mode");
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = commanddata.channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no mode specified";
+        return;
     }
 
     int channel = atoi(pt[1].c_str());
@@ -421,7 +449,7 @@ void iecNetwork::set_translation_mode()
 
     if (!channel_data.protocol)
     {
-        iecStatus.error = NETWORK_ERROR_NOT_CONNECTED;
+        iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
         iecStatus.connected = 0;
     }
 
@@ -433,13 +461,13 @@ void iecNetwork::set_translation_mode()
         iecStatus.msg = "no translation";
         break;
     case 1:
-        iecStatus.msg = "atascii<->ascii CR";
+        iecStatus.msg = "atascii<->ascii cr";
         break;
     case 2:
-        iecStatus.msg = "atascii<->ascii LF";
+        iecStatus.msg = "atascii<->ascii lf";
         break;
     case 3:
-        iecStatus.msg = "atascii<->ascii CRLF";
+        iecStatus.msg = "atascii<->ascii crlf";
         break;
     case 4:
         iecStatus.msg = "petscii<->ascii";
@@ -543,19 +571,19 @@ void iecNetwork::perform_special_00()
 
     auto& channel_data = network_data_map[channel];
 
-    if (channel_data.protocol->special_00(&cmdFrame))
+    if (channel_data.protocol->special_00(&cmdFrame) != FUJI_ERROR::NONE)
     {
         NetworkStatus ns;
         char reply[80];
         string s;
 
         channel_data.protocol->status(&ns);
-        snprintf(reply, 80, "protocol error #%u", ns.error);
-        iecStatus.error = ns.error;
+        snprintf(reply, 80, "protocol error #%u", (unsigned)ns.error);
+        iecStatus.error = (uint8_t)ns.error;
         iecStatus.channel = commanddata.channel; // shouldn't this be "channel"
         iecStatus.connected = ns.connected;
         s = string(reply);
-        iecStatus.msg = s; // mstr::toPETSCII2(s);
+        iecStatus.msg = s;
     }
 }
 
@@ -567,7 +595,7 @@ void iecNetwork::perform_special_40()
 
     if (pt.size() < 2)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = 15;
         iecStatus.connected = 0;
         iecStatus.msg = "no channel #";
@@ -581,7 +609,7 @@ void iecNetwork::perform_special_40()
 
     if (pt.size() < 3)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no aux1";
@@ -592,7 +620,7 @@ void iecNetwork::perform_special_40()
 
     if (pt.size() < 4)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no aux2";
@@ -603,17 +631,17 @@ void iecNetwork::perform_special_40()
 
     if (!channel_data.protocol)
     {
-        iecStatus.error = NETWORK_ERROR_NOT_CONNECTED;
+        iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
         iecStatus.channel = 15;
         iecStatus.connected = 0;
         iecStatus.msg = "no active protocol";
         return;
     }
 
-    if (channel_data.protocol->special_40((uint8_t *)&sp_buf, sizeof(sp_buf), &cmdFrame))
+    if (channel_data.protocol->special_40((uint8_t *)&sp_buf, sizeof(sp_buf), &cmdFrame) != FUJI_ERROR::NONE)
     {
         channel_data.protocol->status(&ns);
-        iecStatus.error = ns.error;
+        iecStatus.error = (uint8_t)ns.error;
         iecStatus.connected = ns.connected;
         iecStatus.channel = channel;
         iecStatus.msg = "protocol read error";
@@ -622,7 +650,7 @@ void iecNetwork::perform_special_40()
     else
     {
         channel_data.protocol->status(&ns);
-        iecStatus.error = ns.error;
+        iecStatus.error = (uint8_t)ns.error;
         iecStatus.channel = channel;
         iecStatus.connected = ns.connected;
         iecStatus.msg = string(sp_buf);
@@ -639,7 +667,7 @@ void iecNetwork::perform_special_80()
 
     if (pt.size() < 2)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = 15;
         iecStatus.connected = 0;
         iecStatus.msg = "no channel #";
@@ -651,7 +679,7 @@ void iecNetwork::perform_special_80()
 
     if (pt.size() < 3)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = 15;
         iecStatus.connected = 0;
         iecStatus.msg = "no aux1";
@@ -662,7 +690,7 @@ void iecNetwork::perform_special_80()
 
     if (pt.size() < 4)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = 15;
         iecStatus.connected = 0;
         iecStatus.msg = "no aux2";
@@ -677,27 +705,28 @@ void iecNetwork::perform_special_80()
         {
             if (channel_data.protocol)
                 channel_data.protocol->status(&ns);
-            iecStatus.error = ns.error;
+            iecStatus.error = (uint8_t)ns.error;
             iecStatus.connected = ns.connected;
         }
         else
         {
-            iecStatus.error = NETWORK_ERROR_NOT_CONNECTED;
+            iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
             iecStatus.connected = 0;
         }
 
         iecStatus.channel = channel;
         iecStatus.msg = "parameter missing";
+        return;
     }
 
     cmdFrame.comnd = pt[0][0];
     sp_buf += pt[4];
 
-    if (channel_data.protocol->special_80((uint8_t *)sp_buf.c_str(), sp_buf.length(), &cmdFrame))
+    if (channel_data.protocol->special_80((uint8_t *)sp_buf.c_str(), sp_buf.length(), &cmdFrame) != FUJI_ERROR::NONE)
     {
         if (channel_data.protocol)
             channel_data.protocol->status(&ns);
-        iecStatus.error = ns.error;
+        iecStatus.error = (uint8_t)ns.error;
         iecStatus.channel = channel;
         iecStatus.connected = ns.connected;
         iecStatus.msg = "error";
@@ -706,7 +735,7 @@ void iecNetwork::perform_special_80()
     {
         if (channel_data.protocol)
             channel_data.protocol->status(&ns);
-        iecStatus.error = ns.error;
+        iecStatus.error = (uint8_t)ns.error;
         iecStatus.channel = channel;
         iecStatus.connected = ns.connected;
         iecStatus.msg = "ok";
@@ -720,7 +749,7 @@ void iecNetwork::set_channel_mode()
     if (pt.size() < 3)
     {
         Debug_printf("set_channel_mode no channel or mode specified");
-        iecStatus.error = ns.error;
+        iecStatus.error = (uint8_t)ns.error;
         iecStatus.msg = "no channel or mode specified";
         iecStatus.connected = ns.connected;
         iecStatus.channel = commanddata.channel;
@@ -729,7 +758,7 @@ void iecNetwork::set_channel_mode()
     else if (pt.size() < 3)
     {
         Debug_printf("set_channel_mode no mode specified for channel %u", atoi(pt[1].c_str()));
-        iecStatus.error = ns.error;
+        iecStatus.error = (uint8_t)ns.error;
         iecStatus.msg = "no mode specified for channel " + pt[1];
         iecStatus.connected = ns.connected;
         iecStatus.channel = commanddata.channel;
@@ -747,7 +776,7 @@ void iecNetwork::set_channel_mode()
             channel_data.channelMode = NetworkData::PROTOCOL;
 
         Debug_printf("Channel mode set to %s %u", newMode.c_str(), channel_data.channelMode);
-        iecStatus.error = ns.error;
+        iecStatus.error = (uint8_t)ns.error;
         iecStatus.channel = channel;
         iecStatus.connected = ns.connected;
         iecStatus.msg = "channel mode set to " + newMode;
@@ -760,7 +789,7 @@ void iecNetwork::get_prefix()
 
     if (pt.size() < 2)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.connected = 0;
         iecStatus.channel = channel;
         iecStatus.msg = "need channel #";
@@ -770,7 +799,7 @@ void iecNetwork::get_prefix()
     channel = atoi(pt[1].c_str());
     auto& channel_data = network_data_map[channel];
 
-    iecStatus.error = NETWORK_ERROR_SUCCESS;
+    iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
     iecStatus.msg = channel_data.prefix;
     iecStatus.connected = 0;
     iecStatus.channel = channel;
@@ -782,8 +811,8 @@ void iecNetwork::set_status(bool is_binary)
     if (pt.size() < 2)
     {
         Debug_printf("Channel # Required\r\n");
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
-        iecStatus.msg = "channel # required.\r\n";
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
+        iecStatus.msg = "channel # required";
         iecStatus.connected = 0;
         iecStatus.channel = 15;
         return;
@@ -792,8 +821,8 @@ void iecNetwork::set_status(bool is_binary)
     active_status_channel = atoi(pt[1].c_str());
     Debug_printf("Active status channel now: %u\r\n", active_status_channel);
 
-    iecStatus.error = NETWORK_ERROR_SUCCESS;
-    iecStatus.msg = "Active status channel set.";
+    iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
+    iecStatus.msg = "active status channel set";
     iecStatus.channel = active_status_channel;
 
 #ifdef ENABLE_DISPLAY
@@ -814,7 +843,7 @@ void iecNetwork::set_prefix()
     if (pt.size() < 2)
     {
         Debug_printf("Channel # required");
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.msg = "channel # required";
         iecStatus.connected = 0;
         iecStatus.channel = channel;
@@ -828,7 +857,7 @@ void iecNetwork::set_prefix()
 
         channel_data.prefix.clear();
         channel_data.prefix.shrink_to_fit();
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.msg = "prefix cleared";
         iecStatus.connected = 0;
         iecStatus.channel = channel;
@@ -858,14 +887,14 @@ void iecNetwork::set_prefix()
             }
         }
 
-        if (channel_data.prefix[channel_data.prefix.size() - 1] == '/')
+        if (!channel_data.prefix.empty() && channel_data.prefix.back() == '/')
         {
             // Get rid of last path segment.
             pathLocations.pop_back();
         }
 
         // truncate to that location.
-        channel_data.prefix = channel_data.prefix.substr(0, pathLocations.back() + 1);
+        channel_data.prefix = channel_data.prefix.substr(0, pathLocations.empty() ? 0 : pathLocations.back() + 1);
     }
     else if (prefixSpec_str == "/") // Go back to hostname.
     {
@@ -914,7 +943,7 @@ void iecNetwork::set_prefix()
 
     channel_data.prefix = util_get_canonical_path(channel_data.prefix);
 
-    iecStatus.error = NETWORK_ERROR_SUCCESS;
+    iecStatus.error = (uint8_t)NDEV_STATUS::SUCCESS;
     iecStatus.msg = channel_data.prefix;
     iecStatus.connected = 0;
     iecStatus.channel = channel;
@@ -926,7 +955,7 @@ void iecNetwork::set_device_id()
 {
     if (pt.size() < 2)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = commanddata.channel;
         iecStatus.connected = 0;
         iecStatus.msg = "device id required";
@@ -948,7 +977,7 @@ void iecNetwork::fsop(unsigned char comnd)
 
     if (pt.size() < 2)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = commanddata.channel;
         iecStatus.connected = 0;
         iecStatus.msg = "invalid # of parameters";
@@ -972,25 +1001,25 @@ void iecNetwork::fsop(unsigned char comnd)
 
     cmdFrame.comnd = comnd;
 
-    bool failed = op.protocol->perform_idempotent_80(op.urlParser.get(), &cmdFrame);
+    bool failed = op.protocol->perform_idempotent_80(op.urlParser.get(), &cmdFrame) != FUJI_ERROR::NONE;
 
-    iecStatus.error = failed ? op.protocol->error : 0;
+    iecStatus.error = failed ? (uint8_t)op.protocol->error : 0;
     iecStatus.channel = commanddata.channel;
     iecStatus.connected = 0;
     if (!failed)
         iecStatus.msg = "ok";
-    else if (op.protocol->error == NETWORK_ERROR_FILE_NOT_FOUND)
+    else if (op.protocol->error == NDEV_STATUS::FILE_NOT_FOUND)
         iecStatus.msg = "file not found";
     else
-        iecStatus.msg = "protocol error #" + std::to_string(op.protocol->error);
+        iecStatus.msg = "protocol error #" + std::to_string((int)op.protocol->error);
 }
 
 void iecNetwork::set_open_params()
 {
     // openparams,<channel>,<mode>,<trans>
-    if (pt.size() < 3)
+    if (pt.size() < 4)
     {
-        iecStatus.error = NETWORK_ERROR_INVALID_DEVICESPEC;
+        iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = commanddata.channel;
         iecStatus.connected = 0;
         iecStatus.msg = "invalid # of parameters";
@@ -1003,7 +1032,16 @@ void iecNetwork::set_open_params()
 
     auto& channel_data = network_data_map[channel];
 
-    channel_data.protocol->set_open_params(mode, trans);
+    if (!channel_data.protocol)
+    {
+        iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
+        iecStatus.channel = channel;
+        iecStatus.connected = 0;
+        iecStatus.msg = "no active protocol";
+        return;
+    }
+
+    channel_data.protocol->set_open_params((fileAccessMode_t)mode, (netProtoTranslation_t)trans);
 
     iecStatus.error = 0;
     iecStatus.msg = "ok";
@@ -1080,11 +1118,11 @@ bool iecNetwork::receive(NetworkData &channel_data, uint16_t rxBytes)
     if( ns.rxBytesWaiting>0 )
         {
         uint16_t blockSize = std::min(ns.rxBytesWaiting, rxBytes);
-        Debug_printf("bytes waiting: %u / blockSize: %u / connected: %u / error: %u ", ns.rxBytesWaiting, blockSize, ns.connected, ns.error);
-        if( channel_data.protocol->read(blockSize) )
+        Debug_printf("bytes waiting: %u / blockSize: %u / connected: %u / error: %u ", ns.rxBytesWaiting, blockSize, ns.connected, (unsigned)ns.error);
+        if( channel_data.protocol->read(blockSize) != FUJI_ERROR::NONE )
             {
             // protocol adapter returned error
-            iecStatus.error = NETWORK_ERROR_GENERAL;
+            iecStatus.error = (uint8_t)NDEV_STATUS::GENERAL;
             iecStatus.msg = "read error";
             iecStatus.connected = ns.connected;
             iecStatus.channel = commanddata.channel;
@@ -1165,8 +1203,7 @@ uint8_t iecNetwork::getStatusData(char *buffer, uint8_t bufferSize, bool *eoi)
         else
         {
             Debug_printf("msg: %s\r\n", iecStatus.msg.c_str());
-            //util_petscii_to_ascii_str(iecStatus.msg); // are the util pescii/asccii functions reversed?
-            iecStatus.msg = mstr::toUTF8(iecStatus.msg);
+            iecStatus.msg = mstr::toPETSCII2(iecStatus.msg);
             Debug_printf("msgPETSCII: %s\r\n", iecStatus.msg.c_str());
             snprintf(buffer, bufferSize, "%d,%s,%02d,%02d\r\n", 
                     iecStatus.error, iecStatus.msg.c_str(), iecStatus.channel, iecStatus.connected);
@@ -1199,12 +1236,12 @@ uint8_t iecNetwork::getStatusData(char *buffer, uint8_t bufferSize, bool *eoi)
             buffer[1] = (ns.rxBytesWaiting >> 8) & 0xFF; // High uint8_t of ns.rxBytesWaiting
 
             buffer[2] = ns.connected;
-            buffer[3] = ns.error;
+            buffer[3] = (char)ns.error;
 
             Debug_printf("Sending binary status for active channel #%d: %s\r\n", active_status_channel, mstr::toHex((uint8_t *) buffer, 4).c_str());
             return 4;
         } else {
-            snprintf(buffer, bufferSize, "%u,%u,%u", ns.rxBytesWaiting, ns.connected, ns.error);
+            snprintf(buffer, bufferSize, "%u,%u,%u", ns.rxBytesWaiting, ns.connected, (unsigned)ns.error);
             Debug_printf("Sending status for active channel #%d: %s\r\n", active_status_channel, buffer);
             *eoi = true;
             return strlen(buffer);

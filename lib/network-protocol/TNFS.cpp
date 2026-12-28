@@ -30,67 +30,70 @@ NetworkProtocolTNFS::~NetworkProtocolTNFS()
     Debug_printf("NetworkProtocolTNFS::dtor\r\n");
 }
 
-bool NetworkProtocolTNFS::open_file_handle()
+fujiError_t NetworkProtocolTNFS::open_file_handle()
 {
     // Map aux1 to mode and perms for tnfs_open()
-    switch (aux1_open)
+    switch (streamMode)
     {
-    case PROTOCOL_OPEN_READ:
+    case ACCESS_MODE::READ:
         mode = TNFS_OPENMODE_READ;
         perms = 0;
         break;
-    case PROTOCOL_OPEN_WRITE:
+    case ACCESS_MODE::WRITE:
         mode = TNFS_OPENMODE_WRITE_CREATE | TNFS_OPENMODE_WRITE_TRUNCATE | TNFS_OPENMODE_WRITE;
         perms = 0x1FF;
         break;
-    case PROTOCOL_OPEN_APPEND:
+    case ACCESS_MODE::APPEND:
         mode = TNFS_OPENMODE_WRITE_CREATE | TNFS_OPENMODE_WRITE | TNFS_OPENMODE_WRITE_APPEND; // 0x10B
         perms = 0x1FF;
         break;
-    case PROTOCOL_OPEN_READWRITE:
+    case ACCESS_MODE::READWRITE:
         mode = TNFS_OPENMODE_WRITE_CREATE | TNFS_OPENMODE_READWRITE;
         perms = 0x1FF;
+        break;
+    default:
         break;
     }
 
     // Do the open.
-    tnfs_error = tnfs_open(&mountInfo, opened_url->path.c_str(), mode, perms, &fd);
+    tnfs_error = tnfs_open(&mountInfo, opened_path.c_str(), mode, perms, &fd);
     fserror_to_error();
 
     Debug_printf("NetworkProtocolTNFS::open_file_handle(mode: %d perms %d) - %d\r\n", mode, perms, tnfs_error);
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::open_dir_handle()
+fujiError_t NetworkProtocolTNFS::open_dir_handle()
 {
     tnfs_error = tnfs_opendirx(&mountInfo, dir.c_str(), 0, 0, filename.c_str(), 0);
     fserror_to_error();
 
     Debug_printf("NetworkProtocolTNFS::open_dir_handle(%s, %s) - %d\r\n", dir.c_str(), filename.c_str(), tnfs_error);
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::mount(PeoplesUrlParser *url)
+fujiError_t NetworkProtocolTNFS::mount(PeoplesUrlParser *url)
 {
     strcpy(mountInfo.hostname, url->host.c_str());
     strcpy(mountInfo.mountpath, "/");
+    mountInfo.port = url->getPort() != 0 ? url->getPort() : TNFS_DEFAULT_PORT;
 
     tnfs_error = tnfs_mount(&mountInfo);
     fserror_to_error();
 
     Debug_printf("NetworkProtocolTNFS::mount(%s,%s) - %d\r\n", url->host.c_str(), url->path.c_str(), tnfs_error);
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::umount()
+fujiError_t NetworkProtocolTNFS::umount()
 {
     Debug_printf("NetworkProtocolTNFS::umount()\r\n");
     tnfs_umount(&mountInfo);
 
-    return false; // always success.
+    return FUJI_ERROR::NONE; // always success.
 }
 
 void NetworkProtocolTNFS::fserror_to_error()
@@ -98,34 +101,34 @@ void NetworkProtocolTNFS::fserror_to_error()
     switch (tnfs_error)
     {
     case -1: // special case for mount
-        error = NETWORK_ERROR_GENERAL_TIMEOUT;
+        error = NDEV_STATUS::GENERAL_TIMEOUT;
         break;
     case TNFS_RESULT_SUCCESS:
-        error = NETWORK_ERROR_SUCCESS;
+        error = NDEV_STATUS::SUCCESS;
         break;
     case TNFS_RESULT_FILE_NOT_FOUND:
-        error = NETWORK_ERROR_FILE_NOT_FOUND;
+        error = NDEV_STATUS::FILE_NOT_FOUND;
         break;
     case TNFS_RESULT_READONLY_FILESYSTEM:
     case TNFS_RESULT_ACCESS_DENIED:
-        error = NETWORK_ERROR_ACCESS_DENIED;
+        error = NDEV_STATUS::ACCESS_DENIED;
         break;
     case TNFS_RESULT_NO_SPACE_ON_DEVICE:
-        error = NETWORK_ERROR_NO_SPACE_ON_DEVICE;
+        error = NDEV_STATUS::NO_SPACE_ON_DEVICE;
         break;
     case TNFS_RESULT_END_OF_FILE:
-        error = NETWORK_ERROR_END_OF_FILE;
+        error = NDEV_STATUS::END_OF_FILE;
         break;
     case TNFS_RESULT_FILE_EXISTS:
-        error = NETWORK_ERROR_FILE_EXISTS;
+        error = NDEV_STATUS::FILE_EXISTS;
         break;
     default:
         Debug_printf("TNFS uncaught error: %u\r\n", tnfs_error);
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
     }
 }
 
-bool NetworkProtocolTNFS::read_file_handle(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolTNFS::read_file_handle(uint8_t *buf, unsigned short len)
 {
     unsigned short total_len = len;
     unsigned short block_len = TNFS_MAX_READWRITE_PAYLOAD;
@@ -144,7 +147,7 @@ bool NetworkProtocolTNFS::read_file_handle(uint8_t *buf, unsigned short len)
         if (tnfs_error != 0)
         {
             fserror_to_error();
-            return true; // error.
+            return FUJI_ERROR::UNSPECIFIED; // error.
         }
         else
         {
@@ -156,10 +159,10 @@ bool NetworkProtocolTNFS::read_file_handle(uint8_t *buf, unsigned short len)
     Debug_printf("NetworkProtocolTNFS::read_file_handle(B: %d, A: %d, T: %d)\r\n", block_len, actual_len, total_len);
 
     fserror_to_error();
-    return tnfs_error != TNFS_RESULT_SUCCESS; // no error
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::read_dir_entry(char *buf, unsigned short len)
+fujiError_t NetworkProtocolTNFS::read_dir_entry(char *buf, unsigned short len)
 {
     tnfs_error = tnfs_readdirx(&mountInfo, &fileStat, buf, len);
     fileSize = fileStat.filesize;
@@ -168,27 +171,27 @@ bool NetworkProtocolTNFS::read_dir_entry(char *buf, unsigned short len)
     is_locked = (fileStat.mode & 0200);
     fserror_to_error();
     Debug_printf("NetworkProtocolTNFS::read_dir_entry(N: %s, F: %d, M: %d, D: %d, L: %d) - %d\r\n", buf, fileSize, mode, is_directory, is_locked, tnfs_error);
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::close_file_handle()
+fujiError_t NetworkProtocolTNFS::close_file_handle()
 {
     if (fd != 0)
         tnfs_error = tnfs_close(&mountInfo, fd);
     fserror_to_error();
     Debug_printf("NetworkProtocolTNFS::close_file_handle(%u) - %d\r\n", fd, tnfs_error);
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::close_dir_handle()
+fujiError_t NetworkProtocolTNFS::close_dir_handle()
 {
     tnfs_error = tnfs_closedir(&mountInfo);
     fserror_to_error();
     Debug_printf("NetworkProtocolTNFS::close_dir_handle() - %d\r\n", tnfs_error);
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::write_file_handle(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolTNFS::write_file_handle(uint8_t *buf, unsigned short len)
 {
     unsigned short total_len = len;
     unsigned short block_len = TNFS_MAX_READWRITE_PAYLOAD;
@@ -204,7 +207,7 @@ bool NetworkProtocolTNFS::write_file_handle(uint8_t *buf, unsigned short len)
         if ((tnfs_error = tnfs_write(&mountInfo, fd, buf, block_len, &actual_len)) != 0)
         {
             fserror_to_error();
-            return true; // error.
+            return FUJI_ERROR::UNSPECIFIED; // error.
         }
         else
         {
@@ -215,7 +218,7 @@ bool NetworkProtocolTNFS::write_file_handle(uint8_t *buf, unsigned short len)
         Debug_printf("NetworkProtocolTNFS::write_file_handle(B: %d, A: %d, T: %d)\r\n", block_len, actual_len, total_len);
     }
 
-    return tnfs_error != TNFS_RESULT_SUCCESS; // no error
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
 uint8_t NetworkProtocolTNFS::special_inquiry(uint8_t cmd)
@@ -239,7 +242,7 @@ uint8_t NetworkProtocolTNFS::special_inquiry(uint8_t cmd)
     return ret;
 }
 
-bool NetworkProtocolTNFS::special_00(cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::special_00(cmdFrame_t *cmdFrame)
 {
     switch (cmdFrame->comnd)
     {
@@ -248,7 +251,7 @@ bool NetworkProtocolTNFS::special_00(cmdFrame_t *cmdFrame)
     }
 }
 
-bool NetworkProtocolTNFS::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
     switch (cmdFrame->comnd)
     {
@@ -257,18 +260,18 @@ bool NetworkProtocolTNFS::special_40(uint8_t *sp_buf, unsigned short len, cmdFra
     }
 }
 
-bool NetworkProtocolTNFS::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolTNFS::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::rename(PeoplesUrlParser *url)
 {
-    if (NetworkProtocolFS::rename(url, cmdFrame) == true)
-        return true;
+    if (NetworkProtocolFS::rename(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     tnfs_error = tnfs_rename(&mountInfo, filename.c_str(), destFilename.c_str());
 
@@ -277,13 +280,13 @@ bool NetworkProtocolTNFS::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::del(PeoplesUrlParser *url)
 {
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     tnfs_error = tnfs_unlink(&mountInfo, url->path.c_str());
 
@@ -292,15 +295,15 @@ bool NetworkProtocolTNFS::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::mkdir(PeoplesUrlParser *url)
 {
     Debug_printf("NetworkProtocolTNFS::mkdir(%s,%s)", url->host.c_str(), url->path.c_str());
 
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     tnfs_error = tnfs_mkdir(&mountInfo, url->path.c_str());
 
@@ -309,13 +312,13 @@ bool NetworkProtocolTNFS::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::rmdir(PeoplesUrlParser *url)
 {
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     tnfs_error = tnfs_rmdir(&mountInfo, url->path.c_str());
 
@@ -324,27 +327,27 @@ bool NetworkProtocolTNFS::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::stat()
+fujiError_t NetworkProtocolTNFS::stat()
 {
-    tnfs_error = tnfs_stat(&mountInfo, &fileStat, opened_url->path.c_str());
+    tnfs_error = tnfs_stat(&mountInfo, &fileStat, opened_path.c_str());
     fileSize = fileStat.filesize;
     mode = fileStat.mode;
     is_locked = (mode & 0200);
 
     Debug_printf("NetworkProtocolTNFS::stat(F: %d, M: %d, D: %d, L: %d) - %d\r\n", fileSize, mode, is_directory, is_locked, tnfs_error);
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::lock(PeoplesUrlParser *url)
 {
     Debug_printf("lock: %s\r\n", url->path.c_str());
 
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     tnfs_error = tnfs_chmod(&mountInfo, url->path.c_str(), 0444);
 
@@ -353,13 +356,13 @@ bool NetworkProtocolTNFS::lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolTNFS::unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTNFS::unlock(PeoplesUrlParser *url)
 {
-    if (mount(url) == true)
-        return true;
+    if (mount(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     tnfs_error = tnfs_chmod(&mountInfo, url->path.c_str(), 0644);
 
@@ -368,7 +371,7 @@ bool NetworkProtocolTNFS::unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return tnfs_error != TNFS_RESULT_SUCCESS;
+    return tnfs_error == TNFS_RESULT_SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
 off_t NetworkProtocolTNFS::seek(off_t offset, int whence)

@@ -263,6 +263,9 @@ static std::string drain(int fd)
     return got;
 }
 
+// The protocols answer with an error, the checks below with a bool
+static bool failed(fujiError_t err) { return err != FUJI_ERROR::NONE; }
+
 // One N: channel: a protocol and the buffers iecNetwork gives it
 template <class P>
 struct Channel
@@ -273,30 +276,28 @@ struct Channel
 
     bool open(const std::string &spec, uint8_t translation = TRANSLATE_NONE)
     {
-        cmdFrame_t frame = {};
-        frame.aux2 = translation;
         url = PeoplesUrlParser::parseURL(spec);
-        return protocol.open(url.get(), &frame);
+        return failed(protocol.open(url.get(), (fileAccessMode_t)0, (netProtoTranslation_t)translation));
     }
 
     bool write(const std::string &data)
     {
         tx += data;
-        return protocol.write(tx.length());
+        return failed(protocol.write(tx.length()));
     }
 
     uint8_t error()
     {
         NetworkStatus status = {};
         protocol.status(&status);
-        return status.error;
+        return (uint8_t)status.error;
     }
 
     bool special(char command)
     {
         cmdFrame_t frame = {};
         frame.comnd = command;
-        return protocol.special_00(&frame);
+        return failed(protocol.special_00(&frame));
     }
 };
 
@@ -385,16 +386,16 @@ void test_tcp_short_read_keeps_what_arrived()
 {
     Tcp c;
     c.say("HELLO");
-    TEST_ASSERT_FALSE(c.protocol.read(10));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(10)));
     ASSERT_STR("HELLO", c.rx);
 }
 
 void test_tcp_read_with_nothing_waiting_is_an_error()
 {
     Tcp c;
-    TEST_ASSERT_TRUE(c.protocol.read(10));
+    TEST_ASSERT_TRUE(failed(c.protocol.read(10)));
     TEST_ASSERT_EQUAL(0, c.rx.size());
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SOCKET_TIMEOUT, c.error());
 }
 
 void test_tcp_stale_errno_does_not_fail_a_read_or_write()
@@ -402,7 +403,7 @@ void test_tcp_stale_errno_does_not_fail_a_read_or_write()
     Tcp c;
     c.say("HELLO");
     errno = ECONNRESET;
-    TEST_ASSERT_FALSE(c.protocol.read(5));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(5)));
     ASSERT_STR("HELLO", c.rx);
     errno = ECONNRESET;
     TEST_ASSERT_FALSE(c.write("Z"));
@@ -414,7 +415,7 @@ void test_tcp_short_write_is_not_sent_again()
     Tcp c;
     send_limit = 4;
     TEST_ASSERT_TRUE(c.write("BBBBBBBBBB"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SOCKET_TIMEOUT, c.error());
     send_limit = -1;
     TEST_ASSERT_FALSE(c.write("Z"));
     ASSERT_STR("BBBBZ", drain(c.peer));
@@ -437,7 +438,7 @@ void test_tcp_petscii_is_translated_once()
     c.say("\xC1" "B"); // a shifted A and a B
     // As iecNetwork::receive() does: status() fetches, then read() is called.
     TEST_ASSERT_EQUAL(1, c.error());
-    TEST_ASSERT_FALSE(c.protocol.read(2));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(2)));
     ASSERT_STR("Ab", c.rx);
 }
 
@@ -464,7 +465,7 @@ void test_tcp_accept_leaves_a_live_client_alone()
 
     int second = dial(port);
     TEST_ASSERT_TRUE(c.special('A'));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_CONNECTION_ALREADY_IN_PROGRESS, c.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::CONNECTION_ALREADY_IN_PROGRESS, c.error());
     TEST_ASSERT_FALSE(c.write("hi"));
     ASSERT_STR("hi", drain(first));
 
@@ -480,7 +481,7 @@ void test_tcp_close_client_without_a_server_is_an_error()
 {
     Tcp c;
     TEST_ASSERT_TRUE(c.special('c'));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SERVER_NOT_RUNNING, c.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SERVER_NOT_RUNNING, c.error());
 }
 
 void test_tcp_listener_needs_a_port_number()
@@ -488,7 +489,7 @@ void test_tcp_listener_needs_a_port_number()
     Channel<NetworkProtocolTCP> c;
     TEST_ASSERT_TRUE(c.open("TCP://:abc/"));
     TEST_ASSERT_TRUE(c.special('A'));
-    TEST_ASSERT_FALSE(c.protocol.close());
+    TEST_ASSERT_FALSE(failed(c.protocol.close()));
 }
 
 void test_port_that_is_not_a_number_is_zero()
@@ -545,7 +546,7 @@ void test_tls_needs_a_host_and_a_port()
     {
         Channel<NetworkProtocolTLS> c;
         TEST_ASSERT_TRUE_MESSAGE(c.open(bad), bad);
-        TEST_ASSERT_EQUAL_MESSAGE(NETWORK_ERROR_INVALID_DEVICESPEC, c.protocol.error, bad);
+        TEST_ASSERT_EQUAL_MESSAGE(NDEV_STATUS::INVALID_DEVICESPEC, c.protocol.error, bad);
     }
     TEST_ASSERT_EQUAL(0, tls.attempts);
 }
@@ -558,11 +559,11 @@ void test_tls_failed_handshake_fails_the_open_and_frees()
     tls.refuse = true;
     Channel<NetworkProtocolTLS> c;
     TEST_ASSERT_TRUE(c.open("TLS://host:" + std::to_string(port) + "/"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_CONNECTION_REFUSED, c.protocol.error);
+    TEST_ASSERT_EQUAL(NDEV_STATUS::CONNECTION_REFUSED, c.protocol.error);
     TEST_ASSERT_EQUAL(1, tls.attempts);
     TEST_ASSERT_EQUAL(0, tls.sessions);
     TEST_ASSERT_TRUE(c.write("X"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_NOT_CONNECTED, c.protocol.error);
+    TEST_ASSERT_EQUAL(NDEV_STATUS::NOT_CONNECTED, c.protocol.error);
     ::close(listener);
 }
 
@@ -571,18 +572,18 @@ void test_tls_reads_and_writes()
     Tls c;
     TEST_ASSERT_FALSE(c.write("GET\r\n"));
     ASSERT_STR("GET\r\n", drain(c.peer));
-    TEST_ASSERT_TRUE(c.protocol.read(10)); // no answer yet
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    TEST_ASSERT_TRUE(failed(c.protocol.read(10))); // no answer yet
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SOCKET_TIMEOUT, c.error());
 
     c.say("HELLO");
-    TEST_ASSERT_FALSE(c.protocol.read(3));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(3)));
     ASSERT_STR("HEL", c.rx);
     c.rx.clear();
     NetworkStatus status = {};
     c.protocol.status(&status);
     TEST_ASSERT_EQUAL(2, status.rxBytesWaiting);
     TEST_ASSERT_TRUE(status.connected);
-    TEST_ASSERT_FALSE(c.protocol.read(10));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(10)));
     ASSERT_STR("LO", c.rx);
     TEST_ASSERT_EQUAL(1, c.error());
 }
@@ -592,10 +593,10 @@ void test_tls_half_a_record_does_not_end_the_session()
     Tls c;
     c.say("HELLO");
     tls.half_a_record = true;
-    TEST_ASSERT_TRUE(c.protocol.read(5));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    TEST_ASSERT_TRUE(failed(c.protocol.read(5)));
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SOCKET_TIMEOUT, c.error());
     tls.half_a_record = false;
-    TEST_ASSERT_FALSE(c.protocol.read(5));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(5)));
     ASSERT_STR("HELLO", c.rx);
 }
 
@@ -611,7 +612,7 @@ void test_tls_everything_sent_before_a_close_is_read()
     NetworkStatus status = {};
     for (c.protocol.status(&status); status.rxBytesWaiting > 0; c.protocol.status(&status))
     {
-        TEST_ASSERT_FALSE(c.protocol.read(std::min<int>(status.rxBytesWaiting, 2048)));
+        TEST_ASSERT_FALSE(failed(c.protocol.read(std::min<int>(status.rxBytesWaiting, 2048))));
         got += c.rx;
         c.rx.clear();
     }
@@ -619,8 +620,8 @@ void test_tls_everything_sent_before_a_close_is_read()
     TEST_ASSERT_TRUE(sent == got);
     TEST_ASSERT_FALSE(status.connected);
     TEST_ASSERT_EQUAL(136, status.error);
-    TEST_ASSERT_TRUE(c.protocol.read(1));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_NOT_CONNECTED, c.protocol.error);
+    TEST_ASSERT_TRUE(failed(c.protocol.read(1)));
+    TEST_ASSERT_EQUAL(NDEV_STATUS::NOT_CONNECTED, c.protocol.error);
     TEST_ASSERT_EQUAL(0, tls.sessions);
 }
 
@@ -629,7 +630,7 @@ void test_tls_short_write_is_an_error_and_not_sent_again()
     Tls c;
     send_limit = 4;
     TEST_ASSERT_TRUE(c.write("BBBBBBBBBB"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SOCKET_TIMEOUT, c.error());
     send_limit = -1;
     TEST_ASSERT_FALSE(c.write("Z"));
     ASSERT_STR("BBBBZ", drain(c.peer));
@@ -637,7 +638,7 @@ void test_tls_short_write_is_an_error_and_not_sent_again()
     send_limit = 0;
     send_errno = ECONNRESET;
     TEST_ASSERT_TRUE(c.write("B"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_CONNECTION_RESET, c.protocol.error);
+    TEST_ASSERT_EQUAL(NDEV_STATUS::CONNECTION_RESET, c.protocol.error);
     TEST_ASSERT_EQUAL(0, c.tx.size());
 }
 
@@ -646,7 +647,7 @@ void test_tls_petscii_is_translated_once()
     Tls c(TRANSLATE_PETSCII);
     c.say("\xC1" "B");
     TEST_ASSERT_EQUAL(1, c.error());
-    TEST_ASSERT_FALSE(c.protocol.read(2));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(2)));
     ASSERT_STR("Ab", c.rx);
 }
 
@@ -656,14 +657,14 @@ void test_tls_never_listens()
     for (char command : {'A', 'c'})
     {
         TEST_ASSERT_TRUE(c.special(command));
-        TEST_ASSERT_EQUAL(NETWORK_ERROR_SERVER_NOT_RUNNING, c.protocol.error);
+        TEST_ASSERT_EQUAL(NDEV_STATUS::SERVER_NOT_RUNNING, c.protocol.error);
     }
 }
 
 void test_tls_close_ends_the_session()
 {
     Tls c;
-    TEST_ASSERT_FALSE(c.protocol.close());
+    TEST_ASSERT_FALSE(failed(c.protocol.close()));
     TEST_ASSERT_EQUAL(0, tls.sessions);
     char byte;
     TEST_ASSERT_TRUE(readable(c.peer));
@@ -676,13 +677,13 @@ void test_telnet_read_takes_only_what_arrived()
 {
     Telnet c;
     c.say("HELLO");
-    TEST_ASSERT_FALSE(c.protocol.read(10));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(10)));
     TEST_ASSERT_EQUAL(5, c.rx.size());
     ASSERT_STR("HELLO", c.rx);
     c.rx.clear();
-    TEST_ASSERT_TRUE(c.protocol.read(10));
+    TEST_ASSERT_TRUE(failed(c.protocol.read(10)));
     TEST_ASSERT_EQUAL(0, c.rx.size());
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SOCKET_TIMEOUT, c.error());
 }
 
 void test_telnet_channels_do_not_share_a_parser()
@@ -691,17 +692,17 @@ void test_telnet_channels_do_not_share_a_parser()
     {
         Telnet b;
         a.say("HELLO");
-        TEST_ASSERT_FALSE(a.protocol.read(5));
+        TEST_ASSERT_FALSE(failed(a.protocol.read(5)));
         ASSERT_STR("HELLO", a.rx);
         TEST_ASSERT_EQUAL(0, b.rx.size());
         b.say("WORLD");
-        TEST_ASSERT_FALSE(b.protocol.read(5));
+        TEST_ASSERT_FALSE(failed(b.protocol.read(5)));
         ASSERT_STR("WORLD", b.rx);
     }
     // b is gone, a still works
     a.rx.clear();
     a.say("AGAIN");
-    TEST_ASSERT_FALSE(a.protocol.read(5));
+    TEST_ASSERT_FALSE(failed(a.protocol.read(5)));
     ASSERT_STR("AGAIN", a.rx);
 }
 
@@ -710,7 +711,7 @@ void test_telnet_short_write_is_an_error_and_not_sent_again()
     Telnet c;
     send_limit = 4;
     TEST_ASSERT_TRUE(c.write("BBBBBBBBBB"));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SOCKET_TIMEOUT, c.error());
     send_limit = -1;
     TEST_ASSERT_FALSE(c.write("Z"));
     TEST_ASSERT_FALSE(c.write("A\xFF" "A")); // libtelnet sends this in pieces
@@ -722,7 +723,7 @@ void test_telnet_negotiation_leaves_unsent_data_alone()
     Telnet c;
     c.tx = "typed";
     c.say("\xFF\xFD\x18"); // IAC DO TTYPE, which libtelnet answers
-    TEST_ASSERT_FALSE(c.protocol.read(3));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(3)));
     ASSERT_STR("\xFF\xFB\x18", drain(c.peer));
     ASSERT_STR("typed", c.tx);
     TEST_ASSERT_EQUAL(0, c.rx.size());
@@ -733,7 +734,7 @@ void test_telnet_petscii_is_translated_once()
     Telnet c(TRANSLATE_PETSCII);
     c.say("\xC1" "B");
     TEST_ASSERT_EQUAL(1, c.error());
-    TEST_ASSERT_FALSE(c.protocol.read(2));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(2)));
     ASSERT_STR("Ab", c.rx);
 }
 
@@ -759,17 +760,17 @@ void test_udp_answers_whoever_sent_the_first_packet()
     sendto(peer, "\xC1" "B", 2, 0, (struct sockaddr *)&to, sizeof(to));
     TEST_ASSERT_EQUAL(1, c.error());
     ASSERT_STR(("127.0.0.1:" + std::to_string(peer_port)).c_str(), c.protocol.destination());
-    TEST_ASSERT_FALSE(c.protocol.read(2));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(2)));
     ASSERT_STR("Ab", c.rx); // translated once
 
     TEST_ASSERT_EQUAL(0x40, c.protocol.special_inquiry('r'));
     char remote[64];
     cmdFrame_t frame = {};
     frame.comnd = 'r';
-    TEST_ASSERT_FALSE(c.protocol.special_40((uint8_t *)remote, sizeof(remote), &frame));
+    TEST_ASSERT_FALSE(failed(c.protocol.special_40((uint8_t *)remote, sizeof(remote), &frame)));
     ASSERT_STR(remote, "127.0.0.1:" + std::to_string(peer_port));
 
-    c.protocol.set_open_params(0, TRANSLATE_NONE);
+    c.protocol.set_open_params((fileAccessMode_t)0, NETPROTO_TRANS::NONE);
     TEST_ASSERT_FALSE(c.write("reply"));
     ASSERT_STR("reply", drain(peer));
     ::close(peer);
@@ -787,7 +788,7 @@ void test_udp_read_adds_only_what_arrived()
     to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     to.sin_port = htons(port);
     sendto(peer, "abc", 3, 0, (struct sockaddr *)&to, sizeof(to));
-    TEST_ASSERT_FALSE(c.protocol.read(10));
+    TEST_ASSERT_FALSE(failed(c.protocol.read(10)));
     TEST_ASSERT_EQUAL(3, c.rx.size());
     ::close(peer);
 }
@@ -796,7 +797,7 @@ void test_udp_read_adds_only_what_arrived()
 
 static const char *SSH_URL = "SSH://me:secret@host/";
 
-static void ssh_open_fails(const char *call, int error)
+static void ssh_open_fails(const char *call, nDevStatus_t error)
 {
     ssh.fail = call;
     {
@@ -811,13 +812,13 @@ static void ssh_open_fails(const char *call, int error)
     TEST_ASSERT_EQUAL_MESSAGE(0, ssh.keys, call);
 }
 
-void test_ssh_wrong_password_fails_the_open() { ssh_open_fails("password", NETWORK_ERROR_ACCESS_DENIED); }
+void test_ssh_wrong_password_fails_the_open() { ssh_open_fails("password", NDEV_STATUS::ACCESS_DENIED); }
 
 void test_ssh_failed_open_frees_everything()
 {
-    ssh_open_fails("connect", NETWORK_ERROR_NOT_CONNECTED);
-    ssh_open_fails("hash", NETWORK_ERROR_GENERAL);
-    ssh_open_fails("pty", NETWORK_ERROR_GENERAL);
+    ssh_open_fails("connect", NDEV_STATUS::NOT_CONNECTED);
+    ssh_open_fails("hash", NDEV_STATUS::GENERAL);
+    ssh_open_fails("pty", NDEV_STATUS::GENERAL);
 }
 
 void test_ssh_close_sends_what_is_left_and_frees()
@@ -827,7 +828,7 @@ void test_ssh_close_sends_what_is_left_and_frees()
         TEST_ASSERT_FALSE(c.open(SSH_URL));
         c.rx = "unread";
         c.tx = "exit\n";
-        TEST_ASSERT_FALSE(c.protocol.close());
+        TEST_ASSERT_FALSE(failed(c.protocol.close()));
         ASSERT_STR("exit\n", ssh.sent);
         TEST_ASSERT_EQUAL(0, c.rx.size());
         TEST_ASSERT_EQUAL(0, ssh.sessions);

@@ -7,6 +7,11 @@
 
 #include "Protocol.h"
 
+typedef enum class DIR_FORMAT : uint8_t {
+    LONG    = 0x80, // any value with this bit
+    A2COL80 = 0x81,
+} dirFormat_t;
+
 class NetworkProtocolFS : public NetworkProtocol
 {
 public:
@@ -47,37 +52,38 @@ public:
     /**
      * @brief Open a URL
      * @param url pointer to PeoplesUrlParser pointing to file to open.
-     * @param cmdFrame pointer to command frame for aux1/aux2/etc values.
-     * @return error flag TRUE on error, FALSE on success.
+     * @param access The access mode (aux1).
+     * @param translation The translation mode and directory format (aux2).
+     * @return error flag FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool open(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t open(PeoplesUrlParser *url, fileAccessMode_t access, netProtoTranslation_t translation);
 
     /**
      * @brief Close the open URL
-     * @return error flag TRUE on error, FALSE on success.
+     * @return error flag FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool close();
+    virtual fujiError_t close();
 
     /**
      * @brief Read len bytes from the open URL.
      * @param len Length in bytes.
-     * @return error flag TRUE on error, FALSE on success
+     * @return error flag FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool read(unsigned short len);
+    virtual fujiError_t read(unsigned short len);
 
     /**
      * @brief Write len bytes to the open URL.
      * @param len Length in bytes.
-     * @return error flag TRUE on error, FALSE on success
+     * @return error flag FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool write(unsigned short len);
+    virtual fujiError_t write(unsigned short len);
 
     /**
      * @brief Return protocol status information in provided NetworkStatus object.
      * @param status a pointer to a NetworkStatus object to receive status information
-     * @return error flag. FALSE if successful, TRUE if error.
+     * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
      */
-    virtual bool status(NetworkStatus *status);
+    virtual fujiError_t status(NetworkStatus *status);
 
     /**
      * @brief Return a DSTATS byte for a requested COMMAND byte.
@@ -89,46 +95,68 @@ public:
     /**
      * @brief execute a command that returns no payload
      * @param cmdFrame a pointer to the passed in command frame for aux1/aux2/etc
-     * @return error flag. TRUE on error, FALSE on success.
+     * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool special_00(cmdFrame_t *cmdFrame);
+    virtual fujiError_t special_00(cmdFrame_t *cmdFrame);
 
     /**
      * @brief execute a command that returns a payload to the atari.
      * @param sp_buf a pointer to the special buffer
      * @param len Length of data to request from protocol. Should not be larger than buffer.
-     * @return error flag. TRUE on error, FALSE on success.
+     * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame);
+    virtual fujiError_t special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame);
 
     /**
      * @brief execute a command that sends a payload to fujinet (most common, XIO)
      * @param sp_buf, a pointer to the special buffer, usually a EOL terminated devicespec.
      * @param len length of the special buffer, typically SPECIAL_BUFFER_SIZE
      */
-    virtual bool special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame);
+    virtual fujiError_t special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame);
 
     /**
      * @brief perform an idempotent command with DSTATS 0x80, that does not require open channel.
      * @param url The URL object.
      * @param cmdFrame command frame.
      */
-    virtual bool perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+
+    /**
+     * @brief change the values passed to open, after the open
+     * @param access The access mode (aux1).
+     * @param translation The translation mode and directory format (aux2).
+     */
+    virtual void set_open_params(fileAccessMode_t access, netProtoTranslation_t translation);
 
 protected:
     /**
-     * Open mode typedef
+     * Stream type typedef
      */
-    typedef enum _openMode
+    typedef enum _streamType
     {
         FILE,
         DIR
-    } OpenMode;
+    } streamType_t;
 
     /**
-     * Open mode
+     * Is a file or a directory open?
      */
-    OpenMode openMode = OpenMode::FILE;
+    streamType_t streamType = streamType_t::FILE;
+
+    /**
+     * Access mode of the open file or directory
+     */
+    fileAccessMode_t streamMode = ACCESS_MODE::INVALID;
+
+    /**
+     * Format of directory entries, and the translation mode
+     */
+    dirFormat_t dirFormat = (dirFormat_t)0;
+
+    /**
+     * Path of the open file or directory
+     */
+    std::string opened_path;
 
     /**
      * Directory of currently open file
@@ -177,40 +205,40 @@ protected:
 
     /**
      * @brief Open a file via path.
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool open_file();
+    virtual fujiError_t open_file();
 
     /**
      * @brief open a file handle to fd
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool open_file_handle() = 0;
+    virtual fujiError_t open_file_handle() = 0;
 
     /**
      * @brief Open a Directory via path
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool open_dir();
+    virtual fujiError_t open_dir();
 
     /**
      * @brief Open directory handle
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool open_dir_handle() = 0;
+    virtual fujiError_t open_dir_handle() = 0;
 
     /**
      * @brief Do mount
      * @param url the url to mount
-     * @return false on no error, true on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool mount(PeoplesUrlParser *url) = 0;
+    virtual fujiError_t mount(PeoplesUrlParser *url) = 0;
 
     /**
      * @brief Unmount TNFS server specified in mountInfo.
-     * @return  false on no error, true on error.
+     * @return  FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool umount() = 0;
+    virtual fujiError_t umount() = 0;
 
     /**
      * @brief Translate filesystem error codes to Atari error codes. Sets error in Protocol.
@@ -226,31 +254,38 @@ protected:
 
     /**
      * Update dir and filename
-     * @param url the URL to update dir and filename with.
+     * @param path the path to update dir and filename with.
      */
-    void update_dir_filename(PeoplesUrlParser *url);
+    void update_dir_filename(const std::string &path);
+
+    /**
+     * Get the path of a file or directory from its URL
+     * @param url the URL to get the path from
+     * @return the path
+     */
+    virtual std::string file_path(PeoplesUrlParser *url) { return url->path; }
 
     /**
      * @brief Read from file
      * @param len the number of bytes requested
-     * @return FALSE if success, TRUE if error
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error
      */
-    virtual bool read_file(unsigned short len);
+    virtual fujiError_t read_file(unsigned short len);
 
     /**
      * @brief Read from file handle
      * @param buf destination buffer
      * @param len the number of bytes requested
-     * @return FALSE if success, TRUE if error
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error
      */
-    virtual bool read_file_handle(uint8_t *buf, unsigned short len) = 0;
+    virtual fujiError_t read_file_handle(uint8_t *buf, unsigned short len) = 0;
 
     /**
      * @brief Read from directory
      * @param len the number of bytes requested
-     * @return FALSE if success, TRUE if error
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error
      */
-    virtual bool read_dir(unsigned short len);
+    virtual fujiError_t read_dir(unsigned short len);
 
     /**
      * @brief add entries to dirBuffer
@@ -269,113 +304,107 @@ protected:
      * @param buf the target buffer
      * @param len length of target buffer
      */
-    virtual bool read_dir_entry(char *buf, unsigned short len) = 0;
+    virtual fujiError_t read_dir_entry(char *buf, unsigned short len) = 0;
 
     /**
      * @brief return status from file (e.g. # of bytes remaining.)
      * @param Pointer to NetworkStatus object to inject new data.
-     * @return FALSE if success, TRUE if error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool status_file(NetworkStatus *status);
+    virtual fujiError_t status_file(NetworkStatus *status);
 
     /**
      * @brief return status from directory (e.g. # of bytes remaining.)
      * @param Pointer to NetworkStatus object to inject new data.
-     * @return FALSE if success, TRUE if error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool status_dir(NetworkStatus *status);
+    virtual fujiError_t status_dir(NetworkStatus *status);
 
     /**
      * @brief close file.
-     * @return FALSE if success, true if error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool close_file();
+    virtual fujiError_t close_file();
 
     /**
      * @brief close file handle
-     * @return FALSE if success, true if error
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error
      */
-    virtual bool close_file_handle() = 0;
+    virtual fujiError_t close_file_handle() = 0;
 
     /**
      * @brief close directory.
-     * @return FALSE if success, true if error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool close_dir();
+    virtual fujiError_t close_dir();
 
     /**
      * @brief Close directory handle
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool close_dir_handle() = 0;
+    virtual fujiError_t close_dir_handle() = 0;
 
     /**
      * @brief Write to file
      * @param len the number of bytes requested
-     * @return FALSE if successful, TRUE if error.
+     * @return FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
      */
-    virtual bool write_file(unsigned short len);
+    virtual fujiError_t write_file(unsigned short len);
 
     /**
      * @brief for len requested, break up into number of required
      *        tnfs_write() blocks.
      * @param len Requested # of bytes.
-     * @return TRUE on error, FALSE on success.
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool write_file_handle(uint8_t *buf, unsigned short len) = 0;
+    virtual fujiError_t write_file_handle(uint8_t *buf, unsigned short len) = 0;
 
     /**
      * @brief get status of file, filling in filesize. mount() must have already been called.
      */
-    virtual bool stat() = 0;
+    virtual fujiError_t stat() = 0;
 
     /**
      * @brief Rename file specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file/dest to rename
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t rename(PeoplesUrlParser *url);
 
     /**
      * @brief Delete file specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t del(PeoplesUrlParser *url);
 
     /**
      * @brief Make directory specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t mkdir(PeoplesUrlParser *url);
 
     /**
      * @brief Remove directory specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t rmdir(PeoplesUrlParser *url);
 
     /**
      * @brief lock file specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t lock(PeoplesUrlParser *url);
 
     /**
      * @brief unlock file specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
+    virtual fujiError_t unlock(PeoplesUrlParser *url);
 
 };
 

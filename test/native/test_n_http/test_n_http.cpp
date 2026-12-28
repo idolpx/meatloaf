@@ -166,6 +166,9 @@ static const uint8_t RENAME = 0x20, DEL = 0x21, MKDIR = 0x2A, RMDIR = 0x2B;
 static const uint8_t GET = 12, POST = 13, PUT = 14, PUT_FILE = 8;
 enum { DATA, COLLECT_HEADERS, GET_HEADERS, SET_HEADERS, SEND_POST_DATA };
 
+// The protocols answer with an error, the checks below with a bool
+static bool failed(fujiError_t err) { return err != FUJI_ERROR::NONE; }
+
 // One channel of the N: device: the protocol with its buffers and its URL.
 struct Channel
 {
@@ -178,25 +181,23 @@ struct Channel
 
     void open(uint8_t mode, uint8_t translation = 0)
     {
-        frame.aux1 = mode;
-        frame.aux2 = translation;
-        TEST_ASSERT_FALSE(protocol.open(url.get(), &frame));
+        TEST_ASSERT_FALSE(failed(protocol.open(url.get(), (fileAccessMode_t)mode, (netProtoTranslation_t)translation)));
     }
     bool command(uint8_t c)
     {
         frame.comnd = c;
-        return protocol.perform_idempotent_80(url.get(), &frame);
+        return failed(protocol.perform_idempotent_80(url.get(), &frame));
     }
     void channel_mode(uint8_t mode)
     {
         frame.comnd = 'M';
         frame.aux2 = mode;
-        TEST_ASSERT_FALSE(protocol.special_00(&frame));
+        TEST_ASSERT_FALSE(failed(protocol.special_00(&frame)));
     }
     bool write(const std::string &s)
     {
         tx = s;
-        return protocol.write(tx.length());
+        return failed(protocol.write(tx.length()));
     }
     NetworkStatus status()
     {
@@ -211,14 +212,14 @@ struct Channel
         for (int i = 0; i < 1000; i++)
         {
             NetworkStatus ns = status();
-            if (!ns.rxBytesWaiting || protocol.read(std::min(ns.rxBytesWaiting, (unsigned short)2048)))
+            if (!ns.rxBytesWaiting || failed(protocol.read(std::min(ns.rxBytesWaiting, (unsigned short)2048))))
                 break;
             all += rx;
             rx.clear();
         }
         return all;
     }
-    int error() { return protocol.error; }
+    int error() { return (int)protocol.error; }
 };
 
 // The device as the C64 drives it
@@ -257,7 +258,7 @@ void test_get()
     Channel ch;
     ch.open(GET);
     TEST_ASSERT_TRUE(ch.read_all() == response.body[0]);
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_END_OF_FILE, ch.status().error);
+    TEST_ASSERT_EQUAL(NDEV_STATUS::END_OF_FILE, ch.status().error);
     ch.protocol.close();
     TEST_ASSERT_EQUAL(1, requests.size());
 }
@@ -327,7 +328,7 @@ static std::string read_header(Channel &ch)
 {
     NetworkStatus ns = ch.status();
     TEST_ASSERT_GREATER_THAN(0, ns.rxBytesWaiting);
-    TEST_ASSERT_FALSE(ch.protocol.read(ns.rxBytesWaiting));
+    TEST_ASSERT_FALSE(failed(ch.protocol.read(ns.rxBytesWaiting)));
     std::string line = ch.rx;
     ch.rx.clear();
     return line;
@@ -347,7 +348,7 @@ void test_headers_end_in_a_cr()
         TEST_ASSERT_EQUAL_STRING("text/plain\r", read_header(ch).c_str());
         TEST_ASSERT_EQUAL_STRING("yes\r", read_header(ch).c_str());
         TEST_ASSERT_EQUAL(0, ch.status().rxBytesWaiting);
-        TEST_ASSERT_EQUAL(NETWORK_ERROR_END_OF_FILE, ch.status().error);
+        TEST_ASSERT_EQUAL(NDEV_STATUS::END_OF_FILE, ch.status().error);
     }
 }
 
@@ -376,7 +377,7 @@ void test_same_header_asked_twice()
     ch.channel_mode(GET_HEADERS);
     read_header(ch);
     TEST_ASSERT_EQUAL(0, ch.status().rxBytesWaiting);
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_END_OF_FILE, ch.status().error);
+    TEST_ASSERT_EQUAL(NDEV_STATUS::END_OF_FILE, ch.status().error);
 }
 
 void test_read_past_the_last_header()
@@ -384,8 +385,8 @@ void test_read_past_the_last_header()
     Channel ch;
     ch.open(GET);
     ch.channel_mode(GET_HEADERS);
-    TEST_ASSERT_TRUE(ch.protocol.read(1));
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_END_OF_FILE, ch.error());
+    TEST_ASSERT_TRUE(failed(ch.protocol.read(1)));
+    TEST_ASSERT_EQUAL(NDEV_STATUS::END_OF_FILE, ch.error());
     TEST_ASSERT_EQUAL(0, ch.rx.size());
 }
 
@@ -446,9 +447,9 @@ void test_put_that_failed_is_not_sent_again()
     ch.channel_mode(SEND_POST_DATA);
     ch.write("body");
     ch.channel_mode(DATA);
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SERVER_GENERAL, ch.status().error);
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SERVER_GENERAL, ch.status().error);
     ch.protocol.close();
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_SERVER_GENERAL, ch.error());
+    TEST_ASSERT_EQUAL(NDEV_STATUS::SERVER_GENERAL, ch.error());
     TEST_ASSERT_EQUAL(1, requests.size());
 }
 
@@ -463,7 +464,7 @@ void test_commands()
         response.status = 404;
         Channel ch("http://srv/a,b");
         TEST_ASSERT_TRUE(ch.command(c));
-        TEST_ASSERT_EQUAL(NETWORK_ERROR_FILE_NOT_FOUND, ch.error());
+        TEST_ASSERT_EQUAL(NDEV_STATUS::FILE_NOT_FOUND, ch.error());
     }
 }
 
@@ -474,7 +475,7 @@ void test_command_that_gets_no_answer_fails()
     {
         Channel ch("http://srv/a,b");
         TEST_ASSERT_TRUE(ch.command(c));
-        TEST_ASSERT_NOT_EQUAL(NETWORK_ERROR_SUCCESS, ch.error());
+        TEST_ASSERT_NOT_EQUAL((int)NDEV_STATUS::SUCCESS, ch.error());
     }
 }
 
@@ -489,9 +490,9 @@ void test_end_of_file_only_when_all_was_read()
     ch.protocol.read(3);
     ch.rx.erase(0, 2); // the device gives the C64 two at a time
     TEST_ASSERT_EQUAL(1, ch.status().rxBytesWaiting);
-    TEST_ASSERT_NOT_EQUAL(NETWORK_ERROR_END_OF_FILE, ch.status().error);
+    TEST_ASSERT_NOT_EQUAL(NDEV_STATUS::END_OF_FILE, ch.status().error);
     ch.rx.clear();
-    TEST_ASSERT_EQUAL(NETWORK_ERROR_END_OF_FILE, ch.status().error);
+    TEST_ASSERT_EQUAL(NDEV_STATUS::END_OF_FILE, ch.status().error);
 }
 
 void test_text_is_translated_once()

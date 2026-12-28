@@ -2,37 +2,37 @@
 
 #include <cerrno>
 
-uint8_t afp_errno_to_status(int error)
+nDevStatus_t afp_errno_to_status(int error)
 {
     switch (-error)
     {
     case 0:
-        return NETWORK_ERROR_SUCCESS;
+        return NDEV_STATUS::SUCCESS;
     case ENOENT:
-        return NETWORK_ERROR_FILE_NOT_FOUND;
+        return NDEV_STATUS::FILE_NOT_FOUND;
     case EEXIST:
-        return NETWORK_ERROR_FILE_EXISTS;
+        return NDEV_STATUS::FILE_EXISTS;
     case EACCES:
     case EPERM:
     case EROFS:
-        return NETWORK_ERROR_ACCESS_DENIED;
+        return NDEV_STATUS::ACCESS_DENIED;
     case ENOSPC:
-        return NETWORK_ERROR_NO_SPACE_ON_DEVICE;
+        return NDEV_STATUS::NO_SPACE_ON_DEVICE;
     case EISDIR:
     case ENOTDIR:
     case EINVAL:
     case ENAMETOOLONG:
-        return NETWORK_ERROR_INVALID_DEVICESPEC;
+        return NDEV_STATUS::INVALID_DEVICESPEC;
     case EHOSTUNREACH:
     case ENETUNREACH:
-        return NETWORK_ERROR_NETWORK_UNREACHABLE;
+        return NDEV_STATUS::NETWORK_UNREACHABLE;
     case ECONNREFUSED:
-        return NETWORK_ERROR_CONNECTION_REFUSED;
+        return NDEV_STATUS::CONNECTION_REFUSED;
     case ETIMEDOUT:
-        return NETWORK_ERROR_SOCKET_TIMEOUT;
+        return NDEV_STATUS::SOCKET_TIMEOUT;
     case ENOTCONN:
-        return NETWORK_ERROR_NOT_CONNECTED;
+        return NDEV_STATUS::NOT_CONNECTED;
     default:
-        return NETWORK_ERROR_GENERAL;
+        return NDEV_STATUS::GENERAL;
     }
 }

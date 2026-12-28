@@ -30,7 +30,7 @@ NetworkProtocolUDP::~NetworkProtocolUDP()
     Debug_printf("NetworkProtocolUDP::dtor\r\n");
 }
 
-bool NetworkProtocolUDP::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolUDP::open(PeoplesUrlParser *urlParser, fileAccessMode_t access, netProtoTranslation_t translation)
 {
     Debug_printf("NetworkProtocolUDP::open(%s:%s)\r\n", urlParser->host.c_str(), urlParser->port.c_str());
 
@@ -47,7 +47,7 @@ bool NetworkProtocolUDP::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
     if (urlParser->port.empty())
     {
         Debug_printf("Port is empty, aborting.\r\n");
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
     else
     {
@@ -66,7 +66,7 @@ bool NetworkProtocolUDP::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
     if (udp.begin(bind_port) == false)
     {
         errno_to_error();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
     else
     {
@@ -78,12 +78,12 @@ bool NetworkProtocolUDP::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
     }
 
     // call base class
-    NetworkProtocol::open(urlParser, cmdFrame);
+    NetworkProtocol::open(urlParser, access, translation);
 
-    return false; // all good.
+    return FUJI_ERROR::NONE; // all good.
 }
 
-bool NetworkProtocolUDP::close()
+fujiError_t NetworkProtocolUDP::close()
 {
     // Call base class.
     NetworkProtocol::close();
@@ -91,10 +91,10 @@ bool NetworkProtocolUDP::close()
     // unbind.
     udp.stop();
 
-    return false; // all good.
+    return FUJI_ERROR::NONE; // all good.
 }
 
-bool NetworkProtocolUDP::read(unsigned short len)
+fujiError_t NetworkProtocolUDP::read(unsigned short len)
 {
     std::vector<uint8_t> newData = std::vector<uint8_t>(len);
 
@@ -105,7 +105,7 @@ bool NetworkProtocolUDP::read(unsigned short len)
         if (udp.available() == 0)
         {
             errno_to_error();
-            return true;
+            return FUJI_ERROR::UNSPECIFIED;
         }
 
         // Do the read.
@@ -119,11 +119,11 @@ bool NetworkProtocolUDP::read(unsigned short len)
     }
 
     // What is already in the buffer has been translated.
-    error = 1;
-    return false;
+    error = NDEV_STATUS::SUCCESS;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolUDP::write(unsigned short len)
+fujiError_t NetworkProtocolUDP::write(unsigned short len)
 {
     // Call base class to do translation.
     len = translate_transmit_buffer();
@@ -133,15 +133,15 @@ bool NetworkProtocolUDP::write(unsigned short len)
     // Check for client connection
     if (dest.empty())
     {
-        error = NETWORK_ERROR_NOT_CONNECTED;
-        return true; // error
+        error = NDEV_STATUS::NOT_CONNECTED;
+        return FUJI_ERROR::UNSPECIFIED; // error
     }
 
     // Do the write to client socket.
     if (udp.beginPacket(dest.c_str(), port) == false)
     {
         errno_to_error();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     udp.write((uint8_t *)transmitBuffer->data(), len);
@@ -149,17 +149,17 @@ bool NetworkProtocolUDP::write(unsigned short len)
     if (udp.endPacket() == false)
     {
         errno_to_error();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     // Return success
-    error = 1;
+    error = NDEV_STATUS::SUCCESS;
     transmitBuffer->erase(0, len);
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolUDP::status(NetworkStatus *status)
+fujiError_t NetworkProtocolUDP::status(NetworkStatus *status)
 {
 
     if (receiveBuffer->length() > 0)
@@ -181,7 +181,7 @@ bool NetworkProtocolUDP::status(NetworkStatus *status)
 
     NetworkProtocol::status(status);
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 uint8_t NetworkProtocolUDP::special_inquiry(uint8_t cmd)
@@ -199,35 +199,35 @@ uint8_t NetworkProtocolUDP::special_inquiry(uint8_t cmd)
     return 0xFF;
 }
 
-bool NetworkProtocolUDP::special_00(cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolUDP::special_00(cmdFrame_t *cmdFrame)
 {
-    return true; // none implemented.
+    return FUJI_ERROR::UNSPECIFIED; // none implemented.
 }
 
-bool NetworkProtocolUDP::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolUDP::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
     switch (cmdFrame->comnd)
     {
     case 'r':
         return get_remote(sp_buf, len);
     default:
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
-bool NetworkProtocolUDP::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolUDP::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
     switch (cmdFrame->comnd)
     {
     case 'D':
         return set_destination(sp_buf, len);
     default:
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
-    return true;
+    return FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolUDP::set_destination(uint8_t *sp_buf, unsigned short len)
+fujiError_t NetworkProtocolUDP::set_destination(uint8_t *sp_buf, unsigned short len)
 {
 #ifdef ESP_PLATFORM // TODO review & merge
     std::string path((const char *)sp_buf, len);
@@ -240,10 +240,10 @@ bool NetworkProtocolUDP::set_destination(uint8_t *sp_buf, unsigned short len)
     int port_colon = path.find_last_of(":");
 
     if (device_colon == std::string::npos)
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
 
     if (port_colon == device_colon)
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
 
 #ifdef ESP_PLATFORM // TODO review & merge
     std::string new_dest_str = path.substr(device_colon + 1, port_colon - 2);
@@ -257,10 +257,10 @@ bool NetworkProtocolUDP::set_destination(uint8_t *sp_buf, unsigned short len)
     port = atoi(new_port_str.c_str());
     dest = new_dest_str;
 
-    return false; // no error.
+    return FUJI_ERROR::NONE; // no error.
 }
 
-bool NetworkProtocolUDP::get_remote(uint8_t *sp_buf, unsigned short len)
+fujiError_t NetworkProtocolUDP::get_remote(uint8_t *sp_buf, unsigned short len)
 {
     char port_part[8];
 
@@ -269,7 +269,7 @@ bool NetworkProtocolUDP::get_remote(uint8_t *sp_buf, unsigned short len)
     strlcat((char *)sp_buf, port_part, len);
     Debug_printf("UDP remote is %s\n", sp_buf);
 
-    return false; // no error.
+    return FUJI_ERROR::NONE; // no error.
 }
 
 bool NetworkProtocolUDP::is_multicast()
