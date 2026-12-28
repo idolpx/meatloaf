@@ -233,8 +233,8 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `components/liblzma` | 21,077 | |
 | `components/bzip2` | 15,482 | |
 
-Thirty-five `opt/<name>` branches were created. The 33 applied branches are applied on
-`main`: 23 branch from the layer tip `d180e8f9`, six newer branches (nlohmann, hagl,
+Thirty-five `opt/<name>` branches were created. Of these, 33 are applied on `main`:
+23 branch from the layer tip `d180e8f9`, six newer branches (nlohmann, hagl,
 hagl_esp_mipi, libiscsi, retropixels, esp32-I2Cbus) branch from `dadfa9dd`, and four
 newer branches (lzma, openai, st7789, tjpgd3) branch from `51678acb`. The four applied
 branches were deleted after apply. `opt/nlohmann` cuts 44,728 B Flash in the reference
@@ -243,7 +243,7 @@ are off in the reference build. The lzma, openai, st7789 and tjpgd3 components a
 linked in the reference image, so their release delta is 0 B, while their component
 object text falls by 12,262 B, 4,794 B, 21,019 B and 1,149 B. A fresh release build of
 `51678acb` and the combined build of those four both measured 4,239,317 B Flash and
-102,212 B RAM with 35 warnings; a clean release rebuild of `main` with them applied
+102,212 B RAM with 35 warnings; a clean release rebuild at `3aac373a` with them applied
 measured 4,240,757 B Flash and 102,204 B RAM with 35 warnings (1,440 B of repeat-build
 link-order drift in other symbols, with no linked code from the four components). Two
 branches still have no commit: ArduinoJson (header-only, unused) and hagl_hal
@@ -532,11 +532,12 @@ used the layer work rebased on `main`, 4,645,921 B Flash and 103,476 B RAM; the 
 component branches used a fresh layer-tip build with the current `platformio.ini`,
 4,724,125 B Flash and 104,300 B RAM; `opt/central-os` used 4,724,389 B Flash and 104,300 B
 RAM). The deltas above are the measured deltas recorded in each commit message. All
-completed `opt/*` branches are applied on `main`. A combined release build on `main` with
-all branches applied (with `pre:os_optimize.py` added to local `platformio.ini`) measured
-4,280,933 B Flash and 102,124 B RAM, with 35 warnings, the same as the pre-branch build,
-and `.iram0.text` (122,471 B) and all 951 IRAM symbol entries unchanged. The detail files
-and the current totals are in [docs/optimize/README.md](optimize/README.md).
+completed `opt/*` branches are applied on `main`. For the 23-branch snapshot above, a
+combined release build on `main` with those branches applied (with `pre:os_optimize.py`
+added to local `platformio.ini`) measured 4,280,933 B Flash and 102,124 B RAM, with 35
+warnings, the same as the pre-branch build, and `.iram0.text` (122,471 B) and all 951
+IRAM symbol entries unchanged. The detail files, the later applied branches and the
+latest clean rebuild totals are in [docs/optimize/README.md](optimize/README.md).
 
 ## Quick checklist
 

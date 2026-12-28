@@ -9,8 +9,9 @@ The work has two parts:
 - **Layer cleanups** on strings, encoding, text, parsers and IEC code. They are on the
   `phase3-size-cleanup` line (17 commits after `5a1022b0`, ending at `8d7c217d`) and cut
   the design baseline from 4,741,097 B to 4,642,261 B of Flash.
-- **Twenty-three optimization branches**. Each was developed on its own `opt/<name>`
-  branch and all are now applied on local `main`. Ten were measured against a fresh build
+- **Thirty-three optimization branches**. Each of the first twenty-three (the table
+  below) was developed on its own `opt/<name>` branch and is applied on local `main`.
+  Ten were measured against a fresh build
   of `8d7c217d`; libnfs, libsmb2 and zlib were measured against the layer work rebased
   onto `main` (which has newer changes after `8d7c217d`); afpfs-ng, bzip2, central-os,
   esp_littlefs, fsplib, led_strip, liblzma, lz4, monocypher and sqlite3 were measured
@@ -38,7 +39,7 @@ The work has two parts:
 | Layer 6 end: IEC and fast-loader | `8d7c217d` | 4,642,261 | −572 | 102,884 |
 | **Layer work total** | `8d7c217d` | **4,642,261** | **−98,836** | **102,884** |
 | Optimization branches, sum of deltas | twenty-three branches | - | **−433,756** | - |
-| **Combined release build on `main`** (2026-12-28) | all branches | **4,280,933** | **−460,164** | **102,124** |
+| **Combined release build on `main`, 23 branches** (2026-12-28) | first 23 branches | **4,280,933** | **−460,164** | **102,124** |
 
 - Layer work: Flash 4,741,097 → 4,642,261 B (−98,836 B, −2.1 %); RAM 102,892 → 102,884 B
   (−8 B). `.iram0.text` stays at 120,819 B; `.dram0.data` (55,676 B) and `.dram0.bss`
@@ -50,14 +51,16 @@ The work has two parts:
   measured on the layer tip use newer bases than the ten older branches.
 - Rebuilds of the same tree can move the total by hundreds of bytes (about 1.6 KB in the
   zstd rebuild) because of link-order drift. Treat small deltas as approximate.
-- The layer work and all 23 optimization branches are applied on local `main`. A combined
-  release build on `main` (with `pre:os_optimize.py` added to local `platformio.ini`) passed:
+- The layer work and the first 23 optimization branches are applied on local `main`. A
+  combined release build on `main` with those 23 branches (and `pre:os_optimize.py` added
+  to local `platformio.ini`) passed:
   Flash 4,280,933 B (−460,164 B, −9.7 % from the design baseline) and RAM 102,124 B
   (−768 B), with 35 warnings, the same as the pre-branch build. This is 72,428 B larger
   than the arithmetic sum because the branch deltas are not additive. `.iram0.text` stays
   122,471 B and all 951 IRAM symbol entries are unchanged. No runtime test was run on the
   combined image. A second clean build of the same tree gave 4,279,453 B Flash and
-  102,116 B RAM, so treat small differences as link-order drift.
+  102,116 B RAM, so treat small differences as link-order drift. The later applied
+  branches and the latest clean rebuild totals are in the sections below.
 
 ## Layer cleanups
 
@@ -221,8 +224,8 @@ commits `39945fee` (lzma), `e3d00f06` (openai), `9ca75e46` (st7789) and `60271cd
 4,239,989 B nlohmann combined build for the same tree, a repeat-build difference in zstd;
 the four branches use the fresh build as their base. The combined release build of all
 four branches measured the same 4,239,317 B Flash, 102,212 B RAM and 35 warnings, and all
-30,670 ELF symbols and their sizes matched the base build. A clean release rebuild of
-`main` with the four branches applied measured 4,240,757 B Flash (+1,440 B), 102,204 B
+30,670 ELF symbols and their sizes matched the base build. A clean release rebuild at
+`3aac373a` with the four branches applied measured 4,240,757 B Flash (+1,440 B), 102,204 B
 RAM (−8 B) and 35 warnings, with the same 30,670 symbols; this is repeat-build link-order
 drift in other symbols (SMB, bzip2, ssh and libarchive), not linked code from the four
 components. None of the four components is linked in the reference image, so each branch

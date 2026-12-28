@@ -2,7 +2,10 @@
 
 Branch: `opt/tjpgd3`. Base: fresh release build of current `main` (`51678acb`)
 on `freenove-esp32-s3-wroom-1` with local `pre:os_optimize.py` and
-`build_type = release` (4,239,317 B Flash, 102,212 B RAM, 35 warnings).
+`build_type = release` (4,239,317 B Flash, 102,212 B RAM, 35 warnings). Applied on
+`main` in commit `60271cd7`; a clean rebuild at `3aac373a` measured 4,240,757 B Flash
+and 102,204 B RAM with 35 warnings (link-order drift in other symbols; see
+[README.md](README.md)).
 
 ## Change
 
