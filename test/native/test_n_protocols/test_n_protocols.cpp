@@ -15,14 +15,15 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-// The TCP, TELNET, UDP and SSH protocols of the N: device.
+// The TCP, TLS, TELNET, UDP and SSH protocols of the N: device.
 //
 // TCP, TELNET and UDP talk to a peer on the loopback interface through the real
 // socket classes. send() is wrapped so that a test can make it stop part way.
 // libssh is replaced by the small fake below, which counts what it hands out.
+// So is esp-tls, whose fake passes the data on without encrypting it.
 //
-// The TCP and TELNET cases follow FujiNet's tests/TCPProtocolTests.cpp and
-// tests/TelnetProtocolTests.cpp (GPL v3).
+// The TCP, TLS and TELNET cases follow FujiNet's tests/TCPProtocolTests.cpp,
+// tests/TLSProtocolTests.cpp and tests/TelnetProtocolTests.cpp (GPL v3).
 
 #include <unity.h>
 
@@ -34,15 +35,23 @@
 
 #include <arpa/inet.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <esp_crt_bundle.h>
+#include <esp_tls.h>
+#include <fnSystem.h>
+
 #include "../../../lib/network-protocol/SSH.h"
 #include "../../../lib/network-protocol/TCP.h"
+#include "../../../lib/network-protocol/TLS.h"
 #include "../../../lib/network-protocol/Telnet.h"
 #include "../../../lib/network-protocol/UDP.h"
 #include "../../../lib/network-protocol/status_error_codes.h"
+
+MlStubSystem fnSystem;
 
 static const uint8_t TRANSLATE_NONE = 0;
 static const uint8_t TRANSLATE_PETSCII = 4;
@@ -143,6 +152,81 @@ int ssh_channel_write(ssh_channel c, const void *data, uint32_t len)
 }
 }
 
+// ---------------------------------------------------------------- esp-tls
+
+struct esp_tls { int fd; };
+
+static struct
+{
+    int sessions; // allocated and not freed
+    int attempts;
+    std::string host;
+    bool checks_certificate, sends_name;
+    int timeout_ms;
+    bool refuse; // the handshake fails
+    bool half_a_record; // the rest of it has not arrived
+} tls;
+
+esp_err_t esp_crt_bundle_attach(void *) { return ESP_OK; }
+
+esp_tls_t *esp_tls_init()
+{
+    tls.sessions++;
+    return new esp_tls{-1};
+}
+
+int esp_tls_conn_new_sync(const char *hostname, int hostlen, int port, const esp_tls_cfg_t *cfg, esp_tls_t *t)
+{
+    tls.attempts++;
+    tls.host = std::string(hostname, hostlen);
+    tls.checks_certificate = cfg->crt_bundle_attach == esp_crt_bundle_attach;
+    tls.sends_name = !cfg->skip_common_name;
+    tls.timeout_ms = cfg->timeout_ms;
+
+    struct sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // whatever the name
+    addr.sin_port = htons(port);
+    t->fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (connect(t->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || tls.refuse)
+        return -1;
+    return 1;
+}
+
+esp_err_t esp_tls_get_conn_sockfd(esp_tls_t *t, int *sockfd)
+{
+    *sockfd = t->fd;
+    return ESP_OK;
+}
+
+// Reads and writes would wait here on a blocking socket, as mbedTLS does.
+static void check_nonblocking(esp_tls_t *t) { TEST_ASSERT_TRUE(fcntl(t->fd, F_GETFL, 0) & O_NONBLOCK); }
+
+ssize_t esp_tls_conn_read(esp_tls_t *t, void *data, size_t datalen)
+{
+    check_nonblocking(t);
+    if (tls.half_a_record)
+        return ESP_TLS_ERR_SSL_WANT_READ;
+    ssize_t n = recv(t->fd, data, datalen, 0);
+    return n >= 0 ? n : errno == EAGAIN ? ESP_TLS_ERR_SSL_WANT_READ : -0x50;
+}
+
+ssize_t esp_tls_conn_write(esp_tls_t *t, const void *data, size_t datalen)
+{
+    check_nonblocking(t);
+    ssize_t n = send(t->fd, data, datalen, MSG_NOSIGNAL);
+    return n >= 0 ? n : errno == EAGAIN ? ESP_TLS_ERR_SSL_WANT_WRITE : -0x50;
+}
+
+int esp_tls_conn_destroy(esp_tls_t *t)
+{
+    if (t->fd >= 0)
+        ::close(t->fd);
+    delete t;
+    tls.sessions--;
+    return 0;
+}
+
 // ---------------------------------------------------------------- helpers
 
 static int loopback_socket(int type, uint16_t &port)
@@ -222,12 +306,12 @@ struct Connection : Channel<P>
 {
     int listener, peer;
 
-    Connection(const char *scheme, uint8_t translation = TRANSLATE_NONE)
+    Connection(const char *scheme, uint8_t translation = TRANSLATE_NONE, const char *rest = "/", const char *host = "127.0.0.1")
     {
         uint16_t port;
         listener = loopback_socket(SOCK_STREAM, port);
         TEST_ASSERT_EQUAL(0, listen(listener, 1));
-        TEST_ASSERT_FALSE(this->open(std::string(scheme) + "://127.0.0.1:" + std::to_string(port) + "/", translation));
+        TEST_ASSERT_FALSE(this->open(std::string(scheme) + "://" + host + ":" + std::to_string(port) + rest, translation));
         peer = accept(listener, nullptr, nullptr);
     }
 
@@ -247,6 +331,17 @@ struct Connection : Channel<P>
 struct Tcp : Connection<NetworkProtocolTCP>
 {
     Tcp(uint8_t translation = TRANSLATE_NONE) : Connection("TCP", translation) {}
+};
+
+struct Tls : Connection<NetworkProtocolTLS>
+{
+    Tls(uint8_t translation = TRANSLATE_NONE, const char *rest = "/", const char *host = "host.example")
+        : Connection("TLS", translation, rest, host) {}
+
+    void hang_up()
+    {
+        shutdown(peer, SHUT_RDWR);
+    }
 };
 
 struct Telnet : Connection<NetworkProtocolTELNET>
@@ -279,6 +374,7 @@ void setUp()
     send_limit = -1;
     send_errno = EAGAIN;
     ssh = {};
+    tls = {};
     errno = 0;
 }
 void tearDown() {}
@@ -405,6 +501,173 @@ void test_port_that_is_not_a_number_is_zero()
     }
     url->port = "65535";
     TEST_ASSERT_EQUAL(65535, url->getPort());
+}
+
+// ---------------------------------------------------------------- TLS
+
+void test_tls_checks_the_certificate_unless_told_not_to()
+{
+    {
+        Tls c;
+        ASSERT_STR("host.example", tls.host);
+        TEST_ASSERT_TRUE(tls.checks_certificate);
+        TEST_ASSERT_TRUE(tls.sends_name);
+        TEST_ASSERT_EQUAL(10000, tls.timeout_ms);
+    }
+    {
+        Tls c(TRANSLATE_NONE, "?verify=1");
+        TEST_ASSERT_TRUE(tls.checks_certificate);
+    }
+    for (const char *rest : {"?verify=0", "/?verify=0"})
+    {
+        Tls c(TRANSLATE_NONE, rest);
+        TEST_ASSERT_FALSE(tls.checks_certificate);
+        TEST_ASSERT_TRUE(tls.sends_name);
+    }
+    TEST_ASSERT_EQUAL(0, tls.sessions);
+}
+
+void test_tls_sends_no_name_for_an_unchecked_address()
+{
+    {
+        Tls c(TRANSLATE_NONE, "?verify=0", "127.0.0.1");
+        TEST_ASSERT_FALSE(tls.sends_name);
+    }
+    {
+        Tls c(TRANSLATE_NONE, "/", "127.0.0.1"); // the certificate has to name it
+        TEST_ASSERT_TRUE(tls.sends_name);
+    }
+}
+
+void test_tls_needs_a_host_and_a_port()
+{
+    for (const char *bad : {"TLS://host/", "TLS://:443/", "TLS://host:abc/", "TLS:///"})
+    {
+        Channel<NetworkProtocolTLS> c;
+        TEST_ASSERT_TRUE_MESSAGE(c.open(bad), bad);
+        TEST_ASSERT_EQUAL_MESSAGE(NETWORK_ERROR_INVALID_DEVICESPEC, c.protocol.error, bad);
+    }
+    TEST_ASSERT_EQUAL(0, tls.attempts);
+}
+
+void test_tls_failed_handshake_fails_the_open_and_frees()
+{
+    uint16_t port;
+    int listener = loopback_socket(SOCK_STREAM, port);
+    listen(listener, 1);
+    tls.refuse = true;
+    Channel<NetworkProtocolTLS> c;
+    TEST_ASSERT_TRUE(c.open("TLS://host:" + std::to_string(port) + "/"));
+    TEST_ASSERT_EQUAL(NETWORK_ERROR_CONNECTION_REFUSED, c.protocol.error);
+    TEST_ASSERT_EQUAL(1, tls.attempts);
+    TEST_ASSERT_EQUAL(0, tls.sessions);
+    TEST_ASSERT_TRUE(c.write("X"));
+    TEST_ASSERT_EQUAL(NETWORK_ERROR_NOT_CONNECTED, c.protocol.error);
+    ::close(listener);
+}
+
+void test_tls_reads_and_writes()
+{
+    Tls c;
+    TEST_ASSERT_FALSE(c.write("GET\r\n"));
+    ASSERT_STR("GET\r\n", drain(c.peer));
+    TEST_ASSERT_TRUE(c.protocol.read(10)); // no answer yet
+    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+
+    c.say("HELLO");
+    TEST_ASSERT_FALSE(c.protocol.read(3));
+    ASSERT_STR("HEL", c.rx);
+    c.rx.clear();
+    NetworkStatus status = {};
+    c.protocol.status(&status);
+    TEST_ASSERT_EQUAL(2, status.rxBytesWaiting);
+    TEST_ASSERT_TRUE(status.connected);
+    TEST_ASSERT_FALSE(c.protocol.read(10));
+    ASSERT_STR("LO", c.rx);
+    TEST_ASSERT_EQUAL(1, c.error());
+}
+
+void test_tls_half_a_record_does_not_end_the_session()
+{
+    Tls c;
+    c.say("HELLO");
+    tls.half_a_record = true;
+    TEST_ASSERT_TRUE(c.protocol.read(5));
+    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    tls.half_a_record = false;
+    TEST_ASSERT_FALSE(c.protocol.read(5));
+    ASSERT_STR("HELLO", c.rx);
+}
+
+void test_tls_everything_sent_before_a_close_is_read()
+{
+    std::string sent, got;
+    for (int i = 0; i < 5000; i++)
+        sent += 'A' + i % 26;
+    Tls c;
+    c.say(sent);
+    c.hang_up();
+    // As iecNetwork::receive() does it
+    NetworkStatus status = {};
+    for (c.protocol.status(&status); status.rxBytesWaiting > 0; c.protocol.status(&status))
+    {
+        TEST_ASSERT_FALSE(c.protocol.read(std::min<int>(status.rxBytesWaiting, 2048)));
+        got += c.rx;
+        c.rx.clear();
+    }
+    TEST_ASSERT_EQUAL(sent.size(), got.size());
+    TEST_ASSERT_TRUE(sent == got);
+    TEST_ASSERT_FALSE(status.connected);
+    TEST_ASSERT_EQUAL(136, status.error);
+    TEST_ASSERT_TRUE(c.protocol.read(1));
+    TEST_ASSERT_EQUAL(NETWORK_ERROR_NOT_CONNECTED, c.protocol.error);
+    TEST_ASSERT_EQUAL(0, tls.sessions);
+}
+
+void test_tls_short_write_is_an_error_and_not_sent_again()
+{
+    Tls c;
+    send_limit = 4;
+    TEST_ASSERT_TRUE(c.write("BBBBBBBBBB"));
+    TEST_ASSERT_EQUAL(NETWORK_ERROR_SOCKET_TIMEOUT, c.error());
+    send_limit = -1;
+    TEST_ASSERT_FALSE(c.write("Z"));
+    ASSERT_STR("BBBBZ", drain(c.peer));
+
+    send_limit = 0;
+    send_errno = ECONNRESET;
+    TEST_ASSERT_TRUE(c.write("B"));
+    TEST_ASSERT_EQUAL(NETWORK_ERROR_CONNECTION_RESET, c.protocol.error);
+    TEST_ASSERT_EQUAL(0, c.tx.size());
+}
+
+void test_tls_petscii_is_translated_once()
+{
+    Tls c(TRANSLATE_PETSCII);
+    c.say("\xC1" "B");
+    TEST_ASSERT_EQUAL(1, c.error());
+    TEST_ASSERT_FALSE(c.protocol.read(2));
+    ASSERT_STR("Ab", c.rx);
+}
+
+void test_tls_never_listens()
+{
+    Tls c;
+    for (char command : {'A', 'c'})
+    {
+        TEST_ASSERT_TRUE(c.special(command));
+        TEST_ASSERT_EQUAL(NETWORK_ERROR_SERVER_NOT_RUNNING, c.protocol.error);
+    }
+}
+
+void test_tls_close_ends_the_session()
+{
+    Tls c;
+    TEST_ASSERT_FALSE(c.protocol.close());
+    TEST_ASSERT_EQUAL(0, tls.sessions);
+    char byte;
+    TEST_ASSERT_TRUE(readable(c.peer));
+    TEST_ASSERT_EQUAL(0, recv(c.peer, &byte, 1, 0));
 }
 
 // ---------------------------------------------------------------- TELNET
@@ -601,6 +864,17 @@ int main()
     RUN_TEST(test_tcp_close_client_without_a_server_is_an_error);
     RUN_TEST(test_tcp_listener_needs_a_port_number);
     RUN_TEST(test_port_that_is_not_a_number_is_zero);
+    RUN_TEST(test_tls_checks_the_certificate_unless_told_not_to);
+    RUN_TEST(test_tls_sends_no_name_for_an_unchecked_address);
+    RUN_TEST(test_tls_needs_a_host_and_a_port);
+    RUN_TEST(test_tls_failed_handshake_fails_the_open_and_frees);
+    RUN_TEST(test_tls_reads_and_writes);
+    RUN_TEST(test_tls_half_a_record_does_not_end_the_session);
+    RUN_TEST(test_tls_everything_sent_before_a_close_is_read);
+    RUN_TEST(test_tls_short_write_is_an_error_and_not_sent_again);
+    RUN_TEST(test_tls_petscii_is_translated_once);
+    RUN_TEST(test_tls_never_listens);
+    RUN_TEST(test_tls_close_ends_the_session);
     RUN_TEST(test_telnet_read_takes_only_what_arrived);
     RUN_TEST(test_telnet_channels_do_not_share_a_parser);
     RUN_TEST(test_telnet_short_write_is_an_error_and_not_sent_again);

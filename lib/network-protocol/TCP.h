@@ -133,7 +133,12 @@ protected:
      * @param status pointer to destination NetworkStatus object
      */
     void status_client(NetworkStatus* status);
-    
+
+    // The connected client. TLS overrides these to use its own; none may wait for the peer.
+    virtual bool client_connected();
+    virtual size_t client_available();
+    virtual int client_read(uint8_t *buf, size_t size);
+    virtual size_t client_write(const uint8_t *buf, size_t size);
 };
 
 #endif /* NETWORKPROTOCOL_TCP */

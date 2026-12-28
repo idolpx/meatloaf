@@ -29,6 +29,7 @@
 #include "../../../lib/utils/cbuf.cpp"
 #include "../../../lib/tcpip/fnDNS.cpp"
 #include "../../../lib/tcpip/fnTcpClient.cpp"
+#include "../../../lib/tcpip/fnTcpClientSecure.cpp"
 #include "../../../lib/tcpip/fnTcpServer.cpp"
 #include "../../../lib/tcpip/fnUDP.cpp"
 extern "C" {
@@ -38,6 +39,7 @@ extern "C" {
 
 #include "../../../lib/network-protocol/Protocol.cpp"
 #include "../../../lib/network-protocol/TCP.cpp"
+#include "../../../lib/network-protocol/TLS.cpp"
 #include "../../../lib/network-protocol/Telnet.cpp"
 #include "../../../lib/network-protocol/UDP.cpp"
 #include "../../../lib/network-protocol/SSH.cpp"
