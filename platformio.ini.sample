@@ -361,6 +361,11 @@ build_flags =
     -I lib/network-protocol
     -I lib/fnjson
     -I lib/display
+    ; test_n_http: the HTTP client, and stubs for the ESP-IDF headers it names
+    -I lib/http
+    -I lib/fn_esp_http_client
+    -I lib/webdav
+    -I test/native/test_n_http/host
     -I test/native/test_archive_extract/host
     -include test/native/test_archive_extract/host/host_posix_compat.h
     ;-lgcov
