@@ -17,10 +17,10 @@ The work has two parts:
   against a fresh build of the layer tip with the current `platformio.ini` (parent
   4,724,125 B Flash and 104,300 B RAM for the component branches; 4,724,389 B Flash and
   104,300 B RAM for central-os). Each was measured on its own release build. Detail files
-  are in this folder. The 23 applied branches branch from the layer tip `d180e8f9` on
-  `main`. Six newer branches on current `main` (`dadfa9dd`) are ready but not applied:
+  are in this folder. The 29 applied branches branch from the layer tip `d180e8f9` on
+  `main` (23 branches) or from current `main` (`dadfa9dd`, six newer branches:
   `opt/nlohmann`, `opt/hagl`, `opt/hagl_esp_mipi`, `opt/libiscsi`, `opt/retropixels` and
-  `opt/esp32-I2Cbus`. Six branches still have no commit: ArduinoJson, hagl_hal, lzma,
+  `opt/esp32-I2Cbus`). Six branches still have no commit: ArduinoJson, hagl_hal, lzma,
   openai, st7789 and tjpgd3; lzma, openai, st7789 and tjpgd3 are not linked in the
   reference image.
 
@@ -188,16 +188,16 @@ were not flashed to hardware.
   check and [led_strip.md](led_strip.md) for the LED check. The other branches were not
   flashed to hardware.
 
-## Remaining component branches (not yet applied)
+## Remaining component branches (applied)
 
-These six branches are based on current `main` (`dadfa9dd`) and are not applied to `main`
-yet. A fresh base release build of `dadfa9dd` measured 4,284,717 B Flash, 102,212 B RAM
-and 35 warnings. The combined release build of all six branches measured 4,241,525 B Flash
-(−43,192 B), 102,204 B RAM (−8 B) and the same 35 warnings.
+These six branches are based on `dadfa9dd` and are applied on `main`. A fresh base release
+build of `dadfa9dd` measured 4,284,717 B Flash, 102,212 B RAM and 35 warnings. The
+combined release build of all six branches measured 4,239,989 B Flash (−44,728 B),
+102,212 B RAM (unchanged) and the same 35 warnings.
 
 | Component | Branch | Change | Flash delta | Detail |
 | --- | --- | --- | ---: | --- |
-| nlohmann | `opt/nlohmann` | all device JSON uses `psram_json`, `lib/config-ml` built with `-Os` | −43,192 B | [nlohmann.md](nlohmann.md) |
+| nlohmann | `opt/nlohmann` | all device JSON uses `psram_json`, `lib/config-ml` built with `-Os` | −44,728 B | [nlohmann.md](nlohmann.md) |
 | hagl | `opt/hagl` | component built with `-Os` | 0 B in reference | [hagl.md](hagl.md) |
 | hagl_esp_mipi | `opt/hagl_esp_mipi` | component built with `-Os` | 0 B in reference | [hagl_esp_mipi.md](hagl_esp_mipi.md) |
 | libiscsi | `opt/libiscsi` | component built with `-Os` | 0 B in reference | [libiscsi.md](libiscsi.md) |

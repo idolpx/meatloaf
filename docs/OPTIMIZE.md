@@ -233,10 +233,10 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `components/liblzma` | 21,077 | |
 | `components/bzip2` | 15,482 | |
 
-Thirty-five `opt/<name>` branches exist. The 23 applied branches branch from the layer tip
-`d180e8f9` and are applied on `main`. Six newer branches (nlohmann, hagl, hagl_esp_mipi,
-libiscsi, retropixels, esp32-I2Cbus) branch from `dadfa9dd` and are not applied yet;
-`opt/nlohmann` cuts 43,192 B Flash and 8 B RAM in the reference build, while the other five
+Thirty-five `opt/<name>` branches exist. The 29 applied branches are applied on `main`:
+23 branch from the layer tip `d180e8f9`, and six newer branches (nlohmann, hagl,
+hagl_esp_mipi, libiscsi, retropixels, esp32-I2Cbus) branch from `dadfa9dd`. `opt/nlohmann`
+cuts 44,728 B Flash in the reference build and does not change RAM, while the other five
 cover components that are off in the reference build. Six branches still have no commit:
 ArduinoJson, hagl_hal, lzma, openai, st7789 and tjpgd3; lzma, openai, st7789 and tjpgd3 are
 not linked in the reference image. See [docs/optimize/README.md](optimize/README.md).
