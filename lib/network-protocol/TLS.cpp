@@ -1,20 +1,3 @@
-// Meatloaf - A Commodore 64/128 multi-device emulator
-// https://github.com/idolpx/meatloaf
-// Copyright(C) 2026 James Johnston
-//
-// Meatloaf is free software : you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Meatloaf is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
-
 // TLS client socket adapter; reads, writes and status come from
 // NetworkProtocolTCP. Ported from FujiNet's lib/network-protocol/TLS.cpp (GPL v3).
 
@@ -25,16 +8,16 @@
 
 #define TLS_CONNECT_TIMEOUT_MS 10000
 
-bool NetworkProtocolTLS::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTLS::open(PeoplesUrlParser *urlParser, fileAccessMode_t access, netProtoTranslation_t translation)
 {
     // TCP's open would listen or connect a plain socket.
-    NetworkProtocol::open(urlParser, cmdFrame);
+    NetworkProtocol::open(urlParser, access, translation);
 
     // Client only, and no default port: TLS services share no common one.
     if (urlParser->host.empty() || urlParser->getPort() == 0)
     {
-        error = NETWORK_ERROR_INVALID_DEVICESPEC;
-        return true;
+        error = NDEV_STATUS::INVALID_DEVICESPEC;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     if (urlParser->queryParam("verify") == "0")
@@ -44,18 +27,18 @@ bool NetworkProtocolTLS::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
 
     if (!_client.connect(urlParser->host, urlParser->getPort(), TLS_CONNECT_TIMEOUT_MS))
     {
-        error = NETWORK_ERROR_CONNECTION_REFUSED;
-        return true;
+        error = NDEV_STATUS::CONNECTION_REFUSED;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolTLS::close()
+fujiError_t NetworkProtocolTLS::close()
 {
     NetworkProtocolTCP::close();
     _client.stop();
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 bool NetworkProtocolTLS::client_connected()

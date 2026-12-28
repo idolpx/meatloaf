@@ -58,12 +58,6 @@ using namespace std;
 #endif
 
 
-#define TRANSLATION_MODE_NONE 0
-#define TRANSLATION_MODE_CR 1
-#define TRANSLATION_MODE_LF 2
-#define TRANSLATION_MODE_CRLF 3
-#define TRANSLATION_MODE_PETSCII 4
-
 /**
  * ctor - Initialize network protocol object.
  * @param rx_buf pointer to receive buffer
@@ -80,7 +74,7 @@ NetworkProtocol::NetworkProtocol(std::string *rx_buf,
     receiveBuffer = rx_buf;
     transmitBuffer = tx_buf;
     specialBuffer = sp_buf;
-    error = 1;
+    error = NDEV_STATUS::SUCCESS;
     login = password = nullptr;
 }
 
@@ -103,42 +97,37 @@ NetworkProtocol::~NetworkProtocol()
 /**
  * @brief Open connection to the protocol using URL
  * @param urlParser The URL object passed in to open.
- * @param cmdFrame The command frame to extract aux1/aux2/etc.
+ * @param access The access mode (aux1).
+ * @param translation The translation mode (aux2).
  */
-bool NetworkProtocol::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocol::open(PeoplesUrlParser *urlParser, fileAccessMode_t access, netProtoTranslation_t translation)
 {
-    // Set translation mode, Bits 0-1 of aux2
-    translation_mode = cmdFrame->aux2 & 0x7F; // we now have more xlation modes.
-
-    // Persist aux1/aux2 values for later.
-    aux1_open = cmdFrame->aux1;
-    aux2_open = cmdFrame->aux2;
+    NetworkProtocol::set_open_params(access, translation);
 
     opened_url = urlParser;
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-void NetworkProtocol::set_open_params(uint8_t p1, uint8_t p2)
+void NetworkProtocol::set_open_params(fileAccessMode_t access, netProtoTranslation_t translation)
 {
-    aux1_open = p1;
-    aux2_open = p2;
-    translation_mode = p2 & 0x7F;
+    // Bit 7 selects the long directory format.
+    translation_mode = (netProtoTranslation_t)((uint8_t)translation & 0x7F);
 #ifdef VERBOSE_PROTOCOL
-    Debug_printf("Changed open params to aux1_open = %d, aux2_open = %d. Set translation_mode to %d\r\n", p1, p2, translation_mode);
+    Debug_printf("Changed open params to access = %d, translation = %d. Set translation_mode to %d\r\n", (int)access, (int)translation, (int)translation_mode);
 #endif
 }
 
-bool NetworkProtocol::perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocol::perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    error = NETWORK_ERROR_NOT_IMPLEMENTED;
-    return true;
+    error = NDEV_STATUS::NOT_IMPLEMENTED;
+    return FUJI_ERROR::UNSPECIFIED;
 }
 
 /**
  * @brief Close connection to the protocol.
  */
-bool NetworkProtocol::close()
+fujiError_t NetworkProtocol::close()
 {
     if (!transmitBuffer->empty())
         write(transmitBuffer->length());
@@ -150,52 +139,52 @@ bool NetworkProtocol::close()
     transmitBuffer->shrink_to_fit();
     specialBuffer->shrink_to_fit();
     
-    error = 1;
-    return false;
+    error = NDEV_STATUS::SUCCESS;
+    return FUJI_ERROR::NONE;
 }
 
 /**
  * @brief Read len bytes into receiveBuffer, If protocol times out, the buffer should be null padded to length.
  * @param len Number of bytes to read.
- * @return error flag. FALSE if successful, TRUE if error.
+ * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
  */
-bool NetworkProtocol::read(unsigned short len)
+fujiError_t NetworkProtocol::read(unsigned short len)
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocol::read(%u)\r\n", len);
 #endif
     translate_receive_buffer();
-    error = 1;
-    return false;
+    error = NDEV_STATUS::SUCCESS;
+    return FUJI_ERROR::NONE;
 }
 
 /**
  * @brief Write len bytes from tx_buf to protocol.
  * @param len The # of bytes to transmit, len should not be larger than buffer.
- * @return error flag. FALSE if successful, TRUE if error.
+ * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
  */
-bool NetworkProtocol::write(unsigned short len)
+fujiError_t NetworkProtocol::write(unsigned short len)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 /**
  * @brief Return protocol status information in provided NetworkStatus object.
  * @param status a pointer to a NetworkStatus object to receive status information
  * @param rx_buf a pointer to the receive buffer (to call read())
- * @return error flag. FALSE if successful, TRUE if error.
+ * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
  */
-bool NetworkProtocol::status(NetworkStatus *status)
+fujiError_t NetworkProtocol::status(NetworkStatus *status)
 {
     if (fromInterrupt)   
-        return false;
+        return FUJI_ERROR::NONE;
  
     if (!is_write && receiveBuffer->length() == 0 && status->rxBytesWaiting > 0)
         read(status->rxBytesWaiting);
 
     status->rxBytesWaiting = receiveBuffer->length();
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 /**
@@ -207,9 +196,9 @@ bool NetworkProtocol::status(NetworkStatus *status)
 void NetworkProtocol::translate_receive_buffer()
 {
 #ifdef VERBOSE_PROTOCOL
-    Debug_printf("#### Translating receive buffer, mode: %u\r\n", translation_mode);
+    Debug_printf("#### Translating receive buffer, mode: %u\r\n", (unsigned)translation_mode);
 #endif
-    if (translation_mode == 0)
+    if (translation_mode == NETPROTO_TRANS::NONE)
         return;
 
     #ifdef BUILD_ATARI
@@ -220,27 +209,29 @@ void NetworkProtocol::translate_receive_buffer()
 
     switch (translation_mode)
     {
-    case TRANSLATION_MODE_CR:
+    case NETPROTO_TRANS::CR:
         replace(receiveBuffer->begin(), receiveBuffer->end(), ASCII_CR, EOL);
         break;
-    case TRANSLATION_MODE_LF:
+    case NETPROTO_TRANS::LF:
         replace(receiveBuffer->begin(), receiveBuffer->end(), ASCII_LF, EOL);
         break;
-    case TRANSLATION_MODE_CRLF:
+    case NETPROTO_TRANS::CRLF:
     #ifndef BUILD_APPLE
         // With Apple2, we would be translating CR to CR; a waste of CPU
         replace(receiveBuffer->begin(), receiveBuffer->end(), ASCII_CR, EOL);
     #endif
         break;
-    case TRANSLATION_MODE_PETSCII:
+    case NETPROTO_TRANS::PETSCII:
 #ifdef VERBOSE_PROTOCOL
         Debug_printf("!!! PETSCII !!!\r\n");
 #endif
         *receiveBuffer = mstr::toUTF8(*receiveBuffer);
         break;
+    default:
+        break;
     }
 
-    if (translation_mode == TRANSLATION_MODE_CRLF)
+    if (translation_mode == NETPROTO_TRANS::CRLF)
         receiveBuffer->erase(std::remove(receiveBuffer->begin(), receiveBuffer->end(), '\n'), receiveBuffer->end());
 }
 
@@ -251,9 +242,9 @@ void NetworkProtocol::translate_receive_buffer()
 unsigned short NetworkProtocol::translate_transmit_buffer()
 {
 #ifdef VERBOSE_PROTOCOL
-    Debug_printf("#### Translating transmit buffer, mode: %u\r\n", translation_mode);
+    Debug_printf("#### Translating transmit buffer, mode: %u\r\n", (unsigned)translation_mode);
 #endif
-    if (translation_mode == 0)
+    if (translation_mode == NETPROTO_TRANS::NONE)
         return transmitBuffer->length();
 
     #ifdef BUILD_ATARI
@@ -264,17 +255,19 @@ unsigned short NetworkProtocol::translate_transmit_buffer()
 
     switch (translation_mode)
     {
-    case TRANSLATION_MODE_CR:
+    case NETPROTO_TRANS::CR:
         util_replaceAll(*transmitBuffer, STR_EOL, STR_ASCII_CR);
         break;
-    case TRANSLATION_MODE_LF:
+    case NETPROTO_TRANS::LF:
         util_replaceAll(*transmitBuffer, STR_EOL, STR_ASCII_LF);
         break;
-    case TRANSLATION_MODE_CRLF:
+    case NETPROTO_TRANS::CRLF:
         util_replaceAll(*transmitBuffer, STR_EOL, STR_ASCII_CRLF);
         break;
-    case TRANSLATION_MODE_PETSCII:
+    case NETPROTO_TRANS::PETSCII:
         *transmitBuffer = mstr::toUTF8(*transmitBuffer);
+        break;
+    default:
         break;
     }
 
@@ -291,62 +284,62 @@ void NetworkProtocol::errno_to_error()
     {
 #if defined(_WIN32)
     case WSAEWOULDBLOCK:
-        error = 1; // This is okay.
+        error = NDEV_STATUS::SUCCESS; // This is okay.
         compat_setsockerr(0); // Short circuit and say it's okay.
     case WSAEADDRINUSE:
-        error = NETWORK_ERROR_ADDRESS_IN_USE;
+        error = NDEV_STATUS::ADDRESS_IN_USE;
         break;
     case WSAEINPROGRESS:
     case WSAEALREADY:
-        error = NETWORK_ERROR_CONNECTION_ALREADY_IN_PROGRESS;
+        error = NDEV_STATUS::CONNECTION_ALREADY_IN_PROGRESS;
         break;
     case WSAECONNRESET:
-        error = NETWORK_ERROR_CONNECTION_RESET;
+        error = NDEV_STATUS::CONNECTION_RESET;
         break;
     case WSAECONNREFUSED:
-        error = NETWORK_ERROR_CONNECTION_REFUSED;
+        error = NDEV_STATUS::CONNECTION_REFUSED;
         break;
     case WSAENETUNREACH:
-        error = NETWORK_ERROR_NETWORK_UNREACHABLE;
+        error = NDEV_STATUS::NETWORK_UNREACHABLE;
         break;
     case WSAETIMEDOUT:
-        error = NETWORK_ERROR_SOCKET_TIMEOUT;
+        error = NDEV_STATUS::SOCKET_TIMEOUT;
         break;
     case WSAENETDOWN:
-        error = NETWORK_ERROR_NETWORK_DOWN;
+        error = NDEV_STATUS::NETWORK_DOWN;
         break;
 #else
     case EAGAIN:
-        error = 1; // This is okay.
+        error = NDEV_STATUS::SUCCESS; // This is okay.
         compat_setsockerr(0); // Short circuit and say it's okay.
         break;
     case EADDRINUSE:
-        error = NETWORK_ERROR_ADDRESS_IN_USE;
+        error = NDEV_STATUS::ADDRESS_IN_USE;
         break;
     case EINPROGRESS:
-        error = NETWORK_ERROR_CONNECTION_ALREADY_IN_PROGRESS;
+        error = NDEV_STATUS::CONNECTION_ALREADY_IN_PROGRESS;
         break;
     case ECONNRESET:
-        error = NETWORK_ERROR_CONNECTION_RESET;
+        error = NDEV_STATUS::CONNECTION_RESET;
         break;
     case ECONNREFUSED:
-        error = NETWORK_ERROR_CONNECTION_REFUSED;
+        error = NDEV_STATUS::CONNECTION_REFUSED;
         break;
     case ENETUNREACH:
-        error = NETWORK_ERROR_NETWORK_UNREACHABLE;
+        error = NDEV_STATUS::NETWORK_UNREACHABLE;
         break;
     case ETIMEDOUT:
-        error = NETWORK_ERROR_SOCKET_TIMEOUT;
+        error = NDEV_STATUS::SOCKET_TIMEOUT;
         break;
     case ENETDOWN:
-        error = NETWORK_ERROR_NETWORK_DOWN;
+        error = NDEV_STATUS::NETWORK_DOWN;
         break;
 #endif
     default:
 #ifdef VERBOSE_PROTOCOL
         Debug_printf("errno_to_error() - Uncaught errno = %u, returning 144.\r\n", err);
 #endif
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
         break;
     }
 }

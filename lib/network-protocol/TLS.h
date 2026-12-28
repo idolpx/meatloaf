@@ -1,20 +1,3 @@
-// Meatloaf - A Commodore 64/128 multi-device emulator
-// https://github.com/idolpx/meatloaf
-// Copyright(C) 2026 James Johnston
-//
-// Meatloaf is free software : you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// Meatloaf is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
-
 // Network Protocol implementation for TLS client sockets (tls://). Ported from
 // FujiNet's lib/network-protocol/TLS.h (GPL v3).
 
@@ -33,11 +16,11 @@ public:
 
     /**
      * @brief Connect to host:port; ?verify=0 skips the certificate check.
-     * @return error flag. FALSE if successful, TRUE if error.
+     * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
      */
-    bool open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame) override;
+    fujiError_t open(PeoplesUrlParser *urlParser, fileAccessMode_t access, netProtoTranslation_t translation) override;
 
-    bool close() override;
+    fujiError_t close() override;
 
 protected:
     fnTcpClientSecure _client;

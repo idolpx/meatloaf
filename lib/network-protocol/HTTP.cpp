@@ -63,26 +63,26 @@ uint8_t NetworkProtocolHTTP::special_inquiry(uint8_t cmd)
     switch (cmd)
     {
     case 'M':
-        return (aux1_open > 8 ? 0x00 : 0xFF);
+        return (streamMode != ACCESS_MODE::INVALID && streamMode > ACCESS_MODE::WRITE ? 0x00 : 0xFF);
     default:
         return 0xFF;
     }
 }
 
-bool NetworkProtocolHTTP::special_00(cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolHTTP::special_00(cmdFrame_t *cmdFrame)
 {
     switch (cmdFrame->comnd)
     {
     case 'M':
         return special_set_channel_mode(cmdFrame);
     default:
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
-bool NetworkProtocolHTTP::special_set_channel_mode(cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolHTTP::special_set_channel_mode(cmdFrame_t *cmdFrame)
 {
-    bool err = false;
+    fujiError_t err = FUJI_ERROR::NONE;
 
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::special_set_channel_mode(%u)\r\n", httpChannelMode);
@@ -111,56 +111,56 @@ bool NetworkProtocolHTTP::special_set_channel_mode(cmdFrame_t *cmdFrame)
         httpChannelMode = SEND_POST_DATA;
         break;
     default:
-        error = NETWORK_ERROR_INVALID_COMMAND;
-        err = true;
+        error = NDEV_STATUS::INVALID_COMMAND;
+        err = FUJI_ERROR::UNSPECIFIED;
     }
 
     return err;
 }
 
-bool NetworkProtocolHTTP::open_file_handle()
+fujiError_t NetworkProtocolHTTP::open_file_handle()
 {
 #ifdef VERBOSE_PROTOCOL
-    Debug_printv("NetworkProtocolHTTP::open_file_handle() aux1[%d]\r\n", aux1_open);
+    Debug_printv("NetworkProtocolHTTP::open_file_handle() aux1[%d]\r\n", (int)streamMode);
 #endif
-    error = NETWORK_ERROR_SUCCESS;
+    error = NDEV_STATUS::SUCCESS;
 
-    switch (aux1_open)
+    switch ((httpMethod_t)streamMode)
     {
-    case PROTOCOL_OPEN_READ:        // GET with no headers, filename resolve
-    case PROTOCOL_OPEN_READWRITE:   // GET with ability to set headers, no filename resolve.
+    case HTTP_METHOD::GET:          // GET with no headers, filename resolve
+    case HTTP_METHOD::GET_H:        // GET with ability to set headers, no filename resolve.
         httpOpenMode = GET;
         break;
-    case PROTOCOL_OPEN_WRITE:       // WRITE, filename resolve, ignored if not found.
+    case HTTP_METHOD::PUT:          // WRITE, filename resolve, ignored if not found.
         httpOpenMode = PUT;
         break;
-    case PROTOCOL_OPEN_HTTP_DELETE: // DELETE with no headers
-    case PROTOCOL_OPEN_APPEND:      // DELETE with ability to set headers
+    case HTTP_METHOD::DELETE:       // DELETE with no headers
+    case HTTP_METHOD::DELETE_H:     // DELETE with ability to set headers
         httpOpenMode = DELETE;
         break;
-    case PROTOCOL_OPEN_HTTP_POST:   // POST can set headers, also no filename resolve
-    case PROTOCOL_OPEN_HTTP_PUT:    // PUT with ability to set headers, no filename resolve
+    case HTTP_METHOD::POST:         // POST can set headers, also no filename resolve
+    case HTTP_METHOD::PUT_H:        // PUT with ability to set headers, no filename resolve
         httpOpenMode = POST;
         break;
     default:
-        error = NETWORK_ERROR_NOT_IMPLEMENTED;
-        return true;
+        error = NDEV_STATUS::NOT_IMPLEMENTED;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     // This is set IF we came back through here via resolve().
     if (resultCode > 399)
     {
         fserror_to_error();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 // Bytes of a PROPFIND response to parse at a time
 #define DAV_READ_SIZE 2048
 
-bool NetworkProtocolHTTP::open_dir_handle()
+fujiError_t NetworkProtocolHTTP::open_dir_handle()
 {
     end_dir_response();
     webDAV.clear();
@@ -189,7 +189,7 @@ bool NetworkProtocolHTTP::open_dir_handle()
     {
         httpOpenMode = GET;
         http_transaction();
-        return false;
+        return FUJI_ERROR::NONE;
     }
 
     if (resultCode > 399)
@@ -198,7 +198,7 @@ bool NetworkProtocolHTTP::open_dir_handle()
         Debug_printf("Could not do PROPFIND. Result code %u\r\n", resultCode);
 #endif
         fserror_to_error();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     // Setup XML WebDAV parser
@@ -207,8 +207,8 @@ bool NetworkProtocolHTTP::open_dir_handle()
 #ifdef VERBOSE_PROTOCOL
         Debug_printf("Failed to setup parser.\r\n");
 #endif
-        error = NETWORK_ERROR_GENERAL;
-        return true;
+        error = NDEV_STATUS::GENERAL;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     // The C64 can stop to read for as long as it wants
@@ -222,13 +222,13 @@ bool NetworkProtocolHTTP::open_dir_handle()
     // others are read by read_dir_entry(), while the first ones are being sent
     while (dirReading && webDAV.entries.empty())
     {
-        if (read_dir_response())
-            return true;
+        if (read_dir_response() != FUJI_ERROR::NONE)
+            return FUJI_ERROR::UNSPECIFIED;
     }
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolHTTP::read_dir_response()
+fujiError_t NetworkProtocolHTTP::read_dir_response()
 {
     // read() sleeps until there is data and returns less than what was asked only
     // at the end. Do not poll available(): at the end of each chunk (2 KB with
@@ -242,9 +242,9 @@ bool NetworkProtocolHTTP::read_dir_response()
 #ifdef VERBOSE_PROTOCOL
         Debug_println("ERROR: could not read the PROPFIND response\r\n");
 #endif
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
         end_dir_response();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
     buf[len] = '\0'; // make buffer C string compatible for Debug_printf()
 
@@ -254,9 +254,9 @@ bool NetworkProtocolHTTP::read_dir_response()
 #ifdef VERBOSE_PROTOCOL
         Debug_printf("Could not parse buffer, returning 144\r\n");
 #endif
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
         end_dir_response();
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     if (len < DAV_READ_SIZE)
@@ -265,7 +265,7 @@ bool NetworkProtocolHTTP::read_dir_response()
         webDAV.parse(nullptr, 0, true);
         end_dir_response();
     }
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 void NetworkProtocolHTTP::end_dir_response(bool renew)
@@ -292,7 +292,7 @@ void NetworkProtocolHTTP::end_dir_response(bool renew)
     }
 }
 
-bool NetworkProtocolHTTP::mount(PeoplesUrlParser *url)
+fujiError_t NetworkProtocolHTTP::mount(PeoplesUrlParser *url)
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::mount(%s)\r\n", url->url.c_str());
@@ -317,13 +317,13 @@ bool NetworkProtocolHTTP::mount(PeoplesUrlParser *url)
 
     // fileSize = 65535;
 
-    if (aux1_open == 6)
+    if (streamMode == ACCESS_MODE::DIRECTORY)
     {
         util_replaceAll(url->path, "*.*", "");
         url->rebuildUrl();
     }
 
-    if (aux1_open == 4 || aux1_open == 8)
+    if (streamMode == ACCESS_MODE::READ || streamMode == ACCESS_MODE::WRITE)
     {
         // We are opening a file, URL encode the path.
         std::string encoded = mstr::urlEncode(url->path);
@@ -331,22 +331,22 @@ bool NetworkProtocolHTTP::mount(PeoplesUrlParser *url)
         url->rebuildUrl();
     }
 
-    return !client->begin(url->url);
+    return client->begin(url->url) ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolHTTP::umount()
+fujiError_t NetworkProtocolHTTP::umount()
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::umount()\r\n");
 #endif
 
     if (client == nullptr)
-        return false;
+        return FUJI_ERROR::NONE;
 
     delete client;
     client = nullptr;
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 void NetworkProtocolHTTP::fserror_to_error()
@@ -354,7 +354,7 @@ void NetworkProtocolHTTP::fserror_to_error()
     switch (resultCode)
     {
     case 901: // Fake HTTP status code indicating connection error
-        error = NETWORK_ERROR_NOT_CONNECTED;
+        error = NDEV_STATUS::NOT_CONNECTED;
         break;
     case 200:
     case 201:
@@ -366,27 +366,27 @@ void NetworkProtocolHTTP::fserror_to_error()
     case 207:
     case 208:
     case 226:
-        error = NETWORK_ERROR_SUCCESS;
+        error = NDEV_STATUS::SUCCESS;
         break;
     case 401: // Unauthorized
     case 402:
     case 403: // Forbidden
     case 407:
-        error = NETWORK_ERROR_INVALID_USERNAME_OR_PASSWORD;
+        error = NDEV_STATUS::INVALID_USERNAME_OR_PASSWORD;
         break;
     case 404:
     case 410:
-        error = NETWORK_ERROR_FILE_NOT_FOUND;
+        error = NDEV_STATUS::FILE_NOT_FOUND;
         break;
     case 405:
-        error = NETWORK_ERROR_NOT_IMPLEMENTED;
+        error = NDEV_STATUS::NOT_IMPLEMENTED;
         break;
     case 408:
-        error = NETWORK_ERROR_GENERAL_TIMEOUT;
+        error = NDEV_STATUS::GENERAL_TIMEOUT;
         break;
     case 423:
     case 451:
-        error = NETWORK_ERROR_ACCESS_DENIED;
+        error = NDEV_STATUS::ACCESS_DENIED;
         break;
     case 400: // Bad request
     case 406: // not acceptible
@@ -407,7 +407,7 @@ void NetworkProtocolHTTP::fserror_to_error()
     case 428:
     case 429:
     case 431:
-        error = NETWORK_ERROR_CLIENT_GENERAL;
+        error = NDEV_STATUS::CLIENT_GENERAL;
         break;
     case 500:
     case 501:
@@ -420,15 +420,15 @@ void NetworkProtocolHTTP::fserror_to_error()
     case 508:
     case 510:
     case 511:
-        error = NETWORK_ERROR_SERVER_GENERAL;
+        error = NDEV_STATUS::SERVER_GENERAL;
         break;
     default:
-        error = NETWORK_ERROR_GENERAL;
+        error = NDEV_STATUS::GENERAL;
         break;
     }
 }
 
-bool NetworkProtocolHTTP::status_file(NetworkStatus *status)
+fujiError_t NetworkProtocolHTTP::status_file(NetworkStatus *status)
 {
     // if (fromInterrupt == false)
     //     Debug_printf("Channel mode is %u\r\n", httpChannelMode);
@@ -436,8 +436,8 @@ bool NetworkProtocolHTTP::status_file(NetworkStatus *status)
     if (client == nullptr) {
         status->rxBytesWaiting = 0;
         status->connected = 0;
-        status->error = NETWORK_ERROR_GENERAL;
-        return true;
+        status->error = NDEV_STATUS::GENERAL;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     switch (httpChannelMode)
@@ -456,31 +456,31 @@ bool NetworkProtocolHTTP::status_file(NetworkStatus *status)
         status->rxBytesWaiting = available > 65535 ? 65535 : available;
         status->connected = client->is_transaction_done() ? 0 : 1;
 
-        if (available == 0 && client->is_transaction_done() && error == NETWORK_ERROR_SUCCESS)
-            status->error = NETWORK_ERROR_END_OF_FILE;
+        if (available == 0 && client->is_transaction_done() && error == NDEV_STATUS::SUCCESS)
+            status->error = NDEV_STATUS::END_OF_FILE;
         else
             status->error = error;
         // Debug_printf("NetworkProtocolHTTP::status_file DATA, available: %d, s.rxBW: %d, s.conn: %d, s.err: %d\r\n", available, status->rxBytesWaiting, status->connected, status->error);
-        return false;
+        return FUJI_ERROR::NONE;
     }
     case SET_HEADERS:
     case COLLECT_HEADERS:
     case SEND_POST_DATA:
         status->rxBytesWaiting = status->connected = 0;
-        status->error = NETWORK_ERROR_SUCCESS;
+        status->error = NDEV_STATUS::SUCCESS;
         // Debug_printf("NetworkProtocolHTTP::status_file SH/CH/SPD, s.rxBW: %d, s.conn: %d, s.err: %d\r\n", status->rxBytesWaiting, status->connected, status->error);
-        return false;
+        return FUJI_ERROR::NONE;
     case GET_HEADERS:
         if (resultCode == 0 && !is_put_unfinished())
             http_transaction();
         status->rxBytesWaiting = receiveBuffer->size() + (returned_header_cursor < returned_headers.size() ? returned_headers[returned_header_cursor].size() : 0);
         status->connected = 0; // so that we always ask in this mode.
-        status->error = status->rxBytesWaiting == 0 && error == NETWORK_ERROR_SUCCESS ? NETWORK_ERROR_END_OF_FILE : error;
+        status->error = status->rxBytesWaiting == 0 && error == NDEV_STATUS::SUCCESS ? NDEV_STATUS::END_OF_FILE : error;
         // Debug_printf("NetworkProtocolHTTP::status_file GH, s.rxBW: %d, s.conn: %d, s.err: %d\r\n", status->rxBytesWaiting, status->connected, status->error);
-        return false;
+        return FUJI_ERROR::NONE;
     default:
         Debug_printf("ERROR: Unknown httpChannelMode: %d\r\n", httpChannelMode);
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
@@ -488,23 +488,23 @@ bool NetworkProtocolHTTP::is_put_unfinished()
 {
     // A body written in DATA mode ends when the channel is closed. The one written
     // in SEND_POST_DATA mode ends when the channel is set back to DATA.
-    return (httpOpenMode == PUT || aux1_open == OPEN_MODE_HTTP_PUT_H) && (postData.empty() || putBodyInDataMode);
+    return (httpOpenMode == PUT || (httpMethod_t)streamMode == HTTP_METHOD::PUT_H) && (postData.empty() || putBodyInDataMode);
 }
 
-bool NetworkProtocolHTTP::read(unsigned short len)
+fujiError_t NetworkProtocolHTTP::read(unsigned short len)
 {
     if (httpChannelMode != GET_HEADERS)
         return NetworkProtocolFS::read(len);
 
     // Only the body is translated, not the CR at the end of a header
-    unsigned char mode = translation_mode;
-    translation_mode = 0;
-    bool err = NetworkProtocolFS::read(len);
+    netProtoTranslation_t mode = translation_mode;
+    translation_mode = NETPROTO_TRANS::NONE;
+    fujiError_t err = NetworkProtocolFS::read(len);
     translation_mode = mode;
     return err;
 }
 
-bool NetworkProtocolHTTP::read_file_handle(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::read_file_handle(uint8_t *buf, unsigned short len)
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::read_file_handle(%p,%u)\r\n", buf, len);
@@ -516,31 +516,31 @@ bool NetworkProtocolHTTP::read_file_handle(uint8_t *buf, unsigned short len)
     case COLLECT_HEADERS:
     case SET_HEADERS:
     case SEND_POST_DATA:
-        error = NETWORK_ERROR_WRITE_ONLY;
-        return true;
+        error = NDEV_STATUS::WRITE_ONLY;
+        return FUJI_ERROR::UNSPECIFIED;
     case GET_HEADERS:
         return read_file_handle_header(buf, len);
     default:
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
-bool NetworkProtocolHTTP::read_file_handle_header(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::read_file_handle_header(uint8_t *buf, unsigned short len)
 {
     if (returned_header_cursor >= returned_headers.size())
     {
-        error = NETWORK_ERROR_END_OF_FILE;
-        return true;
+        error = NDEV_STATUS::END_OF_FILE;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     const std::string &header = returned_headers[returned_header_cursor++];
     if (len > header.size())
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     memcpy(buf, header.data(), len);
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolHTTP::read_file_handle_data(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::read_file_handle_data(uint8_t *buf, unsigned short len)
 {
     int actual_len;
 
@@ -553,12 +553,12 @@ bool NetworkProtocolHTTP::read_file_handle_data(uint8_t *buf, unsigned short len
 
     actual_len = client->read(buf, len);
 
-    return len != actual_len;
+    return len == actual_len ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolHTTP::read_dir_entry(char *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::read_dir_entry(char *buf, unsigned short len)
 {
-    bool err = false;
+    fujiError_t err = FUJI_ERROR::NONE;
 
 #ifdef VERBOSE_WEBDAV // once per file
     Debug_printf("NetworkProtocolHTTP::read_dir_entry(%p,%u)\r\n", buf, len);
@@ -569,8 +569,8 @@ bool NetworkProtocolHTTP::read_dir_entry(char *buf, unsigned short len)
     {
         webDAV.entries.clear();
         dirEntryCursor = 0;
-        if (read_dir_response())
-            return true;
+        if (read_dir_response() != FUJI_ERROR::NONE)
+            return FUJI_ERROR::UNSPECIFIED;
     }
 
     if (dirEntryCursor < webDAV.entries.size())
@@ -587,14 +587,14 @@ bool NetworkProtocolHTTP::read_dir_entry(char *buf, unsigned short len)
     else
     {
         // EOF
-        error = NETWORK_ERROR_END_OF_FILE;
-        err = true;
+        error = NDEV_STATUS::END_OF_FILE;
+        err = FUJI_ERROR::UNSPECIFIED;
     }
 
     return err;
 }
 
-bool NetworkProtocolHTTP::close_file_handle()
+fujiError_t NetworkProtocolHTTP::close_file_handle()
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::close_file_Handle()\r\n");
@@ -602,26 +602,26 @@ bool NetworkProtocolHTTP::close_file_handle()
 
     if (client != nullptr)
     {
-        if (resultCode == 0 && (httpOpenMode == PUT || aux1_open == OPEN_MODE_HTTP_PUT_H))
+        if (resultCode == 0 && (httpOpenMode == PUT || (httpMethod_t)streamMode == HTTP_METHOD::PUT_H))
             http_transaction();
         client->close();
         fserror_to_error();
     }
 
-    return (error == 1 ? false : true);
+    return error == NDEV_STATUS::SUCCESS ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolHTTP::close_dir_handle()
+fujiError_t NetworkProtocolHTTP::close_dir_handle()
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::close_dir_handle()\r\n");
 #endif
     end_dir_response(); // it could be closed before the end
     webDAV.clear(); // release directory entries
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolHTTP::write_file_handle(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::write_file_handle(uint8_t *buf, unsigned short len)
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::write_file_handle(%p,%u)\r\n", buf, len);
@@ -638,19 +638,19 @@ bool NetworkProtocolHTTP::write_file_handle(uint8_t *buf, unsigned short len)
     case SEND_POST_DATA:
         return write_file_handle_send_post_data(buf, len);
     case GET_HEADERS:
-        error = NETWORK_ERROR_READ_ONLY;
-        return true;
+        error = NDEV_STATUS::READ_ONLY;
+        return FUJI_ERROR::UNSPECIFIED;
     default:
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 }
 
-bool NetworkProtocolHTTP::write_file_handle_get_header(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::write_file_handle_get_header(uint8_t *buf, unsigned short len)
 {
     if (httpOpenMode != GET)
     {
-        error = NETWORK_ERROR_NOT_IMPLEMENTED;
-        return true;
+        error = NDEV_STATUS::NOT_IMPLEMENTED;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     if (len > 0) {
@@ -667,10 +667,10 @@ bool NetworkProtocolHTTP::write_file_handle_get_header(uint8_t *buf, unsigned sh
 
     // Add result to header vector.
     collect_headers.push_back(std::move(requestedHeader)); // Use std::move to avoid copying the string
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolHTTP::write_file_handle_set_header(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::write_file_handle_set_header(uint8_t *buf, unsigned short len)
 {
     std::string incomingHeader = std::string((char *)buf, len);
     size_t pos = incomingHeader.find('\x9b');
@@ -683,7 +683,7 @@ bool NetworkProtocolHTTP::write_file_handle_set_header(uint8_t *buf, unsigned sh
     pos = incomingHeader.find(":");
 
     if (pos == std::string::npos)
-        return true;
+        return FUJI_ERROR::UNSPECIFIED;
 
     std::string key(incomingHeader.substr(0, pos));
     std::string val(incomingHeader.substr(pos + 1));
@@ -695,45 +695,45 @@ bool NetworkProtocolHTTP::write_file_handle_set_header(uint8_t *buf, unsigned sh
 #endif
 
     client->set_header(key.c_str(), val.c_str());
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolHTTP::write_file_handle_send_post_data(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::write_file_handle_send_post_data(uint8_t *buf, unsigned short len)
 {
     if (httpOpenMode != POST)
     {
-        error = NETWORK_ERROR_INVALID_COMMAND;
-        return true;
+        error = NDEV_STATUS::INVALID_COMMAND;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     postData += std::string((char *)buf, len);
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolHTTP::write_file_handle_data(uint8_t *buf, unsigned short len)
+fujiError_t NetworkProtocolHTTP::write_file_handle_data(uint8_t *buf, unsigned short len)
 {
-    if (httpOpenMode == PUT || aux1_open == OPEN_MODE_HTTP_PUT_H)
+    if (httpOpenMode == PUT || (httpMethod_t)streamMode == HTTP_METHOD::PUT_H)
     {
         postData += std::string((char *)buf, len);
         putBodyInDataMode = true;
-        return false; // come back here later.
+        return FUJI_ERROR::NONE; // come back here later.
     }
 
-    error = NETWORK_ERROR_INVALID_COMMAND;
-    return true;
+    error = NDEV_STATUS::INVALID_COMMAND;
+    return FUJI_ERROR::UNSPECIFIED;
 }
 
-bool NetworkProtocolHTTP::stat()
+fujiError_t NetworkProtocolHTTP::stat()
 {
-    bool ret = false;
+    fujiError_t ret = FUJI_ERROR::NONE;
     return ret; // short circuit it for now.
 
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::stat(%s)\r\n", opened_url->url.c_str());
 #endif
 
-    if (aux1_open != 4) // only for READ FILE
-        return false;   // We don't care.
+    if (streamMode != ACCESS_MODE::READ) // only for READ FILE
+        return FUJI_ERROR::NONE;   // We don't care.
 
     // Since we know client is active, we need to destroy it.
     delete client;
@@ -745,7 +745,7 @@ bool NetworkProtocolHTTP::stat()
     fserror_to_error();
 
     if ((resultCode == 0) || (resultCode > 399))
-        ret = true;
+        ret = FUJI_ERROR::UNSPECIFIED;
     else
     {
         // We got valid data, set filesize, then close and dispose of client.
@@ -756,7 +756,7 @@ bool NetworkProtocolHTTP::stat()
 
         // Recreate it for the rest of resolve()
         client = new HTTP_CLIENT_CLASS();
-        ret = !client->begin(opened_url->url);
+        ret = client->begin(opened_url->url) ? FUJI_ERROR::NONE : FUJI_ERROR::UNSPECIFIED;
         resultCode = 0; // so GET will actually happen.
     }
 
@@ -765,7 +765,7 @@ bool NetworkProtocolHTTP::stat()
 
 void NetworkProtocolHTTP::http_transaction()
 {
-    if ((aux1_open != 4) && (aux1_open != 8) && !collect_headers.empty())
+    if ((streamMode != ACCESS_MODE::READ) && (streamMode != ACCESS_MODE::WRITE) && !collect_headers.empty())
     {
         client->create_empty_stored_headers(collect_headers);
     }
@@ -781,7 +781,7 @@ void NetworkProtocolHTTP::http_transaction()
         resultCode = client->GET();
         break;
     case POST:
-        if (aux1_open == OPEN_MODE_HTTP_PUT_H)
+        if ((httpMethod_t)streamMode == HTTP_METHOD::PUT_H)
             resultCode = client->PUT(postData.c_str(), postData.size());
         else
             resultCode = client->POST(postData.c_str(), postData.size());
@@ -795,7 +795,7 @@ void NetworkProtocolHTTP::http_transaction()
     }
 
     // the appropriate headers to be collected should have now been done, so let's put their values into returned_headers
-    if ((aux1_open != 4) && (aux1_open != 8) && (!collect_headers.empty()))
+    if ((streamMode != ACCESS_MODE::READ) && (streamMode != ACCESS_MODE::WRITE) && (!collect_headers.empty()))
     {
 #ifdef VERBOSE_PROTOCOL
         Debug_printf("setting returned_headers (count =%u)\r\n", client->get_header_count());
@@ -814,10 +814,10 @@ void NetworkProtocolHTTP::http_transaction()
 #endif
 }
 
-bool NetworkProtocolHTTP::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolHTTP::rename(PeoplesUrlParser *url)
 {
-    if (NetworkProtocolFS::rename(url, cmdFrame) == true)
-        return true;
+    if (NetworkProtocolFS::rename(url) != FUJI_ERROR::NONE)
+        return FUJI_ERROR::UNSPECIFIED;
 
     url->path = url->path.substr(0, url->path.find(","));
     url->rebuildUrl();
@@ -829,10 +829,10 @@ bool NetworkProtocolHTTP::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return resultCode <= 0 || resultCode > 399; // -1: no answer
+    return (resultCode <= 0 || resultCode > 399) ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE; // -1: no answer
 }
 
-bool NetworkProtocolHTTP::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolHTTP::del(PeoplesUrlParser *url)
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::del(%s,%s)", url->host.c_str(), url->path.c_str());
@@ -844,10 +844,10 @@ bool NetworkProtocolHTTP::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return resultCode <= 0 || resultCode > 399; // -1: no answer
+    return (resultCode <= 0 || resultCode > 399) ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE; // -1: no answer
 }
 
-bool NetworkProtocolHTTP::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolHTTP::mkdir(PeoplesUrlParser *url)
 {
 #ifdef VERBOSE_PROTOCOL
     Debug_printf("NetworkProtocolHTTP::mkdir(%s,%s)", url->host.c_str(), url->path.c_str());
@@ -860,10 +860,10 @@ bool NetworkProtocolHTTP::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 
     umount();
 
-    return resultCode <= 0 || resultCode > 399; // -1: no answer
+    return (resultCode <= 0 || resultCode > 399) ? FUJI_ERROR::UNSPECIFIED : FUJI_ERROR::NONE; // -1: no answer
 }
 
-bool NetworkProtocolHTTP::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolHTTP::rmdir(PeoplesUrlParser *url)
 {
-    return del(url, cmdFrame);
+    return del(url);
 }

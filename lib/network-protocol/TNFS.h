@@ -32,72 +32,66 @@ public:
     /**
      * @brief execute a command that returns no payload
      * @param cmdFrame a pointer to the passed in command frame for aux1/aux2/etc
-     * @return error flag. TRUE on error, FALSE on success.
+     * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool special_00(cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t special_00(cmdFrame_t *cmdFrame) override;
 
     /**
      * @brief execute a command that returns a payload to the atari.
      * @param sp_buf a pointer to the special buffer
      * @param len Length of data to request from protocol. Should not be larger than buffer.
-     * @return error flag. TRUE on error, FALSE on success.
+     * @return error flag. FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame) override;
 
     /**
      * @brief execute a command that sends a payload to fujinet (most common, XIO)
      * @param sp_buf, a pointer to the special buffer, usually a EOL terminated devicespec.
      * @param len length of the special buffer, typically SPECIAL_BUFFER_SIZE
      */
-    virtual bool special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame) override;
 
     /**
      * @brief Rename file specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file/dest to rename
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t rename(PeoplesUrlParser *url) override;
 
     /**
      * @brief Delete file specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t del(PeoplesUrlParser *url) override;
 
     /**
      * @brief Make directory specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t mkdir(PeoplesUrlParser *url) override;
 
     /**
      * @brief Remove directory specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t rmdir(PeoplesUrlParser *url) override;
 
     /**
      * @brief lock file specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t lock(PeoplesUrlParser *url) override;
 
     /**
      * @brief unlock file specified by incoming devicespec.
      * @param url pointer to PeoplesUrlParser pointing to file to delete
-     * @param cmdFrame the command frame
-     * @return TRUE on error, FALSE on success
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success
      */
-    virtual bool unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) override;
+    virtual fujiError_t unlock(PeoplesUrlParser *url) override;
 
     virtual off_t seek(off_t offset, int whence) override;
 
@@ -125,28 +119,28 @@ protected:
 
     /**
      * @brief Open file handle, set fd
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool open_file_handle() override;
+    virtual fujiError_t open_file_handle() override;
 
     /**
      * @brief Open directory handle
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool open_dir_handle() override;
+    virtual fujiError_t open_dir_handle() override;
 
     /**
      * @brief Do TNFS mount
      * @param url The URL to mount
-     * @return false on no error, true on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool mount(PeoplesUrlParser *url) override;
+    virtual fujiError_t mount(PeoplesUrlParser *url) override;
 
     /**
      * @brief Unmount TNFS server specified in mountInfo.
-     * @return  false on no error, true on error.
+     * @return  FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool umount() override;
+    virtual fujiError_t umount() override;
 
     /**
      * @brief Translate filesystem error codes to Atari error codes. Sets error in Protocol.
@@ -157,36 +151,36 @@ protected:
      * @brief Read from file handle
      * @param buf target buffer
      * @param len the number of bytes requested
-     * @return FALSE if success, TRUE if error
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error
      */
-    virtual bool read_file_handle(uint8_t *buf, unsigned short len) override;
+    virtual fujiError_t read_file_handle(uint8_t *buf, unsigned short len) override;
 
     /**
      * @brief read next directory entry.
      * @param buf the target buffer
      * @param len length of target buffer
      */
-    virtual bool read_dir_entry(char *buf, unsigned short len) override;
+    virtual fujiError_t read_dir_entry(char *buf, unsigned short len) override;
 
     /**
      * @brief for len requested, break up into number of required
      *        tnfs_write() blocks.
      * @param len Requested # of bytes.
-     * @return TRUE on error, FALSE on success.
+     * @return FUJI_ERROR::UNSPECIFIED on error, FUJI_ERROR::NONE on success.
      */
-    virtual bool write_file_handle(uint8_t *buf, unsigned short len) override;
+    virtual fujiError_t write_file_handle(uint8_t *buf, unsigned short len) override;
 
     /**
      * @brief close file handle
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool close_file_handle() override;
+    virtual fujiError_t close_file_handle() override;
 
     /**
      * @brief Close directory handle
-     * @return FALSE if successful, TRUE on error.
+     * @return FUJI_ERROR::NONE on success, FUJI_ERROR::UNSPECIFIED on error.
      */
-    virtual bool close_dir_handle() override;
+    virtual fujiError_t close_dir_handle() override;
 
 private:
     /**
@@ -217,7 +211,7 @@ private:
     /**
      * @brief get status of file, filling in filesize. mount() must have already been called.
      */
-    virtual bool stat() override;
+    virtual fujiError_t stat() override;
 };
 
 #endif /* NETWORKPROTOCOLTNFS_H */
