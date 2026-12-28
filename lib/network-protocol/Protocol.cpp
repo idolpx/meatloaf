@@ -129,6 +129,12 @@ void NetworkProtocol::set_open_params(uint8_t p1, uint8_t p2)
 #endif
 }
 
+bool NetworkProtocol::perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
+{
+    error = NETWORK_ERROR_NOT_IMPLEMENTED;
+    return true;
+}
+
 /**
  * @brief Close connection to the protocol.
  */

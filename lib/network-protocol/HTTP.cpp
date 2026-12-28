@@ -792,6 +792,7 @@ bool NetworkProtocolHTTP::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
         return true;
 
     url->path = url->path.substr(0, url->path.find(","));
+    url->rebuildUrl();
 
     mount(url);
 
@@ -827,6 +828,7 @@ bool NetworkProtocolHTTP::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
     mount(url);
 
     resultCode = client->MKCOL();
+    fserror_to_error();
 
     umount();
 

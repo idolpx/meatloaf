@@ -215,7 +215,7 @@ public:
      * @param url The URL object.
      * @param cmdFrame command frame.
      */
-    virtual bool perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame) { return false; };
+    virtual bool perform_idempotent_80(PeoplesUrlParser *url, cmdFrame_t *cmdFrame);
 
     /**
      * @brief return an _atari_ error (>199) based on errno. into error for status reporting.

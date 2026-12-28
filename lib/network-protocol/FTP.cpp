@@ -70,8 +70,24 @@ bool NetworkProtocolFTP::mount(PeoplesUrlParser *url)
 {
     bool res;
 
+    std::string user = "anonymous";
+    std::string pass = "fujinet@fujinet.online";
+
+    if (!url->user.empty())
+    {
+        user = url->user;
+        pass = url->password;
+    }
+    else if (login != nullptr)
+    {
+        user = *login;
+        pass = password != nullptr ? *password : "";
+    }
+
+    int port = atoi(url->port.c_str());
+
     // Path isn't used
-    res = ftp->login("anonymous", "fujinet@fujinet.online", url->host);
+    res = ftp->login(user, pass, url->host, port != 0 ? port : 21);
     fserror_to_error();
     return res;
 }
@@ -125,6 +141,7 @@ void NetworkProtocolFTP::fserror_to_error()
         error = NETWORK_ERROR_GENERAL;
         break;
     case 430:
+    case 530:
         error = NETWORK_ERROR_INVALID_USERNAME_OR_PASSWORD;
         break;
     case 434:
@@ -140,7 +157,6 @@ void NetworkProtocolFTP::fserror_to_error()
     case 502:
     case 503:
     case 504:
-    case 530:
     case 532:
     case 534:
     case 551:
@@ -258,32 +274,50 @@ bool NetworkProtocolFTP::special_80(uint8_t *sp_buf, unsigned short len, cmdFram
 
 bool NetworkProtocolFTP::rename(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    // Splits the devicespec into filename and destFilename
+    if (NetworkProtocolFS::rename(url, cmdFrame) == true)
+        return true;
+
+    if (mount(url) == true)
+        return true;
+
+    bool res = ftp->rename_file(filename, destFilename);
+    fserror_to_error();
+    umount();
+    return res;
 }
 
 bool NetworkProtocolFTP::del(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    if (mount(url) == true)
+        return true;
+
+    bool res = ftp->delete_file(url->path);
+    fserror_to_error();
+    umount();
+    return res;
 }
 
 bool NetworkProtocolFTP::mkdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
+    if (mount(url) == true)
+        return true;
+
+    bool res = ftp->make_directory(url->path);
+    fserror_to_error();
+    umount();
+    return res;
 }
 
 bool NetworkProtocolFTP::rmdir(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
 {
-    return false;
-}
+    if (mount(url) == true)
+        return true;
 
-bool NetworkProtocolFTP::lock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
-{
-    return false;
-}
-
-bool NetworkProtocolFTP::unlock(PeoplesUrlParser *url, cmdFrame_t *cmdFrame)
-{
-    return false;
+    bool res = ftp->remove_directory(url->path);
+    fserror_to_error();
+    umount();
+    return res;
 }
 
 bool NetworkProtocolFTP::stat()
