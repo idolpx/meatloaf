@@ -260,7 +260,11 @@ bool NetworkProtocolFS::read_file(unsigned short len)
         fileSize -= len;
     }
     else
+    {
+        // What is left of the last read is translated already
         error = NETWORK_ERROR_SUCCESS;
+        return false;
+    }
 
     // Pass back to base class for translation.
     return NetworkProtocol::read(len);
