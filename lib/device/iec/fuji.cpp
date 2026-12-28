@@ -804,6 +804,20 @@ void iecFuji::wifi_basic()
         }
         answer(WIFI_OK, networks[n - 1]);
     }
+    else if (command == "mac")
+    {
+        // The station MAC, which a router lists the board by. It's read from
+        // the chip, so it answers whether WiFi is on, off or disconnected.
+        // Lowercase hex: a-f become unshifted PETSCII, readable in both
+        // character modes (A-F would be graphics in uppercase mode).
+        if (!args.empty())
+        {
+            return answer(WIFI_BAD_ARGS, "mac takes no arguments");
+        }
+        std::string mac = fnWiFi.get_mac_str();
+        mstr::toLower(mac);
+        answer(WIFI_OK, mac);
+    }
     else if (command == "forget")
     {
         if (args.size() != 1)

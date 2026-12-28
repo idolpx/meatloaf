@@ -26,13 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-// This build has no -DNDEBUG, so nlohmann's default JSON_ASSERT -> assert()
-// pulls __PRETTY_FUNCTION__ strings into .flash.rodata. Keep the abort on a
-// failed invariant, without the assert text.
-#ifndef JSON_ASSERT
-#define JSON_ASSERT(x) do { if (!(x)) std::abort(); } while (0)
-#endif
-#include <json.hpp>
+#include "mlConfig.h"
 
 #ifndef TEST_NATIVE
 #include <sys/stat.h>
@@ -73,7 +67,7 @@ static bool unhex32(const std::string &s, uint8_t out[32])
 }
 
 // Reads obj[key] only when it is a string.
-static bool strField(const nlohmann::json &obj, const char *key, std::string &out)
+static bool strField(const psram_json &obj, const char *key, std::string &out)
 {
     if (!obj.is_object()) return false;
     auto it = obj.find(key);
@@ -85,7 +79,7 @@ static bool strField(const nlohmann::json &obj, const char *key, std::string &ou
 bool airplay2StoreParse(const std::string &text, Airplay2Store &out)
 {
     out = Airplay2Store();
-    nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+    psram_json j = psram_json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) return false;
 
     auto me = j.find("me");
@@ -119,15 +113,15 @@ bool airplay2StoreParse(const std::string &text, Airplay2Store &out)
 
 std::string airplay2StoreDump(const Airplay2Store &s)
 {
-    nlohmann::json j = nlohmann::json::object();
+    psram_json j = psram_json::object();
     if (s.have_me)
         j["me"] = {{"id", s.me.id}, {"seed", hexOf(s.me.seed, 32)}};
-    nlohmann::json tvs = nlohmann::json::object();
+    psram_json tvs = psram_json::object();
     for (const auto &kv : s.tvs)
         tvs[kv.first] = {{"id", kv.second.id}, {"pk", hexOf(kv.second.pk, 32)}};
     j["tvs"] = tvs;
     // replace, not strict: ids come off the network and a strict dump aborts under -fno-exceptions
-    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    return j.dump(-1, ' ', false, psram_json::error_handler_t::replace);
 }
 
 void airplay2StoreEnsureIdentity(Airplay2Store &s)

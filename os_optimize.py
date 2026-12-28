@@ -17,7 +17,7 @@
 
 """
 Force-include include/os_optimize.h for the selected source directories
-(cast, media and IEC device sources, plus lib/vdrive, lib/console,
+(config-ml, cast, media and IEC device sources, plus lib/vdrive, lib/console,
 lib/meatloaf/network and lib/www), so their translation units use -Os even
 when the app build type selects -Og.
 
@@ -40,6 +40,7 @@ PROJECT_DIR = env.subst("$PROJECT_DIR")
 HEADER = os.path.join(PROJECT_DIR, "include", "os_optimize.h").replace("\\", "/")
 
 SELECTED = (
+    os.path.join(PROJECT_DIR, "lib", "config-ml"),
     os.path.join(PROJECT_DIR, "lib", "device", "iec"),
     os.path.join(PROJECT_DIR, "lib", "meatloaf", "media"),
     os.path.join(PROJECT_DIR, "lib", "meatloaf", "service", "cast"),

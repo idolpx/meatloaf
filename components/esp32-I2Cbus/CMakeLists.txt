@@ -8,3 +8,6 @@ set(COMPONENT_REQUIRES
 register_component()
 
 component_compile_options(PUBLIC "-DI2CBUS_COMPONENT_TRUE=1")
+
+# Size: the firmware sdkconfig selects -Og; compile the I2C bus helper for size when linked.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
