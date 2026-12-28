@@ -1827,6 +1827,10 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                             m_channels[channel]->setName(f->fullUrl());
                             m_numOpenChannels++;
                             setStatusCode(ST_OK);
+#if defined(IEC_SUPPORT_SECTOROPS) && defined(IEC_IMPL_SOFTLOAD)
+                            if( mode == std::ios_base::in && !new_stream->startBlock(m_lastFileTrack, m_lastFileSector) )
+                                m_lastFileTrack = 0;
+#endif
 
                             Debug_printv("isDir[%d] isRandomAccess[%d] isBrowsable[%d]", is_dir, new_stream->isRandomAccess(), new_stream->isBrowsable());
                             if ( f->type == MFILE_OTHER )
@@ -3497,6 +3501,20 @@ bool iecDrive::epyxReadSector(uint8_t track, uint8_t sector, uint8_t *buffer)
 #endif
 }
 
+
+#ifdef IEC_IMPL_SOFTLOAD
+bool iecDrive::lastFileStart(uint8_t &track, uint8_t &sector)
+{
+    track  = m_lastFileTrack;
+    sector = m_lastFileSector;
+    return track != 0;
+}
+
+bool iecDrive::readDriveRAM(uint16_t address, uint8_t *buffer, uint16_t len)
+{
+    return m_memory.read(address, buffer, len) == len;
+}
+#endif
 
 bool iecDrive::epyxWriteSector(uint8_t track, uint8_t sector, uint8_t *buffer)
 {

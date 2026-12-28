@@ -425,6 +425,14 @@ void CbmDos::cmdMemoryRead(uint16_t address)
     MemoryIdentity id = memoryIdentity();
     if ( id.bytes != nullptr )
         got = overlayMemoryIdentity(id.bytes, id.address, address, data, got, count);
+    else if ( got == 0 && address >= 0x8000 )
+    {
+        // No ROM file: answer at least what programs read to know which drive
+        // this is, a 1541 as by default. N0SDOS stops with DRIVE ERROR if it
+        // does not find one.
+        got = overlayMemoryIdentity("\x0D\xED", 0xFEA0, address, data, got, count);
+        got = overlayMemoryIdentity("\x34\xB1", 0xE5C6, address, data, got, count);
+    }
     m_host.dosSetStatusData((char *) data, got);
     Debug_printv("address[%04X] data[%s]", address, mstr::toHex(data, got).c_str());
 }
