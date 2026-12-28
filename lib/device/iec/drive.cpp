@@ -1338,15 +1338,25 @@ void iecDrive::begin()
 // the cartridge, that starts it from its PSRAM (or stores it on its SD card and
 // starts it, without PSRAM). The C64 waits in the LOAD until the
 // cartridge resets it.
-// Returns false if there is no cartridge: the file is loaded as any other one.
-// Otherwise error is empty if the cartridge is starting
+// Always true: error is empty if the cartridge is starting. Without an answer
+// from the cartridge the LOAD fails ("GOCART NOT FOUND"): a CRT file loaded in
+// the memory of the C64 is of no use, and it overwrites all of it (programs
+// that copy the file read it on another channel)
 static bool gocartLoad(MFile *f, const std::string &path, std::string &error)
 {
     GOCartLink link;
-    if( !link.begin() || !link.present() )
+    if( !link.begin() )
     {
         Debug_printv("GOCart.64: %s", link.error().c_str());
-        return false;
+        error = link.error();
+        for( auto &c : error ) c = toupper((unsigned char) c);
+        return true;
+    }
+    if( !link.present() )
+    {
+        Debug_printv("GOCart.64: %s", link.error().c_str());
+        error = "GOCART NOT FOUND";
+        return true;
     }
 
     auto stream = f->getSourceStream(std::ios_base::in);
