@@ -47,9 +47,21 @@ The firmware uses PlatformIO with ESP-IDF 5.5.3 and GCC 14.2.0.
   only when its CMake target asks for it: `opt/expat` adds it in
   `components/expat/CMakeLists.txt`, `opt/mdns` adds it in
   `components/mdns/CMakeLists.txt` (see
-  `git show opt/mdns:components/mdns/CMakeLists.txt`), and `opt/libnfs`, `opt/libsmb2` and
-  `opt/zlib` add it in their component `CMakeLists.txt`. Each completed change lives only
-  on its own `opt/<name>` branch, not in the base tree.
+  `git show opt/mdns:components/mdns/CMakeLists.txt`), and `opt/libnfs`, `opt/libsmb2`,
+  `opt/zlib`, `opt/afpfs-ng`, `opt/bzip2`, `opt/esp_littlefs`, `opt/fsplib`, `opt/led_strip`,
+  `opt/liblzma`, `opt/lz4` and `opt/monocypher` add it in their component
+  `CMakeLists.txt`. Each completed change was developed on its own `opt/<name>` branch; all
+  completed branches are now applied on `main`.
+- First-party `lib/` sources are globbed by `src/CMakeLists.txt` into the ESP-IDF CMake
+  target `__idf_src`. `opt/central-os` builds selected source directories for size with
+  one forced-include header (`include/os_optimize.h`, guarded by `ESP_PLATFORM` and
+  `__GNUC__`) and one path-filtered pre extra script (`os_optimize.py`, wired as
+  `pre:os_optimize.py` in `[esp32_base]` `extra_scripts`). The script adds `-include`
+  only for the selected paths through SCons `CCCOM`/`CXXCOM`; PlatformIO build
+  middlewares do not see the ESP-IDF `__idf_src` targets. Selected paths are
+  `lib/device/iec/`, `lib/meatloaf/media/` (excluding vendored `media/disk/gcr/`),
+  `lib/meatloaf/service/cast.cpp` + `cast/`, `lib/vdrive/`, `lib/console/`,
+  `lib/meatloaf/network/` and `lib/www/`.
 - `build_type = release` in `platformio.ini` (line 124) selects the release build type. Use
   it for all size measurements.
 - The reference board for size work is `freenove-esp32-s3-wroom-1` (ESP32-S3-WROOM-1-N16R8).
@@ -221,12 +233,10 @@ Flash 4,642,261 B and RAM 102,884 B on `freenove-esp32-s3-wroom-1`.
 | `components/liblzma` | 21,077 | |
 | `components/bzip2` | 15,482 | |
 
-All 34 `opt/<component>` branches are rebased on `main` and share the same 17 layer
-commits. The 20 branches without a component commit yet (ArduinoJson, bzip2,
-esp32-I2Cbus, esp_littlefs, fsplib, hagl, hagl_esp_mipi, hagl_hal, led_strip, libiscsi,
-liblzma, lz4, lzma, monocypher, nlohmann, openai, retropixels, sqlite3, st7789, tjpgd3)
-sit at that layer tip. The 14 completed branches add one component commit on top;
-see [docs/optimize/README.md](optimize/README.md).
+The 35 `opt/<name>` branches share the same 17 layer commits. The 12 branches without a
+commit yet (ArduinoJson, esp32-I2Cbus, hagl, hagl_esp_mipi, hagl_hal, libiscsi, lzma,
+nlohmann, openai, retropixels, st7789, tjpgd3) sit at that layer tip. The 23 completed
+branches have their commits applied on `main`; see [docs/optimize/README.md](optimize/README.md).
 
 ## Choose a lever
 
@@ -491,13 +501,26 @@ Build the optimized release ELF and compare it with the saved base ELF:
 | `opt/libsmb2` | build with `-Os`, sorted error-name table | −16,248 B | host differential test, 201,535 checks |
 | `opt/zlib` | build with `-Os`, byte-wise CRC-32 | −6,804 B | host test incl. `gz*`; console check on `fujiloaf-rev0` (debug); CRC-32 4.3×, inflate 1.3× slower on host |
 | `opt/afpfs-ng` | component built with `-Os` | −4,072 B | not flashed to hardware; C64 not checked |
+| `opt/bzip2` | component built with `-Os` | −1,596 B | host decoder test; not flashed to hardware |
+| `opt/central-os` | one forced include for cast, media, IEC device, vdrive, console, network and www sources | −50,404 B | all 951 IRAM symbol entries unchanged; not on hardware |
+| `opt/esp_littlefs` | component built with `-Os` | −3,364 B | not flashed to hardware; C64 not checked |
+| `opt/fsplib` | component built with `-Os` | −188 B | host packet and parser test; not flashed to hardware |
+| `opt/led_strip` | component built with `-Os` | −400 B | no source change; host differential test; LED strip checked on `fujiloaf-rev0` |
+| `opt/liblzma` | component built with `-Os` | −2,108 B | host decoder test; not flashed to hardware |
+| `opt/lz4` | component built with `-Os` | −176 B | host block/frame test; not flashed to hardware |
+| `opt/monocypher` | component built with `-Os` | −3,100 B | host crypto test; not flashed to hardware |
+| `opt/sqlite3` | omit unused SQL features; drop memsys5 allocator | −35,756 B | host SQL test; RAM −2,096 B |
 
 Baselines differ between branches (each branch was measured against its own base; the ten
-older branches used a fresh `8d7c217d` build, and `opt/libnfs`, `opt/libsmb2` and
-`opt/zlib` used the layer work rebased on `main`, 4,645,921 B Flash and 103,476 B RAM); the
-deltas above are the measured deltas recorded in each commit message. All `opt/*` branches
-now sit on the layer work rebased on `main`. The detail files and the current totals are
-in [docs/optimize/README.md](optimize/README.md).
+older branches used a fresh `8d7c217d` build; `opt/libnfs`, `opt/libsmb2` and `opt/zlib`
+used the layer work rebased on `main`, 4,645,921 B Flash and 103,476 B RAM; the nine newer
+component branches used a fresh layer-tip build with the current `platformio.ini`,
+4,724,125 B Flash and 104,300 B RAM; `opt/central-os` used 4,724,389 B Flash and 104,300 B
+RAM). The deltas above are the measured deltas recorded in each commit message. All
+completed `opt/*` branches are applied on `main`. A combined release build on `main` with
+all branches applied measured 4,279,453 B Flash and 102,116 B RAM, with `.iram0.text`
+(122,471 B) and all 951 IRAM symbol entries unchanged. The detail files and the current
+totals are in [docs/optimize/README.md](optimize/README.md).
 
 ## Quick checklist
 

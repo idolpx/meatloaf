@@ -1,6 +1,6 @@
 # Optimization summary
 
-Status: 2026-12-26. Reference board: `freenove-esp32-s3-wroom-1` (10,485,760 B Flash,
+Status: 2026-12-28. Reference board: `freenove-esp32-s3-wroom-1` (10,485,760 B Flash,
 327,680 B RAM). All numbers are from release builds with `build_type = release` and
 `--disable-auto-clean`.
 
@@ -9,15 +9,16 @@ The work has two parts:
 - **Layer cleanups** on strings, encoding, text, parsers and IEC code. They are on the
   `phase3-size-cleanup` line (17 commits after `5a1022b0`, ending at `8d7c217d`) and cut
   the design baseline from 4,741,097 B to 4,642,261 B of Flash.
-- **Fourteen component optimizations**. Each is one commit on its own `opt/<component>`
-  branch: ten were measured against a fresh build of `8d7c217d`; libnfs, libsmb2 and zlib
-  were measured against the layer work rebased onto `main` (which has newer changes after
-  `8d7c217d`); afpfs-ng was measured against a fresh build of the layer tip with the
-  current `platformio.ini` (parent 4,724,125 B Flash, 104,300 B RAM, which includes
-  afpfs-ng for the reference board). Each was measured on its own release build. Detail
-  files are in this folder. All 34 `opt/*` branches are rebased on `main` and share the
-  same 17 layer commits; the 20 branches without a component commit yet sit at that layer
-  tip.
+- **Twenty-three optimization branches**. Each was developed on its own `opt/<name>`
+  branch and all are now applied on local `main`. Ten were measured against a fresh build
+  of `8d7c217d`; libnfs, libsmb2 and zlib were measured against the layer work rebased
+  onto `main` (which has newer changes after `8d7c217d`); afpfs-ng, bzip2, central-os,
+  esp_littlefs, fsplib, led_strip, liblzma, lz4, monocypher and sqlite3 were measured
+  against a fresh build of the layer tip with the current `platformio.ini` (parent
+  4,724,125 B Flash and 104,300 B RAM for the component branches; 4,724,389 B Flash and
+  104,300 B RAM for central-os). Each was measured on its own release build. Detail files
+  are in this folder. The 35 `opt/*` branches share the same 17 layer commits; the 12
+  branches without a commit yet sit at that tip.
 
 ## Overall result
 
@@ -30,20 +31,24 @@ The work has two parts:
 | Phase 3 end: hot paths (review cut) | `5e36d382` | 4,642,833 | −2,500 | 102,884 |
 | Layer 6 end: IEC and fast-loader | `8d7c217d` | 4,642,261 | −572 | 102,884 |
 | **Layer work total** | `8d7c217d` | **4,642,261** | **−98,836** | **102,884** |
-| Component branches, sum of deltas | fourteen branches | - | **−336,664** | - |
+| Optimization branches, sum of deltas | twenty-three branches | - | **−433,756** | - |
+| **Combined release build on `main`** (2026-12-28) | all branches | **4,279,453** | **−461,644** | **102,116** |
 
 - Layer work: Flash 4,741,097 → 4,642,261 B (−98,836 B, −2.1 %); RAM 102,892 → 102,884 B
   (−8 B). `.iram0.text` stays at 120,819 B; `.dram0.data` (55,676 B) and `.dram0.bss`
   (47,208 B) are unchanged.
-- Component branches: the fourteen measured deltas add up to −336,664 B (328.8 KiB). Layer
-  work plus this sum is −435,500 B (425.3 KiB) from the design baseline (−9.2 %). This is
-  an arithmetic estimate only: the component branches are separate and no image with all
-  of them combined has been built yet. libnfs, libsmb2 and zlib are measured on a newer
-  `main` base than the other ten branches.
+- Optimization branches: the twenty-three measured deltas add up to −433,756 B
+  (423.6 KiB). Layer work plus this sum is −532,592 B (520.1 KiB) from the design baseline
+  (−11.2 %). This is an arithmetic estimate only because the branches were measured
+  separately; branch deltas are not additive. libnfs, libsmb2, zlib and the ten branches
+  measured on the layer tip use newer bases than the ten older branches.
 - Rebuilds of the same tree can move the total by hundreds of bytes (about 1.6 KB in the
   zstd rebuild) because of link-order drift. Treat small deltas as approximate.
-- The layer work (rebased onto `main`) and `opt/zlib` are in local `main`; the other twelve
-  component branches are not merged.
+- The layer work and all 23 optimization branches are applied on local `main`. A combined
+  release build on `main` (with `pre:os_optimize.py` added to local `platformio.ini`) passed:
+  Flash 4,279,453 B (−461,644 B, −9.7 % from the design baseline) and RAM 102,116 B
+  (−776 B). This is 70,948 B larger than the arithmetic sum because the branch deltas are
+  not additive. `.iram0.text` stays 122,471 B and all 951 IRAM symbol entries are unchanged.
 
 ## Layer cleanups
 
@@ -81,11 +86,13 @@ Phase 2 is the `ea59f159` snapshot (4,646,117 B, −89,732 B) plus the console S
   (`.iram0.text` stays 120,819 B). Characterisation tests were added for OPEN parsing and
   fast-loader rows.
 
-The layer work and `opt/zlib` on `main` were flashed on `fujiloaf-rev0` in a debug build for
-a console-only check (see [zlib.md](zlib.md)). C64 checks are pending. Other component
-branches were not flashed to hardware.
+The layer work and `opt/zlib` were flashed on `fujiloaf-rev0` in a debug build for a
+console-only check (see [zlib.md](zlib.md)). The `opt/led_strip` build was flashed on
+`fujiloaf-rev0`, where the `display_rgb` task, the `led` console commands and the 5-LED
+strip worked (see [led_strip.md](led_strip.md)). C64 checks are pending. Other branches
+were not flashed to hardware.
 
-## Component optimizations
+## Optimization branches
 
 | Component | Branch | Change | Flash delta | Detail |
 | --- | --- | --- | ---: | --- |
@@ -103,24 +110,43 @@ branches were not flashed to hardware.
 | libsmb2 | `opt/libsmb2` | component built with `-Os`, sorted error-name table | −16,248 B | [libsmb2.md](libsmb2.md) |
 | zlib | `opt/zlib` | component built with `-Os`, byte-wise CRC-32 | −6,804 B | [zlib.md](zlib.md) |
 | afpfs-ng | `opt/afpfs-ng` | component built with `-Os` | −4,072 B | [afpfs-ng.md](afpfs-ng.md) |
-| **Total** | | | **−336,664 B** | |
+| bzip2 | `opt/bzip2` | component built with `-Os` | −1,596 B | [bzip2.md](bzip2.md) |
+| central-os | `opt/central-os` | one forced include for cast, media, IEC device, vdrive, console, network and www sources | −50,404 B | [central-os.md](central-os.md) |
+| esp_littlefs | `opt/esp_littlefs` | component built with `-Os` | −3,364 B | [esp_littlefs.md](esp_littlefs.md) |
+| fsplib | `opt/fsplib` | component built with `-Os` | −188 B | [fsplib.md](fsplib.md) |
+| led_strip | `opt/led_strip` | component built with `-Os` | −400 B | [led_strip.md](led_strip.md) |
+| liblzma | `opt/liblzma` | component built with `-Os` | −2,108 B | [liblzma.md](liblzma.md) |
+| lz4 | `opt/lz4` | component built with `-Os` | −176 B | [lz4.md](lz4.md) |
+| monocypher | `opt/monocypher` | component built with `-Os` | −3,100 B | [monocypher.md](monocypher.md) |
+| sqlite3 | `opt/sqlite3` | omit unused SQL features, drop memsys5 allocator | −35,756 B | [sqlite3.md](sqlite3.md) |
+| **Total** | | | **−433,756 B** | |
 
 - For the ten older branches, the measured parent is a fresh release build of `8d7c217d`;
   their parent totals vary between 4,641,969 B and 4,642,509 B because of link-order
   drift. `opt/libnfs`, `opt/libsmb2` and `opt/zlib` were measured against the layer work
   rebased on the newer `main`; their fresh parent build measured 4,645,921 B Flash and
-  103,476 B RAM. All 34 `opt/*` branches are now rebased on `main`; branch commit hashes
-  change and are not listed here. The ten older branches keep their original measurements.
-- The recorded branch measurements show no growth in Flash, RAM or `.iram0.text`. zstd and
-  mdns show 8 B less RAM (BSS alignment padding), libnfs 16 B less, libsmb2 40 B less
-  (`.dram0.data` −32 B, `.dram0.bss` −8 B); the other nine show RAM unchanged. A later
-  rebuild of gumbo measured 8 B more RAM; see [gumbo.md](gumbo.md).
+  103,476 B RAM. The nine newer component branches were measured against a fresh build of
+  the layer tip with the current `platformio.ini` (4,724,125 B Flash, 104,300 B RAM), and
+  central-os against 4,724,389 B Flash, 104,300 B RAM. All branch commits are now applied
+  to `main`; branch commit hashes change and are not listed here. The ten older branches
+  keep their original measurements.
+- The recorded branch measurements show no growth in Flash, RAM or `.iram0.text`. zstd,
+  mdns, bzip2, esp_littlefs, led_strip, liblzma, lz4 and monocypher show 8 B less RAM (BSS
+  alignment padding); libnfs, afpfs-ng and central-os 16 B less; libsmb2 40 B less
+  (`.dram0.data` −32 B, `.dram0.bss` −8 B); sqlite3 2,096 B less (`.dram0.data` −1,936 B,
+  `.dram0.bss` −160 B); the other ten show RAM unchanged. A later rebuild of gumbo
+  measured 8 B more RAM; see [gumbo.md](gumbo.md).
 - Trade-offs: mDNS may run a little slower; expat XML parsing is slower (about 1.4× the
   old time on a 1.6 MB WebDAV response on the host); libssh signing is slightly slower;
-  zstd large literal blocks and long histories may decode a little slower; libnfs NFS
-  transfers and libsmb2 SMB transfers may run a little slower. On the host (x86_64, 1.6 MB
-  input, old `-Og` vs new `-Os -DZ_TESTW=0`), zlib CRC-32 took about 4.3× the old time,
-  inflate about 1.3×, and deflate level 9 about 0.9×; host timing is not ESP32 timing.
+  zstd large literal blocks and long histories, bzip2, liblzma and lz4 decompression may
+  decode a little slower; libnfs NFS transfers, afpfs-ng AFP transfers, libsmb2 SMB
+  transfers and fsplib FSP transfers may run a little slower; monocypher HAP crypto and the
+  code covered by central-os (cast, media, IEC device, vdrive, console, network and www)
+  may run slower; sqlite3 removes only unused SQL features; led_strip driver speed was not
+  measured. On the host (x86_64, 1.6 MB input, old `-Og` vs new `-Os -DZ_TESTW=0`), zlib
+  CRC-32 took about 4.3× the old time, inflate about 1.3×, and deflate level 9 about 0.9×;
+  LZ4 block and frame decode times were about the same on old and new; host timing is not
+  ESP32 timing.
 - Verification: `native/test_html_query` passes for gumbo-query. gumbo, zstd, libssh and
   expat were checked with host differential tests against the old code. libnfs was checked
   with a host differential XDR test (5 NFSv3/NFSv4 messages, `-Og` vs `-Os`: identical
@@ -132,8 +158,28 @@ branches were not flashed to hardware.
   trips at levels 0, 1, 6 and 9 (200 output lines identical), and 28
   `gzopen`/`gzwrite`/`gzread`/`gzseek`/`gztell`/`gzclose` cases at levels 0, 1, 6 and 9
   over sizes from 0 to 200,000 bytes (compressed bytes and read-back data identical, 29
-  output lines). No C64 test was done; see [zlib.md](zlib.md) for the `fujiloaf-rev0`
-  console check of `opt/zlib` on `main`. The other components were not flashed to hardware.
+  output lines). For bzip2, old `-Og` and new `-Os` host builds decoded 15 `.bz2` files
+  (levels 1 and 9, concatenated, corrupt, truncated and trailing-junk files, `small=0` and
+  `small=1`) with identical return codes, stream counts, output sizes and hashes. For
+  liblzma, host builds decoded 49 `.xz`, `.lzma` and raw LZMA1 inputs (all check types,
+  presets 0, 6 and 9, concatenated, corrupt and truncated files) with identical return
+  codes, output sizes and hashes. For lz4, host builds matched on 12,623 output lines over
+  block, HC, dictionary, streaming frame, xxHash and malformed-input tests. For fsplib,
+  host builds matched on FSP packet read/write, directory parsing and file-handle helper
+  tests (10,734 lines, identical return codes and errno values). For monocypher, host
+  builds matched on 40 inputs covering SHA-512, HMAC, HKDF, X25519, Ed25519, ChaCha20-IETF
+  and Poly1305. For sqlite3, old and new builds matched on the host for the
+  `locate`/`updatedb` SQL paths: 52 output lines identical, with only the unused `json()`
+  and `date()` functions now rejected. For led_strip, `compile_commands.json` lists
+  `-Og -Os` for all four compiled sources, and the build was flashed to `fujiloaf-rev0`
+  (COM7): the `display_rgb` task runs, the `led` console modes and count resize work,
+  `reboot` returns to the console, and the 5-LED strip shows the rotating pastel idle
+  colours. For central-os, the first-step release build showed the forced include on 71
+  of 1,047 compiled C/C++ targets; the extension adds `lib/vdrive/`, `lib/console/`,
+  `lib/meatloaf/network/` and `lib/www/`; `.iram0.text` and all 951 IRAM symbol entries were
+  unchanged. No C64 test was done; see [zlib.md](zlib.md) for the `fujiloaf-rev0` console
+  check and [led_strip.md](led_strip.md) for the LED check. The other branches were not
+  flashed to hardware.
 
 ## Constraints and method
 
