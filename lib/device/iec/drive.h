@@ -191,6 +191,8 @@ public:
   // F-P: leave buffer mode and seek the whole container
   bool     enterStreamMode(uint32_t pos);
   uint32_t fullSize() const { return m_full_size; }
+  // the block last read or written, for B-E
+  const uint8_t *blockData() const { return m_buf; }
 
 private:
   uint8_t  m_buf[256];
@@ -474,6 +476,7 @@ protected:
   void     dosClearReadBuffer(uint8_t channel) override;
   bool     dosPositionChannel(uint32_t ch, uint32_t pos, bool within_block) override;
   bool     dosBlockTransfer(uint8_t ch, uint8_t t, uint8_t s, bool for_write, bool cbm) override;
+  const uint8_t *dosBlockData(uint8_t ch) override;
   void     dosChangePartition(int pnum) override;
   void     dosTapeCommand(const std::string &command) override;
   driveMemory &dosMemory() override;

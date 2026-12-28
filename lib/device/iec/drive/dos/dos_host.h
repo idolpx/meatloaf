@@ -44,6 +44,9 @@ public:
   // U1/U2 (cbm=false) and B-R/B-W (cbm=true) on a direct-access channel:
   // between the disk block and the channel's 256-byte buffer.
   virtual bool     dosBlockTransfer(uint8_t ch, uint8_t t, uint8_t s, bool for_write, bool cbm) = 0;
+  // The 256 bytes of the block buffer of a direct-access channel, nullptr if
+  // the channel is not one
+  virtual const uint8_t *dosBlockData(uint8_t ch) = 0;
   virtual void     dosChangePartition(int pnum) = 0;
   virtual void     dosTapeCommand(const std::string& command) = 0;
   virtual driveMemory& dosMemory() = 0;
