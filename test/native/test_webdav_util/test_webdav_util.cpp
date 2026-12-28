@@ -279,6 +279,23 @@ static void test_private_key_open_is_refused()
     fclose(f);
 }
 
+static void test_paths_overlap()
+{
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/a.txt", "/sd/a.txt"));
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/a", "/sd/a/b"));
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/a/b/c", "/sd/a"));
+    TEST_ASSERT_TRUE(pathsOverlap("/", "/a"));
+    TEST_ASSERT_FALSE(pathsOverlap("/sd/a", "/sd/ab"));
+    TEST_ASSERT_FALSE(pathsOverlap("/sd/a/b", "/sd/a/c"));
+    // FAT ignores case, LittleFS does not
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/Game.d64", "/sd/GAME.D64"));
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/Dir", "/sd/dir/x"));
+    TEST_ASSERT_FALSE(pathsOverlap("/Game.d64", "/GAME.D64"));
+    // The card is a filesystem of its own, not a folder of the flash root
+    TEST_ASSERT_FALSE(pathsOverlap("/", "/sd/backup"));
+    TEST_ASSERT_FALSE(pathsOverlap("/a", "/sd/a"));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -301,5 +318,6 @@ int main(int, char **)
     RUN_TEST(test_private_key_paths);
     RUN_TEST(test_private_key_folders);
     RUN_TEST(test_private_key_open_is_refused);
+    RUN_TEST(test_paths_overlap);
     return UNITY_END();
 }
