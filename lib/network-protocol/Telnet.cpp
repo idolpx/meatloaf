@@ -26,8 +26,6 @@ static const telnet_telopt_t telopts[] = {
     {TELNET_TELOPT_MSSP, TELNET_WONT, TELNET_DO},
     {-1, 0, 0}};
 
-static telnet_t *telnet;
-
 static void _event_handler(telnet_t *telnet, telnet_event_t *ev, void *user_data)
 {
     NetworkProtocolTELNET *protocol = (NetworkProtocolTELNET *)user_data;
@@ -78,7 +76,7 @@ NetworkProtocolTELNET::NetworkProtocolTELNET(std::string *rx_buf, std::string *t
 {
     Debug_printf("NetworkProtocolTELNET::ctor\r\n");
     server = nullptr;
-    telnet = telnet_init(telopts, _event_handler, 0, this);
+    _telnet = telnet_init(telopts, _event_handler, 0, this);
     newRxLen = 0;
 }
 
@@ -89,9 +87,10 @@ NetworkProtocolTELNET::~NetworkProtocolTELNET()
 {
     Debug_printf("NetworkProtocolTELNET::dtor\r\n");
 
-    if (telnet != nullptr)
+    if (_telnet != nullptr)
     {
-        telnet_free(telnet);
+        telnet_free(_telnet);
+        _telnet = nullptr;
     }
     newRxLen = 0;
 }
@@ -119,24 +118,25 @@ bool NetworkProtocolTELNET::read(unsigned short len)
         }
 
         // Do the read from client socket.
-        client.read(newData.data(), len);
+        int actual_len = client.read(newData.data(), len);
 
-        telnet_recv(telnet, (char *)newData.data(), len);
-
-        // bail if the connection is reset.
-        if (errno == ECONNRESET)
+        if (actual_len <= 0) // Nothing arrived.
         {
-            error = NETWORK_ERROR_CONNECTION_RESET;
+            error = client.connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_NOT_CONNECTED;
             return true;
         }
+
+        telnet_recv(_telnet, (char *)newData.data(), actual_len);
+
+        Debug_printf("NetworkProtocolTELNET::read(%d) - %s\r\n", newRxLen, receiveBuffer->c_str());
+
+        // Translate the new data, once.
+        return NetworkProtocol::read(newRxLen); // Set by calls into telnet_recv()
     }
 
-    // Return success
+    // What is already in the buffer has been translated.
     error = 1;
-
-    Debug_printf("NetworkProtocolTELNET::read(%d) - %s\r\n", newRxLen, receiveBuffer->c_str());
-
-    return NetworkProtocol::read(newRxLen); // Set by calls into telnet_recv()
+    return false;
 }
 
 /**
@@ -151,21 +151,26 @@ bool NetworkProtocolTELNET::write(unsigned short len)
     // Check for client connection
     if (!client.connected())
     {
+        transmitBuffer->clear();
         error = NETWORK_ERROR_NOT_CONNECTED;
-        return len; // error
+        return true; // error
     }
 
     // Call base class to do translation.
     len = translate_transmit_buffer();
 
     // Do the write to client socket.
-    telnet_send(telnet, transmitBuffer->data(), len);
+    _sendFailed = false;
+    telnet_send(_telnet, transmitBuffer->data(), len);
 
-    // bail if the connection is reset.
-    if (errno == ECONNRESET)
+    // Sent or not, the next write must not send it again.
+    transmitBuffer->clear();
+
+    if (_sendFailed)
     {
-        error = NETWORK_ERROR_CONNECTION_RESET;
-        return len;
+        // The client stops itself on a send error, so a dead one was reset, not stalled.
+        error = client.connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_CONNECTION_RESET;
+        return true;
     }
 
     // Return success
@@ -176,6 +181,8 @@ bool NetworkProtocolTELNET::write(unsigned short len)
 
 void NetworkProtocolTELNET::flush(const char *buf, unsigned short size)
 {
-    client.write((uint8_t *)buf, size);
-    transmitBuffer->clear();
+    // libtelnet calls this for each piece of a write and for its own replies,
+    // so transmitBuffer is not ours to clear.
+    if (!_sendFailed && client.write((uint8_t *)buf, size) != size)
+        _sendFailed = true;
 }

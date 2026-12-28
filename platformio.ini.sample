@@ -354,6 +354,8 @@ build_flags =
     ; test_tnfs_wait: lib/TNFSlib and the socket classes it includes by name
     -I lib/tcpip
     -I lib/TNFSlib
+    ; test_n_protocols: libssh.h, which SSH.h includes by name (the calls are faked)
+    -I components/libssh/include
     -I test/native/test_archive_extract/host
     -include test/native/test_archive_extract/host/host_posix_compat.h
     ;-lgcov

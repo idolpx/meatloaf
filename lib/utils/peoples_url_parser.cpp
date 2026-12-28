@@ -20,6 +20,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -273,7 +274,10 @@ uint16_t PeoplesUrlParser::getPort() {
     if(port.size() == 0)
         return 0;
 
-    return std::stoi(port);
+    // 0 for anything that is not a port number (std::stoi would abort on it)
+    char *end;
+    long value = strtol(port.c_str(), &end, 10);
+    return (*end == '\0' && value > 0 && value <= UINT16_MAX) ? value : 0;
 }
 
 

@@ -578,6 +578,7 @@ void iecNetwork::perform_special_40()
         iecStatus.channel = channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no aux1";
+        return;
     }
 
     cmdFrame.aux1 = atoi(pt[2].c_str());
@@ -588,6 +589,7 @@ void iecNetwork::perform_special_40()
         iecStatus.channel = channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no aux2";
+        return;
     }
 
     cmdFrame.aux2 = atoi(pt[3].c_str());

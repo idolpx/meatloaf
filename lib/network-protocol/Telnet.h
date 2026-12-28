@@ -6,6 +6,7 @@
 #define NETWORKPROTOCOL_TELNET
 
 #include "TCP.h"
+#include "libtelnet.h"
 
 
 class NetworkProtocolTELNET : public NetworkProtocolTCP
@@ -57,6 +58,16 @@ public:
 
     char ttype[32]="dumb";
     
+private:
+    /**
+     * libtelnet's state for this connection
+     */
+    telnet_t *_telnet = nullptr;
+
+    /**
+     * Set by flush() when the socket did not take everything
+     */
+    bool _sendFailed = false;
 };
 
 #endif /* NETWORKPROTOCOL_TELNET */
