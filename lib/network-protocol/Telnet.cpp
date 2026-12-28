@@ -99,9 +99,9 @@ NetworkProtocolTELNET::~NetworkProtocolTELNET()
 /**
  * @brief Read len bytes into rx_buf, If protocol times out, the buffer should be null padded to length.
  * @param len number of bytes to read.
- * @return error flag. FALSE if successful, TRUE if error.
+ * @return error flag. FUJI_ERROR::NONE if successful, FUJI_ERROR::UNSPECIFIED if error.
  */
-bool NetworkProtocolTELNET::read(unsigned short len)
+fujiError_t NetworkProtocolTELNET::read(unsigned short len)
 {
     std::vector<uint8_t> newData = std::vector<uint8_t>(len);
 
@@ -113,8 +113,8 @@ bool NetworkProtocolTELNET::read(unsigned short len)
         // from the socket are still readable after the peer has closed.
         if (!client.connected() && client.available() == 0)
         {
-            error = NETWORK_ERROR_NOT_CONNECTED;
-            return true; // error
+            error = NDEV_STATUS::NOT_CONNECTED;
+            return FUJI_ERROR::UNSPECIFIED; // error
         }
 
         // Do the read from client socket.
@@ -122,8 +122,8 @@ bool NetworkProtocolTELNET::read(unsigned short len)
 
         if (actual_len <= 0) // Nothing arrived.
         {
-            error = client.connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_NOT_CONNECTED;
-            return true;
+            error = client.connected() ? NDEV_STATUS::SOCKET_TIMEOUT : NDEV_STATUS::NOT_CONNECTED;
+            return FUJI_ERROR::UNSPECIFIED;
         }
 
         telnet_recv(_telnet, (char *)newData.data(), actual_len);
@@ -135,8 +135,8 @@ bool NetworkProtocolTELNET::read(unsigned short len)
     }
 
     // What is already in the buffer has been translated.
-    error = 1;
-    return false;
+    error = NDEV_STATUS::SUCCESS;
+    return FUJI_ERROR::NONE;
 }
 
 /**
@@ -144,7 +144,7 @@ bool NetworkProtocolTELNET::read(unsigned short len)
  * @param len The # of bytes to transmit, len should not be larger than buffer.
  * @return Number of bytes written.
  */
-bool NetworkProtocolTELNET::write(unsigned short len)
+fujiError_t NetworkProtocolTELNET::write(unsigned short len)
 {
     Debug_printf("NetworkProtocolTELNET::write(%u)\r\n", len);
 
@@ -152,8 +152,8 @@ bool NetworkProtocolTELNET::write(unsigned short len)
     if (!client.connected())
     {
         transmitBuffer->clear();
-        error = NETWORK_ERROR_NOT_CONNECTED;
-        return true; // error
+        error = NDEV_STATUS::NOT_CONNECTED;
+        return FUJI_ERROR::UNSPECIFIED; // error
     }
 
     // Call base class to do translation.
@@ -169,14 +169,14 @@ bool NetworkProtocolTELNET::write(unsigned short len)
     if (_sendFailed)
     {
         // The client stops itself on a send error, so a dead one was reset, not stalled.
-        error = client.connected() ? NETWORK_ERROR_SOCKET_TIMEOUT : NETWORK_ERROR_CONNECTION_RESET;
-        return true;
+        error = client.connected() ? NDEV_STATUS::SOCKET_TIMEOUT : NDEV_STATUS::CONNECTION_RESET;
+        return FUJI_ERROR::UNSPECIFIED;
     }
 
     // Return success
-    error = 1;
+    error = NDEV_STATUS::SUCCESS;
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 void NetworkProtocolTELNET::flush(const char *buf, unsigned short size)

@@ -20,9 +20,9 @@ NetworkProtocolTest::~NetworkProtocolTest()
     test_data.clear();
 }
 
-bool NetworkProtocolTest::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTest::open(PeoplesUrlParser *urlParser, fileAccessMode_t access, netProtoTranslation_t translation)
 {
-    NetworkProtocol::open(urlParser, cmdFrame);
+    NetworkProtocol::open(urlParser, access, translation);
 
     Debug_printf("scheme: %s\r\n", urlParser->scheme.c_str());
     Debug_printf("path: %s\r\n", urlParser->path.c_str());
@@ -33,38 +33,40 @@ bool NetworkProtocolTest::open(PeoplesUrlParser *urlParser, cmdFrame_t *cmdFrame
 
     switch (translation_mode)
     {
-    case 0:
+    case NETPROTO_TRANS::NONE:
         Debug_printf("Atari Translation\r\n");
         test_data += "\x9b";
         break;
-    case 1:
+    case NETPROTO_TRANS::CR:
         Debug_printf("CR Translation\r\n");
         test_data += "\x0d";
         break;
-    case 2:
+    case NETPROTO_TRANS::LF:
         Debug_printf("LF Translation\r\n");
         test_data += "\x0a";
         break;
-    case 3:
+    case NETPROTO_TRANS::CRLF:
         Debug_printf("CRLF Translation\r\n");
         test_data += "\x0d\x0a";
         break;
+    default:
+        break;
     }
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolTest::close()
+fujiError_t NetworkProtocolTest::close()
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolTest::read(unsigned short len)
+fujiError_t NetworkProtocolTest::read(unsigned short len)
 {
     if (receiveBuffer->length() == 0)
         *receiveBuffer += test_data.substr(0, len);
 
-    error = 1;
+    error = NDEV_STATUS::SUCCESS;
 
     Debug_printf("NetworkProtocolTest::read(%u)\r\n", len);
     for (int i = 0; i < receiveBuffer->length(); i++)
@@ -74,9 +76,9 @@ bool NetworkProtocolTest::read(unsigned short len)
     return NetworkProtocol::read(len);
 }
 
-bool NetworkProtocolTest::write(unsigned short len)
+fujiError_t NetworkProtocolTest::write(unsigned short len)
 {
-    bool err = false;
+    fujiError_t err = FUJI_ERROR::NONE;
 
     Debug_printf("NetworkProtocolTest::write(%u) - Before translate_transmit_buffer()", len);
     for (int i = 0; i < len; i++)
@@ -95,7 +97,7 @@ bool NetworkProtocolTest::write(unsigned short len)
     return err;
 }
 
-bool NetworkProtocolTest::status(NetworkStatus *status)
+fujiError_t NetworkProtocolTest::status(NetworkStatus *status)
 {
     status->rxBytesWaiting = test_data.length();
     status->connected = 1;
@@ -103,7 +105,7 @@ bool NetworkProtocolTest::status(NetworkStatus *status)
 
     NetworkProtocol::status(status);
 
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
 uint8_t NetworkProtocolTest::special_inquiry(uint8_t cmd)
@@ -111,17 +113,17 @@ uint8_t NetworkProtocolTest::special_inquiry(uint8_t cmd)
     return 0xFF; // selected command not implemented.
 }
 
-bool NetworkProtocolTest::special_00(cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTest::special_00(cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolTest::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTest::special_40(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
 
-bool NetworkProtocolTest::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
+fujiError_t NetworkProtocolTest::special_80(uint8_t *sp_buf, unsigned short len, cmdFrame_t *cmdFrame)
 {
-    return false;
+    return FUJI_ERROR::NONE;
 }
