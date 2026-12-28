@@ -237,9 +237,14 @@ Thirty-five `opt/<name>` branches exist. The 29 applied branches are applied on 
 23 branch from the layer tip `d180e8f9`, and six newer branches (nlohmann, hagl,
 hagl_esp_mipi, libiscsi, retropixels, esp32-I2Cbus) branch from `dadfa9dd`. `opt/nlohmann`
 cuts 44,728 B Flash in the reference build and does not change RAM, while the other five
-cover components that are off in the reference build. Six branches still have no commit:
-ArduinoJson, hagl_hal, lzma, openai, st7789 and tjpgd3; lzma, openai, st7789 and tjpgd3 are
-not linked in the reference image. See [docs/optimize/README.md](optimize/README.md).
+cover components that are off in the reference build. Four newer branches (lzma, openai,
+st7789, tjpgd3) branch from `51678acb` and are not applied yet; none is linked in the
+reference image, so their release delta is 0 B, while their component object text falls by
+12,262 B, 4,794 B, 21,019 B and 1,149 B. A fresh release build of `51678acb` and the
+combined build of those four both measured 4,239,317 B Flash and 102,212 B RAM with 35
+warnings. Two branches still have no commit: ArduinoJson (header-only, unused) and
+hagl_hal (include-path shim, no sources). See
+[docs/optimize/README.md](optimize/README.md).
 
 ## Choose a lever
 
@@ -457,9 +462,11 @@ Build the optimized release ELF and compare it with the saved base ELF:
 ## Branch, commit and close-out
 
 - Start from the current optimization base (`main`). Use one component per branch,
-  `opt/<component>`. All `opt/*` branches branch from the layer tip `d180e8f9` on `main`;
-  the empty ones sit at that tip. Develop new optimization work on a branch, not directly
-  on `main`; the completed branches from this sweep have now been applied to `main`.
+  `opt/<component>`. The older `opt/*` branches branch from the layer tip `d180e8f9` on
+  `main`; newer branches branch from current `main` when created. The empty
+  `ArduinoJson` and `hagl_hal` branches sit at `d180e8f9`. Develop new optimization work
+  on a branch, not directly on `main`; the completed branches from this sweep have now been
+  applied to `main`.
 - Keep each commit small and reversible. The commit message records what changed, why, the
   trade-offs, the measured numbers, the verification, and what was not checked.
 - Follow the commit-message rule in `AGENTS.md` (on `main`): no AI agent attribution, no

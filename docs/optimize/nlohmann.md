@@ -29,17 +29,21 @@ boards and native host builds the allocator falls back to the normal heap.
 
 ## Result (release, freenove-esp32-s3-wroom-1)
 
+A later fresh release rebuild of the same combined tree measured 4,239,317 B Flash and
+102,212 B RAM (672 B lower Flash), a repeat-build difference; see
+[README.md](README.md).
+
 | Value | Base | Opt | Delta |
 | --- | ---: | ---: | ---: |
-| Flash (PlatformIO) | 4,284,717 B | 4,241,525 B | −43,192 B |
-| RAM (PlatformIO) | 102,212 B | 102,204 B | −8 B |
-| `.flash.text` | 3,360,678 B | 3,319,286 B | −41,392 B |
-| `.flash.rodata` | 746,256 B | 744,456 B | −1,800 B |
+| Flash (PlatformIO) | 4,284,717 B | 4,239,989 B | −44,728 B |
+| RAM (PlatformIO) | 102,212 B | 102,212 B | 0 B |
+| `.flash.text` | 3,360,678 B | 3,317,758 B | −42,920 B |
+| `.flash.rodata` | 746,256 B | 744,448 B | −1,808 B |
 | `.iram0.text` | 122,471 B | 122,471 B | 0 B |
 | `.dram0.data` | 54,284 B | 54,284 B | 0 B |
-| `.dram0.bss` | 47,928 B | 47,920 B | −8 B |
-| `.xt.lit` | 10,344 B | 9,432 B | −912 B |
-| `.xt.prop` | 368,916 B | 334,452 B | −34,464 B |
+| `.dram0.bss` | 47,928 B | 47,928 B | 0 B |
+| `.xt.lit` | 10,344 B | 9,472 B | −872 B |
+| `.xt.prop` | 368,916 B | 334,512 B | −34,404 B |
 
 Nlohmann-named symbols in the ELF (including weak template symbols) fell from
 83,016 B to 40,144 B (−42,872 B). The complete std::allocator set disappeared

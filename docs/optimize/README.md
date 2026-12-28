@@ -20,9 +20,10 @@ The work has two parts:
   are in this folder. The 29 applied branches branch from the layer tip `d180e8f9` on
   `main` (23 branches) or from current `main` (`dadfa9dd`, six newer branches:
   `opt/nlohmann`, `opt/hagl`, `opt/hagl_esp_mipi`, `opt/libiscsi`, `opt/retropixels` and
-  `opt/esp32-I2Cbus`). Six branches still have no commit: ArduinoJson, hagl_hal, lzma,
-  openai, st7789 and tjpgd3; lzma, openai, st7789 and tjpgd3 are not linked in the
-  reference image.
+  `opt/esp32-I2Cbus`). Four newer branches on current `main` (`51678acb`) are ready but
+  not applied: `opt/lzma`, `opt/openai`, `opt/st7789` and `opt/tjpgd3`; none of their
+  code is linked in the reference image. Two branches still have no commit: ArduinoJson
+  and hagl_hal, which have no compiled code.
 
 ## Overall result
 
@@ -207,10 +208,34 @@ combined release build of all six branches measured 4,239,989 B Flash (−44,728
 The five `-Os` branches cover components that are off or unreferenced in the reference
 build (display pinmaps without `PIN_TFT_MOSI`, `DISABLE_ISCSI`, `DISABLE_RETROPIXELS` and
 optional GPIOX I2C expanders). They change 0 bytes in the reference ELF and apply when a
-build enables those features. `ArduinoJson`, `hagl_hal`, `lzma`, `openai`, `st7789` and
-`tjpgd3` have no commit; lzma, openai, st7789 and tjpgd3 are not linked in the reference
-image and were left unchanged. `pio test -e native -f native/test_cast` passed 154 cases;
+build enables those features. `pio test -e native -f native/test_cast` passed 154 cases;
 no hardware flash or C64 test was done.
+
+## Last component branches (not yet applied)
+
+These four branches are based on current `main` (`51678acb`) and are not applied to `main`
+yet. A fresh base release build measured 4,239,317 B Flash, 102,212 B RAM and 35 warnings.
+This is 672 B below the earlier 4,239,989 B nlohmann combined build for the same tree, a
+repeat-build difference in zstd; the four branches use the fresh build as their base. The
+combined release build of all four branches measured the same 4,239,317 B Flash,
+102,212 B RAM and 35 warnings, and all 30,670 ELF symbols and their sizes matched the base
+build. None of the four components is linked in the reference image, so each branch cuts
+only the component's own object code for builds that enable it. The detail files are on
+each branch and will arrive on `main` when the branch is applied.
+
+| Component | Branch | Change | Flash delta | Detail file on branch |
+| --- | --- | --- | ---: | --- |
+| lzma | `opt/lzma` | `-Os` plus `Z7_LZMA_SIZE_OPT` loops in the LZMA decoder | 0 B in reference; object text −12,262 B | `docs/optimize/lzma.md` |
+| openai | `opt/openai` | component built with `-Os` | 0 B in reference; object text −4,794 B | `docs/optimize/openai.md` |
+| st7789 | `opt/st7789` | `-Os`; miniz archive, zlib and stdio APIs disabled in `decoders/miniz.h` | 0 B in reference; object text −21,019 B | `docs/optimize/st7789.md` |
+| tjpgd3 | `opt/tjpgd3` | `-Os` plus `JD_TBLCLIP=0` (no 1 KB clipping table) | 0 B in reference; object text −1,149 B | `docs/optimize/tjpgd3.md` |
+
+The object text totals use the reference compiler commands on the 47 lzma, 1 openai, 7
+st7789 and 1 tjpgd3 sources. Host differential tests of the old and new code gave identical
+results for 20 LZMA streams (including corrupt and truncated input), 11 PNG files decoded
+through pngle/miniz, and three JPEG files for tjpgd3. `ArduinoJson` is header-only with no
+compiled source and only a commented include, and `hagl_hal` is an include-path shim with
+no sources; both branches stay empty at `d180e8f9`. No hardware flash or C64 test was done.
 
 ## Constraints and method
 
