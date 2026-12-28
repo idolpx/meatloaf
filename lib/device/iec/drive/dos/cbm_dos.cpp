@@ -957,7 +957,7 @@ void CbmDos::cmdCopy(const std::string& arg)
         {
             if ( os->write(buf, n) != n )
             {
-                st = os->error() ? os->error() : ST_WRITE_VERIFY;
+                st = writeErrorStatus(os->error());
                 break;
             }
         }
@@ -967,7 +967,7 @@ void CbmDos::cmdCopy(const std::string& arg)
     }
     os->close();
     if ( st == ST_OK && os->error() )
-        st = os->error();
+        st = writeErrorStatus(os->error());
 
     invalidateListings();
     m_host.dosSetStatus(st);

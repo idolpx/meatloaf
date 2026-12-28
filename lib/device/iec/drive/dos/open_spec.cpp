@@ -16,6 +16,7 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include <cctype>
+#include <cerrno>
 #include "open_spec.h"
 #include <cstring>
 
@@ -403,4 +404,11 @@ std::string extensionModeStatus(int mode, bool hide)
     s += (char)('0' + mode);
     s += hide ? '+' : '-';
     return s;
+}
+
+uint8_t writeErrorStatus(int error)
+{
+    if ( error == 71 || error == 72 )   // ST_DIR_ERROR, ST_DISK_FULL
+        return (uint8_t)error;
+    return error == ENOSPC ? 72 : 25;   // ST_DISK_FULL, ST_WRITE_VERIFY
 }
