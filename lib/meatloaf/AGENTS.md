@@ -1056,17 +1056,11 @@ of the pulses is different**, and calling this a geometry override would be wron
   every possible address** — a PRG at `$0801` loaded to `$0001`. Now `(start_address >> 8) & 0xFF`.
   The low byte was always correct, which is what made this survive: the file loaded, just into the
   wrong page. Pinned by `test/native/test_t64_read/`.
-- **OPEN: T64 never trims the 16-byte filename field, so exact-name lookup fails on `$20`-padded
-  images.** `seekEntry(std::string)` compares the query against the raw field (the `rtrimA0()` call
-  is commented out), and `std::string entryFilename = entry.filename` on a `char[16]` with no
-  terminator also over-reads past the struct. For a `$00`-padded T64 the string constructor stops at
-  the NUL and the name comes out clean — which is why this goes unnoticed, most files in the wild
-  being `$00`-padded — but the T64 spec specifies `$20`, and on those images the entry compares as
-  `"himem           "` and only `LOAD"*"` or a wildcard can reach it. Not fixed because it is a
-  behaviour change with a real trade-off: a trailing space can be part of a CBM name, which is
-  exactly why `mstr::rtrimA0()` strips only `$A0` and `mstr::rtrimPad()` exists as the opt-in for
-  fixed-width fields (CSM uses the latter). `test_space_padded_name_lookup` is
-  `TEST_IGNORE_MESSAGE`'d with its body intact — lift the guard and re-run to verify a fix.
+- **T64 names are cut at the first NUL and lose their trailing spaces** (`T64MStream::entryName()`,
+  used by both the lookup and the listing). The spec pads the 16-byte field with `$20`, most files in
+  the wild pad with `$00`, and the field has no terminator, so it must be read by its length. The
+  accepted cost is that a CBM name really ending in a space lists without it. Pinned by
+  `test_space_padded_name_lookup` and `test_names_keep_their_own_spaces_and_full_length`.
 - **Host tests**: `test/native/test_csm_read/` — 24 synthesized-image cases (the walk, the datasette
   behaviour, reading, corrupt input) plus one that walks every sample in `.data/media/csm` and asserts
   each consumes to exactly EOF, which is the invariant pinning the layout. Three gotchas that cost
