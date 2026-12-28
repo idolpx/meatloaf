@@ -78,6 +78,7 @@ fujiError_t NetworkProtocolTNFS::mount(PeoplesUrlParser *url)
 {
     strcpy(mountInfo.hostname, url->host.c_str());
     strcpy(mountInfo.mountpath, "/");
+    mountInfo.port = url->getPort() != 0 ? url->getPort() : TNFS_DEFAULT_PORT;
 
     tnfs_error = tnfs_mount(&mountInfo);
     fserror_to_error();

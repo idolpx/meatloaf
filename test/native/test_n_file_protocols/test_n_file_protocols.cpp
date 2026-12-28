@@ -179,12 +179,14 @@ static int smb_errno() { return -nterror_to_errno(smb_status()); }
 struct smb2_context *smb2_init_context(void) { return (struct smb2_context *)&smb_dummy; }
 void smb2_destroy_context(struct smb2_context *) {}
 void smb2_set_security_mode(struct smb2_context *, uint16_t) {}
+static std::string smb_password;
 void smb2_set_user(struct smb2_context *, const char *) {}
-void smb2_set_password(struct smb2_context *, const char *) {}
+void smb2_set_password(struct smb2_context *, const char *password) { smb_password = password; }
 const char *smb2_get_error(struct smb2_context *) { return ""; }
 int smb2_get_nterror(struct smb2_context *) { return smb_status(); }
 
-// As the real one: a url with no share is refused, one with no path has a null path.
+// As the real one: a url with no share is refused, one with no path has a null
+// path, and everything before the @ is the user.
 struct smb2_url *smb2_parse_url(struct smb2_context *, const char *url)
 {
     std::string s = std::string(url).substr(6);
@@ -193,7 +195,12 @@ struct smb2_url *smb2_parse_url(struct smb2_context *, const char *url)
         return nullptr;
     size_t b = s.find('/', a + 1);
     auto u = (struct smb2_url *)calloc(1, sizeof(struct smb2_url));
-    u->server = strdup(s.substr(0, a).c_str());
+    size_t at = s.substr(0, a).find('@');
+    if (at != std::string::npos)
+        u->user = strdup(s.substr(0, at++).c_str());
+    else
+        at = 0;
+    u->server = strdup(s.substr(at, a - at).c_str());
     u->share = strdup(s.substr(a + 1, b == std::string::npos ? b : b - a - 1).c_str());
     if (b != std::string::npos)
         u->path = strdup(s.substr(b + 1).c_str());
@@ -201,6 +208,7 @@ struct smb2_url *smb2_parse_url(struct smb2_context *, const char *url)
 }
 void smb2_destroy_url(struct smb2_url *u)
 {
+    free((void *)u->user);
     free((void *)u->server);
     free((void *)u->share);
     free((void *)u->path);
@@ -264,7 +272,8 @@ static int tnfs_code()
     }
 }
 
-int tnfs_mount(tnfsMountInfo *m) { srv_connect(m->hostname); return tnfs_code(); }
+static uint16_t tnfs_port;
+int tnfs_mount(tnfsMountInfo *m) { tnfs_port = m->port; srv_connect(m->hostname); return tnfs_code(); }
 int tnfs_umount(tnfsMountInfo *) { sessions--; return 0; }
 int tnfs_open(tnfsMountInfo *, const char *path, uint16_t mode, uint16_t, int16_t *fd)
 {
@@ -790,6 +799,95 @@ void test_device_status_channel_message()
     TEST_ASSERT_EQUAL_STRING("1,ACTIVE STATUS CHANNEL SET,02,00\r\n", n.command("STATUS,2").c_str());
 }
 
+void test_device_login_without_a_password()
+{
+    Device n;
+    TEST_ASSERT_EQUAL_STRING("1,LOGIN SET FOR CHANNEL 0,00,00\r\n", n.command("LOGIN,0,ANN").c_str());
+    n.command("DEL,FTP://SRV/A");
+    TEST_ASSERT_TRUE(called("connect srv:21 ann "));
+}
+
+void test_device_openparams_needs_all_of_them()
+{
+    Device n;
+    TEST_ASSERT_EQUAL_STRING("165,INVALID # OF PARAMETERS,00,00\r\n", n.command("OPENPARAMS,2,6").c_str());
+    TEST_ASSERT_EQUAL_STRING("207,NO ACTIVE PROTOCOL,02,00\r\n", n.command("OPENPARAMS,2,6,0").c_str());
+}
+
+void test_device_settrans_without_a_mode()
+{
+    Device n;
+    TEST_ASSERT_EQUAL_STRING("165,NO MODE SPECIFIED,00,00\r\n", n.command("SETTRANS,2").c_str());
+}
+
+void test_device_json_on_a_closed_channel()
+{
+    Device n;
+    TEST_ASSERT_EQUAL_STRING("207,NO ACTIVE PROTOCOL,02,00\r\n", n.command("JSONPARSE,2").c_str());
+    TEST_ASSERT_EQUAL_STRING("207,NO ACTIVE PROTOCOL,02,00\r\n", n.command("JQ,2,/A").c_str());
+}
+
+void test_device_biteparse_size()
+{
+    Device n;
+    TEST_ASSERT_EQUAL_STRING("165,BITE SIZE TOO SMALL,02,00\r\n", n.command("BITEPARSE,2,2").c_str());
+}
+
+void test_device_cd_up()
+{
+    Device n;
+    TEST_ASSERT_EQUAL_STRING("1,,02,00\r\n", n.command("CD,2,..").c_str());
+    n.command("CD,2,TNFS://SRV/A/B/");
+    TEST_ASSERT_EQUAL_STRING("1,TNFS://SRV/A/,02,00\r\n", n.command("CD,2,..").c_str());
+}
+
+void test_tnfs_port()
+{
+    Channel<NetworkProtocolTNFS>("tnfs://srv:16999/a").open(READ);
+    TEST_ASSERT_EQUAL(16999, tnfs_port);
+    Channel<NetworkProtocolTNFS>("tnfs://srv/a").open(READ);
+    TEST_ASSERT_EQUAL(16384, tnfs_port);
+}
+
+void test_smb_credentials()
+{
+    files["share/a"] = "x";
+    {
+        Channel<NetworkProtocolSMB> c("smb://joe:se:cret@srv/share/a");
+        c.open(READ);
+        TEST_ASSERT_TRUE(called("connect srv share joe"));
+        TEST_ASSERT_EQUAL_STRING("se:cret", smb_password.c_str());
+    }
+    {
+        // the link comes before the login command
+        Channel<NetworkProtocolSMB> c("smb://amy:one@srv/share/a");
+        c.user = "ann";
+        c.pass = "pw";
+        c.protocol.login = &c.user;
+        c.protocol.password = &c.pass;
+        c.open(READ);
+        TEST_ASSERT_TRUE(called("connect srv share amy"));
+        TEST_ASSERT_EQUAL_STRING("one", smb_password.c_str());
+    }
+    {
+        Channel<NetworkProtocolSMB> c("smb://srv/share/a");
+        c.user = "ann";
+        c.pass = "pw";
+        c.protocol.login = &c.user;
+        c.protocol.password = &c.pass;
+        c.open(READ);
+        TEST_ASSERT_TRUE(called("connect srv share ann"));
+        TEST_ASSERT_EQUAL_STRING("pw", smb_password.c_str());
+    }
+    {
+        // a user alone is passed on without a password
+        smb_password = "none set";
+        Channel<NetworkProtocolSMB>("smb://bob@srv/share/a").open(READ);
+        TEST_ASSERT_TRUE(called("connect srv share bob"));
+        TEST_ASSERT_EQUAL_STRING("none set", smb_password.c_str());
+    }
+}
+
 // ---------------------------------------------------------------- directories
 static void assert_text(const std::string &want, const std::string &got)
 {
@@ -926,6 +1024,14 @@ int main(int, char **)
     RUN_TEST(test_device_reports_a_failure);
     RUN_TEST(test_device_status_is_petscii);
     RUN_TEST(test_device_status_channel_message);
+    RUN_TEST(test_device_login_without_a_password);
+    RUN_TEST(test_device_openparams_needs_all_of_them);
+    RUN_TEST(test_device_settrans_without_a_mode);
+    RUN_TEST(test_device_json_on_a_closed_channel);
+    RUN_TEST(test_device_biteparse_size);
+    RUN_TEST(test_device_cd_up);
+    RUN_TEST(test_tnfs_port);
+    RUN_TEST(test_smb_credentials);
     RUN_TEST(test_directory_short_names);
     RUN_TEST(test_directory_long_names);
     RUN_TEST(test_directory_80_columns);

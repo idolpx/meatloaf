@@ -215,7 +215,7 @@ void iecNetwork::set_login_password()
         auto& channel_data = network_data_map[channel];
 
         channel_data.login = pt[2];
-        channel_data.password = pt[3];
+        channel_data.password = pt.size() > 3 ? pt[3] : "";
 
         snprintf(reply, 40, "login set for channel %u", channel);
 
@@ -243,6 +243,15 @@ void iecNetwork::parse_json()
 
     channel = atoi(pt[1].c_str());
     auto& channel_data = network_data_map[channel];
+
+    if (!channel_data.json)
+    {
+        iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
+        iecStatus.channel = channel;
+        iecStatus.connected = 0;
+        iecStatus.msg = "no active protocol";
+        return;
+    }
 
     if (channel_data.protocol)
         channel_data.protocol->status(&ns);
@@ -289,6 +298,15 @@ void iecNetwork::query_json()
     s = pt.size() == 2 ? "" : pt[2];  // allow empty string if there aren't enough args
 
     Debug_printv("Channel: %u", channel);
+
+    if (!channel_data.json)
+    {
+        iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
+        iecStatus.channel = channel;
+        iecStatus.connected = 0;
+        iecStatus.msg = "no active protocol";
+        return;
+    }
 
     // Clear stale data so the JSON query result isn't appended after
     // previously buffered bytes (e.g. "Co" from "Content-Type" header).
@@ -340,6 +358,15 @@ void iecNetwork::parse_bite()
     {
         bite_size = atoi(pt[2].c_str()) - 2; // index starts at 0 and shave 1 for CR
         Debug_printv("bite_size[%d]", bite_size);
+
+        if (bite_size < 1)
+        {
+            iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
+            iecStatus.msg = "bite size too small";
+            iecStatus.channel = channel;
+            iecStatus.connected = 0;
+            return;
+        }
     }
 
     if (channel_data.protocol)
@@ -412,6 +439,7 @@ void iecNetwork::set_translation_mode()
         iecStatus.channel = commanddata.channel;
         iecStatus.connected = 0;
         iecStatus.msg = "no mode specified";
+        return;
     }
 
     int channel = atoi(pt[1].c_str());
@@ -688,6 +716,7 @@ void iecNetwork::perform_special_80()
 
         iecStatus.channel = channel;
         iecStatus.msg = "parameter missing";
+        return;
     }
 
     cmdFrame.comnd = pt[0][0];
@@ -858,14 +887,14 @@ void iecNetwork::set_prefix()
             }
         }
 
-        if (channel_data.prefix[channel_data.prefix.size() - 1] == '/')
+        if (!channel_data.prefix.empty() && channel_data.prefix.back() == '/')
         {
             // Get rid of last path segment.
             pathLocations.pop_back();
         }
 
         // truncate to that location.
-        channel_data.prefix = channel_data.prefix.substr(0, pathLocations.back() + 1);
+        channel_data.prefix = channel_data.prefix.substr(0, pathLocations.empty() ? 0 : pathLocations.back() + 1);
     }
     else if (prefixSpec_str == "/") // Go back to hostname.
     {
@@ -988,7 +1017,7 @@ void iecNetwork::fsop(unsigned char comnd)
 void iecNetwork::set_open_params()
 {
     // openparams,<channel>,<mode>,<trans>
-    if (pt.size() < 3)
+    if (pt.size() < 4)
     {
         iecStatus.error = (uint8_t)NDEV_STATUS::INVALID_DEVICESPEC;
         iecStatus.channel = commanddata.channel;
@@ -1002,6 +1031,15 @@ void iecNetwork::set_open_params()
     int trans = atoi(pt[3].c_str());
 
     auto& channel_data = network_data_map[channel];
+
+    if (!channel_data.protocol)
+    {
+        iecStatus.error = (uint8_t)NDEV_STATUS::NOT_CONNECTED;
+        iecStatus.channel = channel;
+        iecStatus.connected = 0;
+        iecStatus.msg = "no active protocol";
+        return;
+    }
 
     channel_data.protocol->set_open_params((fileAccessMode_t)mode, (netProtoTranslation_t)trans);
 

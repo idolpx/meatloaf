@@ -125,12 +125,28 @@ fujiError_t NetworkProtocolSMB::mount(PeoplesUrlParser *url)
 
     smb2_set_security_mode(smb, SMB2_NEGOTIATE_SIGNING_ENABLED);
 
-    if (login != nullptr)
-    {
-        smb2_set_user(smb, login->c_str());
-        smb2_set_password(smb, password->c_str());
+    // libsmb2 leaves user:password in one piece
+    std::string user = smb_url->user != nullptr ? smb_url->user : "";
+    std::string pass;
+    size_t colon = user.find(':');
 
-        if ((smb_error = smb2_connect_share(smb, smb_url->server, smb_url->share, login->c_str())) != 0)
+    if (colon != std::string::npos)
+    {
+        pass = user.substr(colon + 1);
+        user.erase(colon);
+    }
+    else if (login != nullptr)
+    {
+        user = *login;
+        pass = *password;
+    }
+
+    if (colon != std::string::npos || login != nullptr)
+    {
+        smb2_set_user(smb, user.c_str());
+        smb2_set_password(smb, pass.c_str());
+
+        if ((smb_error = smb2_connect_share(smb, smb_url->server, smb_url->share, user.c_str())) != 0)
         {
             smb2_destroy_url(smb_url);
             smb_url = nullptr;
