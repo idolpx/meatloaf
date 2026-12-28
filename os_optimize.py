@@ -16,9 +16,10 @@
 # along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 """
-Force-include include/os_optimize.h for the selected first-party source
-directories, so their translation units use -Os even when the app build type
-selects -Og.
+Force-include include/os_optimize.h for the selected source directories
+(cast, media and IEC device sources, plus lib/vdrive, lib/console,
+lib/meatloaf/network and lib/www), so their translation units use -Os even
+when the app build type selects -Og.
 
 The ESP-IDF framework compiles lib/ sources through the CMake target __idf_src
 instead of PlatformIO's SCons library path, so a build middleware does not see
@@ -43,6 +44,10 @@ SELECTED = (
     os.path.join(PROJECT_DIR, "lib", "meatloaf", "media"),
     os.path.join(PROJECT_DIR, "lib", "meatloaf", "service", "cast"),
     os.path.join(PROJECT_DIR, "lib", "meatloaf", "service", "cast.cpp"),
+    os.path.join(PROJECT_DIR, "lib", "vdrive"),
+    os.path.join(PROJECT_DIR, "lib", "console"),
+    os.path.join(PROJECT_DIR, "lib", "meatloaf", "network"),
+    os.path.join(PROJECT_DIR, "lib", "www"),
 )
 EXCLUDED = (
     os.path.join(PROJECT_DIR, "lib", "meatloaf", "media", "disk", "gcr"),

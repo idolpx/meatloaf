@@ -34,6 +34,10 @@ Selected paths:
 - `lib/meatloaf/media/`, excluding vendored `lib/meatloaf/media/disk/gcr/` (`gcr.cpp`,
   `prot.cpp` and `nibread.c`).
 - `lib/meatloaf/service/cast.cpp` and all 29 `lib/meatloaf/service/cast/*.cpp` files.
+- `lib/vdrive/`.
+- `lib/console/`.
+- `lib/meatloaf/network/`.
+- `lib/www/`.
 
 `os_optimize.py` is wired in `[esp32_base]` `extra_scripts` in `platformio.ini.sample`:
 
@@ -48,32 +52,72 @@ Native host builds do not load it, and the header's `ESP_PLATFORM` guard keeps n
 builds at their host optimization level.
 
 No logic, data, headers or tables were changed. Runtime speed was not measured; cast,
-media and IEC device code may run slower at `-Os`.
+media, IEC device, vdrive, console, network and www code may run slower at `-Os`.
 
-The three selected areas were also measured separately on `opt/cast`, `opt/media` and
-`opt/device` with per-file pragmas. This branch uses one header and one path-filtered
-script for all three areas together; its result is not additive with those three branches.
-Together the three areas were 67 linked first-party `.cpp` files in 2,713 selected symbols
-(426,193 B) in the base ELF.
+The first step (`e71bed44`) covered the three original areas, which were also measured
+separately on `opt/cast`, `opt/media` and `opt/device` with per-file pragmas. Together the
+three areas were 67 linked first-party `.cpp` files in 2,713 selected symbols (426,193 B)
+in the base ELF. Those three separate branches were dropped after their host-test results
+were copied to this file. The extension adds four zero-IRAM areas: `lib/vdrive/`,
+`lib/console/`, `lib/meatloaf/network/` and `lib/www/`. Their `e71bed44` paired symbol
+totals, using the same method as the Result section, are 71,117 B, 77,891 B, 84,930 B
+and 39,656 B. These totals include inline and header symbols emitted by their translation
+units.
 
 ## Result (release, freenove-esp32-s3-wroom-1)
 
-| Value | Base | Opt | Delta |
-| --- | ---: | ---: | ---: |
-| Flash (PlatformIO) | 4,724,389 B | 4,694,385 B | −30,004 B |
-| RAM (PlatformIO) | 104,300 B | 104,284 B | −16 B |
-| `.flash.text` | 3,555,830 B | 3,525,658 B | −30,172 B |
-| `.flash.rodata` | 988,904 B | 989,072 B | +168 B |
-| `.iram0.text` | 122,471 B | 122,471 B | 0 B |
-| `.dram0.data` | 56,156 B | 56,156 B | 0 B |
-| `.dram0.bss` | 48,144 B | 48,128 B | −16 B |
-| `.xt.lit` | 11,096 B | 9,928 B | −1,168 B |
-| `.xt.prop` | 408,948 B | 377,808 B | −31,140 B |
+| Value | Base | `e71bed44` | Now | Delta |
+| --- | ---: | ---: | ---: | ---: |
+| Flash (PlatformIO) | 4,724,389 B | 4,694,385 B | 4,673,985 B | −50,404 B |
+| RAM (PlatformIO) | 104,300 B | 104,284 B | 104,284 B | −16 B |
+| `.flash.text` | 3,555,830 B | 3,525,658 B | 3,507,170 B | −48,660 B |
+| `.flash.rodata` | 988,904 B | 989,072 B | 987,160 B | −1,744 B |
+| `.iram0.text` | 122,471 B | 122,471 B | 122,471 B | 0 B |
+| `.dram0.data` | 56,156 B | 56,156 B | 56,156 B | 0 B |
+| `.dram0.bss` | 48,144 B | 48,128 B | 48,128 B | −16 B |
+| `.xt.lit` | 11,096 B | 9,928 B | 9,664 B | −1,432 B |
+| `.xt.prop` | 408,948 B | 377,808 B | 367,704 B | −41,244 B |
 
-All sized defined symbols in the ELF: 4,190,485 B → 4,159,223 B (−31,262 B). Symbols are
-paired by name and type between the two ELFs. A pair counts as selected if its base or opt
-line mapping is under one of the three selected paths; base attribution is kept when `-Os`
-moves a function entry into an inlined header.
+`Base` is the fresh layer-tip build. `e71bed44` is the first central-os commit (cast, media
+and IEC device). `Now` adds `lib/vdrive/`, `lib/console/`, `lib/meatloaf/network/` and
+`lib/www/`; Delta is Now − Base.
+
+Extension from `e71bed44` to `Now`: Flash −20,400 B, RAM unchanged, `.flash.text` −18,488 B,
+`.flash.rodata` −1,912 B, `.xt.lit` −264 B, `.xt.prop` −10,104 B; `.iram0.text`,
+`.dram0.data` and `.dram0.bss` are unchanged.
+
+All sized defined symbols in the `e71bed44` and `Now` ELFs (nm types `tTdDrRbBwW`):
+4,159,223 B → 4,141,891 B (−17,332 B). Symbols are paired by name and type; a pair counts
+as selected if its `e71bed44` or `Now` line mapping is under a selected path:
+
+- Selected paths (all seven areas): 681,330 B → 673,592 B, −7,738 B. By area:
+  - vdrive: 71,117 B → 60,303 B, −10,814 B.
+  - console: 77,891 B → 80,173 B, +2,282 B.
+  - network: 84,930 B → 85,233 B, +303 B.
+  - www: 39,656 B → 39,791 B, +135 B.
+  - the previous three areas: 407,736 B → 408,092 B, +356 B (link-order drift).
+  These values include inline and header symbols emitted by the selected translation
+  units; the headers themselves were not edited. Largest file reductions:
+  `vdrive/vdrive-command.c` −2,998 B, `network/http.h` −1,447 B, `vdrive/vdrive.c`
+  −1,411 B, `vdrive/vdrive-rel.c` −1,368 B, `vdrive/vdrive-iec.c` −969 B,
+  `console/ute/ute.cpp` −746 B, `vdrive/vdrive-bam.c` −729 B, `network/http.cpp` −680 B,
+  `www/template/template.cpp` −639 B. Some files grew as `-Os` changed inlining:
+  `console/Commands/IECCommands.cpp` 5,751 → 8,980 B (+3,229 B), `network/ws.cpp`
+  +1,172 B, `network/telnet.cpp` +754 B, `network/ws/ws_stream.cpp` +601 B,
+  `console/Commands/SystemCommands.cpp` +385 B, `www/webdav/dav_util.cpp` +357 B.
+- Weak C++ template and inline symbols from non-selected headers: 367,591 B → 361,397 B,
+  −6,194 B.
+- Other non-selected, non-weak symbols: 3,110,302 B → 3,106,902 B, −3,400 B. This is
+  link-order drift and header template placement.
+- Unnamed literal-pool, rodata and alignment bytes: −3,068 B.
+- −7,738 − 6,194 − 3,400 − 3,068 = −20,400 B (Flash delta).
+
+### First step: cast, media and IEC device (`e71bed44`)
+
+For Base → `e71bed44`, all sized defined symbols in the ELF: 4,190,485 B → 4,159,223 B
+(−31,262 B). Symbols are paired by name and type between the two ELFs. A pair counts as
+selected if its base or opt line mapping is under one of the three selected paths; base
+attribution is kept when `-Os` moves a function entry into an inlined header.
 
 - Selected symbols (`lib/meatloaf/service/cast.cpp` and `cast/`, non-vendored
   `lib/meatloaf/media/`, and `lib/device/iec/`, all types): 426,193 B (2,713 symbols) →
@@ -130,9 +174,17 @@ Compiler warnings in the final non-verbose build: 35 baseline, identical 35 warn
 
 ## Verification
 
-- The final non-verbose release build completed with exit code 0 and the saved ELF is
-  `elf-central-os-final`. A verbose release build log of the same tree checked the script
-  reach: 1,047 compiled C/C++ targets, with
+- Extension build: the non-verbose release build with the four new paths completed with
+  exit code 0 and the saved ELF is `elf-central-os-v2`. Flash is 4,673,985 B (−20,400 B
+  from `e71bed44`), RAM is 104,284 B (unchanged), and the build had the same 35 warning
+  lines as the `e71bed44` build. The path filter was checked directly with a mock SCons
+  environment: `lib/vdrive/`, `lib/console/`, `lib/meatloaf/network/`, `lib/www/` and the
+  first-step paths are selected; vendored `disk/gcr/`, `components/`, `lib/bus/iec/`,
+  `lib/hardware/fnSystem.cpp` and `src/` stay outside. No verbose target count was made
+  for the extension.
+- First step (`e71bed44`): the final non-verbose release build completed with exit code 0
+  and the saved ELF is `elf-central-os-final`. A verbose release build log of the same
+  tree checked the script reach: 1,047 compiled C/C++ targets, with
   `-include C:/src/meatloaf-specialty/include/os_optimize.h`
   on exactly 71 targets and none missing or outside:
   - `lib/device/iec/`: 17 targets (including the four unlinked sources).
@@ -146,11 +198,12 @@ Compiler warnings in the final non-verbose build: 35 baseline, identical 35 warn
   (−29,740 B, 264 B larger than the final non-verbose build, consistent with link-order
   drift); the final non-verbose build of the same tree completed with exit code 0 and gives
   the reported numbers.
-- IRAM symbols were compared between the base and final ELFs with
+- IRAM symbols were compared between the base and first-step ELFs with
   `xtensa-esp32-elf-readelf -S -W` and `xtensa-esp32-elf-nm -S --defined-only`, keyed by
   address so duplicate local names stay distinct: `.iram0.text` is 122,471 B in both, 951
   IRAM symbol entries sum to 111,909 B in both, and there are 0 changes in address, size,
-  type or name.
+  type or name. The same comparison between `elf-central-os-final` and
+  `elf-central-os-v2` gives the same result: 122,471 B, 951 entries, 111,909 B, 0 changes.
 - Host-test evidence from the three per-area branches (MinGW g++ 16.2.0, host default
   flags and with `-Os` added through `PLATFORMIO_BUILD_FLAGS`):
   - Cast: `native/test_cast` passed 154/154 at the host default flags and again with
@@ -193,7 +246,7 @@ Compiler warnings in the final non-verbose build: 35 baseline, identical 35 warn
     device sources have no native host suite.
   The host tests ran against per-file pragma copies of the same sources; this branch
   compiles the same selected paths, and the `ESP_PLATFORM` guard leaves native code
-  unchanged.
+  unchanged. No host tests were run for the four added areas in this extension.
 - Local untracked `platformio.ini` was restored to line 124
   `build_type = debug ;debug ;release` after the build. No hardware test; the build was
   not flashed and the C64 was not checked.
