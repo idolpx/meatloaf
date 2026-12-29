@@ -170,7 +170,11 @@ void AFPMSession::disconnect()
     // afp_unmount_all_volumes() reports as a failure rather than as "already
     // gone".  Logging out again afterwards is a use-after-free -- it was the
     // original source of the "CORRUPT HEAP: Bad head" abort at teardown.
-    afp_unmount_all_volumes(server);
+    // A server that ended the session may already be freed by a later connect.
+    if (server_still_valid(server))
+    {
+        afp_unmount_all_volumes(server);
+    }
     _mounted_volumes.clear();
 
     // Only if the library has not already removed it.  server_still_valid()
