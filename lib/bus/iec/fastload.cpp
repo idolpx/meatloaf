@@ -541,6 +541,7 @@ uint8_t iecFastLoadFamily(uint8_t variant)
   IEC_FP_TRANSWARP,
   IEC_FP_BKSLOAD,
   IEC_FP_N0SD0S,
+  IEC_FP_NECIFFL,
   };
 
   if( variant >= (sizeof(families)/sizeof(families[0])) ) return 0xFF;
@@ -658,7 +659,8 @@ const char *iecFastLoadName(uint8_t variant)
     "sparkle 32",
     "transwarp sleep",
     "bks speedload",
-    "n0sd0s iffl"
+    "n0sd0s iffl",
+    "nec iffl"
   };
 
   if( variant >= (sizeof(names)/sizeof(names[0])) ) return names[0];

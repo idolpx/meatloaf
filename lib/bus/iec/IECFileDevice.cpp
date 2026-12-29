@@ -239,6 +239,9 @@ void IECFileDevice::begin()
 #ifdef IEC_FP_BKSLOAD
   IECDevice::enableFastLoader(IEC_FP_BKSLOAD, true);
 #endif
+#ifdef IEC_FP_NECIFFL
+  IECDevice::enableFastLoader(IEC_FP_NECIFFL, true);
+#endif
 
   m_statusBufferPtr = 0;
   m_statusBufferLen = 0;
@@ -873,6 +876,22 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
         flVariant = m_fastload.memExec(address, &flParam, &flMatched, catchAll);
 #if defined(IEC_FP_HYPRALOAD)
         if( flVariant==IEC_FLV_HYPRALOAD ) hypraRxtx = flRxtx;
+#endif
+
+#if defined(IEC_FP_NECIFFL) && defined(IEC_SUPPORT_SECTOROPS)
+        // NEC IFFL uploads nothing, so there is no CRC to know it by: its first
+        // stage is in the BAM, which "I" has just put at $0700, and the BAM
+        // carries its name. The byte after the address is the file number.
+        if( flVariant==IEC_FLV_NONE && !flMatched && flAddress==0x07C0 )
+          {
+            uint8_t bam[256];
+            if( epyxReadSector(18, 0, bam) && memcmp(bam+0xF0, "NEC IFFL V1.1", 13)==0 )
+              {
+                flVariant = IEC_FLV_NEC_IFFL;
+                flParam   = m_writeBufferLen>5 ? m_writeBuffer[5] : 0;
+                flMatched = true;
+              }
+          }
 #endif
 
         // a loader the user has turned off is reported but not started
