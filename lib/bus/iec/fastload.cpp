@@ -152,6 +152,7 @@ static const IECFastLoadCrcEntry s_crcTable[] =
   { 0x64d9, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // Defender of the Crown stage 2
   { 0xd572, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // Mean Streets
   { 0x8c05, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // N0SD0S v1.8 ATN stage 2
+  { 0x5eb8, IEC_FLV_N0SD0S_SNAPLOAD,   IEC_FLRX_NONE,             }, // SNAPLOAD 1.0, second version, up to $065f. Not from sd2iec
   { 0x0abe, IEC_FLV_N0SD0S_IFFL,       IEC_FLRX_NONE,             }, // V1.4, 1541 code. Not from sd2iec
   { 0x5cd9, IEC_FLV_N0SD0S_IFFL,       IEC_FLRX_NONE,             }, // V1.5W, 1541 code, up to $075f. Not from sd2iec
   { 0x83b8, IEC_FLV_N0SD0S_SNAPLOAD,   IEC_FLRX_NONE,             }, // SNAPLOAD 1.0, 1541 code, up to $065f: the last M-W has a byte of the game. Not from sd2iec
@@ -345,6 +346,7 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
   { 0x07a0, IEC_FLV_N0SD0S_FILEREAD,   0 }, // Defender of the Crown stage 2
   { 0x06e8, IEC_FLV_N0SD0S_FILEREAD,   0 }, // Mean Streets
   { 0x06e6, IEC_FLV_N0SD0S_FILEREAD,   0 }, // v1.8 ATN stage 2
+  { 0x0656, IEC_FLV_N0SD0S_SNAPLOAD,   0 }, // SNAPLOAD 1.0, second version
   { 0x075a, IEC_FLV_N0SD0S_IFFL,       0 },
   { 0x0165, IEC_FLV_N0SD0S_IFFL,       1 }, // send all of the file first
   { 0x0581, IEC_FLV_N0SD0S_IFFL,       2 }, // V1.5W: up to the end of the last block

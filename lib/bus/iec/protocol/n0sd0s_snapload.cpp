@@ -16,9 +16,9 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 // -----------------------------------------------------------------------------
 //
-// N0SD0S SNAPLOAD 1.0 (Aigina's Prophecy): a game with all of its files in one,
-// that asks the drive for one of them by its number. Written from a disassembly
-// of both halves of the loader, 1541 version.
+// N0SD0S SNAPLOAD 1.0 (Aigina's Prophecy, Arctic Fox): a game with all of its
+// files in one, that asks the drive for one of them by its number. Written from
+// a disassembly of both halves of the loader, 1541 version.
 //
 // There are two uploads. The scanner (M-E $0583) copies the table of the files
 // from the first block of the last file opened and follows the links, to turn
@@ -28,12 +28,12 @@
 //   number of files N
 //   N offsets in the block, without the two bytes of the link
 //   N block numbers, one byte each: they are the numbers from 0 of the first
-//   blocks of the files, always going up
+//   blocks of the files, always going up. Small files can be in the same block
 //
 // Then the loader waits for the computer:
 //   - the computer sends the number of a file, bit 0 first. CLK low is a 0 and
 //     DATA low is a 1, acknowledged on the other line
-//   - the computer pulls DATA, the drive answers with CLK: busy
+//   - the drive pulls CLK: busy, and the computer pulls DATA
 //   - the drive sends the position in its block of the first byte of data, then
 //     the data up to the end of the block where the next file starts. The end of
 //     the data is not told: the computer knows it from the data
@@ -42,6 +42,10 @@
 // The bytes to the computer are those of the IFFL V1.4 (n0sd0s_iffl.cpp), pairs
 // and times included, but the computer holds DATA low between the bytes and
 // starts one when it releases it.
+//
+// There are two versions, with the same name. In the second (M-E $0656) the
+// computer waits for CLK low after the M-E and after the number of the file,
+// before it goes on: the first one goes on by itself.
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
@@ -53,6 +57,7 @@
 #define SNAP_FILES         ((256-SNAP_TABLE-1)/2)
 #define SNAP_BLOCKS        800      // more than a disk can hold
 #define SNAP_DATA_TIMEOUT  1000     // us
+#define SNAP_BUSY_TIME     1000     // us, for the computer to see CLK low
 
 
 // Read the table and turn the block numbers into tracks and sectors. Gives the
@@ -118,7 +123,8 @@ bool IECBusHandler::snapSendFile(uint8_t track, uint8_t sector, uint8_t offset, 
 {
   if( !m_currentDevice->epyxReadSector(track, sector, m_buffer) ) return false;
 
-  bool stopped = false, last = false;
+  bool stopped = false;
+  bool last = track==endTrack && sector==endSector;   // both in one block
   uint8_t pos = offset + 2;
   if( !snapSendByte(pos, stopped) ) return false;
 
@@ -155,6 +161,7 @@ bool IECBusHandler::runN0SD0SSnapLoader()
   writePinDATA(HIGH);
 
   uint8_t files = snapScanFile(tracks, sectors, offsets);
+  delayMicrosecondsISafe(SNAP_BUSY_TIME);
   Debug_printv("n0sd0s snapload: %d files", files);
 
   // until the computer pulls ATN to talk to the drive
@@ -175,7 +182,7 @@ bool IECBusHandler::runN0SD0SSnapLoader()
 
       uint8_t file = 0;
       noInterrupts();
-      ok = receiveN0SD0SByte(file, true) && n0sWaitDATA(LOW);
+      ok = receiveN0SD0SByte(file, true);
       writePinCLK(LOW);      // busy
       interrupts();
 
