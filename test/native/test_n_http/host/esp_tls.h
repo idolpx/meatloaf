@@ -15,8 +15,8 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-// Host stub: only what lib/tcpip/fnTcpClientSecure.cpp uses. test_n_protocols
-// has the functions.
+// Host stub: only what lib/tcpip/fnTcpClientSecure.cpp uses (test_n_protocols has
+// the functions) and lib/ftp/fnFTP.cpp (test_ftps_client has them).
 #ifndef TEST_N_HTTP_ESP_TLS_H
 #define TEST_N_HTTP_ESP_TLS_H
 
@@ -41,4 +41,15 @@ esp_err_t esp_tls_get_conn_sockfd(esp_tls_t *tls, int *sockfd);
 ssize_t esp_tls_conn_read(esp_tls_t *tls, void *data, size_t datalen);
 ssize_t esp_tls_conn_write(esp_tls_t *tls, const void *data, size_t datalen);
 int esp_tls_conn_destroy(esp_tls_t *tls);
+
+// For lib/ftp/fnFTP.cpp
+typedef enum
+{
+    ESP_TLS_CONNECTING,
+} esp_tls_conn_state_t;
+
+esp_err_t esp_tls_set_conn_sockfd(esp_tls_t *tls, int sockfd);
+esp_err_t esp_tls_set_conn_state(esp_tls_t *tls, esp_tls_conn_state_t state);
+ssize_t esp_tls_get_bytes_avail(esp_tls_t *tls);
+void *esp_tls_get_ssl_context(esp_tls_t *tls);
 #endif
