@@ -2413,7 +2413,9 @@ Important Notes above.
   sets a `dir_changed` flag wherever the mounted directory moves and every multi-disk loader zeroes
   it and then spins on it; a counter needs no clearing and two waiters cannot steal the event from
   each other. `iecDrive` bumps it in `releaseSectorStream()`, which every path that can change the
-  medium already calls -- `set_cwd()`, `mount()`, `unmount()`. `IECBusHandler::waitForDiskChange()`
+  medium already calls -- `set_cwd()` (`mount()` goes through it) and `unmount()` -- and it does so LAST,
+  once the new medium is in place: a waiter reads the disk at once, and would find the old one and
+  then wait for a second change that never comes. `IECBusHandler::waitForDiskChange()`
   samples it and waits, yielding with `delay()` rather than spinning, because the swap arrives from
   another task entirely (console, web UI, SD card). **This is what makes the disk-flip paths work**:
   Booze, Bitfire, Spindle 2.x and 3.x and Sparkle all used to end the session on a wrong disk.

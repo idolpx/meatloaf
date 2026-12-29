@@ -106,14 +106,17 @@ bool RAMFUNC(IECBusHandler::clockedWriteByte)(uint8_t b, uint32_t timeoutMs)
 // counter, which every path that can change the medium bumps -- mount(),
 // unmount() and set_cwd(). A counter rather than a flag means nothing has to
 // clear it and two waiters cannot steal the event from each other.
-bool IECBusHandler::waitForDiskChange()
+//
+// atnWaiting is the level the computer keeps ATN at while it waits. Most
+// loaders hold it low; Bitfire leaves it high.
+bool IECBusHandler::waitForDiskChange(bool atnWaiting)
 {
   uint32_t gen = m_currentDevice->mediaGeneration();
 
   while( m_currentDevice->mediaGeneration()==gen )
     {
-      // ATN high means the computer has given up waiting
-      if( readPinATN() || !isResetPinIdle() ) return false;
+      // ATN at the other level means the computer has given up waiting
+      if( readPinATN()!=atnWaiting || !isResetPinIdle() ) return false;
 
       // The swap comes from another task -- the console, the web UI, the SD
       // card being changed -- so this has to yield rather than spin, and it

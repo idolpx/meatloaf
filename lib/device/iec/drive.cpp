@@ -3301,12 +3301,11 @@ bool iecDrive::synchronizeSdMedia()
         m_vdrive = nullptr;
     }
 
+    m_cwd.reset(MFSOwner::File("/", true));
+    selectDos();
 #ifdef IEC_SUPPORT_SECTOROPS
     releaseSectorStream();
 #endif
-
-    m_cwd.reset(MFSOwner::File("/", true));
-    selectDos();
     setStatusCode(ST_OK);
     notify_activity(activitySource(), "path", "/");
     return true;
@@ -3322,11 +3321,6 @@ bool iecDrive::synchronizeSdMedia()
 mediatype_t iecDrive::mount(fnFile *f, const char *filename, uint32_t disksize, mediatype_t disk_type)
 {
     Debug_printv("filename[%s], disksize[%lu] disktype[%d]", filename, disksize, disk_type);
-
-#ifdef IEC_SUPPORT_SECTOROPS
-    // a different medium: drop the cached block stream and announce the change
-    releaseSectorStream();
-#endif
 
     std::string url;
 
@@ -3522,10 +3516,10 @@ std::shared_ptr<MStream> iecDrive::sectorStream()
 }
 
 
-// Called wherever the medium behind this drive can change -- set_cwd(),
-// mount(), unmount(). Dropping the cached block stream and bumping the
-// generation counter are the same event, so they live together: a loader
-// waiting for a disk swap is waiting for exactly this.
+// Called wherever the medium behind this drive has changed -- set_cwd() (and
+// mount() through it), unmount(). Bumping the generation counter is what a
+// loader waiting for a disk swap is waiting for, so the new medium has to be
+// in place by then.
 void iecDrive::releaseSectorStream()
 {
     m_sectorStream = nullptr;
