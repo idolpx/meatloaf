@@ -46,6 +46,7 @@
 // or errored chunked body).
 static esp_err_t finish(WebDav::Request &req)
 {
+    req.finishBody();
     return req.connectionReusable() ? ESP_OK : ESP_FAIL;
 }
 
