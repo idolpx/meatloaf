@@ -86,6 +86,7 @@ FileHandler *FileCache::reopen(fc_handle *fc, const char *)
     return new MemoryFile(cached);
 }
 void FileCache::remove(fc_handle *fc) { delete fc; }
+void FileCache::discard(const char *, const char *) {}
 
 // ---------------------------------------------------------------- the server
 

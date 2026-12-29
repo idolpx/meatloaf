@@ -211,6 +211,12 @@ FileHandler *FileSystemFTP::filehandler_open(const char *path, const char *mode)
             delete wh;
             return nullptr;
         }
+
+        // The server has emptied the old file, so what was kept of it is out of date
+        FileCache::discard(_url->mRawUrl.c_str(), path);
+#ifndef DISABLE_DIRCACHE
+        _dircache.clear();
+#endif
         return wh;
     }
 

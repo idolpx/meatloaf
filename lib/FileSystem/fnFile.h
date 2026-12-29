@@ -23,6 +23,11 @@ public:
     virtual size_t write(const void *ptr, size_t size, size_t n) = 0;
     virtual int flush() = 0;
     virtual int eof() {return 0;}; // TODO!
+
+protected:
+    // Where seek(off, whence) leads in a file of size bytes, -1 if the size is unknown.
+    // False, with errno set and target left alone, if there is no such position.
+    static bool seek_target(long off, int whence, long position, long size, long *target);
 };
 
 #endif // FN_FILE_H

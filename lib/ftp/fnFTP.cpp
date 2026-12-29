@@ -929,6 +929,13 @@ void fnFtpControl::adopt(const fnTcpClient &client)
     _plain = client;
 }
 
+#ifndef ESP_PLATFORM
+void fnFtpControl::limit_send_queue(int bytes)
+{
+    _plain.setSocketOption(SO_SNDBUF, reinterpret_cast<char *>(&bytes), sizeof(bytes));
+}
+#endif
+
 in_addr_t fnFtpControl::localIP() const
 {
     if (_tls != nullptr)
@@ -1274,6 +1281,12 @@ bool fnFTP::open_file(string path, bool stor, unsigned long offset)
             data->stop();
             return true;
         }
+#ifndef ESP_PLATFORM
+        // A PC queues megabytes, which a slow link cannot send while close()
+        // waits for the server's reply. The boards queue far less.
+        if (stor)
+            data->limit_send_queue(65536);
+#endif
         _stor = stor;
         _expect_control_response = !stor;
         Debug_printf("Server began transfer.\r\n");

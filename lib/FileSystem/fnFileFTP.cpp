@@ -65,7 +65,8 @@ int FileHandlerFTP::finish_store()
     // learns the file is complete - and then waits for its reply.
     bool timed_out = _ftp->close();
     int code = _ftp->status();
-    if (timed_out || code < 200 || code > 299)
+    // It also confirms a file that was cut short, since it cannot tell.
+    if (_failed || timed_out || code < 200 || code > 299)
     {
         Debug_printf("FileHandlerFTP - STOR of \"%s\" not confirmed (reply %d)\n", _path.c_str(), code);
         errno = EIO;
@@ -206,6 +207,7 @@ size_t FileHandlerFTP::write(const void *ptr, size_t size, size_t n)
         if (_ftp->write_file((uint8_t *)(in + total), (unsigned short)chunk))
         {
             errno = EIO;
+            _failed = true;
             break;
         }
         total += chunk;
@@ -219,33 +221,8 @@ size_t FileHandlerFTP::write(const void *ptr, size_t size, size_t n)
 int FileHandlerFTP::seek(long int off, int whence)
 {
     long int target;
-
-    switch (whence)
-    {
-    case SEEK_SET:
-        target = off;
-        break;
-    case SEEK_CUR:
-        target = _pos + off;
-        break;
-    case SEEK_END:
-        if (_size < 0)
-        {
-            errno = ESPIPE; // no size from the server, so no end to seek to
-            return -1;
-        }
-        target = _size + off;
-        break;
-    default:
-        errno = EINVAL;
+    if (!seek_target(off, whence, _pos, _size, &target))
         return -1;
-    }
-
-    if (target < 0)
-    {
-        errno = EINVAL;
-        return -1;
-    }
 
     if (target == _pos)
         return 0;
