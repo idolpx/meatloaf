@@ -455,35 +455,41 @@ check_get_plus() {
 
 check_refused_put_body() {
   # An upload refused before its body is read must not leave the body on the
-  # connection to be parsed as requests (offloaded PUTs, > 64 KB).
+  # connection to be parsed as requests (offloaded PUTs, > 64 KB). It is a race,
+  # so try it several times and look at the folder the body asks to delete.
+  # '?' in a name is refused; '#' is stored.
+  dav MKCOL /sd/zz_chk_refused >/dev/null
   python3 - "$HOST" <<'PY' || fail "body of a refused PUT was parsed as a request"
 import socket, sys
 host = sys.argv[1]
-body = b"DELETE /sd/zz_never HTTP/1.1\r\n\r\n" * 4000          # ~130 KB of request-like text
-s = socket.create_connection((host, 80), timeout=20)
-s.sendall(("PUT /sd/zz%23refused.bin HTTP/1.1\r\nHost: x\r\nUser-Agent: WebDAVFS/3\r\n"
-          "Content-Length: " + str(len(body)) + "\r\n\r\n").encode())
-try:
-    s.sendall(body)
-    s.sendall(b"OPTIONS / HTTP/1.1\r\nHost: x\r\n\r\n")
-except OSError:
-    pass                                           # server closed: fine
-data = b""
-try:
-    while True:
-        d = s.recv(4096)
-        if not d:
-            break
-        data += d
-        if data.count(b"HTTP/1.1 ") >= 3:
-            break
-except OSError:
-    pass
-statuses = [l.split(b" ")[1] for l in data.split(b"\r\n") if l.startswith(b"HTTP/1.1 ")]
-print("statuses", statuses, file=sys.stderr)
-bad = [x for x in statuses if x not in (b"403", b"200", b"100")]
+body = b"DELETE /sd/zz_chk_refused HTTP/1.1\r\n\r\n" * 4000   # ~150 KB of request-like text
+bad = []
+for attempt in range(20):
+    s = socket.create_connection((host, 80), timeout=20)
+    data = b""
+    try:
+        s.sendall(("PUT /sd/zz%3Frefused.bin HTTP/1.1\r\nHost: x\r\nUser-Agent: WebDAVFS/3\r\n"
+                   "Content-Length: " + str(len(body)) + "\r\n\r\n").encode() + body)
+    except OSError:
+        pass                                       # server closed: fine
+    try:
+        while True:
+            d = s.recv(4096)
+            if not d:
+                break
+            data += d
+    except OSError:
+        pass
+    s.close()
+    statuses = [l.split(b" ")[1] for l in data.split(b"\r\n") if l.startswith(b"HTTP/1.1 ")]
+    if [x for x in statuses if x != b"403"]:
+        bad.append(statuses)
+print("bad", bad, file=sys.stderr)
 sys.exit(1 if bad else 0)
 PY
+  local s; s=$(dav PROPFIND /sd/zz_chk_refused -H "Depth: 0")
+  [ "$s" = 207 ] || fail "folder named in the refused body: $s, want 207"
+  dav DELETE /sd/zz_chk_refused >/dev/null
 }
 
 check_lock_token_header_not_a_pass() {
