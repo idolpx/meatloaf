@@ -1,13 +1,13 @@
 # ELoad version 1 (EasyProg)
 
-**Status:** Implemented on `main`; **not hardware-tested** in the loader loop (skipped on 2026-12-25, deferred). No fix branch. `/sd/loaders/eload1` is empty; no test image is on the board.
+**Status:** Implemented; **not hardware-tested** in the loader loop (skipped on 2026-12-25, deferred). This branch includes the shared ULoad3 transmit-polarity fix (`b2d7e1fc`), but ELoad1 itself is still untested. `/sd/loaders/eload1` is empty; no test image is on the board.
 
 | | |
 |---|---|
 | **Family** | Software session loader (file load; EasyProg) |
 | **Family / variant ids** | `IEC_FP_ELOAD1` = 17 (`lib/bus/iec/IECConfig.h`), `IEC_FLV_ELOAD1` = 23 (`lib/bus/iec/fastload.h`); CRC `0x393e` (upload of the 6-byte ASCII signature `eload1`) -> handler `M-E 0x0300` |
 | **Source** | `lib/bus/iec/protocol/eload1.cpp`; byte codec in `lib/bus/iec/protocol/uload3.cpp` (shared with ULoad3) |
-| **Branch** | On `main`. No dedicated branch. |
+| **Branch** | On `main`; shared byte-codec fix via `fix/uload3-loader` on this branch. |
 
 ## Detection
 
@@ -33,9 +33,9 @@ Ported from sd2iec's `fl-eload.c` (`doc/eload.txt`, `src/fl-eload.c`); the bit-l
   5. On exit release CLK/DATA, restore the ATN interrupt and call `atnRequest()` if ATN is low.
 - `sd2iec`'s `load_eload1()` sends `0xff` and returns when channel 0 has no open file, and `0xff` on read errors mid-file.
 
-## Known issues found by inspection (not yet tested or fixed)
+## Known issues and open questions
 
-1. **Shared transmit polarity is inverted on `main`.** `transmitULoad3Byte()` does `uint8_t v = ~value;` then `writePinCLK(v & 1)` / `writePinDATA(v & 2)`, where writing 1 releases a line and 0 asserts it. That makes value bit 1 an asserted line (low), the opposite of sd2iec's `eload.txt` (low for 0, high for 1) and contrary to sd2iec's `uload3_send_byte` (`com r0` then `send_bits_to_clk_data`, where a set bit pulls the line down, so the two inversions cancel). The unmerged `fix/uload3-loader` commit `b2d7e1fc` changed this line to `v = value` and was hardware-tested with Ultima III Gold; that fix is not on `main`. ELoad1 shares the routine, so **ELoad1 has the same send-polarity bug on `main`** until that line (and the misleading header comment in `uload3.cpp`) is fixed.
+1. **Shared transmit polarity (fixed on this branch).** `transmitULoad3Byte()` on `main` did `uint8_t v = ~value;` then `writePinCLK(v & 1)` / `writePinDATA(v & 2)`, where writing 1 releases a line and 0 asserts it. That made value bit 1 an asserted line (low), the opposite of sd2iec's `eload.txt` (low for 0, high for 1) and contrary to sd2iec's `uload3_send_byte` (`com r0` then `send_bits_to_clk_data`, where a set bit pulls the line down, so the two inversions cancel). The `fix/uload3-loader` commit `b2d7e1fc` changed this to `v = value` and was hardware-tested with ULoad3 on Ultima III Gold; this branch includes that fix. ELoad1 shares the routine but has still not been tested on hardware.
 2. **Exact-multiple files may send an extra zero.** After a full 254-byte block, if the next read returns 0 the code treats `n == 0` as a normal block: it sends count `0`, then also sends the EOF `0` (`last` is true because `0 < 254`). sd2iec sends just one EOF `0` in that slot. The second transmit waits for CLK/ATN and can stall until CLOSE pulls ATN low. An empty file initially *does* need count `0` plus EOF `0` (because the C64 reads the first count during open and only treats a 0 in the next slot as EOF), so the fix needs a "sent at least one block" flag.
 3. **Missing channel 0 behavior differs from sd2iec.** When `talk(0); read(...)` returns 0 because no file is open (or the open failed), Meatloaf sends count `0` + EOF `0` and loops; sd2iec sends `0xff` and ends the loader immediately. A `bool channelOpen(0)` check is not currently exposed by `IECFileDevice`/`IECDevice`.
 4. **Early transmit failure path leaves the bus state unclean.** If `transmitULoad3Byte()` returns false in the data loop, the function restores the ATN interrupt and returns without releasing CLK/DATA and without `atnRequest()`. It should go through the common exit.
@@ -52,11 +52,9 @@ Ported from sd2iec's `fl-eload.c` (`doc/eload.txt`, `src/fl-eload.c`); the bit-l
 
 ## Next steps when ELoad1 is resumed
 
-1. Apply the shared `transmitULoad3Byte` polarity fix (`v = value`) and update the `uload3.cpp` header comment; note that this also supersedes the first hunk of `fix/uload3-loader` and fixes ULoad3 send.
+1. Confirm the stream offset with the EasyProg `eload_test` read/write test, after forcing the sd2iec drive type.
 2. Fix the exact-multiple EOF double-zero and the early-return cleanup; consider adding an open-channel check for the missing-file error path.
-3. Confirm the stream offset with the EasyProg `eload_test` read/write test, after forcing the sd2iec drive type.
-4. Test at least the full 8192-byte read/verify and a non-multiple file size (e.g. 255, 508, 509 bytes) plus a missing file.
-5. Merge/rebase with `fix/uload3-loader` work so the shared codec has one consistent fix.
+3. Test at least the full 8192-byte read/verify and a non-multiple file size (e.g. 255, 508, 509 bytes) plus a missing file.
 
 ## References
 

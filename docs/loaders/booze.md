@@ -76,8 +76,8 @@ PR #113 (`bitfire-real-c64` by katyapaki, merged into `main` at `9ae1ecae`) and 
 - `fastWaitATN()` watchdog feed: local branch adds `!haveInterrupts`; PR #113 adds an explicit `feed = !haveInterrupts` and also marks `fastWaitATN()` and `clockedWriteByte()` `RAMFUNC`. PR #113's version supersedes the local `fastWaitATN()` edit.
 - `clockedWriteByte()`: PR #113 adds `timeoutMs` on the ATN-high edges too (local Booze branch left that edge at timeout 0).
 - `*_SLEEP`: PR #113 changes all four sleep variants (`KRILL`, `SPINDLE`, `BITFIRE`, `TRANSWARP`) to `dev->setActive(false)`. Booze has no sleep variant, so this does not change Booze itself. The local branch has no such change.
-- PR #113 does **not** include the Booze catch-all in `turbodisk.cpp`, the `waitForDiskChange()` ATN polarity fix, or the `booze.cpp` disk-id matching. Those remain only on the local branch.
-- PR #113 lists Booze under "Not tested" (enabled but not run). The local fixes therefore still need to be rebased and verified on the merged firmware.
+- PR #113 does **not** include the Booze catch-all in `turbodisk.cpp`, the `waitForDiskChange()` ATN polarity fix, or the `booze.cpp` disk-id matching; this branch adds those changes.
+- PR #113 lists Booze under "Not tested" (enabled but not run). The merged firmware has not been re-tested on hardware since the combined branch was brought up to current `main`.
 
 ### Related PR #113 infrastructure changes
 
@@ -87,9 +87,7 @@ PR #113 (`bitfire-real-c64` by katyapaki, merged into `main` at `9ae1ecae`) and 
 
 ## Known issues, fixes tried, and next steps
 
-- **Main still lacks the Booze catch-all.** Without it, titles whose `M-E` is accepted only through the `IEC_FLV_NONE` catch-all (as `PartyPaag.d64` was) do not start on `main`, even though the family is now enabled.
-- **Main still has the old `waitForDiskChange()` ATN polarity** and the old `booze.cpp` disk-change loop (`if (!readPinATN()) break;`). Disk swaps on main will not behave as tested locally.
-- **Local branch is stale.** It is based on `2eb0b923` (old `main`), not rebased. Rebase onto current `main`; drop the `fastWaitATN()` duplicate now covered by PR #113; keep the skip-safe parts: Booze catch-all, disk-id matching, `waitForDiskChange()` polarity fix. Re-test the build (`lolin-d32-pro` and an S3 environment) and `test_fastload_detect`.
+- **Booze catch-all, disk-id matching and `waitForDiskChange()` polarity.** PR #113 and `main` lack these; this branch adds them (`5647c97d`). Re-test the merged firmware (`lolin-d32-pro` and an S3 environment) and `test_fastload_detect`.
 - **Hardware coverage is thin.** Only `PartyPaag.d64` was exercised in the local logs. At least one quirk-table title (e.g. `ad_astra_per_alas_porci.d64`, `TRIAD-Kinetics.d64`) and a multi-disk title should be tried. Disk flips, `bus lock`, and the directory-less track/sector protocol have not been tested on hardware from what is recorded.
 - **Catch-all ordering:** the Booze catch-all runs after Ultraboot, Spindle and Sparkle. Keep that order so none of those loaders loses its command; verify with the detection test.
 - The `boozeFindDir()` implementation has a harmless-looking dead local variable (`padded` assigned but unused); do not treat that as a functional issue.

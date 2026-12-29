@@ -24,7 +24,7 @@
   - Send cadence: sample points 14, 22, 30, 38 us after the handshake, release at 48 us.
   - Receive cadence: samples at 14, 24, 38, 48 us, then wait to 68 us.
   - Handshake: pull CLK low, wait DATA low, release CLK, wait DATA high; ATN or RESET aborts.
-  - The receive path inverts the assembled byte. The transmit path in `uload3.cpp` on `main` also inverts (`v = ~value`), which the fix branch changes (see below): sd2iec's protocol document says transmitted bits are sent without inversion.
+  - The receive path inverts the assembled byte. The transmit path uses `v = value` (the `b2d7e1fc` fix); sd2iec's protocol document says transmitted bits are sent without inversion.
 - `uload3Handshake`, `receiveULoad3Byte` and `transmitULoad3Byte` are `RAMFUNC` and shared with ELoad1 through the same compilation block.
 - Waits feed the watchdog (`interrupts(); noInterrupts(); timer_reset()`), so a stopped computer cannot hold the IEC task forever.
 - On exit the loader releases CLK/DATA, restores the ATN interrupt and calls `atnRequest()` if ATN is asserted.
@@ -36,17 +36,15 @@
   - Commit `b2d7e1fc` (`Fix ULoad3 send polarity and directory command for Ultima III Gold`, 2026-12-21):
     - `transmitULoad3Byte()` changed `uint8_t v = ~value;` to `uint8_t v = value;`. The old code inverted every transmitted bit, so the C64 decoded complemented bytes. The commit message records that Ultima III Gold hung right after drive detection because of it.
     - `runULoad3Loader()` now handles command `'$'` by calling `uload3TransferChain(18, 1, false)` — the first directory block of a D64 — instead of answering `0xFF`.
-  - Commit `7953e32d` on the same branch (`feat: add matrix-level input method for keyboard and joystick events in C64 API`) only edits `.claude/skills/commodore64-debugging/SKILL.md`; it is unrelated tooling and should not be part of a loader merge.
 - Test log `/tmp/meatloaf_serial_final.log` ends with `startFastLoader(): M-E address[0336] crc[DD81] - uload3` for `Ultima III Gold.d64` (capture stopped 2026-12-21 23:31:48, just before the fix commit).
-- The branch was merged into `fix/all-protocols` on 2026-12-25. Because its base is `9f89f6f8`, `git diff main..fix/uload3-loader` also shows reverse changes from later `main` commits; the real work is only `b2d7e1fc` (+ the unrelated skill commit).
+- The branch was merged into `fix/all-protocols` on 2026-12-25. Because its base is `9f89f6f8`, `git diff main..fix/uload3-loader` also shows reverse changes from later `main` commits; the real work is only `b2d7e1fc`.
 
 ## Known issues, fixes tried, and next steps
 
 - Tried and fixed: inverted transmit bits; `$` directory command refused.
 - The `$` fix hardcodes D64 track 18 sector 1. It is right for `Ultima III Gold.d64`, but not for a D71/D81 or a disk whose directory starts elsewhere. Nothing in the protocol layer can supply the current media's first directory block yet.
-- `main`'s header comment still says both directions invert, which contradicts the branch fix and sd2iec's `uloadm3.txt`; update the comment when the branch is merged.
-- ELoad1 shares `transmitULoad3Byte`, so ELoad1 has the same polarity bug on `main` until this branch (or the same two-line fix) reaches it. Keep that in mind when working on ELoad1.
-- Next: rebase onto current `main`, drop the unrelated skill commit (or keep it separate), fix the header comment, and re-test Ultima III Gold plus a save if possible.
+- ELoad1 shares `transmitULoad3Byte`, so it gets the fixed send polarity on this branch, but ELoad1 remains untested.
+- Next: test Ultima III Gold plus a save on the merged branch, and check ELoad1 separately.
 
 ## Test media and references
 
