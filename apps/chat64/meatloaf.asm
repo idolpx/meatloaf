@@ -110,6 +110,8 @@ ml_boot:
     beq ml_boot_rts
     jsr ml_load_cfg
     jsr ml_read_mac
+    jsr ml_read_version
+    jsr ml_wifi_mark
 ml_boot_rts:
     rts
 
@@ -379,6 +381,7 @@ ml_cmd_wifi_done:
 
 ml_cmd_wifi_fields:
     jsr ml_wifi_query
+    jsr ml_wifi_mark
     jsr ml_reply_begin
     lda #<ml_wifi_ssid
     ldy #>ml_wifi_ssid
@@ -428,11 +431,17 @@ ml_cmd_wifi_save:
     lda #<ml_wifi_cmd
     ldy #>ml_wifi_cmd
     jsr ml_dev30_cmd
+    jsr ml_wifi_query
+    lda ml_wifi_up
+    beq ml_cmd_wifi_save_done
+    jsr ml_detect_http
 ml_cmd_wifi_save_done:
     jsr ml_reply_empty
     rts
 
 ml_cmd_config:
+    jsr ml_wifi_query
+    jsr ml_wifi_mark
     jsr ml_reply_begin
     lda #<ml_configured
     ldy #>ml_configured
@@ -444,8 +453,9 @@ ml_cmd_config:
     jsr ml_reply_ascii
     lda #129
     jsr ml_reply_byte
-    lda #<ml_txt_sw
-    ldy #>ml_txt_sw
+    jsr ml_read_version
+    lda #<ml_version
+    ldy #>ml_version
     jsr ml_reply_ascii
     jsr ml_reply_end
     rts
@@ -890,7 +900,27 @@ ml_urgent_copy_done:
 // ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
+// Presence and WiFi state come from device 30. A WIFI reply means Meatloaf
+// is on the bus even when it is not connected yet. HTTP is probed only after
+// WIFI reports connected, so a board that is still offline is not treated
+// as missing.
 ml_detect:
+    lda #0
+    sta ml_present
+    lda #8
+    sta ml_device
+    jsr ml_wifi_query
+    lda ml_wifi_reply
+    beq ml_detect_rts
+    lda #1
+    sta ml_present
+    lda ml_wifi_up
+    beq ml_detect_rts
+    jsr ml_detect_http
+ml_detect_rts:
+    rts
+
+ml_detect_http:
     lda #8
     sta ml_device
 ml_detect_loop:
@@ -904,13 +934,9 @@ ml_detect_loop:
     bne ml_detect_loop
     lda #8
     sta ml_device
-    lda #0
-    sta ml_present
     rts
 ml_detect_ok:
     jsr ml_close_http
-    lda #1
-    sta ml_present
     rts
 
 ml_open_ascii:
@@ -3138,6 +3164,43 @@ ml_petscii_ascii_shift:
 ml_petscii_ascii_rts:
     rts
 
+// X? on device 30 answers 09,<PRODUCT_ID firmware>,00,00.
+// The text between the first two commas is Meatloaf's version string.
+ml_read_version:
+    lda #0
+    sta ml_version
+    lda #<ml_xquery
+    ldy #>ml_xquery
+    jsr ml_dev30_cmd
+    bcs ml_read_version_rts
+    ldx #0
+ml_read_version_comma:
+    lda ml_wifi_reply,x
+    beq ml_read_version_rts
+    cmp #','
+    beq ml_read_version_text
+    inx
+    bne ml_read_version_comma
+    rts
+ml_read_version_text:
+    inx
+    ldy #0
+ml_read_version_copy:
+    lda ml_wifi_reply,x
+    beq ml_read_version_done
+    cmp #','
+    beq ml_read_version_done
+    sta ml_version,y
+    inx
+    iny
+    cpy #31
+    bne ml_read_version_copy
+ml_read_version_done:
+    lda #0
+    sta ml_version,y
+ml_read_version_rts:
+    rts
+
 ml_wifi_query:
     lda #0
     sta ml_wifi_up
@@ -3233,6 +3296,33 @@ ml_wifi_copy_ssid_done:
     sta ml_wifi_up
     rts
 ml_wifi_query_rts:
+    rts
+
+// Official WiFi save sends status 2 when the cartridge is not already
+// fully configured. The C64 sends that status as screen code 2, and this
+// backend stores the matching ASCII byte. Status 3 and 4 stay as they are.
+ml_wifi_mark:
+    lda ml_wifi_up
+    beq ml_wifi_mark_rts
+    lda ml_configured
+    cmp #2
+    beq ml_wifi_mark_rts
+    cmp #3
+    beq ml_wifi_mark_rts
+    cmp #4
+    beq ml_wifi_mark_rts
+    cmp #'b'
+    beq ml_wifi_mark_rts
+    cmp #'c'
+    beq ml_wifi_mark_rts
+    cmp #'d'
+    beq ml_wifi_mark_rts
+    lda #'b'
+    sta ml_configured
+    lda #0
+    sta ml_configured+1
+    jsr ml_save_cfg
+ml_wifi_mark_rts:
     rts
 
 ml_wifi_last_comma:
@@ -3650,6 +3740,9 @@ ml_wifi_mac:      .text "WIFI:MAC"
                   .byte 0
 ml_wifi_status:   .text "WIFI"
                   .byte 0
+ml_xquery:        .text "x?"
+                  .byte 0
+ml_version:       .fill 32,0
 ml_wifi_enable:   .text "WIFI:ENABLE"
                   .byte 0
 ml_wifi_connect:  .text "WIFI:CONNECT,"

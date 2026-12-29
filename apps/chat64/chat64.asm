@@ -338,13 +338,10 @@ rts
     displayText(text_menu_item_5,15,3)            // [F6] - About this Software
                                                   // 
     displayText(text_version,23,1)                // Software version info
-    displayText(versionmask,23,9)                 // Software version info
-    displayText(version,23,13)                    // Software version info
-    displayText(version_date,23,32)               // Software version info
-    lda VICEMODE                                  // check vice mode                                    
-    cmp #1                                        // do not display the ESP32 version in vice mode
+    lda VICEMODE                                  // check vice mode
+    cmp #1                                        // do not display the Meatloaf version in vice mode
     beq !keyinput+                                //
-    displayText(SWVERSION,23,22)                  // display the ESP32 version on the bottom of the screen 
+    displayText(SWVERSION,23,9)                   // Meatloaf version string from X? on device 30
 !keyinput:                                        // 
                                                   // 
     jsr $ffe4                                     // Call KERNAL routine: Get character from keyboard buffer                  
@@ -1099,10 +1096,7 @@ jsr !splitRXbuffer+                               // copy the first element to S
     displayText(text_update_line6,16,4)           //
                                                   //
     displayText(text_version,23,1)                // Software version info
-    displayText(versionmask,23,9)                 // Software version info
-    displayText(version,23,13)                    // Software version info
-    displayText(version_date,23,32)               // Software version info
-    displayText(SWVERSION,23,22)                  //
+    displayText(SWVERSION,23,9)                   // Meatloaf version string from X? on device 30
                                                   // ask the cartridge for new version information
 !keyinput:                                        // At this point the user can select Y or N
     jsr !wait_for_a_key+                          //
@@ -2068,16 +2062,15 @@ rts
                                                   // The swversion is multiple characters so we need a loop
     ldx #0                                        // to copy the text to the SWVERSION variable   
 !read:                                            // start of the loop
-    lda SPLITBUFFER,x                             // load a character from the splitbuffer    
-    sta SWVERSION,x                               // store it in the SWVERSION variable    
-    cmp #32                                       // see if the character was a space character    
-    beq !+                                        // if so, jump out of the loop   
-    cmp #128                                      // see if the character was byte 128   
-    beq !+                                        // if so, jump out of the loop   
-    inx                                           // increase x for the next character    
-    jmp !read-                                    // and repeat   
-!:  lda #128                                      //    
-    sta SWVERSION,x                               // finish the SWVERSION variable with byte 128 
+    lda SPLITBUFFER,x                             // load a character from the splitbuffer
+    sta SWVERSION,x                               // store it in the SWVERSION variable
+    cmp #128                                      // see if the character was byte 128
+    beq !+                                        // if so, jump out of the loop
+    inx                                           // increase x for the next character
+    cpx #31                                       // Meatloaf's version string can contain spaces
+    bne !read-                                    // and must stay on the bottom line
+!:  lda #128                                      //
+    sta SWVERSION,x                               // finish the SWVERSION variable with byte 128
 !exit:                                            // 
     rts                                           // and return to caller
                                                   // 
@@ -3161,7 +3154,7 @@ factoryreset:                 .text "RESET!"; .byte 128
 doupdate:                     .text "UPDATE!"; .byte 128  
 NEWSW:                        .fill 10,32 ; .byte 128         
 NEWROM:                       .fill 10,32 ; .byte 128         
-SWVERSION:                    .fill 10,32 ; .byte 128            
+SWVERSION:                    .fill 32,32 ; .byte 128            
 SERVERNAME:                   .fill 40,32 ; .byte 128        
 VOICE:                        .byte 1             // Use this voice of the sid chip (we alternate between 1 and 2)      
 UPDATECHECK:                  .byte 1             //                                                  
