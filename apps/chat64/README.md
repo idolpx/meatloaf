@@ -65,6 +65,10 @@ way the official client does after a successful WiFi connection, which
 unlocks Server Setup on the main menu. A later server or account status is
 left unchanged.
 
+The Version line shows Meatloaf's version string. The client asks device 30
+for `X?`, which answers `09,MEATLOAF CBM <firmware>,00,00`, and displays the
+text between the first two commas. There is no cartridge ROM or ESP version.
+
 Settings are stored on Meatloaf as sequential file `chat64cfg`.
 
 ## What changed from chat64_3.81.asm
@@ -89,3 +93,4 @@ and VICE has no C64 KERNAL ROM here. On hardware, confirm:
 - `WIFI:MAC` on device 30 and the derived Chat64 MAC id
 - WiFi screen status, SSID, and `WIFI:CONNECT`
 - Official menu flow
+- Version line shows the `X?` string from device 30
