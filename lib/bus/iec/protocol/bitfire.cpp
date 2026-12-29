@@ -514,7 +514,7 @@ bool IECBusHandler::runBitfireLoader(uint8_t rxtx, uint8_t variant, uint8_t prot
           while( true )
             {
               if( bitfireLoadDir(dirBuf, 0) && dirBuf[idOfs]==cmd ) break;
-              if( !(found = waitForDiskChange()) ) break;
+              if( !(found = waitForDiskChange(HIGH)) ) break;
             }
           if( !found ) break;
           s.dirSector = 0;

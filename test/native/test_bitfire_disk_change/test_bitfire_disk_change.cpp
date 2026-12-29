@@ -89,7 +89,7 @@ struct IECBusHandler
 
     bool fastWaitATN(bool state, uint32_t timeoutMs);
     bool clockedWriteByte(uint8_t b, uint32_t timeoutMs);
-    bool waitForDiskChange();
+    bool waitForDiskChange(bool atnWaiting = false);
     bool receiveBitfireByte(uint8_t rxtx, uint8_t &data);
     bool bitfireLoadDrivecode(uint8_t variant);
     bool bitfireLoadDir(uint8_t *dirBuf, uint8_t sector);

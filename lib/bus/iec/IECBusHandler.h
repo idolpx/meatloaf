@@ -652,7 +652,7 @@ class IECBusHandler
   // Block until the medium behind the current device changes, which is how
   // every multi-disk loader handles "wrong side, please swap". Returns false
   // if the computer gave up (ATN) or the device is being reset instead.
-  bool waitForDiskChange();
+  bool waitForDiskChange(bool atnWaiting = false);
 #endif
 
 #if defined(IEC_FP_BOOZE) && defined(IEC_IMPL_SOFTLOAD)
