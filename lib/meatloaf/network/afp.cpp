@@ -105,7 +105,7 @@ bool parseAFPPath(const std::string& path,
 
 bool AFPMSession::connect()
 {
-    if (connected) return true;
+    if (connected) return isConnected();
 
     // One-time global init of the afpfs-ng DSI event loop.
     if (!_afp_initialized) {
@@ -139,11 +139,7 @@ bool AFPMSession::connect()
         return false;
     }
 
-    // Refresh volume list from server.
-    if (afp_getsrvrparms(_server) != 0) {
-        Debug_printv("AFP: afp_getsrvrparms failed for %s", host.c_str());
-        // Non-fatal — we may still connect; list will be empty.
-    }
+    _connection_id = _server->connection_id;
 
     connected = true;
     updateActivity();
@@ -163,6 +159,22 @@ void AFPMSession::disconnect()
     // later path here or in another thread can reach it through the member.
     struct afp_server* server = _server;
     _server = nullptr;
+    connected = false;
+    _mounted_volumes.clear();
+
+    switch (afp_server_session_state(server, _connection_id))
+    {
+        case AFP_SESSION_ENDED:
+            Debug_printv("AFP: %s:%d ended the session", host.c_str(), (int)port);
+            return;
+        case AFP_SESSION_DROPPED:
+            // Any request would reconnect, so leave the server to the next connect.
+            afp_server_closed_by_peer(server);
+            Debug_printv("AFP: lost the connection to %s:%d", host.c_str(), (int)port);
+            return;
+        case AFP_SESSION_OPEN:
+            break;
+    }
 
     // Unmount all mounted volumes.  Note this CAN tear the server down:
     // afp_unmount_volume() logs out and calls afp_server_remove() itself once
@@ -170,12 +182,7 @@ void AFPMSession::disconnect()
     // afp_unmount_all_volumes() reports as a failure rather than as "already
     // gone".  Logging out again afterwards is a use-after-free -- it was the
     // original source of the "CORRUPT HEAP: Bad head" abort at teardown.
-    // A server that ended the session may already be freed by a later connect.
-    if (server_still_valid(server))
-    {
-        afp_unmount_all_volumes(server);
-    }
-    _mounted_volumes.clear();
+    afp_unmount_all_volumes(server);
 
     // Only if the library has not already removed it.  server_still_valid()
     // takes the server-list lock, and afp_logout() must NOT be called with
@@ -191,20 +198,53 @@ void AFPMSession::disconnect()
         afp_server_remove(server);
     }
 
-    connected = false;
     Debug_printv("AFP: disconnected from %s:%d", host.c_str(), (int)port);
 }
 
 bool AFPMSession::keep_alive()
 {
-    if (!connected || !_server) return false;
+    if (!isConnected()) return false;
     updateActivity();
     return true;
 }
 
+bool AFPMSession::isConnected() const
+{
+    return connected &&
+           afp_server_session_state(_server, _connection_id) == AFP_SESSION_OPEN;
+}
+
+std::shared_ptr<AFPMSession> AFPMSession::obtain(const std::string& host,
+                                                 const std::string& port,
+                                                 const std::string& user,
+                                                 const std::string& password)
+{
+    uint16_t afp_port = port.empty() ? AFP_DEFAULT_PORT : std::stoi(port);
+    std::string key = "afp://" + host + ":" + std::to_string(afp_port);
+
+    auto session = SessionBroker::find<AFPMSession>(key);
+    if (session)
+    {
+        if (session->isConnected()) return session;
+        // The broker may be disposing of it at the same time.
+        if (SessionBroker::remove(session)) session->disconnect();
+    }
+
+    // Credentials must be set before connect(), which logs in with them.
+    session = std::make_shared<AFPMSession>(host, afp_port);
+    if (!user.empty() || !password.empty()) session->setCredentials(user, password);
+    if (!session->connect())
+    {
+        Debug_printv("Failed to obtain AFP session for %s:%d", host.c_str(), afp_port);
+        return nullptr;
+    }
+    SessionBroker::add(key, session);
+    return session;
+}
+
 struct afp_volume* AFPMSession::getVolume(const std::string& volume_name)
 {
-    if (!_server || volume_name.empty()) return nullptr;
+    if (!isConnected() || volume_name.empty()) return nullptr;
 
     // Return cached, already-mounted volume.
     auto it = _mounted_volumes.find(volume_name);
@@ -251,7 +291,7 @@ void AFPMSession::enumerateVolumes()
     _volumes_list.clear();
     _volumes_enumerated = true;
 
-    if (!_server) return;
+    if (!isConnected()) return;
 
     for (int i = 0; i < (int)_server->num_volumes; i++) {
         const char* vname = _server->volumes[i].volume_name_printable;
@@ -269,6 +309,31 @@ void AFPMSession::enumerateVolumes()
 /********************************************************
  * AFPMFile implementations
  ********************************************************/
+
+success_is_true AFPMFile::openSession()
+{
+    if (_session && _session->isConnected() && (volume_name.empty() || _volume))
+    {
+        RETURN_SUCCESS_AS_TRUE();
+    }
+
+    _volume = nullptr;
+    auto session = AFPMSession::obtain(host, port, user, password);
+    if (!session) RETURN_ERROR_AS_FALSE();
+    _session = session;
+
+    if (volume_name.empty()) RETURN_SUCCESS_AS_TRUE();
+    _volume = _session->getVolume(volume_name);
+    if (!_volume) Debug_printv("Failed to get AFP volume: %s", volume_name.c_str());
+    RETURN_SUCCESS_IF(_volume != nullptr);
+}
+
+struct afp_volume* AFPMFile::getAFP()
+{
+    // A file that never had a session stays without one.
+    if (!_session || openSession().is_error()) return nullptr;
+    return _volume;
+}
 
 bool AFPMFile::pathValid(std::string /*path*/)
 {
@@ -302,6 +367,9 @@ bool AFPMFile::isDirectory()
 
 std::shared_ptr<MStream> AFPMFile::getSourceStream(std::ios_base::openmode mode)
 {
+    // The stream takes over this session; it cannot log in by itself.
+    getAFP();
+
     std::string requestUrl = buildRequestUrl();
     Debug_printv("AFP getSourceStream url[%s] mode[%d]", requestUrl.c_str(), (int)mode);
     return openStreamWithCache(
@@ -322,6 +390,7 @@ std::shared_ptr<MStream> AFPMFile::getDecodedStream(std::shared_ptr<MStream> src
 
 std::shared_ptr<MStream> AFPMFile::createStream(std::ios_base::openmode mode)
 {
+    getAFP();
     auto stream = std::make_shared<AFPMStream>(url);
     stream->open(mode);
     return stream;
@@ -440,7 +509,7 @@ void AFPMFile::closeDir()
 
 bool AFPMFile::rewindDirectory()
 {
-    if (!_session || !_session->isConnected()) return false;
+    if (!_session || openSession().is_error()) return false;
     openDir(file_path);
     return dirOpened;
 }
@@ -557,19 +626,12 @@ bool AFPMStream::open(std::ios_base::openmode mode)
         return false;
     }
 
-    std::string server = parser->host;
-    uint16_t    afp_port = parser->port.empty() ? AFP_DEFAULT_PORT : std::stoi(parser->port);
-
-    _session = SessionBroker::obtain<AFPMSession>(server, afp_port);
-    if (!_session || !_session->isConnected()) {
-        Debug_printv("AFP: no session for %s:%d", server.c_str(), (int)afp_port);
+    _session = AFPMSession::obtain(parser->host, parser->port, parser->user, parser->password);
+    if (!_session)
+    {
         _error = EACCES;
         return false;
     }
-
-    // Credentials from URL.
-    if (!parser->user.empty() || !parser->password.empty())
-        _session->setCredentials(parser->user, parser->password);
 
     parseAFPPath(parser->path, _volume_name, _file_path);
 
@@ -627,9 +689,10 @@ bool AFPMStream::open(std::ios_base::openmode mode)
 
 void AFPMStream::close()
 {
-    if (!isOpen()) return;
+    if (!_fp) return;
 
-    ml_close(_volume, _file_path.c_str(), _fp);
+    // What the server did not close stays in the library's list, which frees it.
+    if (isOpen() && ml_close(_volume, _file_path.c_str(), _fp) == 0) free(_fp);
     _fp     = nullptr;
     _volume = nullptr;
     _position = 0;
@@ -728,7 +791,7 @@ void AFPHandle::dispose()
 {
     if (_fp && _session && _session->isConnected()) {
         auto vol = getVolume();
-        if (vol) ml_close(vol, _file_path.c_str(), _fp);
+        if (vol && ml_close(vol, _file_path.c_str(), _fp) == 0) free(_fp);
     }
     _fp = nullptr;
     _session.reset();
@@ -749,12 +812,9 @@ void AFPHandle::obtain(std::string m_path, int flags)
         return;
     }
 
-    std::string server = parser->host;
-    uint16_t afp_port = parser->port.empty() ? AFP_DEFAULT_PORT : std::stoi(parser->port);
-
-    _session = SessionBroker::obtain<AFPMSession>(server, afp_port);
-    if (!_session || !_session->isConnected()) {
-        Debug_printv("AFP: no session for %s:%d", server.c_str(), (int)afp_port);
+    _session = AFPMSession::obtain(parser->host, parser->port, parser->user, parser->password);
+    if (!_session)
+    {
         dispose();
         return;
     }
