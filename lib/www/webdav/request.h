@@ -58,6 +58,8 @@ namespace WebDav
 
         bool parseRequest();
         std::string getDestination();
+        // The path part of a URI on this server, "" for one on another host.
+        std::string localPath(const std::string &uri);
 
         // Chunked transfer encoding (macOS Finder PUTs bodies this way; the
         // esp_http_server can't dechunk, so we read the raw body captured by

@@ -13,6 +13,9 @@
 // runs on boards where the largest free block during a transfer is under 2 KB.
 #define FTP_STREAM_CHUNK 512
 
+// Wait between looks at an empty data connection: one tick at 100 Hz
+#define FTP_STREAM_POLL_MS 10
+
 // A backwards seek, or a forward seek past this many bytes, restarts the
 // transfer with REST instead of reading and discarding. Restarting costs a
 // control round trip plus a new data connection; discarding costs the transfer
@@ -85,7 +88,12 @@ bool FileHandlerFTP::start_transfer()
         return false;
     }
 
-    if (_ftp->open_file(_path, false, (unsigned long)_pos))
+    unsigned long offset = static_cast<unsigned long>(_pos);
+    bool failed = _ftp->open_file(_path, false, offset);
+    // The server may have ended the connection while the file sat idle
+    if (failed && (!_ftp->control_connected() || _ftp->status() == 421) && !_ftp->reconnect())
+        failed = _ftp->open_file(_path, false, offset);
+    if (failed)
     {
         Debug_printf("FileHandlerFTP - RETR failed at offset %ld\n", _pos);
         errno = EIO;
@@ -104,6 +112,20 @@ void FileHandlerFTP::stop_transfer()
     _started = false;
     if (_ftp != nullptr)
         _ftp->end_transfer();
+}
+
+success_is_true FileHandlerFTP::wait_for_data()
+{
+    for (int waited = 0; waited < FTP_TIMEOUT; waited += FTP_STREAM_POLL_MS)
+    {
+        if (_ftp->data_available() > 0)
+            RETURN_SUCCESS_AS_TRUE();
+        // The end of the transfer can show up together with its last data
+        if (!_ftp->data_connected())
+            RETURN_SUCCESS_IF(_ftp->data_available() > 0);
+        fnSystem.delay(FTP_STREAM_POLL_MS);
+    }
+    RETURN_ERROR_AS_FALSE();
 }
 
 // Read and discard up to target. Used for a short forward seek, where that is
@@ -143,23 +165,28 @@ size_t FileHandlerFTP::read(void *ptr, size_t size, size_t n)
     size_t want = size * n;
     uint8_t *out = (uint8_t *)ptr;
     size_t total = 0;
+    bool resumed = false;
 
     while (total < want)
     {
         // The server closes the data connection at end of file, so an empty
         // socket is not necessarily the end - wait while it is still open.
-        int avail = _ftp->data_available();
-        if (avail <= 0)
+        if (wait_for_data().is_error())
         {
-            if (!_ftp->data_connected())
-                break; // end of file
-            fnSystem.delay(1);
+            // A transfer can be cut off while the file sits idle: resume it once
+            if (_size < 0 || resumed)
+                break;
+            resumed = true;
+            stop_transfer();
+            if (!start_transfer())
+                break;
             continue;
         }
 
+        size_t avail = static_cast<size_t>(_ftp->data_available());
         size_t chunk = want - total;
-        if (chunk > (size_t)avail)
-            chunk = (size_t)avail;
+        if (chunk > avail)
+            chunk = avail;
         if (chunk > FTP_STREAM_CHUNK)
             chunk = FTP_STREAM_CHUNK;
 

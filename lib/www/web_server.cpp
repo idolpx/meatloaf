@@ -96,7 +96,7 @@ static char *get_extension(const char *filename);
 static const char *find_mimetype_str(const char *extension);
 static void set_file_content_type(httpd_req_t *req, const char *filepath);
 static void send_file(httpd_req_t *req, const char *filename);
-static void send_file_parsed(httpd_req_t *req, const char *filename);
+static void send_file_parsed(httpd_req_t *req, const char *filename, int errnum = 0);
 
 static std::unique_ptr<MFile> make_mfile(const std::string &path)
 {
@@ -397,7 +397,8 @@ static void send_file(httpd_req_t *req, const char *filename)
     httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "*");
 
-    if (is_parsable(get_extension(filename)))
+    // A page that exists only gzipped (index.html.gz) is served as it is below.
+    if (is_parsable(get_extension(filename)) && (exists(fpath) || !exists(fpath + ".gz")))
         return send_file_parsed(req, fpath.c_str());
 
     std::string content_type_path = fpath;
@@ -466,7 +467,9 @@ static void send_file(httpd_req_t *req, const char *filename)
     free(buf);
 }
 
-static void send_file_parsed(httpd_req_t *req, const char *filename)
+// errnum is set by send_http_error(), which has already set the status: a
+// missing error page then answers in plain text instead of looking for another.
+static void send_file_parsed(httpd_req_t *req, const char *filename, int errnum)
 {
     Debug_printv("filename[%s]", filename);
 
@@ -476,9 +479,11 @@ static void send_file_parsed(httpd_req_t *req, const char *filename)
     if (!stream || !stream->isOpen())
     {
         Debug_printv("Failed to open file for parsing: [%s]", filename);
+        if (errnum == 0)
+            return HttpServer::send_http_error(req, 404);
         httpd_resp_set_type(req, "text/plain");
         char msg[16];
-        snprintf(msg, sizeof(msg), "Error %d", 404);
+        snprintf(msg, sizeof(msg), "Error %d", errnum);
         httpd_resp_send(req, msg, strlen(msg));
         return;
     }
@@ -601,7 +606,7 @@ void HttpServer::send_http_error(httpd_req_t *req, int errnum)
         }
     }
 
-    send_file_parsed(req, error_path.c_str());
+    send_file_parsed(req, error_path.c_str(), errnum);
 }
 
 void HttpServer::updateNetworkState()

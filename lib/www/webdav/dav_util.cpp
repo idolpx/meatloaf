@@ -89,7 +89,7 @@ namespace WebDav
         return RangeResult::Satisfiable;
     }
 
-    std::string formatIso8601(time_t t)
+    std::string formatISO8601(time_t t)
     {
         struct tm tm;
         gmtime_r(&t, &tm);
@@ -155,9 +155,11 @@ namespace WebDav
     }
 
     bool evalIfHeader(const std::string &h,
-                      const std::function<bool(const std::string &)> &tokenHeld,
-                      const std::string &etag)
+                      const std::function<bool(const std::string &resource,
+                                               const std::string &token)> &tokenHeld,
+                      const std::function<std::string(const std::string &resource)> &etagOf)
     {
+        std::string resource;
         size_t i = 0;
         bool sawList = false;
         while (i < h.size())
@@ -165,10 +167,11 @@ namespace WebDav
             char c = h[i];
             if (c == '<')
             {
-                // Resource tag before a list: skip it.
+                // Resource tag: names what the lists after it are about.
                 size_t e = h.find('>', i);
                 if (e == std::string::npos)
                     return false;
+                resource = h.substr(i + 1, e - i - 1);
                 i = e + 1;
                 continue;
             }
@@ -205,9 +208,9 @@ namespace WebDav
                     std::string v = list.substr(j + 1, e - j - 1);
                     j = e + 1;
                     if (d == '<')
-                        cond = v != "DAV:no-lock" && tokenHeld(v);
+                        cond = v != "DAV:no-lock" && tokenHeld(resource, v);
                     else
-                        cond = unquote(v) == unquote(etag);
+                        cond = unquote(v) == unquote(etagOf(resource));
                     if (negate)
                         cond = !cond;
                     negate = false;
@@ -308,17 +311,32 @@ namespace WebDav
         }
     }
 
+    static bool isOnSd(const std::string &path)
+    {
+        return path == "/sd" || path.compare(0, 4, "/sd/") == 0;
+    }
+
+    // True when path is folder, or lies below it. Case is ignored on the SD
+    // card (FAT) for A-Z, not on flash (LittleFS).
+    static bool isWithin(const std::string &path, const std::string &folder)
+    {
+        if (path.size() < folder.size())
+            return false;
+        bool ignoreCase = isOnSd(path) && isOnSd(folder);
+        auto fold = [&](char letter) {
+            bool upper = ignoreCase && letter >= 'A' && letter <= 'Z';
+            return upper ? static_cast<char>(letter + 32) : letter;
+        };
+        for (size_t idx = 0; idx < folder.size(); ++idx)
+            if (fold(path[idx]) != fold(folder[idx]))
+                return false;
+        return path.size() == folder.size() || folder == "/" || path[folder.size()] == '/';
+    }
+
     // A lock covers its own path, and every path below it when deep.
     bool LockTable::covers(const Lock &l, const std::string &path) const
     {
-        if (l.path == path)
-            return true;
-        if (!l.deep)
-            return false;
-        std::string base = l.path;
-        if (base.empty() || base.back() != '/')
-            base += '/';
-        return path.compare(0, base.size(), base) == 0;
+        return isWithin(path, l.path) && (l.deep || path.size() == l.path.size());
     }
 
     std::string LockTable::newToken()
@@ -435,27 +453,29 @@ namespace WebDav
         return covered;
     }
 
-    const Lock *LockTable::find(const std::string &path, time_t now) const
+    bool LockTable::blocksRemoval(const std::string &path, const std::string &ifHeader, time_t now) const
+    {
+        if (blocks(path, ifHeader, now))
+            return true;
+        for (const Lock &lock : locks)
+            if (isWithin(lock.path, path) && blocks(lock.path, ifHeader, now))
+                return true;
+        return false;
+    }
+
+    std::vector<Lock> LockTable::covering(const std::string &path, time_t now) const
     {
         reap(now);
-        for (const Lock &l : locks)
-            if (l.path == path)
-                return &l;
-        return nullptr;
+        std::vector<Lock> found;
+        for (const Lock &lock : locks)
+            if (covers(lock, path))
+                found.push_back(lock);
+        return found;
     }
 
     bool pathsOverlap(const std::string &a, const std::string &b)
     {
-        auto onSd = [](const std::string &p) { return p == "/sd" || p.compare(0, 4, "/sd/") == 0; };
-        if (onSd(a) != onSd(b))
-            return false;
-        const std::string &outer = a.size() <= b.size() ? a : b;
-        const std::string &inner = a.size() <= b.size() ? b : a;
-        auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; };
-        for (size_t i = 0; i < outer.size(); ++i)
-            if (onSd(a) ? fold(outer[i]) != fold(inner[i]) : outer[i] != inner[i])
-                return false;
-        return outer.size() == inner.size() || outer == "/" || inner[outer.size()] == '/';
+        return isOnSd(a) == isOnSd(b) && (isWithin(a, b) || isWithin(b, a));
     }
 
 } // namespace WebDav

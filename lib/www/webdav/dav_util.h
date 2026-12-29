@@ -44,7 +44,7 @@ namespace WebDav
     RangeResult parseRange(const std::string &header, uint64_t size, ByteRange &out);
 
     // "2026-11-28T13:33:57Z" (UTC), the form RFC 4918 requires for creationdate.
-    std::string formatIso8601(time_t t);
+    std::string formatISO8601(time_t t);
 
     // A WebDAV client (Finder, Windows mini-redirector, litmus) or a request
     // asking for the untranslated resource (Translate: f).
@@ -64,11 +64,13 @@ namespace WebDav
     // RFC 4918 10.4 If header: true when any list holds. A list holds when
     // every condition in it does; "Not" negates one. A state token holds when
     // tokenHeld(token) says so (DAV:no-lock never does); an entity tag holds
-    // when it equals etag (quotes ignored). Resource tags are ignored - every
-    // list is applied to the request URI. An empty header holds.
+    // when it equals etagOf() (quotes ignored). Both are asked about the URI of
+    // the resource tag before the list, "" (the request URI) without one. An
+    // empty header holds.
     bool evalIfHeader(const std::string &header,
-                      const std::function<bool(const std::string &)> &tokenHeld,
-                      const std::string &etag);
+                      const std::function<bool(const std::string &resource,
+                                               const std::string &token)> &tokenHeld,
+                      const std::function<std::string(const std::string &resource)> &etagOf);
 
     // True when two local paths name the same file or folder, or one lies inside
     // the other. Case is ignored on the SD card (FAT) for A-Z, not on flash
@@ -109,8 +111,11 @@ namespace WebDav
         // and ifHeader carries none of the covering locks' tokens.
         bool blocks(const std::string &path, const std::string &ifHeader, time_t now) const;
 
-        // The lock on exactly this path, or nullptr.
-        const Lock *find(const std::string &path, time_t now) const;
+        // The same for removing path, which takes everything below it along.
+        bool blocksRemoval(const std::string &path, const std::string &ifHeader, time_t now) const;
+
+        // Every lock on path: its own ones and the deep ones above it.
+        std::vector<Lock> covering(const std::string &path, time_t now) const;
 
         // The lock with this token, or nullptr.
         const Lock *findToken(const std::string &token, time_t now) const;

@@ -3,6 +3,7 @@
 #include <unity.h>
 #include <string>
 #include "../../../lib/www/webdav/dav_util.h"
+#include "../../../lib/meatloaf/service/cast/cast_adb.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -71,8 +72,8 @@ static void test_range_edges()
 
 static void test_iso8601()
 {
-    TEST_ASSERT_EQUAL_STRING("1970-01-01T00:00:00Z", formatIso8601(0).c_str());
-    TEST_ASSERT_EQUAL_STRING("2026-11-28T13:33:57Z", formatIso8601(1795872837).c_str());
+    TEST_ASSERT_EQUAL_STRING("1970-01-01T00:00:00Z", formatISO8601(0).c_str());
+    TEST_ASSERT_EQUAL_STRING("2026-11-28T13:33:57Z", formatISO8601(1795872837).c_str());
 }
 
 static void test_dav_client()
@@ -125,7 +126,7 @@ static void test_lock_cycle()
     TEST_ASSERT(t.acquire("/sd/a", false, "me", 600, now, tok) == LockTable::Status::Ok);
     TEST_ASSERT(t.release("/sd/a", "opaquelocktoken:nope", now) == LockTable::Status::NotFound);
     TEST_ASSERT(t.release("/sd/a", tok, now) == LockTable::Status::Ok);
-    TEST_ASSERT_NULL(t.find("/sd/a", now));
+    TEST_ASSERT_TRUE(t.covering("/sd/a", now).empty());
     TEST_ASSERT(t.refresh("opaquelocktoken:nope", 600, now) == LockTable::Status::NotFound);
 }
 
@@ -136,9 +137,9 @@ static void test_lock_tokens_unique()
     TEST_ASSERT(t.acquire("/sd/a", false, "", 600, 0, a) == LockTable::Status::Ok);
     TEST_ASSERT(t.acquire("/sd/b", false, "", 600, 0, b) == LockTable::Status::Ok);
     TEST_ASSERT_TRUE(a != b);
-    const Lock *l = t.find("/sd/a", 0);
-    TEST_ASSERT_NOT_NULL(l);
-    TEST_ASSERT_EQUAL_STRING(a.c_str(), l->token.c_str());
+    std::vector<Lock> found = t.covering("/sd/a", 0);
+    TEST_ASSERT_EQUAL(1, found.size());
+    TEST_ASSERT_EQUAL_STRING(a.c_str(), found[0].token.c_str());
 }
 
 static void test_lock_deep_and_capacity()
@@ -161,7 +162,8 @@ static void test_lock_shared()
     TEST_ASSERT(t.acquire("/sd/s", false, "", 600, 0, a, true) == LockTable::Status::Ok);
     TEST_ASSERT(t.acquire("/sd/s", false, "", 600, 0, b, true) == LockTable::Status::Ok);   // shared + shared
     TEST_ASSERT(t.acquire("/sd/s", false, "", 600, 0, c, false) == LockTable::Status::Conflict); // exclusive vs shared
-    TEST_ASSERT_TRUE(t.find("/sd/s", 0)->shared);
+    TEST_ASSERT_EQUAL(2, t.covering("/sd/s", 0).size());   // both are reported
+    TEST_ASSERT_TRUE(t.covering("/sd/s", 0)[0].shared);
     // a shared lock still blocks writers that hold none of the tokens
     TEST_ASSERT_TRUE(t.blocks("/sd/s", "", 0));
     TEST_ASSERT_FALSE(t.blocks("/sd/s", "(<" + b + ">)", 0));
@@ -181,6 +183,8 @@ static void test_lock_find_token_and_covering()
     TEST_ASSERT_NULL(t.findToken("opaquelocktoken:nope", 0));
     TEST_ASSERT_TRUE(t.tokenCovers(tok, "/sd/coll/file.txt", 0));
     TEST_ASSERT_FALSE(t.tokenCovers(tok, "/sd/other", 0));
+    TEST_ASSERT_EQUAL(1, t.covering("/sd/coll/file.txt", 0).size());
+    TEST_ASSERT_TRUE(t.covering("/sd/other", 0).empty());
     TEST_ASSERT_FALSE(t.tokenCovers("opaquelocktoken:nope", "/sd/coll", 0));
 }
 
@@ -200,8 +204,8 @@ static void test_xml_well_formed()
 // ANDed, Not negates, DAV:no-lock is never a held token.
 static void test_if_header()
 {
-    auto held = [](const std::string &t) { return t == "opaquelocktoken:good"; };
-    const std::string etag = "ABC123";
+    auto held = [](const std::string &, const std::string &token) { return token == "opaquelocktoken:good"; };
+    auto etag = [](const std::string &) { return std::string("ABC123"); };
     TEST_ASSERT_TRUE(evalIfHeader("(<opaquelocktoken:good>)", held, etag));
     TEST_ASSERT_FALSE(evalIfHeader("(<opaquelocktoken:bad>)", held, etag));
     TEST_ASSERT_FALSE(evalIfHeader("(<DAV:no-lock>)", held, etag));
@@ -213,9 +217,28 @@ static void test_if_header()
     TEST_ASSERT_FALSE(evalIfHeader("(<opaquelocktoken:good> [WRONG]) (Not <DAV:no-lock> [WRONG])", held, etag));
     // OR across lists
     TEST_ASSERT_TRUE(evalIfHeader("(<opaquelocktoken:bad>) (<opaquelocktoken:good>)", held, etag));
-    // tagged list: the resource tag is ignored, the list still evaluates
-    TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/a> (<opaquelocktoken:good>)", held, etag));
     TEST_ASSERT_TRUE(evalIfHeader("", held, etag));   // no header: no precondition
+}
+
+// A resource tag says what the lists after it are about; without one a list is
+// about the request URI ("").
+static void test_if_header_resource_tags()
+{
+    auto held = [](const std::string &resource, const std::string &token) {
+        return resource == "http://h/sd/b" && token == "opaquelocktoken:b";
+    };
+    auto etag = [](const std::string &resource) {
+        return std::string(resource.empty() ? "REQ" : "OTHER");
+    };
+    TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/b> (<opaquelocktoken:b>)", held, etag));
+    TEST_ASSERT_FALSE(evalIfHeader("(<opaquelocktoken:b>)", held, etag));
+    TEST_ASSERT_FALSE(evalIfHeader("<http://h/sd/a> (<opaquelocktoken:b>)", held, etag));
+    TEST_ASSERT_TRUE(evalIfHeader("([REQ])", held, etag));
+    TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/a> ([OTHER])", held, etag));
+    TEST_ASSERT_FALSE(evalIfHeader("<http://h/sd/a> ([REQ])", held, etag));
+    // the tag holds for every list up to the next one
+    TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/a> ([X]) <http://h/sd/b> ([X]) (<opaquelocktoken:b>)",
+                                  held, etag));
 }
 
 // A token in the If header must match EXACTLY: a corrupted token that merely
@@ -229,6 +252,35 @@ static void test_lock_token_exact_match()
     TEST_ASSERT_TRUE(t.blocks("/sd/x", tok, 0));                 // bare, not in <>
     TEST_ASSERT_FALSE(t.blocks("/sd/x", "(<" + tok + ">)", 0));
     TEST_ASSERT_FALSE(t.blocks("/sd/x", " <" + tok + ">", 0));   // Lock-Token header form
+}
+
+// Removing a folder takes what is below it along, so locks there count too.
+static void test_lock_blocks_removal()
+{
+    LockTable t(8, next_rand);
+    std::string first, second;
+    TEST_ASSERT(t.acquire("/sd/dir/f", false, "", 600, 0, first) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/dir/s/g", false, "", 600, 0, second) == LockTable::Status::Ok);
+    TEST_ASSERT_FALSE(t.blocks("/sd/dir", "", 0));
+    TEST_ASSERT_TRUE(t.blocksRemoval("/sd/dir", "", 0));
+    TEST_ASSERT_TRUE(t.blocksRemoval("/sd/dir", "(<" + first + ">)", 0));   // the other one is missing
+    TEST_ASSERT_FALSE(t.blocksRemoval("/sd/dir", "(<" + first + ">) (<" + second + ">)", 0));
+    TEST_ASSERT_FALSE(t.blocksRemoval("/sd/di", "", 0));
+    TEST_ASSERT_FALSE(t.blocksRemoval("/sd/dir", "", 601));             // expired
+}
+
+// FAT finds a.txt as A.TXT, so a lock on one holds for the other.
+static void test_lock_ignores_case_on_sd_only()
+{
+    LockTable t(8, next_rand);
+    std::string onCard, onFlash, refused;
+    TEST_ASSERT(t.acquire("/sd/A.txt", false, "", 600, 0, onCard) == LockTable::Status::Ok);
+    TEST_ASSERT_TRUE(t.blocks("/sd/a.TXT", "", 0));
+    TEST_ASSERT(t.acquire("/sd/a.txt", false, "", 600, 0, refused) == LockTable::Status::Conflict);
+    TEST_ASSERT(t.acquire("/A.txt", false, "", 600, 0, onFlash) == LockTable::Status::Ok);
+    TEST_ASSERT_FALSE(t.blocks("/a.txt", "", 0));
+    t.releaseUnder("/sd/a.txt", 0);
+    TEST_ASSERT_NULL(t.findToken(onCard, 0));
 }
 
 static void test_lock_release_under()
@@ -261,7 +313,8 @@ static void test_lock_release_under_keeps_ancestor()
 static void test_private_key_paths()
 {
     const char *refused[] = {
-        "/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey",
+        "/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey", "/.sys/adbkey.tmp",
+        ADB_KEY_PATH, ADB_KEY_TMP, "/sd/../.sys/adbkey.tmp", "/.sys/adbkey.tmp/x",
         "//.sys///airplay.json", "/./.sys/./airplay.json", "/sd/../.sys/airplay.json",
         "/.sys/x/../adbkey", "/../.sys/adbkey", "/.www/../.sys/airplay.json",
         "/.sys/airplay.json/", "/.sys/airplay.json/.", "\\.sys\\adbkey", ".sys/adbkey",
@@ -369,7 +422,10 @@ int main(int, char **)
     RUN_TEST(test_lock_find_token_and_covering);
     RUN_TEST(test_xml_well_formed);
     RUN_TEST(test_if_header);
+    RUN_TEST(test_if_header_resource_tags);
     RUN_TEST(test_lock_token_exact_match);
+    RUN_TEST(test_lock_blocks_removal);
+    RUN_TEST(test_lock_ignores_case_on_sd_only);
     RUN_TEST(test_lock_release_under);
     RUN_TEST(test_lock_release_under_keeps_ancestor);
     RUN_TEST(test_private_key_paths);

@@ -398,53 +398,60 @@ int afp_unmount_volume(struct afp_volume * volume)
 }
 
 
-/* The server ended the session.  This runs on the event-loop thread, which
- * afp_server_remove() waits for and which nothing can reply to, so volumes
- * are dropped without talking to the server and the server itself is left
- * for afp_server_reap_closed(). */
+/* Runs on the event loop, so it must not wait for the server.  The files stay
+ * allocated because their owners may still be using them. */
 void afp_server_closed_by_peer(struct afp_server * server)
 {
 	struct afp_volume * volume;
-	struct afp_file_info * fork, * next;
-	int i;
+	int idx;
 
-	for (i=0;i<server->num_volumes;i++) {
-		volume=&server->volumes[i];
+	for (idx=0;idx<server->num_volumes;idx++) {
+		volume=&server->volumes[idx];
 		if (volume->mounted!=AFP_VOLUME_MOUNTED) continue;
-		volume->mounted=AFP_VOLUME_UNMOUNTING;
-
-		free_entire_did_cache(volume);
-		pthread_mutex_lock(&volume->open_forks_mutex);
-		for (fork=volume->open_forks;fork;fork=next) {
-			next=fork->largelist_next;
-			free(fork);
-		}
-		volume->open_forks=NULL;
-		pthread_mutex_unlock(&volume->open_forks_mutex);
 		volume->dtrefnum=0;
-
+		volume->mounted=AFP_VOLUME_UNMOUNTED;
 		if (libafpclient->unmount_volume)
 			libafpclient->unmount_volume(volume);
-		volume->mounted=AFP_VOLUME_UNMOUNTED;
 	}
+	/* A login still in progress is removed by its caller. */
+	if (server->logged_in) server->closed_by_peer=1;
 	server->logged_in=0;
-	server->closed_by_peer=1;
 }
 
-/* Frees servers whose session the server ended, once nothing is waiting on
- * them.  Must not be called from the event-loop thread. */
+static void free_volume_contents(struct afp_volume * volume)
+{
+	struct afp_file_info * fork, * next;
+
+	free_entire_did_cache(volume);
+	for (fork=volume->open_forks;fork;fork=next) {
+		next=fork->largelist_next;
+		free(fork);
+	}
+	volume->open_forks=NULL;
+}
+
+/* Frees the servers that ended their session.  Not for the event loop:
+ * afp_server_remove() waits for it. */
 void afp_server_reap_closed(void)
 {
-	struct afp_server * s;
+	struct afp_server * server;
+	int idx;
 
 	for (;;) {
 		afp_server_list_lock();
-		for (s=server_base;s;s=s->next)
-			if (s->closed_by_peer && (s->command_requests==NULL))
+		for (server=server_base;server;server=server->next)
+			if (server->closed_by_peer &&
+				(server->connect_state==SERVER_STATE_DISCONNECTED) &&
+				(server->command_requests==NULL))
 				break;
+		/* Claimed, so that no other thread frees it as well. */
+		if (server) server->closed_by_peer=0;
 		afp_server_list_unlock();
-		if (s==NULL) return;
-		if (afp_server_remove(s)!=0) return;
+		if (server==NULL) return;
+
+		for (idx=0;idx<server->num_volumes;idx++)
+			free_volume_contents(&server->volumes[idx]);
+		afp_server_remove(server);
 	}
 }
 

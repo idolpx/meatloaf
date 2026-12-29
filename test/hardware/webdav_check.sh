@@ -499,8 +499,10 @@ check_delete_drops_member_locks() {
   printf 'x' > "$TMP/lk"
   dav DELETE /sd/zz_chk_dl >/dev/null; dav MKCOL /sd/zz_chk_dl >/dev/null
   put_file lk /sd/zz_chk_dl/f >/dev/null
-  local s; lock /sd/zz_chk_dl/f
-  dav DELETE /sd/zz_chk_dl >/dev/null
+  local s; lock /sd/zz_chk_dl/f; local t=$TOK
+  s=$(dav DELETE /sd/zz_chk_dl); [ "$s" = 423 ] || fail "DELETE of a folder with a locked file: $s, want 423"
+  s=$(dav DELETE /sd/zz_chk_dl -H "If: <$H/sd/zz_chk_dl/f> (<$t>)")
+  [ "$s" = 204 ] || fail "the same with its token: $s, want 204"
   dav MKCOL /sd/zz_chk_dl >/dev/null
   s=$(put_file lk /sd/zz_chk_dl/f); [ "$s" = 201 ] || fail "PUT after folder delete: $s, want 201 (stale lock)"
   dav DELETE /sd/zz_chk_dl >/dev/null
@@ -515,6 +517,28 @@ check_move_drops_source_lock() {
   [ "$s" = 201 ] || fail "MOVE $s"
   s=$(put_file lk /sd/zz_chk_ms.txt); [ "$s" = 201 ] || fail "PUT to moved-away name: $s, want 201 (stale lock)"
   dav DELETE /sd/zz_chk_ms.txt >/dev/null; dav DELETE /sd/zz_chk_md.txt >/dev/null
+}
+
+check_lock_destination() {
+  # The token belongs to the destination, so the list is tagged with it.
+  printf 'x' > "$TMP/lk"
+  put_file lk /sd/zz_chk_ls.txt >/dev/null
+  local s; lock /sd/zz_chk_ld.txt; local t=$TOK
+  s=$(dav COPY /sd/zz_chk_ls.txt -H "Destination: $H/sd/zz_chk_ld.txt")
+  [ "$s" = 423 ] || fail "COPY onto a locked file: $s, want 423"
+  s=$(dav COPY /sd/zz_chk_ls.txt -H "Destination: $H/sd/zz_chk_ld.txt" -H "If: <$H/sd/zz_chk_ld.txt> (<$t>)")
+  [ "$s" = 204 ] || fail "COPY with its token: $s, want 204"
+  s=$(dav MOVE /sd/zz_chk_ls.txt -H "Destination: $H/sd/zz_chk_ld.txt" -H "If: <$H/sd/zz_chk_ld.txt> (<$t>)")
+  [ "$s" = 204 ] || fail "MOVE with its token: $s, want 204"
+  unlock /sd/zz_chk_ld.txt "$t" >/dev/null; dav DELETE /sd/zz_chk_ld.txt >/dev/null
+}
+
+check_lock_other_case() {
+  # FAT finds the same file in any case, so its lock holds in any case.
+  printf 'x' > "$TMP/lk"
+  local s; lock /sd/zz_chk_lkx.txt; local t=$TOK
+  s=$(put_file lk /sd/ZZ_CHK_LKX.TXT); [ "$s" = 423 ] || fail "PUT in another case: $s, want 423"
+  unlock /sd/zz_chk_lkx.txt "$t" >/dev/null; dav DELETE /sd/zz_chk_lkx.txt >/dev/null
 }
 
 check_put_on_collection() {

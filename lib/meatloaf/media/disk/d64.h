@@ -512,7 +512,7 @@ public:
 
     uint8_t next_track = 0;
     uint8_t next_sector = 0;
-    uint8_t sector_offset = 0;
+    uint16_t sector_offset = 0;     // 256 after a whole block
 
 protected:
 

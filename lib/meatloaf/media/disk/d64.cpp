@@ -2091,14 +2091,23 @@ uint32_t D64MStream::readFile(uint8_t *buf, uint32_t size)
             {
                 return 0;
             }
+            sector_offset = 0;
             //Debug_printv("track[%d] sector[%d] sector_offset[%d]", track, sector, sector_offset);
 
             // The block count in the directory can be wrong: 0 on disks with a
             // decorated listing, where a 1541 loads the files anyway because it
             // only follows the links. Go on while there is a next block, but
-            // never over the size of the image: the links could be a loop.
+            // never past the blocks the disk has: the links could be a loop.
             const uint32_t pos = _position + bytesRead;    // read() adds it later
-            if (_size <= pos && pos < containerStream->size())
+            const uint8_t last_track = getTrackCount();
+            const int32_t last_block = linearBlock(last_track, getSectorCount(last_track) - 1);
+            if (last_block >= 0 && pos > (uint32_t) last_block * (block_size - 2))
+            {
+                next_track = 0;
+                sector_offset = block_size;
+                _size = pos;
+            }
+            else if (_size <= pos)
                 _size = pos + (block_size - 2);
         }
     }
@@ -2149,6 +2158,7 @@ uint32_t D64MStream::writeFile(uint8_t *buf, uint32_t size)
             {
                 return 0;
             }
+            sector_offset = 0;
             //Debug_printv("track[%d] sector[%d] sector_offset[%d]", track, sector, sector_offset);
         }
     }
