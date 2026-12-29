@@ -8,6 +8,7 @@
 #include <esp_mac.h>
 #endif
 #include <esp_event.h>
+#include <esp_timer.h>
 #include <esp_heap_caps.h>
 #include <mdns.h>
 #include <esp_crc.h>
@@ -48,6 +49,46 @@
 
 WiFiManager fnWiFi;
 
+// Once the reconnect attempts are used up, a timer asks the event loop to
+// try the saved network again. The timer only posts the event, so the retry
+// runs on the same task as the WiFi events and nothing waits for it.
+ESP_EVENT_DEFINE_BASE(FNWIFI_RETRY_EVENT);
+static esp_timer_handle_t s_retry_timer = nullptr;
+static volatile bool s_retry_pending = false;
+
+static void retry_timer_cb(void *)
+{
+    if (esp_event_post(FNWIFI_RETRY_EVENT, 0, nullptr, 0, 0) != ESP_OK && s_retry_pending)
+        esp_timer_start_once(s_retry_timer, FNWIFI_RECONNECT_DELAY_S * 1000000ULL);
+}
+
+static void cancel_retry()
+{
+    s_retry_pending = false;
+    if (s_retry_timer != nullptr)
+        esp_timer_stop(s_retry_timer);
+}
+
+static void schedule_retry()
+{
+    if (s_retry_timer == nullptr)
+    {
+        esp_timer_create_args_t args = {};
+        args.callback = retry_timer_cb;
+        args.name = "wifi_retry";
+        if (esp_timer_create(&args, &s_retry_timer) != ESP_OK)
+        {
+            s_retry_timer = nullptr;
+            Debug_printf("WiFi: could not create the reconnect timer\r\n");
+            return;
+        }
+    }
+    esp_timer_stop(s_retry_timer);
+    s_retry_pending = true;
+    esp_timer_start_once(s_retry_timer, FNWIFI_RECONNECT_DELAY_S * 1000000ULL);
+    Debug_printf("WiFi: trying again in %d s\r\n", FNWIFI_RECONNECT_DELAY_S);
+}
+
 WiFiManager::~WiFiManager()
 {
     stop();
@@ -63,6 +104,8 @@ void WiFiManager::stop()
         return;
     }
 
+    cancel_retry();
+
     // Stop services
     if (_connected)
         handle_station_stop();
@@ -70,6 +113,7 @@ void WiFiManager::stop()
     // Un-register event handler
     ESP_ERROR_CHECK(esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, _wifi_event_handler));
     ESP_ERROR_CHECK(esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, _wifi_event_handler));
+    esp_event_handler_unregister(FNWIFI_RETRY_EVENT, ESP_EVENT_ANY_ID, _wifi_event_handler);
 
     // Remove event group
     // This is causing a reboot/crash randomly, so we're not going to delete it
@@ -89,6 +133,7 @@ void WiFiManager::stop()
 
     _started = false;
     _connected = false;
+    cancel_retry();
 }
 
 // Overrides the OUI of the WiFi station MAC address. Must run before ANYTHING
@@ -167,6 +212,7 @@ int WiFiManager::start()
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, _wifi_event_handler, this));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, _wifi_event_handler, this));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, _wifi_event_handler, this));
+    ESP_ERROR_CHECK(esp_event_handler_register(FNWIFI_RETRY_EVENT, ESP_EVENT_ANY_ID, _wifi_event_handler, this));
     //log_wifi_heap_checkpoint("after event handler register");
 
 
@@ -258,6 +304,7 @@ int WiFiManager::connect()
 int WiFiManager::connect(const char *ssid, const char *password)
 {
     Debug_printf("WiFi connect attempt to SSID \"%s\"\r\n", ssid == nullptr ? "" : ssid);
+    cancel_retry();
 
     // Only set an SSID and password if given
     if (ssid != nullptr)
@@ -474,6 +521,7 @@ uint8_t WiFiManager::scan_networks(uint8_t maxresults)
     else
     {
         Debug_printf("esp_wifi_scan_start returned error %d\r\n", e);
+        _scan_in_progress = false; // no WIFI_EVENT_SCAN_DONE will clear it
     }
 
     if (e == ESP_OK)
@@ -770,6 +818,31 @@ void WiFiManager::_wifi_event_handler(void *arg, esp_event_base_t event_base,
     WiFiManager *pFnWiFi = (WiFiManager *)arg;
     int connection_attempts = FNWIFI_RECONNECT_RETRIES;
 
+    if (event_base == FNWIFI_RETRY_EVENT)
+    {
+        if (!s_retry_pending)
+            return;
+        s_retry_pending = false;
+
+        wifi_ap_record_t ap;
+        if (!pFnWiFi->_started || pFnWiFi->_joining || pFnWiFi->_connected ||
+            !Config.get_wifi_enabled() || !Config.have_wifi_info() ||
+            esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+            return;
+
+        if (pFnWiFi->_scan_in_progress || pFnWiFi->_disconnecting)
+        {
+            schedule_retry();
+            return;
+        }
+
+        Debug_printf("WiFi: trying the saved network again\r\n");
+        pFnWiFi->_matched_wifis.clear();
+        if (pFnWiFi->connect() != ESP_OK)
+            schedule_retry();
+        return;
+    }
+
     // IP_EVENT NOTIFICATIONS
     if (event_base == IP_EVENT)
     {
@@ -871,6 +944,7 @@ void WiFiManager::_wifi_event_handler(void *arg, esp_event_base_t event_base,
                 Debug_println("WIFI_EVENT_STA_CONNECTED");
         }
             pFnWiFi->_reconnect_attempts = 0;
+            cancel_retry();
             if (pFnWiFi->_trying_stored)
             {
                 // we were trying stored values, and found a good connection
@@ -957,7 +1031,11 @@ void WiFiManager::_wifi_event_handler(void *arg, esp_event_base_t event_base,
                 std::copy(common_names.begin(), common_names.end(), std::back_inserter(pFnWiFi->_matched_wifis));
 
                 // no entries in common between stored and seen networks
-                if (common_names.empty()) return;
+                if (common_names.empty())
+                {
+                    schedule_retry();
+                    return;
+                }
 
                 pFnWiFi->_trying_stored = true;
                 pFnWiFi->_reconnect_attempts = 0;
@@ -977,6 +1055,15 @@ void WiFiManager::_wifi_event_handler(void *arg, esp_event_base_t event_base,
                     Debug_printf("Trying wifi stored config %d, SSID: %s\r\n", i, pFnWiFi->_matched_wifis.at(i).ssid);
                     pFnWiFi->connect(pFnWiFi->_matched_wifis.at(i).ssid, Config.get_wifi_stored_passphrase(pFnWiFi->_matched_wifis.at(i).index).c_str());
                 }
+                else
+                {
+                    schedule_retry();
+                }
+            }
+            else if (pFnWiFi->_scan_in_progress && Config.have_wifi_info())
+            {
+                // A disconnect during a scan is not retried now; try later.
+                schedule_retry();
             }
             break;
         case WIFI_EVENT_STA_AUTHMODE_CHANGE:
@@ -1160,6 +1247,7 @@ int WiFiManager::join(const std::string &ssid, const std::string &password, bool
     // giving it new settings. A connect while an earlier one was still
     // trying used to crash the board.
     _joining = true;
+    cancel_retry();
     _join_failed = false;
     _trying_stored = false;
     _stored_index = 0;

@@ -16,6 +16,7 @@
 #include <vector>
 
 #define FNWIFI_RECONNECT_RETRIES 4
+#define FNWIFI_RECONNECT_DELAY_S 30 // wait before trying again once those are used up
 #define FNWIFI_SCAN_RESULTS_MAX 20
 
 #define WIFI_CONNECTED_BIT    BIT0
