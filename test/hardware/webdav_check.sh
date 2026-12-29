@@ -81,6 +81,49 @@ check_put_chunked_status_fast() {
   dav DELETE /sd/zz_chk_cf.bin >/dev/null
 }
 
+check_put_chunked_answer() {
+  # Finder's uploads are answered before the end of their framing is read. The
+  # answer must arrive, and the connection stay usable, whether the client
+  # sends that end at once or only after the answer.
+  python3 - "$HOST" <<'PY' || fail "answer lost or connection closed after a chunked PUT"
+import socket, sys
+host = sys.argv[1]
+bad = []
+for size in (1000, 131072):                        # served by httpd and by the worker
+    for wait in (False, True):
+        for attempt in range(8):
+            s = socket.create_connection((host, 80), timeout=30)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            got = []
+            try:
+                f = s.makefile("rb")
+                def status():
+                    got.append(int(f.readline().split()[1]))
+                    while f.readline().strip():
+                        pass
+                s.sendall(("PUT /sd/zz_chk_ca.bin HTTP/1.1\r\nHost: x\r\nUser-Agent: WebDAVFS/3\r\n"
+                           "Transfer-Encoding: chunked\r\nX-Expected-Entity-Length: %d\r\n\r\n" % size).encode())
+                for at in range(0, size, 16384):
+                    n = min(16384, size - at)
+                    s.sendall((b"" if at == 0 else b"\r\n") + b"%x\r\n" % n + b"x" * n)
+                if wait:
+                    status()
+                s.sendall(b"\r\n0\r\n\r\n")
+                if not wait:
+                    status()
+                s.sendall(b"HEAD /sd/zz_chk_ca.bin HTTP/1.1\r\nHost: x\r\nUser-Agent: WebDAVFS/3\r\n\r\n")
+                status()
+            except (OSError, IndexError, ValueError):
+                pass
+            s.close()
+            if len(got) != 2 or got[0] not in (200, 201) or got[1] != 200:
+                bad.append((size, wait, got))
+print("bad", bad, file=sys.stderr)
+sys.exit(1 if bad else 0)
+PY
+  dav DELETE /sd/zz_chk_ca.bin >/dev/null
+}
+
 check_put_expect_prompt() {
   # The server must answer "Expect: 100-continue" before the body arrives;
   # otherwise the client sits out its whole expect timeout (5 s here).

@@ -246,7 +246,13 @@ httpd_handle_t HttpServer::start_server(serverstate &state)
     config.max_uri_handlers = 16;
     config.max_resp_headers = 16;
     config.max_open_sockets = 10;
-    config.keep_alive_enable = false;
+    // A client that vanished mid-upload holds up the server until its connection
+    // is given up: 10 s with these, 30 s without. A slow client answers the
+    // probes and is not cut off.
+    config.keep_alive_enable = true;
+    config.keep_alive_idle = 5;
+    config.keep_alive_interval = 1;
+    config.keep_alive_count = 5;
     // Purge the least-recently-used idle session when the pool is full so a
     // new client can always connect. Browsers hold ~6 idle keep-alive
     // connections; without this, browser + WebDAV client together fill all
