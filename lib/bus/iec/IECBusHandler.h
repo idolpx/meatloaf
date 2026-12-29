@@ -597,6 +597,24 @@ class IECBusHandler
   bool runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen);
 #endif
 
+#if defined(IEC_FP_TRANSWARP) && defined(IEC_IMPL_SOFTLOAD)
+  void twBootPair(uint8_t pair);
+  bool twFindBootTS(uint8_t &bootT, uint8_t &bootS);
+  uint16_t twSendBootBlock(const uint8_t *data, uint32_t readyTimeoutUs);
+  uint8_t twWaitATNRise(uint32_t timeoutUs, uint32_t cps, uint32_t &tHigh);
+  uint8_t twReceivePairs(uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress, uint32_t firstHalfUs, uint8_t errBase);
+  uint8_t twReceiveStageA(uint8_t *out, uint32_t timeoutUs, uint32_t cps, uint16_t *progress);
+  uint8_t twReceiveStageB(uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress);
+  uint8_t twSendDirAndReceiveStageC(const uint8_t *dir, uint8_t dirLen, uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress);
+#ifdef ESP_PLATFORM
+  static void twSendGetByte(IECBusHandler *h, uint8_t b, uint32_t t0, uint32_t cps);
+  static uint8_t twSendBaseBlock(IECBusHandler *h, const uint8_t *packed, uint8_t driveChk, uint8_t lastInTrack, uint32_t cps, uint32_t timeoutUs);
+  static void twSendBufferBlock(IECBusHandler *h, const uint8_t *packed, uint32_t t0High, uint32_t cps);
+  bool twRunPayload(const uint8_t *stageC, const uint8_t *dir, uint32_t cps, uint16_t *progress);
+#endif
+  bool runTranswarpLoader(const uint8_t *cmd, uint8_t cmdLen);
+#endif
+
 #if defined(IEC_FP_SPINDLE) && defined(IEC_IMPL_SOFTLOAD)
   bool spindleWriteByte(uint8_t b, uint32_t timeoutMs);
   uint8_t spindleDetectVersion(const uint8_t *initSector);

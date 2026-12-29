@@ -93,6 +93,18 @@ void test_types(void)
     TEST_ASSERT_TRUE(P(2, "A").type == DosFileType::Default);
 }
 void test_empty(void) { TEST_ASSERT_EQUAL_STRING("", P(2, "").name.c_str()); }
+void test_raw_filename(void)
+{
+    // Krill sends raw directory names, so a comma is not a field separator.
+    OpenRequest r = parseOpenSpec(0, ",+", true);
+    TEST_ASSERT_EQUAL_STRING(",+", r.name.c_str());
+    TEST_ASSERT_TRUE(r.mode == ios_base::in);
+    TEST_ASSERT_EQUAL_STRING("A,B", parseOpenSpec(0, "A,B", true).name.c_str());
+    TEST_ASSERT_EQUAL_STRING("@0:FOO", parseOpenSpec(0, "@0:FOO", true).name.c_str());
+    TEST_ASSERT_EQUAL_STRING("T:", parseOpenSpec(0, "T:", true).name.c_str());
+    TEST_ASSERT_EQUAL_STRING(": .*", parseOpenSpec(0, ": .*", true).name.c_str());
+    TEST_ASSERT_TRUE(parseOpenSpec(1, ",+", true).mode == ios_base::out);
+}
 
 // Field splitting matches util_tokenize() (getline on ','): an empty middle
 // field still counts, and nothing follows a trailing comma.
@@ -436,6 +448,7 @@ int main(int, char **)
     RUN_TEST(test_shifted_space); RUN_TEST(test_direct_access); RUN_TEST(test_rel_length);
     RUN_TEST(test_rel_length_special_bytes); RUN_TEST(test_rel_no_length);
     RUN_TEST(test_rel_length_is_not_mode); RUN_TEST(test_rel_on_channel1_is_not_a_write_open); RUN_TEST(test_types); RUN_TEST(test_empty);
+    RUN_TEST(test_raw_filename);
     RUN_TEST(test_tokenizer_parity);
     RUN_TEST(test_nul_and_prefix_order);
     RUN_TEST(test_p_full); RUN_TEST(test_p_defaults); RUN_TEST(test_p_cr); RUN_TEST(test_p_bad);

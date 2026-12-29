@@ -412,6 +412,8 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
           else
             sent = false;
         }
+      // Krill requests are raw directory names (e.g. ",+"), not CBM OPEN specs.
+      m_currentDevice->m_rawFilenameOpen = true;
       m_currentDevice->unlisten();
 
       // Process the open and read the first block now: a failed open must
@@ -423,6 +425,7 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
           got = readBlock();
           if( got==0 && m_currentDevice->openFailed() ) found = false;
         }
+      m_currentDevice->m_rawFilenameOpen = false;
     }
 
   if( found ) fileCrc = 0xFFFF;

@@ -20,15 +20,23 @@
 #include "open_spec.h"
 #include <cstring>
 
-OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn)
+OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn, bool rawName)
 {
-    OpenRequest r;
-
     // iecDrive::open() receives a C string, so a NUL ends the spec.
     const char *raw = rawIn.data();
     size_t n = rawIn.size();
     for (size_t k = 0; k < n; k++)
         if (raw[k] == '\0') { n = k; break; }
+
+    if (rawName)
+    {
+        OpenRequest r;
+        r.name = std::string(rawIn.substr(0, n));
+        r.mode = (channel == 1) ? std::ios_base::out : std::ios_base::in;
+        return r;
+    }
+
+    OpenRequest r;
 
     // Fields are split at commas like util_tokenize(): no token after a trailing comma.
     size_t c1 = n;

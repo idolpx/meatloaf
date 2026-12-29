@@ -180,6 +180,11 @@ class IECDevice
   // positive on real hardware (bit 7 clear).
   virtual bool krillDriveCheckProbe() { return false; }
 #endif
+#if defined(IEC_FP_TRANSWARP)
+  // Transwarp's installer reads drive RAM $0159 (its copy of the directory
+  // entry's type bytes) with M-R and continues only when it sees "TW".
+  virtual void transwarpSetSignature(bool present) {}
+#endif
 #endif
 #endif
 
@@ -198,6 +203,10 @@ class IECDevice
 
  protected:
   bool       m_isActive;
+  // Set by a fast loader (Krill) before queueing an OPEN whose name is a raw
+  // directory name, not a CBM DOS OPEN spec. Cleared by IECFileDevice after
+  // the OPEN is processed.
+  bool       m_rawFilenameOpen;
   uint8_t    m_devnr;
   uint32_t   m_flEnabled;  // bit-mask for which fast-loaders are enabled (IEC_FP_* in IECConfig.h)
   uint32_t   m_flFlags;    // internal fast-loader flags

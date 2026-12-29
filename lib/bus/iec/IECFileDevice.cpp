@@ -752,6 +752,7 @@ void IECFileDevice::fileTask()
         Serial.print(m_channel); Serial.print(F(": ")); Serial.println((const char *) m_writeBuffer);
 #endif
         bool ok = open(m_channel, (const char *) m_writeBuffer, m_writeBufferLen);
+        m_rawFilenameOpen = false;
         m_readBufferLen[m_channel] = ok ? 0 : -128;
         m_writeBufferLen = 0;
         m_channel = 0xFF; 
@@ -1332,6 +1333,7 @@ void IECFileDevice::reset()
   m_uploadCtr = 0;
   m_eoi = true;
   m_statusEoi = true;
+  m_rawFilenameOpen = false;
 #ifdef IEC_SUPPORT_SOFTLOAD
   // a half-finished upload and a resident-loader arm are both gone after a
   // RESET: the computer starts over, and GEOS re-sends "GEOS" when it boots

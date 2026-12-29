@@ -820,11 +820,29 @@ static void test_url_path_drops_the_cbm_slash_colon(void)
     TEST_ASSERT_EQUAL_STRING("components.t", u->name.c_str());
 }
 
+// Fast-loader raw-name lookup must keep a leading ':' in the literal in-image
+// name; Fishbomb Side B requests ": .*" to select entry 34 (": .'-...").
+static void test_lookup_path_literal_name_keeps_leading_colon(void)
+{
+    const char *fishbomb = "/sd/loaders/transwarp/fishbomb_sideb.d64/: .*";
+    TEST_ASSERT_EQUAL_STRING(fishbomb,
+                             PeoplesUrlParser::normalizeLookupPath(fishbomb, true).c_str());
+    TEST_ASSERT_EQUAL_STRING("/sd/loaders/transwarp/fishbomb_sideb.d64/ .*",
+                             PeoplesUrlParser::normalizeLookupPath(fishbomb, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("/settings/components.t",
+                             PeoplesUrlParser::normalizeLookupPath("/settings/:components.t").c_str());
+    TEST_ASSERT_EQUAL_STRING("/dir/file?x=/:keep#f/:keep",
+                             PeoplesUrlParser::normalizeLookupPath("/dir/:file?x=/:keep#f/:keep").c_str());
+    TEST_ASSERT_EQUAL_STRING("tcp://:6400",
+                             PeoplesUrlParser::normalizeLookupPath("tcp://:6400").c_str());
+}
+
 int main(int, char**)
 {
     UNITY_BEGIN();
     RUN_TEST(test_url_path_keeps_a_colon_inside_a_segment);
     RUN_TEST(test_url_path_drops_the_cbm_slash_colon);
+    RUN_TEST(test_lookup_path_literal_name_keeps_leading_colon);
     RUN_TEST(test_zip_walk_lists_real_entries);
     RUN_TEST(test_misaligned_zip_is_not_extracted_as_raw_data);
     RUN_TEST(test_unreadable_zip_fails_rather_than_succeeding_with_junk);
