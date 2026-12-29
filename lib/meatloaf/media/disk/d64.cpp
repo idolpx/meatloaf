@@ -2014,6 +2014,20 @@ bool D64MStream::seek(uint32_t offset)
     readContainer( &next_track, 1 );
     readContainer( &next_sector, 1 );
 
+    // readFile() sets _size from the link of the last block, which it will not
+    // read here, so do the same: the file ends inside this block, or goes on
+    // after it.
+    const uint32_t block_start = offset - remaining;
+    if ( next_track == 0 )
+    {
+        const uint32_t end = block_start + ( next_sector > 1 ? next_sector - 1 : 0 );
+        if ( offset > end )
+            return false;
+        _size = end;
+    }
+    else if ( _size < block_start + data_per_block )
+        _size = block_start + data_per_block;
+
     track  = t;
     sector = s;
     sector_offset = (uint8_t) ( 2 + remaining );   // < block_size, fits uint8_t
