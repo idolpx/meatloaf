@@ -81,6 +81,8 @@
 // next number of a file wrong by a bit, and the wrong file is sent
 #define N0S_START_FILTER  20
 #define N0S_BIT_FILTER    1
+#define N0S_PULSE_FILTER  3        // of the 8 us that start a byte
+#define N0S_RISE_TIME     15       // us, at most, for a line to go up
 
 // us from the edge of DATA. At 13, 21, 29 and 37 the computer read the next
 // pair, at 5, 13, 21 and 29 the one before
@@ -96,6 +98,10 @@
 
 #define N0S_SHIFT_ADDR    0x07FC   // "TIM" and a shift, from test/hardware/iffltest
 static int8_t s_n0sShift;
+
+// disturbances found, for the log: where a command and where a byte starts
+static uint16_t s_n0sBadStart, s_n0sBadPulse;
+static bool s_n0sInBlock;          // the computer does not wait between the bytes
 
 
 // Wait for DATA. False if the computer pulls ATN or was reset
@@ -126,6 +132,7 @@ bool IECBusHandler::n0sWaitStart()
       timer_reset();
       while( !readPinDATA() && timer_less_than(N0S_START_FILTER) );
       if( !readPinDATA() ) return true;
+      s_n0sBadStart++;
     }
 
   return false;
@@ -197,8 +204,17 @@ bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool
   writePinDATA(HIGH);
   writePinCLK(HIGH);
 
-  while( readPinDATA()!=start )
+  while( true )
     {
+      if( readPinDATA()==start )
+        {
+          // time 0, if it is not a disturbance
+          timer_reset();
+          while( readPinDATA()==start && timer_less_than(N0S_PULSE_FILTER) );
+          if( readPinDATA()==start ) break;
+          s_n0sBadPulse++;
+        }
+
       if( !isATNIdleFiltered() || !isResetPinIdle() ) { interrupts(); return false; }
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
@@ -207,10 +223,12 @@ bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool
           // first, then look if the computer had already seen CLK released: it
           // can wait for the end of a raster line before it moves DATA
           writePinCLK(LOW);
+          if( s_n0sInBlock ) { interrupts(); return false; }   // it is lost
+
           timer_reset();
           bool idle = true;
           while( idle && timer_less_than(200) ) idle = readPinDATA()!=start;
-          if( !idle ) break;
+          if( !idle ) { timer_reset(); break; }
 
           interrupts();
           noInterrupts();
@@ -221,7 +239,6 @@ bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool
     }
 
   // each pair in the middle of the time the computer can read it
-  timer_reset();
   timer_wait_until(N0S_PAIR1_TIME + shift);
   writePinCLK (value & 0x01);
   writePinDATA(value & 0x02);
@@ -242,8 +259,11 @@ bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool
   writePinCLK(LOW);
   writePinDATA(HIGH);
 
-  // DATA takes some time to go up: the next byte must not start for that
+  // DATA takes some time to go up: the next byte must not start for that. Unless
+  // the computer has already pulled it, for SNAPLOAD
   timer_wait_until(N0S_DONE_TIME + N0S_SETTLE_TIME + shift);
+  if( start==LOW )
+    while( !readPinDATA() && timer_less_than(N0S_DONE_TIME + N0S_RISE_TIME) );
   if( !more ) interrupts();
 
   return true;
@@ -285,10 +305,18 @@ bool IECBusHandler::n0sScanFile(uint8_t *sectors, uint8_t *tracks)
 // between the bytes, there is no time to read this from the flash
 bool RAMFUNC(IECBusHandler::n0sSendBuffer)(uint8_t pos)
 {
-  for(uint16_t i=pos; i<256; i++)
-    if( !transmitN0SIfflByte(m_buffer[i], LOW, i<255) ) return false;
+  uint16_t i;
+  for(i=pos; i<256; i++)
+    {
+      s_n0sInBlock = i>pos;
+      if( !transmitN0SIfflByte(m_buffer[i], LOW, i<255) ) break;
+    }
 
-  return true;
+  s_n0sInBlock = false;
+  if( i==256 ) return true;
+
+  Debug_printv("n0sd0s iffl: stopped at byte %d of a block that starts at %d", i, pos);
+  return false;
 }
 
 
@@ -432,6 +460,7 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
   // times moved by test/hardware/iffltest, for this session only
   uint8_t tim[4];
   s_n0sShift = 0;
+  s_n0sBadStart = s_n0sBadPulse = 0;
   if( ok && m_currentDevice->readDriveRAM(N0S_SHIFT_ADDR, tim, 4) &&
       tim[0]=='T' && tim[1]=='I' && tim[2]=='M' &&
       (int8_t) tim[3]>=-8 && (int8_t) tim[3]<=8 )
@@ -472,6 +501,8 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
         }
       else
         ok = ok && n0sTransferFile(tracks[file], sectors[file], offsets[file], (cmd & 0x80)!=0);
+      Debug_printv("n0sd0s iffl: file %02X %s, disturbances: %d commands, %d bytes",
+                   file, ok ? "sent" : "NOT sent", s_n0sBadStart, s_n0sBadPulse);
     }
 
   writePinCLK(HIGH);
