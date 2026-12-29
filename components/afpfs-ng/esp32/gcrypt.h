@@ -68,8 +68,8 @@ struct gcry_cipher_context {
     CAST5_KEY  ks;
     uint8_t    iv[CAST5_BLOCK_SIZE];   /* current CBC IV / state */
     int        algo;                   /* GCRY_CIPHER_CAST5 or GCRY_CIPHER_DES */
-    uint32_t   des_ek[AFP_DES_KEY_WORDS];
-    uint32_t   des_dk[AFP_DES_KEY_WORDS];
+    uint32_t   des_enc_keys[AFP_DES_KEY_WORDS];
+    uint32_t   des_dec_keys[AFP_DES_KEY_WORDS];
 };
 
 gcry_error_t gcry_cipher_open(gcry_cipher_hd_t *handle, int algo,

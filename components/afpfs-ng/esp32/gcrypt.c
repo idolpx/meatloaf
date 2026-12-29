@@ -116,7 +116,7 @@ gcry_error_t gcry_cipher_setkey(gcry_cipher_hd_t h,
     if (!h || !key) return GPG_ERR_GENERAL;
     if (h->algo == GCRY_CIPHER_DES) {
         if (keylen != 8) return GPG_ERR_GENERAL;
-        afp_des_key_setup((const uint8_t *)key, h->des_ek, h->des_dk);
+        afp_des_key_setup((const uint8_t *)key, h->des_enc_keys, h->des_dec_keys);
         return GPG_ERR_NO_ERROR;
     }
     cast5_set_key(&h->ks, (const uint8_t *)key, (int)keylen);
@@ -148,8 +148,8 @@ gcry_error_t gcry_cipher_encrypt(gcry_cipher_hd_t h,
     if (len % CAST5_BLOCK_SIZE != 0) return GPG_ERR_GENERAL;
 
     if (h->algo == GCRY_CIPHER_DES) {
-        for (size_t i = 0; i < len; i += AFP_DES_BLOCK_SIZE)
-            afp_des_encrypt_block(src + i, h->des_ek, dst + i);
+        for (size_t pos = 0; pos < len; pos += AFP_DES_BLOCK_SIZE)
+            afp_des_encrypt_block(src + pos, h->des_enc_keys, dst + pos);
         return GPG_ERR_NO_ERROR;
     }
 
@@ -181,8 +181,8 @@ gcry_error_t gcry_cipher_decrypt(gcry_cipher_hd_t h,
     if (len % CAST5_BLOCK_SIZE != 0) return GPG_ERR_GENERAL;
 
     if (h->algo == GCRY_CIPHER_DES) {
-        for (size_t i = 0; i < len; i += AFP_DES_BLOCK_SIZE)
-            afp_des_decrypt_block(src + i, h->des_dk, dst + i);
+        for (size_t pos = 0; pos < len; pos += AFP_DES_BLOCK_SIZE)
+            afp_des_decrypt_block(src + pos, h->des_dec_keys, dst + pos);
         return GPG_ERR_NO_ERROR;
     }
 
