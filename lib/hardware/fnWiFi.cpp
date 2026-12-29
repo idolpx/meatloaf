@@ -23,6 +23,7 @@
 //#include "fuji.h"
 #include "fnSystem.h"
 #include "fnConfig.h"
+#include "mlConfig.h"
 #include "led.h"
 
 #include "web_server.h"
@@ -49,12 +50,18 @@
 
 WiFiManager fnWiFi;
 
-// Once the reconnect attempts are used up, a timer asks the event loop to
-// try the saved network again. The timer only posts the event, so the retry
-// runs on the same task as the WiFi events and nothing waits for it.
+// With wifi.auto_reconnect on (default off), once the reconnect attempts are
+// used up a timer asks the event loop to try the saved network again. The
+// timer only posts the event, so the retry runs on the same task as the WiFi
+// events and nothing waits for it.
 ESP_EVENT_DEFINE_BASE(FNWIFI_RETRY_EVENT);
 static esp_timer_handle_t s_retry_timer = nullptr;
 static volatile bool s_retry_pending = false;
+
+static bool auto_reconnect_enabled()
+{
+    return json_int(mlConfig["wifi"], "auto_reconnect", 0) != 0;
+}
 
 static void retry_timer_cb(void *)
 {
@@ -71,6 +78,9 @@ static void cancel_retry()
 
 static void schedule_retry()
 {
+    if (!auto_reconnect_enabled())
+        return;
+
     if (s_retry_timer == nullptr)
     {
         esp_timer_create_args_t args = {};
@@ -826,7 +836,7 @@ void WiFiManager::_wifi_event_handler(void *arg, esp_event_base_t event_base,
 
         wifi_ap_record_t ap;
         if (!pFnWiFi->_started || pFnWiFi->_joining || pFnWiFi->_connected ||
-            !Config.get_wifi_enabled() || !Config.have_wifi_info() ||
+            !auto_reconnect_enabled() || !Config.get_wifi_enabled() || !Config.have_wifi_info() ||
             esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
             return;
 

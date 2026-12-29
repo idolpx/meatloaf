@@ -49,6 +49,7 @@
     }
   },
   "wifi": {
+    "auto_reconnect": 0,
     "active": "EEP_OPP_ORK_AH_AH",
     "known": [
       {
