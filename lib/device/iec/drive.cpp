@@ -24,6 +24,7 @@
 #include "drive/dos/cmd_dos.h"
 #include "drive/dos/ide64_dos.h"
 #include "drive/dos/open_spec.h"
+#include "drive/dos/open_raw.h"
 
 #include <algorithm>
 #include <new>
@@ -1400,6 +1401,8 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 {
     Debug_printv("iecDrive::open(#%d, %d, \"%s\")", m_devnr, channel, cname);
 
+    const bool rawFilenameOpen = m_rawFilenameOpen;
+
     // A fresh OPEN after a card change must never reuse the previous card's
     // D64/VDrive or directory channel. Continue the OPEN from root after the
     // stale state has been discarded.
@@ -1428,7 +1431,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
         }
         if( m_vdrive!=nullptr )
         {
-            bool ok = m_vdrive->openFile(channel, cname, nameLen);
+            bool ok = m_vdrive->openFile(channel, cname, nameLen, false, rawFilenameOpen);
             Debug_printv("File opened on VDrive");
             setStatusCode(ok ? ST_OK : ST_VDRIVE);
             m_timeStart = esp_timer_get_time();
@@ -1440,7 +1443,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 //#endif
     {
         // determine file name, mode (read/write) and overwrite flag
-        OpenRequest req = parseOpenSpec(channel, std::string_view(cname));
+        OpenRequest req = parseOpenSpec(channel, std::string_view(cname), rawFilenameOpen);
         std::string name = std::move(req.name);
         const std::ios_base::openmode mode = req.mode;
         const bool overwrite = req.overwrite;
@@ -1587,18 +1590,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                 name = mstr::toUTF8(name);
                 name = U8Char::decodeACE(name);
             }
-            MFile *f;
-            if ( name == "*" && !m_cwd->isDirectory() )
-            {
-                // m_cwd already points directly at a file (e.g. CD'd onto a file
-                // instead of its parent directory) — LOAD"*" should load that file
-                // rather than wildcard-matching within it.
-                f = MFSOwner::File(m_cwd->url);
-            }
-            else
-            {
-                f = m_cwd->cd(name);
-            }
+            MFile *f = iecResolveOpenFilename(m_cwd.get(), name, rawFilenameOpen);
             if (f == nullptr)
             {
                 Debug_printv("Error: could not find file system for URL [%s]", name.c_str());
@@ -3627,6 +3619,14 @@ bool iecDrive::krillDriveCheckProbe()
     uint8_t v = 0x7F;
     m_memory.write(0x0300, &v, 1);
     return true;
+}
+#endif
+
+#if defined(IEC_FP_TRANSWARP)
+void iecDrive::transwarpSetSignature(bool present)
+{
+    uint8_t v[2] = { (uint8_t)(present ? 'T' : 0), (uint8_t)(present ? 'W' : 0) };
+    m_memory.write(0x0159, v, 2);
 }
 #endif
 

@@ -348,7 +348,7 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
       return runWheelsStage2Loader(rxtx, variant);
 #endif
 
-#if (defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_BOOZE) || defined(IEC_FP_KRILL)) && defined(IEC_IMPL_SOFTLOAD)
+#if (defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP) || defined(IEC_FP_BOOZE) || defined(IEC_FP_KRILL)) && defined(IEC_IMPL_SOFTLOAD)
     case IEC_FLV_NONE:
       {
       // A catch-all row: the M-E address matched but no CRC identified a
@@ -401,6 +401,9 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
 #endif
 #if defined(IEC_FP_SPARKLE) && defined(IEC_IMPL_SOFTLOAD)
       if( runSparkleLoader(cmd, cmdLen) ) return true;
+#endif
+#if defined(IEC_FP_TRANSWARP) && defined(IEC_IMPL_SOFTLOAD)
+      if( runTranswarpLoader(cmd, cmdLen) ) return true;
 #endif
 #if defined(IEC_FP_BOOZE) && defined(IEC_IMPL_SOFTLOAD)
       if( cmdLen>=7 )

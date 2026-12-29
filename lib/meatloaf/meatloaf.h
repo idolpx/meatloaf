@@ -865,6 +865,10 @@ public:
     static std::vector<MFileSystem*> availableOther;
 
     static MFile* File(std::string name, bool default_fs = false);
+    // Fast-loader raw-name lookup in a container: the last path component is a
+    // literal directory-entry name, so a leading ':' must survive the CBM "/:"
+    // path cleanup (Fishbomb Side B entry 34 is ": .'-...").
+    static MFile* FileRawName(std::string name);
     static MFile* File(std::shared_ptr<MFile> file);
     static MFile* File(MFile* file);
     //static MFile* SourceFile(MFile* file);

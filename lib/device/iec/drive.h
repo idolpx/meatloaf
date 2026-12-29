@@ -406,6 +406,9 @@ protected:
   virtual bool krillDriveCheck();
   virtual bool krillDriveCheckProbe();
 #endif
+#if defined(IEC_FP_TRANSWARP)
+  virtual void transwarpSetSignature(bool present);
+#endif
 #endif
 #endif
 

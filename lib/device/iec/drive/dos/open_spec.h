@@ -37,7 +37,10 @@ struct OpenRequest {
     bool direct_access = false;       // "#" / "#<n>"
 };
 
-OpenRequest parseOpenSpec(uint8_t channel, std::string_view raw);
+// rawName is for fast-loader requests (Krill/Transwarp): the string is a
+// directory name, not a CBM OPEN spec, so commas and leading '@'/':' are part
+// of the name.
+OpenRequest parseOpenSpec(uint8_t channel, std::string_view raw, bool rawName = false);
 
 struct PositionCommand { uint8_t channel; uint16_t record; uint8_t position; };
 

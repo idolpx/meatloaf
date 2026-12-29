@@ -37,6 +37,8 @@ void vdrive_iec_init(void);
 
 /* Generic IEC interface.  */
 int vdrive_iec_open(struct vdrive_s *vdrive, const uint8_t *name, unsigned int length, unsigned int secondary, struct cbmdos_cmd_parse_s *cmd_parse_ext);
+/* Open a literal directory name (no CBM OPEN option parsing), for fast loaders. */
+int vdrive_iec_open_raw(struct vdrive_s *vdrive, const uint8_t *name, unsigned int length, unsigned int secondary);
 int vdrive_iec_close(struct vdrive_s *vdrive, unsigned int secondary);
 int vdrive_iec_read(struct vdrive_s *vdrive, uint8_t *data, unsigned int secondary);
 int vdrive_iec_write(struct vdrive_s *vdrive, uint8_t data, unsigned int secondary);
