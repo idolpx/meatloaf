@@ -404,6 +404,8 @@ protected:
   virtual uint8_t sectorsPerTrack(uint8_t track);
   virtual uint8_t imageType();
   virtual uint32_t mediaGeneration() { return m_mediaGeneration; }
+  virtual bool lastFileStart(uint8_t &track, uint8_t &sector);
+  virtual bool readDriveRAM(uint16_t address, uint8_t *buffer, uint16_t len);
 #if defined(IEC_FP_KRILL)
   virtual bool krillDriveCheck();
   virtual bool krillDriveCheckProbe();
@@ -520,6 +522,9 @@ protected:
   // Bumped whenever the medium behind this drive changes -- see
   // IECDevice::mediaGeneration(). Never reset, so no reader can miss a change.
   uint32_t                 m_mediaGeneration = 0;
+  // See IECDevice::lastFileStart(). Track 0 if there is none.
+  uint8_t                  m_lastFileTrack = 0;
+  uint8_t                  m_lastFileSector = 0;
 #endif
 };
 

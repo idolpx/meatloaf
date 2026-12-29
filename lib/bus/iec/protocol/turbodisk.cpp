@@ -273,6 +273,8 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
 #if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
     case IEC_FLV_N0SD0S_FILEREAD:
       return runN0SD0SLoader(cmdLen>=5 ? (uint16_t)(cmd[3] | (cmd[4]<<8)) : 0);
+    case IEC_FLV_N0SD0S_IFFL:
+      return runN0SD0SIfflLoader(param);
 #endif
 
 #if defined(IEC_FP_SAMSJOURNEY) && defined(IEC_IMPL_SOFTLOAD)

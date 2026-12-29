@@ -197,6 +197,10 @@ public:
     virtual uint8_t relRecordLength() { return 0; }
     virtual std::unique_ptr<RELStorage> relStorage() { return nullptr; }
 
+    // Track and sector of the first block of the selected entry of a disk
+    // image; false for any other stream.
+    virtual bool startBlock(uint8_t& track, uint8_t& sector) { (void)track; (void)sector; return false; }
+
     // CBM name (UTF-8) in a P00 container's header; false for any other stream.
     virtual bool x00Header(std::string& name) { (void)name; return false; }
 
