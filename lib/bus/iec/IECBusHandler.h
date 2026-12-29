@@ -728,6 +728,13 @@ class IECBusHandler
   bool openN0SD0SFile(const char *name);
   bool skipN0SD0SBytes(uint32_t count);
   bool runN0SD0SLoader(uint16_t address);
+  bool n0sWaitDATA(bool state);
+  bool receiveN0SIfflByte(uint8_t &data);
+  bool transmitN0SIfflByte(uint8_t value);
+  bool n0sScanFile(uint8_t *sectors, uint8_t *tracks);
+  bool n0sSendBlocks();
+  bool n0sTransferFile(uint8_t track, uint8_t sector, uint8_t offset, bool write);
+  bool runN0SD0SIfflLoader(uint8_t param);
 #endif
 
 #if defined(IEC_FP_BKSLOAD) && defined(IEC_IMPL_SOFTLOAD)
