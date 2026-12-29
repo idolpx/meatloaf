@@ -27,6 +27,8 @@
 #include "cast_airplay2_proto.h"
 #include "cast_airplay2_store.h"
 #include <fstream>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <sstream>
 #include "fixtures/srp_vector.h"
 #include "fixtures/hap_transcript.h"
@@ -47,8 +49,20 @@ static size_t unhex(const char *h, uint8_t *out)
     return n;
 }
 
+// A scratch folder for the pairing store file reads and writes.
+static const std::string STORE_DIR = "test_cast_hap_scratch";
+static const std::string STORE_PATH = STORE_DIR + "/airplay.json";
+static const std::string STORE_TMP = STORE_PATH + ".tmp";
+static const std::string STORE_BAK = STORE_PATH + ".bak";
+
 void setUp() {}
-void tearDown() {}
+void tearDown()
+{
+    remove(STORE_PATH.c_str());
+    remove(STORE_TMP.c_str());
+    remove(STORE_BAK.c_str());
+    rmdir(STORE_DIR.c_str());
+}
 
 void test_sha512_abc()
 {
@@ -1104,6 +1118,120 @@ static void test_store_open_failure_is_missing_only_for_enoent()
         TEST_ASSERT_TRUE_MESSAGE(airplay2StoreOpenFailed(e) == Airplay2Load::Retry, strerror(e));
 }
 
+static bool storeFileExists(const std::string &path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0;
+}
+
+static std::string storeFileRead(const std::string &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    TEST_ASSERT_TRUE_MESSAGE(in.good(), path.c_str());
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+static void storeFileWrite(const std::string &path, const std::string &text)
+{
+    std::ofstream out(path, std::ios::binary);
+    out << text;
+    out.close();
+    TEST_ASSERT_TRUE_MESSAGE(out.good(), path.c_str());
+}
+
+static bool storeWrite(const Airplay2Store &s)
+{
+    return airplay2StoreWriteFile(STORE_PATH.c_str(), STORE_TMP.c_str(), STORE_BAK.c_str(), s);
+}
+
+static void test_store_read_file_tells_missing_from_damaged()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(STORE_DIR.c_str(), 0755));
+    Airplay2Store s;
+    TEST_ASSERT_TRUE(airplay2StoreReadFile(STORE_PATH.c_str(), s) == Airplay2Load::Missing);
+    std::string good = airplay2StoreDump(sampleStore());
+    storeFileWrite(STORE_PATH, good + std::string(8192 - good.size(), ' ')); // exactly 8 KB
+    TEST_ASSERT_TRUE(airplay2StoreReadFile(STORE_PATH.c_str(), s) == Airplay2Load::Ok);
+    TEST_ASSERT_TRUE(s.have_me);
+    storeFileWrite(STORE_PATH, good.substr(0, good.size() / 2));
+    TEST_ASSERT_TRUE(airplay2StoreReadFile(STORE_PATH.c_str(), s) == Airplay2Load::Damaged);
+    TEST_ASSERT_FALSE(s.have_me);
+    storeFileWrite(STORE_PATH, good + std::string(8193 - good.size(), ' ')); // its first 8 KB parse
+    TEST_ASSERT_TRUE(airplay2StoreReadFile(STORE_PATH.c_str(), s) == Airplay2Load::Damaged);
+    TEST_ASSERT_FALSE(s.have_me);
+    TEST_ASSERT_TRUE(s.tvs.empty());
+}
+
+static void test_store_write_file_backs_up_nothing_when_missing_or_good()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(STORE_DIR.c_str(), 0755));
+    Airplay2Store s = sampleStore();
+    TEST_ASSERT_TRUE(storeWrite(s));
+    TEST_ASSERT_EQUAL_STRING(airplay2StoreDump(s).c_str(), storeFileRead(STORE_PATH).c_str());
+    TEST_ASSERT_FALSE(storeFileExists(STORE_TMP));
+    TEST_ASSERT_FALSE(storeFileExists(STORE_BAK));
+#ifndef _WIN32 // Windows rename() does not replace a file
+    s.tvs.clear();
+    TEST_ASSERT_TRUE(storeWrite(s));
+    TEST_ASSERT_EQUAL_STRING(airplay2StoreDump(s).c_str(), storeFileRead(STORE_PATH).c_str());
+    TEST_ASSERT_FALSE(storeFileExists(STORE_BAK));
+#endif
+}
+
+static void test_store_write_file_keeps_a_damaged_file()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(STORE_DIR.c_str(), 0755));
+    Airplay2Store s = sampleStore();
+    std::string good = airplay2StoreDump(s);
+    const std::string damaged[] = {"", "{\"me\":{\"id\":", good + std::string(9000, ' ')};
+    for (const std::string &d : damaged)
+    {
+        remove(STORE_BAK.c_str());
+        storeFileWrite(STORE_PATH, d);
+        TEST_ASSERT_TRUE(storeWrite(s));
+        TEST_ASSERT_TRUE(storeFileRead(STORE_BAK) == d);
+        TEST_ASSERT_TRUE(storeFileRead(STORE_PATH) == good);
+        TEST_ASSERT_FALSE(storeFileExists(STORE_TMP));
+    }
+}
+
+static void test_store_write_file_keeps_a_damaged_file_when_backup_fails()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(STORE_DIR.c_str(), 0755));
+    storeFileWrite(STORE_PATH, "damaged");
+    std::string missing = STORE_DIR + "/missing/airplay.json.bak";
+    TEST_ASSERT_FALSE(airplay2StoreWriteFile(STORE_PATH.c_str(), STORE_TMP.c_str(), missing.c_str(), sampleStore()));
+    TEST_ASSERT_EQUAL_STRING("damaged", storeFileRead(STORE_PATH).c_str());
+    TEST_ASSERT_FALSE(storeFileExists(STORE_TMP));
+    // A failed write of the new file does not move the damaged one either.
+    std::string no_tmp = STORE_DIR + "/missing/airplay.json.tmp";
+    TEST_ASSERT_FALSE(airplay2StoreWriteFile(STORE_PATH.c_str(), no_tmp.c_str(), STORE_BAK.c_str(), sampleStore()));
+    TEST_ASSERT_EQUAL_STRING("damaged", storeFileRead(STORE_PATH).c_str());
+    TEST_ASSERT_FALSE(storeFileExists(STORE_BAK));
+}
+
+#ifndef _WIN32
+// A folder opens but cannot be read: a Retry, so a save must not replace it.
+static void test_store_write_file_refuses_when_the_old_file_cannot_be_read()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(STORE_DIR.c_str(), 0755));
+    TEST_ASSERT_EQUAL_INT(0, mkdir(STORE_PATH.c_str(), 0755));
+    Airplay2Store s;
+    Airplay2Load r = airplay2StoreReadFile(STORE_PATH.c_str(), s);
+    storeFileWrite(STORE_TMP, "untouched"); // a save that went ahead would write over it
+    bool saved = storeWrite(sampleStore());
+    bool moved = storeFileExists(STORE_BAK);
+    rmdir(STORE_PATH.c_str());
+    rmdir(STORE_BAK.c_str());
+    TEST_ASSERT_TRUE(r == Airplay2Load::Retry);
+    TEST_ASSERT_FALSE(saved);
+    TEST_ASSERT_FALSE(moved);
+    TEST_ASSERT_EQUAL_STRING("untouched", storeFileRead(STORE_TMP).c_str());
+}
+#endif
+
 static void test_start_gate_fresh_start_is_immediate()
 {
     Airplay2StartGate g(false);
@@ -1238,6 +1366,13 @@ int main()
     RUN_TEST(test_store_dump_survives_non_utf8_id);
     RUN_TEST(test_store_ensure_identity_is_uuid_v4);
     RUN_TEST(test_store_open_failure_is_missing_only_for_enoent);
+    RUN_TEST(test_store_read_file_tells_missing_from_damaged);
+    RUN_TEST(test_store_write_file_backs_up_nothing_when_missing_or_good);
+    RUN_TEST(test_store_write_file_keeps_a_damaged_file);
+    RUN_TEST(test_store_write_file_keeps_a_damaged_file_when_backup_fails);
+#ifndef _WIN32
+    RUN_TEST(test_store_write_file_refuses_when_the_old_file_cannot_be_read);
+#endif
     RUN_TEST(test_start_gate_fresh_start_is_immediate);
     RUN_TEST(test_start_gate_replacing_waits_for_playing_to_hold);
     RUN_TEST(test_start_gate_replacing_resumes_after_a_late_pause);

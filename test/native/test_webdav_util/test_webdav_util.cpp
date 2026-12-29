@@ -317,7 +317,7 @@ static void test_lock_release_under_keeps_ancestor()
 static void test_private_key_paths()
 {
     const char *refused[] = {
-        "/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey", "/.sys/adbkey.tmp",
+        "/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/airplay.json.bak", "/.sys/adbkey", "/.sys/adbkey.tmp",
         ADB_KEY_PATH, ADB_KEY_TMP, "/sd/../.sys/adbkey.tmp", "/.sys/adbkey.tmp/x",
         "//.sys///airplay.json", "/./.sys/./airplay.json", "/sd/../.sys/airplay.json",
         "/.sys/x/../adbkey", "/../.sys/adbkey", "/.www/../.sys/airplay.json",
@@ -334,7 +334,7 @@ static void test_private_key_paths()
     const char *allowed[] = {
         "", "/", "/.sys", "/.sys/", "/.sys/config.json", "/.sys/devices.json", "/.sys/secret.json",
         "/sd/.sys/airplay.json", "/sd/.sys/adbkey", "/airplay.json", "/adbkey", "/.sys/airplay.jsonx",
-        "/.sys/airplay", "/.sys/airplay.json.bak", "/.sys/sub/airplay.json", "/x.sys/adbkey",
+        "/.sys/airplay", "/.sys/airplay.json.old", "/.sys/sub/airplay.json", "/x.sys/adbkey",
         "/.sys/airplay.json/..", "/.sys/../airplay.json", "/.SYS/airplay.json", "/.sys/Airplay.json",
         "/sd/*", "/games/a*",
     };

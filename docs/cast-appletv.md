@@ -62,6 +62,18 @@ Remove **Meatloaf** (or **Unknown**, for a pairing made with an earlier build) f
 Meatloaf, drops the stored pairing and shows a new PIN; pair again as above. Nothing needs to be
 cleared on the Meatloaf side.
 
+## A damaged pairing file
+
+Meatloaf keeps its pairings on internal flash at `/.sys/airplay.json`. If that file is damaged or
+larger than 8 KB, Meatloaf treats every TV as unpaired. The next pairing that succeeds moves the
+damaged file to `/.sys/airplay.json.bak` and starts a new one. Only the latest damaged file is kept.
+If the damaged file cannot be moved, `pair` answers `paired, but the pairing could not be saved`
+and the file stays where it was.
+
+Both files hold private keys, so the console, the C64 and the web server cannot read or copy them.
+You can delete `/.sys/airplay.json.bak` from the console (`rm /.sys/airplay.json.bak`) to free the
+space.
+
 ## What it plays
 
 **Apple TV HD and 4K:**
