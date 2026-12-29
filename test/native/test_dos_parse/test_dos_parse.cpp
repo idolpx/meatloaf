@@ -25,13 +25,18 @@ void test_overwrite_prefixes(void)
 {
     const char *v[] = {"@0:FOO", ":FOO", "@:FOO"};
     for (const char *s : v) {
-        OpenRequest r = P(2, s);
+        OpenRequest r = P(1, s);
         TEST_ASSERT_TRUE(r.overwrite);
         TEST_ASSERT_EQUAL_STRING("FOO", r.name.c_str());
     }
     OpenRequest r = P(2, "0:FOO");
     TEST_ASSERT_FALSE(r.overwrite);
     TEST_ASSERT_EQUAL_STRING("FOO", r.name.c_str());
+
+    // On a read a leading '@' or ':' is part of the file name.
+    r = P(2, "@");
+    TEST_ASSERT_FALSE(r.overwrite);
+    TEST_ASSERT_EQUAL_STRING("@", r.name.c_str());
 }
 void test_leading_slash(void)
 {
@@ -123,16 +128,16 @@ void test_nul_and_prefix_order(void)
     TEST_ASSERT_EQUAL_STRING("FOO", nul.name.c_str());
 
     OpenRequest atColon = P(2, "@:FOO");
-    TEST_ASSERT_TRUE(atColon.overwrite);
-    TEST_ASSERT_EQUAL_STRING("FOO", atColon.name.c_str());
+    TEST_ASSERT_FALSE(atColon.overwrite);
+    TEST_ASSERT_EQUAL_STRING("@:FOO", atColon.name.c_str());
 
     OpenRequest atZero = P(2, "@0:FOO");
-    TEST_ASSERT_TRUE(atZero.overwrite);
-    TEST_ASSERT_EQUAL_STRING("FOO", atZero.name.c_str());
+    TEST_ASSERT_FALSE(atZero.overwrite);
+    TEST_ASSERT_EQUAL_STRING("@0:FOO", atZero.name.c_str());
 
     OpenRequest colon = P(2, ":FOO");
-    TEST_ASSERT_TRUE(colon.overwrite);
-    TEST_ASSERT_EQUAL_STRING("FOO", colon.name.c_str());
+    TEST_ASSERT_FALSE(colon.overwrite);
+    TEST_ASSERT_EQUAL_STRING(":FOO", colon.name.c_str());
 
     OpenRequest zeroColon = P(2, "0:FOO");
     TEST_ASSERT_FALSE(zeroColon.overwrite);

@@ -311,6 +311,9 @@ std::string PeoplesUrlParser::normalizeLookupPath(const std::string &path, bool 
     // components, so it never goes through PeoplesUrlParser and a colon left in
     // place survives into the in-image path, where it matches no entry.
     // Only the path portion is touched, so a query or fragment keeps its own.
+    // Most paths have no CBM separator at all; skip the copies for them.
+    if (path.find("/:") == std::string::npos)
+        return path;
     size_t tail = path.find_first_of("?#");
     std::string head = (tail == std::string::npos) ? path : path.substr(0, tail);
     // Start after a scheme's "://": an authority with no host
