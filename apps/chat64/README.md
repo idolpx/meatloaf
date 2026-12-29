@@ -11,7 +11,7 @@ The separate C example is `apps/chat64-c`.
 
 - Commodore 64 (or compatible)
 - Meatloaf with full-mode HTTP (`OPEN` secondary address 2)
-- Meatloaf already on WiFi
+- Meatloaf device 30 available for `WIFI` commands
 - A Chat64 registration from https://www.chat64.nl/
 
 ## Build
@@ -52,9 +52,12 @@ The official keys still apply:
 | RETURN | Send the typed message |
 | `@name message` | Private message |
 
-Meatloaf has no cartridge MAC, so the account screen lets you type the
-10-character MAC id from your Chat64 registration. The official client only
-displayed that value.
+The account screen shows the Chat64 MAC id. It is derived from the Meatloaf
+MAC read with `WIFI:MAC` on device 30, the same way the cartridge derived it
+from the ESP32 MAC. The WiFi screen reads status and the current SSID with
+`WIFI`, and saves a network with `WIFI:ENABLE` and `WIFI:CONNECT`. Meatloaf
+does not return the saved password, so that field starts empty. The time
+offset stays in `chat64cfg`.
 
 Settings are stored on Meatloaf as sequential file `chat64cfg`.
 
@@ -62,7 +65,7 @@ Settings are stored on Meatloaf as sequential file `chat64cfg`.
 
 - Every `sta $DE00` is `jsr ml_out`, and the cartridge detect read is `jsr ml_in`.
 - Variables moved from `$3000` to `$7000` so the Meatloaf backend can follow the official code.
-- WiFi save keeps the time offset. SSID and password stay on Meatloaf.
+- WiFi status, SSID, and connect use `WIFI` commands on device 30. The time offset stays in `chat64cfg`.
 - Factory reset restarts the client. The cartridge used to wait for the ESP32 to reset the C64.
 - Firmware update returns instead of waiting for a cartridge flash.
 - Admin text is printed by the Meatloaf backend. The official 3.81 admin screen still starts with `rts`.
@@ -75,4 +78,6 @@ and VICE has no C64 KERNAL ROM here. On hardware, confirm:
 - Meatloaf detection and HTTP POST to `www.chat64.nl`
 - Registration, public chat, private chat, user list, and colour codes
 - Config save/load on the Meatloaf filesystem
-- Account MAC entry and the official menu flow
+- `WIFI:MAC` on device 30 and the derived Chat64 MAC id
+- WiFi screen status, SSID, and `WIFI:CONNECT`
+- Official menu flow

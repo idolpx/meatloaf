@@ -2,8 +2,8 @@
 // Chat64 cartridge. Official UI, menus, and chat flow are unchanged.
 // Cartridge I/O at $DE00/$DF00 is replaced by the Meatloaf backend in
 // meatloaf.asm. Variables live at $7000 so the backend can follow this
-// code. The account screen accepts the 10-character MAC id because
-// Meatloaf has no cartridge MAC.
+// code. The Chat64 MAC id is derived from the Meatloaf MAC read with
+// WIFI:MAC on device 30, the same way the cartridge derived it.
 //
 // General info
 // Relaunch 64 IDE: https://github.com/sjPlot/Relaunch64/releases
@@ -688,18 +688,6 @@ jsr !splitRXbuffer+                               // copy the first element to S
 !fill_fields:                                     // Set the limits to where the cursor can travel
     lda #2                                        // Load 2 into accumulator
     sta MENU_ID                                   // and store it as the ID of this menu
-    lda #4                                        // MAC id, editable because Meatloaf has no cartridge MAC
-    sta HOME_LINE
-    sta LIMIT_LINE
-    lda #14
-    sta HOME_COLM
-    lda #24
-    sta LIMIT_COLM
-    lda #1
-    sta CLEAR_FIELD_FLAG
-    lda #31
-    sta CURSORCOLOR
-    jsr !text_input+
     lda #6                                        // Load 4 into accumulator
     sta HOME_LINE                                 // Store 4 into Home_line variable, so the cursor van not go above line 4
     lda #18                                       // Load 7 into accumulator
@@ -745,7 +733,6 @@ jsr !splitRXbuffer+                               // copy the first element to S
     jmp !mainmenu-                                // we jump back to main menu
                                                   // 
 !save_settings:                                   // Read the registration code from screen into the TXBUFFER
-    jsr ml_capture_mac                            // store the typed MAC id
                                                   // \
     lda #$02                                      //  \
     sta $00fb                                     //   The registration code starts at screen memory location: $0502

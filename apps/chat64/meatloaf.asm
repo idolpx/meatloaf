@@ -109,6 +109,7 @@ ml_boot:
     lda ml_present
     beq ml_boot_rts
     jsr ml_load_cfg
+    jsr ml_read_mac
 ml_boot_rts:
     rts
 
@@ -342,22 +343,49 @@ ml_cmd_doupdate:
     rts
 
 ml_cmd_wifi:
+    jsr ml_wifi_query
     jsr ml_reply_begin
+    lda ml_wifi_up
+    beq ml_cmd_wifi_down
     lda #149
     jsr ml_reply_byte
+    lda ml_wifi_ip
+    beq ml_cmd_wifi_plain
+    lda #<ml_wifi_ip
+    ldy #>ml_wifi_ip
+    jsr ml_same_zero_ip
+    bcs ml_cmd_wifi_plain
+    lda #<ml_txt_wifi_ip
+    ldy #>ml_txt_wifi_ip
+    jsr ml_reply_ascii
+    lda #<ml_wifi_ip
+    ldy #>ml_wifi_ip
+    jsr ml_reply_ascii
+    jmp ml_cmd_wifi_done
+ml_cmd_wifi_plain:
     lda #<ml_txt_wifi
     ldy #>ml_txt_wifi
     jsr ml_reply_ascii
+    jmp ml_cmd_wifi_done
+ml_cmd_wifi_down:
+    lda #146
+    jsr ml_reply_byte
+    lda #<ml_txt_wifi_down
+    ldy #>ml_txt_wifi_down
+    jsr ml_reply_ascii
+ml_cmd_wifi_done:
     jsr ml_reply_end
     rts
 
 ml_cmd_wifi_fields:
+    jsr ml_wifi_query
     jsr ml_reply_begin
-    lda #<ml_txt_meatloaf
-    ldy #>ml_txt_meatloaf
+    lda #<ml_wifi_ssid
+    ldy #>ml_wifi_ssid
     jsr ml_reply_ascii
     lda #129
     jsr ml_reply_byte
+    // Meatloaf does not return the saved password.
     lda #129
     jsr ml_reply_byte
     lda #<ml_time
@@ -368,7 +396,6 @@ ml_cmd_wifi_fields:
 
 ml_cmd_wifi_save:
     jsr ml_split_in
-    // third field is the time offset
     lda ml_field2
     sta ML_ZP
     lda ml_field2+1
@@ -377,6 +404,31 @@ ml_cmd_wifi_save:
     ldy #>ml_time
     jsr ml_copy_z
     jsr ml_save_cfg
+    lda ml_field0
+    sta ML_ZP
+    lda ml_field0+1
+    sta ML_ZP+1
+    jsr ml_trim_z
+    lda ml_field1
+    sta ML_ZP
+    lda ml_field1+1
+    sta ML_ZP+1
+    jsr ml_trim_z
+    lda ml_field0
+    sta ML_ZP
+    lda ml_field0+1
+    sta ML_ZP+1
+    ldy #0
+    lda (ML_ZP),y
+    beq ml_cmd_wifi_save_done
+    lda #<ml_wifi_enable
+    ldy #>ml_wifi_enable
+    jsr ml_dev30_cmd
+    jsr ml_wifi_build_connect
+    lda #<ml_wifi_cmd
+    ldy #>ml_wifi_cmd
+    jsr ml_dev30_cmd
+ml_cmd_wifi_save_done:
     jsr ml_reply_empty
     rts
 
@@ -2785,29 +2837,558 @@ ml_unpack_sys_done:
 ml_unpack_done:
     rts
 
-ml_capture_mac:
-    // screen line 4 col 14 = $0400 + 4*40 + 14 = $04AE
+// WIFI:MAC on device 30 returns "0,aa:bb:cc:dd:ee:ff".
+// Chat64 drops the first two MAC bytes and appends a CRC byte:
+// the two's complement of the sum of the remaining four bytes.
+// The eight MAC digits are lowercase; the CRC digits are uppercase,
+// matching Arduino String(..., HEX).
+ml_read_mac:
+    lda #15
+    ldx #30
+    ldy #15
+    jsr $ffba
+    lda #0
+    jsr $ffbd
+    jsr $ffc0
+    bcs ml_read_mac_fail
+    jsr $ffb7
+    and #$80
+    bne ml_read_mac_fail
+    ldx #15
+    jsr $ffc9
+    ldy #0
+ml_read_mac_cmd:
+    lda ml_wifi_mac,y
+    beq ml_read_mac_cmd_done
+    jsr $ffd2
+    iny
+    bne ml_read_mac_cmd
+ml_read_mac_cmd_done:
+    lda #13
+    jsr $ffd2
+    jsr $ffcc
+    ldx #15
+    jsr $ffc6
+    ldy #0
+ml_read_mac_loop:
+    jsr $ffcf
+    cmp #13
+    beq ml_read_mac_got
+    sta ml_mac_reply,y
+    iny
+    cpy #31
+    beq ml_read_mac_got
+    jsr $ffb7
+    beq ml_read_mac_loop
+ml_read_mac_got:
+    lda #0
+    sta ml_mac_reply,y
+    jsr $ffcc
+    lda #15
+    jsr $ffc3
+    jmp ml_parse_mac
+ml_read_mac_fail:
+    lda #15
+    jsr $ffc3
+    jsr $ffcc
+    rts
+
+ml_parse_mac:
+    lda ml_mac_reply
+    cmp #'0'
+    beq ml_parse_mac_comma
+    jmp ml_parse_mac_rts
+ml_parse_mac_comma:
+    lda ml_mac_reply+1
+    cmp #','
+    beq ml_parse_mac_start
+    jmp ml_parse_mac_rts
+ml_parse_mac_start:
     ldx #0
-ml_capture_mac_loop:
-    lda $04ae,x
-    jsr ml_screen_ascii
-    sta ml_mac,x
+    ldy #2
+ml_parse_mac_hex:
+    lda ml_mac_reply,y
+    beq ml_parse_mac_check
+    cmp #':'
+    beq ml_parse_mac_next
+    jsr ml_hex_value
+    bcs ml_parse_mac_digit
+    jmp ml_parse_mac_rts
+ml_parse_mac_digit:
+    sta ml_mac_digits,x
     inx
-    cpx #10
-    bne ml_capture_mac_loop
+    cpx #12
+    beq ml_parse_mac_check
+ml_parse_mac_next:
+    iny
+    bne ml_parse_mac_hex
+ml_parse_mac_check:
+    cpx #12
+    beq ml_parse_mac_ok
+    jmp ml_parse_mac_rts
+ml_parse_mac_ok:
+    // drop the first two bytes, four hex digits
+    ldx #0
     lda #0
+    sta ml_mac_sum
+ml_parse_mac_byte:
+    lda ml_mac_digits+4,x
+    jsr ml_hex_nibble
+    asl
+    asl
+    asl
+    asl
+    sta ml_mac_hi
+    lda ml_mac_digits+5,x
+    jsr ml_hex_nibble
+    ora ml_mac_hi
+    sta ml_mac_hi
+    clc
+    adc ml_mac_sum
+    sta ml_mac_sum
+    // store lowercase hex of this byte into the id
+    txa
+    pha
+    lda ml_mac_hi
+    jsr ml_hex_lower
+    pla
+    tax
+    inx
+    inx
+    cpx #8
+    bne ml_parse_mac_byte
+    lda ml_mac_sum
+    eor #$ff
+    clc
+    adc #1
+    sta ml_mac_hi
+    lsr
+    lsr
+    lsr
+    lsr
+    jsr ml_hex_upper_digit
+    sta ml_mac+8
+    lda ml_mac_hi
+    and #$0f
+    jsr ml_hex_upper_digit
+    sta ml_mac+9
+    lda #0
+    sta ml_mac+10
+ml_parse_mac_rts:
+    rts
+
+ml_hex_value:
+    cmp #'0'
+    bcc ml_hex_value_no
+    cmp #'9'+1
+    bcc ml_hex_value_digit
+    cmp #'A'
+    bcc ml_hex_value_lower
+    cmp #'F'+1
+    bcc ml_hex_value_upper
+ml_hex_value_lower:
+    cmp #'a'
+    bcc ml_hex_value_shift
+    cmp #'f'+1
+    bcs ml_hex_value_shift
+    sec
+    sbc #'a'-10
+    sec
+    rts
+ml_hex_value_upper:
+    // $41-$46 is also unshifted PETSCII a-f from WIFI:MAC
+    sec
+    sbc #'A'-10
+    sec
+    rts
+ml_hex_value_shift:
+    cmp #$c1
+    bcc ml_hex_value_no
+    cmp #$c7
+    bcs ml_hex_value_no
+    sec
+    sbc #$c1-10
+    sec
+    rts
+ml_hex_value_digit:
+    sec
+    sbc #'0'
+    sec
+    rts
+ml_hex_value_no:
+    clc
+    rts
+
+ml_hex_nibble:
+    // A is already a hex value 0-15 stored by ml_hex_value
+    rts
+
+ml_hex_lower:
+    pha
+    lsr
+    lsr
+    lsr
+    lsr
+    jsr ml_hex_lower_digit
     sta ml_mac,x
-    // trim trailing spaces
-ml_capture_mac_trim:
-    dex
-    bmi ml_capture_mac_rts
-    lda ml_mac,x
+    pla
+    and #$0f
+    jsr ml_hex_lower_digit
+    sta ml_mac+1,x
+    rts
+
+ml_hex_lower_digit:
+    cmp #10
+    bcc ml_hex_lower_num
+    clc
+    adc #'a'-10
+    rts
+ml_hex_lower_num:
+    clc
+    adc #'0'
+    rts
+
+ml_hex_upper_digit:
+    cmp #10
+    bcc ml_hex_upper_num
+    clc
+    adc #'A'-10
+    rts
+ml_hex_upper_num:
+    clc
+    adc #'0'
+    rts
+
+// Device 30 command channel. A/Y is an ASCII command. The PETSCII reply
+// is stored in ml_wifi_reply and converted back to ASCII. Carry set on failure.
+ml_dev30_cmd:
+    sta ML_ZP
+    sty ML_ZP+1
+    lda #15
+    ldx #30
+    ldy #15
+    jsr $ffba
+    lda #0
+    jsr $ffbd
+    jsr $ffc0
+    bcs ml_dev30_fail
+    jsr $ffb7
+    and #$80
+    bne ml_dev30_fail
+    ldx #15
+    jsr $ffc9
+    ldy #0
+ml_dev30_write:
+    lda (ML_ZP),y
+    beq ml_dev30_wrote
+    jsr ml_ascii_petscii
+    jsr $ffd2
+    iny
+    bne ml_dev30_write
+ml_dev30_wrote:
+    lda #13
+    jsr $ffd2
+    jsr $ffcc
+    ldx #15
+    jsr $ffc6
+    ldy #0
+ml_dev30_read:
+    jsr $ffcf
+    cmp #13
+    beq ml_dev30_got
+    jsr ml_petscii_ascii
+    sta ml_wifi_reply,y
+    iny
+    cpy #95
+    beq ml_dev30_got
+    jsr $ffb7
+    beq ml_dev30_read
+ml_dev30_got:
+    lda #0
+    sta ml_wifi_reply,y
+    jsr $ffcc
+    lda #15
+    jsr $ffc3
+    clc
+    rts
+ml_dev30_fail:
+    lda #0
+    sta ml_wifi_reply
+    lda #15
+    jsr $ffc3
+    jsr $ffcc
+    sec
+    rts
+
+ml_petscii_ascii:
+    cmp #$41
+    bcc ml_petscii_ascii_rts
+    cmp #$5b
+    bcs ml_petscii_ascii_shift
+    clc
+    adc #$20
+    rts
+ml_petscii_ascii_shift:
+    cmp #$c1
+    bcc ml_petscii_ascii_rts
+    cmp #$db
+    bcs ml_petscii_ascii_rts
+    sec
+    sbc #$80
+ml_petscii_ascii_rts:
+    rts
+
+ml_wifi_query:
+    lda #0
+    sta ml_wifi_up
+    sta ml_wifi_ssid
+    sta ml_wifi_ip
+    lda #<ml_wifi_status
+    ldy #>ml_wifi_status
+    jsr ml_dev30_cmd
+    bcs ml_wifi_query_fail
+    lda ml_wifi_reply
+    cmp #'0'
+    bne ml_wifi_query_fail
+    lda ml_wifi_reply+1
+    cmp #','
+    beq ml_wifi_query_fields
+ml_wifi_query_fail:
+    jmp ml_wifi_query_rts
+ml_wifi_query_fields:
+    // state, then ssid, ip, rssi. The ssid may contain commas, so the
+    // ip and rssi are taken from the end.
+    ldx #2
+    ldy #0
+ml_wifi_state:
+    lda ml_wifi_reply,x
+    bne ml_wifi_state_char
+    jmp ml_wifi_query_rts
+ml_wifi_state_char:
+    cmp #','
+    beq ml_wifi_state_done
+    sta ml_wifi_statebuf,y
+    inx
+    iny
+    cpy #15
+    bne ml_wifi_state
+ml_wifi_state_done:
+    lda #0
+    sta ml_wifi_statebuf,y
+    inx
+    stx ml_wifi_ssid_at
+    jsr ml_wifi_last_comma
+    bcc ml_wifi_query_have_comma
+    jmp ml_wifi_query_rts
+ml_wifi_query_have_comma:
+    // Y is the index of the comma before rssi. Walk back to the comma before ip.
+    dey
+ml_wifi_ip_comma:
+    cpy ml_wifi_ssid_at
+    bcs ml_wifi_ip_comma_ok
+    jmp ml_wifi_query_rts
+ml_wifi_ip_comma_ok:
+    lda ml_wifi_reply,y
+    cmp #','
+    beq ml_wifi_ip_found
+    dey
+    bne ml_wifi_ip_comma
+    jmp ml_wifi_query_rts
+ml_wifi_ip_found:
+    sty ml_wifi_ip_comma_at
+    iny
+    ldx #0
+ml_wifi_copy_ip:
+    lda ml_wifi_reply,y
+    beq ml_wifi_copy_ip_done
+    cmp #','
+    beq ml_wifi_copy_ip_done
+    sta ml_wifi_ip,x
+    iny
+    inx
+    cpx #15
+    bne ml_wifi_copy_ip
+ml_wifi_copy_ip_done:
+    lda #0
+    sta ml_wifi_ip,x
+    ldx ml_wifi_ssid_at
+    ldy #0
+ml_wifi_copy_ssid:
+    cpx ml_wifi_ip_comma_at
+    beq ml_wifi_copy_ssid_done
+    lda ml_wifi_reply,x
+    sta ml_wifi_ssid,y
+    inx
+    iny
+    cpy #32
+    bne ml_wifi_copy_ssid
+ml_wifi_copy_ssid_done:
+    lda #0
+    sta ml_wifi_ssid,y
+    lda #<ml_wifi_statebuf
+    ldy #>ml_wifi_statebuf
+    jsr ml_wifi_is_connected
+    bcc ml_wifi_query_rts
+    lda #1
+    sta ml_wifi_up
+    rts
+ml_wifi_query_rts:
+    rts
+
+ml_wifi_last_comma:
+    ldy #0
+ml_wifi_last_scan:
+    lda ml_wifi_reply,y
+    beq ml_wifi_last_done
+    iny
+    bne ml_wifi_last_scan
+ml_wifi_last_done:
+    dey
+ml_wifi_last_back:
+    cpy #2
+    bcc ml_wifi_last_fail
+    lda ml_wifi_reply,y
+    cmp #','
+    beq ml_wifi_last_ok
+    dey
+    bne ml_wifi_last_back
+ml_wifi_last_fail:
+    sec
+    rts
+ml_wifi_last_ok:
+    clc
+    rts
+
+ml_wifi_is_connected:
+    sta ML_ZP
+    sty ML_ZP+1
+    ldy #0
+ml_wifi_is_connected_loop:
+    lda ml_txt_wifi_connected,y
+    beq ml_wifi_is_connected_end
+    cmp (ML_ZP),y
+    bne ml_wifi_is_connected_no
+    iny
+    bne ml_wifi_is_connected_loop
+ml_wifi_is_connected_end:
+    lda (ML_ZP),y
+    bne ml_wifi_is_connected_no
+    sec
+    rts
+ml_wifi_is_connected_no:
+    clc
+    rts
+
+ml_same_zero_ip:
+    sta ML_ZP
+    sty ML_ZP+1
+    ldy #0
+ml_same_zero_loop:
+    lda ml_txt_zero_ip,y
+    cmp (ML_ZP),y
+    bne ml_same_zero_no
+    lda ml_txt_zero_ip,y
+    beq ml_same_zero_yes
+    iny
+    bne ml_same_zero_loop
+ml_same_zero_yes:
+    sec
+    rts
+ml_same_zero_no:
+    clc
+    rts
+
+ml_trim_z:
+    ldy #0
+ml_trim_z_len:
+    lda (ML_ZP),y
+    beq ml_trim_z_back
+    iny
+    bne ml_trim_z_len
+ml_trim_z_back:
+    dey
+    bmi ml_trim_z_rts
+    lda (ML_ZP),y
     cmp #32
-    bne ml_capture_mac_rts
+    bne ml_trim_z_rts
     lda #0
-    sta ml_mac,x
-    jmp ml_capture_mac_trim
-ml_capture_mac_rts:
+    sta (ML_ZP),y
+    jmp ml_trim_z_back
+ml_trim_z_rts:
+    rts
+
+ml_wifi_build_connect:
+    ldx #0
+    ldy #0
+ml_wifi_build_prefix:
+    lda ml_wifi_connect,y
+    beq ml_wifi_build_ssid
+    sta ml_wifi_cmd,x
+    inx
+    iny
+    bne ml_wifi_build_prefix
+ml_wifi_build_ssid:
+    lda ml_field0
+    sta ML_ZP
+    lda ml_field0+1
+    sta ML_ZP+1
+    jsr ml_wifi_append
+    lda ml_field1
+    sta ML_ZP
+    lda ml_field1+1
+    sta ML_ZP+1
+    ldy #0
+    lda (ML_ZP),y
+    beq ml_wifi_build_done
+    lda #','
+    sta ml_wifi_cmd,x
+    inx
+    jsr ml_wifi_append
+ml_wifi_build_done:
+    lda #0
+    sta ml_wifi_cmd,x
+    rts
+
+ml_wifi_append:
+    ldy #0
+ml_wifi_append_loop:
+    cpx #120
+    bcs ml_wifi_append_rts
+    lda (ML_ZP),y
+    beq ml_wifi_append_rts
+    cmp #','
+    beq ml_wifi_append_comma
+    cmp #'%'
+    beq ml_wifi_append_pct
+    sta ml_wifi_cmd,x
+    inx
+    iny
+    bne ml_wifi_append_loop
+ml_wifi_append_comma:
+    lda #'%'
+    sta ml_wifi_cmd,x
+    inx
+    lda #'2'
+    sta ml_wifi_cmd,x
+    inx
+    lda #'C'
+    sta ml_wifi_cmd,x
+    inx
+    iny
+    bne ml_wifi_append_loop
+ml_wifi_append_pct:
+    lda #'%'
+    sta ml_wifi_cmd,x
+    inx
+    lda #'2'
+    sta ml_wifi_cmd,x
+    inx
+    lda #'5'
+    sta ml_wifi_cmd,x
+    inx
+    iny
+    bne ml_wifi_append_loop
+ml_wifi_append_rts:
     rts
 
 ml_in_to_ascii:
@@ -3061,6 +3642,34 @@ ml_url:           .fill 80,0
 ml_name:          .fill 80,0
 
 ml_mac:           .fill 16,0
+ml_mac_reply:     .fill 32,0
+ml_mac_digits:    .fill 12,0
+ml_mac_sum:       .byte 0
+ml_mac_hi:        .byte 0
+ml_wifi_mac:      .text "WIFI:MAC"
+                  .byte 0
+ml_wifi_status:   .text "WIFI"
+                  .byte 0
+ml_wifi_enable:   .text "WIFI:ENABLE"
+                  .byte 0
+ml_wifi_connect:  .text "WIFI:CONNECT,"
+                  .byte 0
+ml_wifi_reply:    .fill 96,0
+ml_wifi_cmd:      .fill 128,0
+ml_wifi_ssid:     .fill 33,0
+ml_wifi_ip:       .fill 16,0
+ml_wifi_statebuf: .fill 16,0
+ml_wifi_up:       .byte 0
+ml_wifi_ssid_at:  .byte 0
+ml_wifi_ip_comma_at: .byte 0
+ml_txt_wifi_connected: .text "connected"
+                  .byte 0
+ml_txt_zero_ip:   .text "0.0.0.0"
+                  .byte 0
+ml_txt_wifi_ip:   .text "Connected with ip "
+                  .byte 0
+ml_txt_wifi_down: .text "Not Connected to Wifi"
+                  .byte 0
 ml_regid:         .fill 20,0
 ml_nick:          .fill 16,0
 ml_server:        .fill 40,0
