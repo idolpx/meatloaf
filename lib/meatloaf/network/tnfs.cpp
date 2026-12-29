@@ -746,8 +746,11 @@ uint32_t TNFSMStream::read(uint8_t* buf, uint32_t size) {
             total_read += bytes_read;
             _position += bytes_read;
         } else {
-            Debug_printv("TNFS read error: %d", result);
-            _error = tnfs_code_to_errno(result);
+            // The end of the file is not an error
+            if (result != TNFS_RESULT_END_OF_FILE) {
+                Debug_printv("TNFS read error: %d", result);
+                _error = tnfs_code_to_errno(result);
+            }
             break;
         }
 

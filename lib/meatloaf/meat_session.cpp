@@ -396,9 +396,12 @@ bool MSession::CachedFile::loadFromStream(MStream* stream, uint32_t fileSize) {
             Debug_printv("Failed to create SD cache dir: %s", parentDir.c_str());
             return false;
         }
-        FILE* f = fopen(m_sdPath.c_str(), "wb");
+        // Written under another name, so that a file cut short by a reset or a lost
+        // connection is never found as the cached copy
+        const std::string partPath = parentDir + "/.part";
+        FILE* f = fopen(partPath.c_str(), "wb");
         if (!f) {
-            Debug_printv("Failed to open SD cache file for writing: %s", m_sdPath.c_str());
+            Debug_printv("Failed to open SD cache file for writing: %s", partPath.c_str());
             return false;
         }
         const uint32_t kBufSize = 1024;
@@ -407,23 +410,39 @@ bool MSession::CachedFile::loadFromStream(MStream* stream, uint32_t fileSize) {
         if (!s_buf) { fclose(f); return false; }
         uint32_t total = 0;
         uint32_t remaining = fileSize;
+        bool stored = true;
         while (true) {
             uint32_t toRead = (remaining > 0)
                 ? std::min(remaining, kBufSize)
                 : kBufSize;
             uint32_t r = stream->read(s_buf, toRead);
             if (r == 0) break;
-            fwrite(s_buf, 1, r, f);
+            if (fwrite(s_buf, 1, r, f) != r) {
+                stored = false; // card full
+                break;
+            }
             total += r;
             if (remaining > 0) {
                 remaining -= r;
                 if (remaining == 0) break;
             }
         }
-        fclose(f);
+        if (fclose(f) != 0)
+            stored = false;
+
+        bool complete = (fileSize > 0) ? total == fileSize : stream->isWholeFile(total);
+        if (stored && complete) {
+            remove(m_sdPath.c_str()); // FAT does not rename over an existing file
+            stored = rename(partPath.c_str(), m_sdPath.c_str()) == 0;
+        }
+        if (!stored || !complete) {
+            Debug_printv("Not cached, stopped at %u of %u bytes: %s", total, stream->size(), m_sdPath.c_str());
+            remove(partPath.c_str());
+            return false;
+        }
         size = total;
         Debug_printv("Cached %u bytes to SD: %s", total, m_sdPath.c_str());
-        return total > 0 || fileSize == 0;
+        return true;
     }
     // RAM path: if fileSize is unknown (0), buffer into a vector first
     if (fileSize == 0) {
@@ -437,7 +456,7 @@ bool MSession::CachedFile::loadFromStream(MStream* stream, uint32_t fileSize) {
             if (r == 0) break;
             buf.insert(buf.end(), s_tmp, s_tmp + r);
         }
-        if (buf.empty()) return false;
+        if (buf.empty() || !stream->isWholeFile(buf.size())) return false;
         size = (uint32_t)buf.size();
         if (!allocate()) return false;
         write(0, buf.data(), size);

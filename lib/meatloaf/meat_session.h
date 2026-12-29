@@ -86,7 +86,7 @@ public:
         uint32_t write(uint32_t offset, const uint8_t* buf, uint32_t count);
 
         // Load data from any MStream into backing store.
-        // For SD-backed files: fileSize=0 streams until EOF.
+        // fileSize=0 streams until EOF. False, with nothing kept, when the data ends early.
         bool loadFromStream(MStream* stream, uint32_t fileSize = 0);
 
         // Create an SD-backed CachedFile at the given SD path.
