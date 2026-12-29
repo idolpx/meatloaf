@@ -28,6 +28,7 @@
 #include <mbedtls/pk.h>
 
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <vector>
@@ -278,6 +279,19 @@ bool adbKeyParseNoMemory(int rc)
     const int low = -(-rc & 0x7F), high = rc - low;
     return low == MBEDTLS_ERR_MPI_ALLOC_FAILED || low == MBEDTLS_ERR_ASN1_ALLOC_FAILED ||
            high == MBEDTLS_ERR_PEM_ALLOC_FAILED || high == MBEDTLS_ERR_PK_ALLOC_FAILED;
+}
+
+bool adbKeyWriteFile(const char *path, const char *tmp, const char *pem)
+{
+    FILE *file = fopen(tmp, "w");
+    if (!file) return false;
+    size_t len = strlen(pem);
+    bool ok = fwrite(pem, 1, len, file) == len;
+    ok = fflush(file) == 0 && ok;
+    ok = fclose(file) == 0 && ok;
+    if (ok) ok = ::rename(tmp, path) == 0;
+    if (!ok) ::remove(tmp);
+    return ok;
 }
 
 #endif // DISABLE_CAST
