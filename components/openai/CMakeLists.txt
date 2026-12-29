@@ -4,3 +4,6 @@ idf_component_register(SRC_DIRS "."
 
 include(package_manager)
 cu_pkg_define_version(${CMAKE_CURRENT_LIST_DIR})
+
+# Size: the firmware sdkconfig selects -Og; compile the OpenAI client for size.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

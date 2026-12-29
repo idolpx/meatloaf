@@ -446,7 +446,7 @@ bool RAMFUNC(IECBusHandler::waitParallelBusHandshakeReceived)()
 {
   uint32_t timeout = micros()+5000;
   while( !parallelBusHandshakeReceived() )
-    if( !readPinATN() || micros()>timeout )
+    if( !isATNIdleFiltered() || micros()>timeout )
       return false;
 
   return true;

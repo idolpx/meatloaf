@@ -133,10 +133,14 @@ bool CbmDos::cmdSd2iec(std::string& command, size_t colon_position)
             break;
 
         case 'W':
-            // W-0 / W-1 write protect off/on: accepted, not implemented
-            if ( command[1] == '-' && (command[2] == '0' || command[2] == '1') )
+            // W-0 / W-1 write protect off/on.
+            if ( command[1] == '-' && command.size() > 2 &&
+                 (command[2] == '0' || command[2] == '1') )
             {
-                Debug_printv("write protect %s", command[2] == '1' ? "enabled" : "disabled");
+                bool enable = command[2] == '1';
+                m_host.dosSetWriteProtected(enable);
+                Debug_printv("write protect %s", enable ? "enabled" : "disabled");
+                m_host.dosSetStatus(ST_OK);
                 return true;
             }
             break;
@@ -194,6 +198,12 @@ bool CbmDos::cmdSd2iec(std::string& command, size_t colon_position)
 // host filesystem it is mkdir().
 void CbmDos::cmdMakeDirectory(const std::string& arg)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
+
     std::string path = fromWire(arg);
 
     // MD:name.hdd makes a new, empty IDE64 CFS image
@@ -277,6 +287,12 @@ void CbmDos::cmdMakeDirectory(const std::string& arg)
 
 void CbmDos::cmdRemoveDirectory(const std::string& arg)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
+
     std::string path = fromWire(arg);
     Debug_printv("remove directory path[%s]", path.c_str());
     std::unique_ptr<MFile> f(m_host.dosCwd()->cd(path));

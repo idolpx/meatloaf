@@ -396,8 +396,10 @@ int powerload_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -408,16 +410,22 @@ int powerload_describe(int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Real end address + 1 : $%04X", (blk[row]->meta1 >> 16) & 0xFFFF);
 	strcat(info, lin);
+#endif
 
 	if ((blk[row]->meta1 & 0xFFFF) != 0) {
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Exe Address (in CBM data) : $%04X", blk[row]->meta1 & 0xFFFF);
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

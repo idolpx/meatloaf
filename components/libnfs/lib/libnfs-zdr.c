@@ -75,7 +75,7 @@ struct zdr_mem {
        char buf[1];
 };
 
-struct opaque_verf _null_auth;
+const struct opaque_verf _null_auth = { 0 };
 
 bool_t libnfs_zdr_setpos(ZDR *zdrs, uint32_t pos)
 {

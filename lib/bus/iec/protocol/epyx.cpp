@@ -260,7 +260,7 @@ bool RAMFUNC(IECBusHandler::finishEpyxSectorCommand)()
       for(unsigned int i=0; i<30000; i++)
         {
           writePinCLK(LOW);
-          if( !readPinATN() ) break;
+          if( !isATNIdleFiltered() ) break;
           interrupts();
           timer_wait_until(8);
           noInterrupts();
@@ -271,13 +271,13 @@ bool RAMFUNC(IECBusHandler::finishEpyxSectorCommand)()
         }
 
       // abort if we timed out (DATA still low) or ATN is pulled
-      if( !readPinDATA() || !readPinATN() ) { interrupts(); return false; }
+      if( !readPinDATA() || !isATNIdleFiltered() ) { interrupts(); return false; }
 
       // wait (DATA high pulse from sender can be up to 90us)
       if( !waitTimeout(100) ) { interrupts(); return false; }
 
       // if DATA is still high (or ATN is low) then done, otherwise repeat for another sector
-      if( readPinDATA() || !readPinATN() )
+      if( readPinDATA() || !isATNIdleFiltered() )
         { interrupts(); return false; }
       else
         return startEpyxSectorCommand((command&0x80) ? command : 0); // startEpyxSectorCommand() re-enables interrupts
@@ -338,8 +338,7 @@ bool RAMFUNC(IECBusHandler::receiveEpyxHeader)()
               // make sure the device can accept data
               int8_t ok;
               while( (ok = m_currentDevice->canWrite())<0 )
-                if( !readPinATN() )
-                  return false;
+                  if( !readPinATN() ) return false;
 
               // fail if it can not
               if( ok==0 ) return false;
@@ -386,7 +385,7 @@ bool RAMFUNC(IECBusHandler::transmitEpyxBlock)()
   m_inTask = false;
   uint8_t n = m_currentDevice->read(m_buffer, m_bufferSize);
   m_inTask = true;
-  if( (m_flags & P_ATN) || !readPinATN() ) return false;
+  if( (m_flags & P_ATN) || !isATNIdleFiltered() ) return false;
 
   noInterrupts();
 

@@ -3,3 +3,6 @@ idf_component_register(
     INCLUDE_DIRS "./include"
     REQUIRES hagl driver
 )
+
+# Size: the firmware sdkconfig selects -Og; compile the display HAL for size.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

@@ -83,8 +83,12 @@ const ge25519 ge25519_base = {
       0x65, 0x76, 0x8B, 0xD7, 0x0F, 0x5F, 0x87, 0x67}}
 };
 
-/* Multiples of the base point in affine representation */
-static const ge25519_aff ge25519_base_multiples_affine[425] = {
+/* Multiples of the base point in affine representation. Each row holds
+   one affine point as 32 x bytes then 32 y bytes, one byte per fe25519
+   v[32] slot (the same bytes as the original table). choose_t unpacks the
+   selected point on every use, so base-point multiplication is a little
+   slower. */
+static const unsigned char ge25519_base_multiples_affine[425][64] = {
 #include "ge25519_base.data"
 };
 
@@ -164,10 +168,16 @@ static void dbl_p1p1(ge25519_p1p1 *r, const ge25519_p2 *p)
 }
 
 /* Constant-time version of: if(b) r = p */
-static void cmov_aff(ge25519_aff *r, const ge25519_aff *p, unsigned char b)
+static void cmov_packed(unsigned char r[64], const unsigned char p[64], unsigned char b)
 {
-    fe25519_cmov(&r->x, &p->x, b);
-    fe25519_cmov(&r->y, &p->y, b);
+    int i;
+    uint32_t mask = b;
+
+    mask = -mask;
+
+    for (i = 0; i < 64; i++) {
+        r[i] ^= (unsigned char)(mask & (p[i] ^ r[i]));
+    }
 }
 
 static unsigned char equal(signed char b,signed char c)
@@ -196,17 +206,24 @@ static void choose_t(ge25519_aff *t, unsigned long long pos, signed char b)
 {
     /* constant time */
     fe25519 v;
+    unsigned char p[64];
+    int i;
 
-    *t = ge25519_base_multiples_affine[5 * pos + 0];
+    for (i = 0; i < 64; i++) {
+        p[i] = ge25519_base_multiples_affine[5 * pos + 0][i];
+    }
 
-    cmov_aff(t, &ge25519_base_multiples_affine[5 * pos + 1],
-             equal(b,1) | equal(b,-1));
-    cmov_aff(t, &ge25519_base_multiples_affine[5 * pos + 2],
-             equal(b,2) | equal(b,-2));
-    cmov_aff(t, &ge25519_base_multiples_affine[5 * pos + 3],
-             equal(b,3) | equal(b,-3));
-    cmov_aff(t, &ge25519_base_multiples_affine[5 * pos + 4],
-             equal(b,-4));
+    cmov_packed(p, ge25519_base_multiples_affine[5 * pos + 1],
+                equal(b,1) | equal(b,-1));
+    cmov_packed(p, ge25519_base_multiples_affine[5 * pos + 2],
+                equal(b,2) | equal(b,-2));
+    cmov_packed(p, ge25519_base_multiples_affine[5 * pos + 3],
+                equal(b,3) | equal(b,-3));
+    cmov_packed(p, ge25519_base_multiples_affine[5 * pos + 4],
+                equal(b,-4));
+
+    fe25519_unpack(&t->x, p);
+    fe25519_unpack(&t->y, p + 32);
 
     fe25519_neg(&v, &t->x);
     fe25519_cmov(&t->x, &v, negative(b));

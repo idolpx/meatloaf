@@ -434,12 +434,18 @@ int gremlin_f2_describe (int row)
 			current_x = 0x100;
 
 #ifdef DEBUG
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Block Number : $%02X", current_id);
 		strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Load address : $%04X", current_s);
 		strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Block size (bytes) : $%02X\n", current_x);
 		strcat(info, lin);
+#endif
 #endif
 
 		/* Advance to current sub-block payload */
@@ -459,8 +465,10 @@ int gremlin_f2_describe (int row)
 				rd_err++;
 
 				/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X - overall: $%04X)", s + (i * BITSINABYTE), i + 2, x + 2);
 				strcat(info, lin);
+#endif
 			}
 		}
 
@@ -478,8 +486,10 @@ int gremlin_f2_describe (int row)
 		b = readttbyte(s + BITSINABYTE, lp, sp, tp, en);
 		if (b != -1) {
 			exec |= (b << 8);
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Exe Address : $%04X (SYS %d)", exec, exec);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -491,8 +501,10 @@ int gremlin_f2_describe (int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

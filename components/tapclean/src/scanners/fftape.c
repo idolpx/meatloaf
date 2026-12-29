@@ -311,8 +311,10 @@ int fftape_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -334,8 +336,10 @@ int fftape_describe(int row)
 			if (b == -1) {
 				strcat(info, "-- ");
 			} else {
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "%02X ", b);
 				strcat(info, lin);
+#endif
 			}
 		}
 #else
@@ -364,8 +368,10 @@ int fftape_describe(int row)
 				if (pe > ENDADDRFILE3)
 					pe = ENDADDRFILE3;
 				if (pe > ps) {
+#ifndef TAPCLEAN_EMBEDDED
 					sprintf(lin, "\n   s-e: %04X-%04X", ps, pe);
 					strcat(info, lin);
+#endif
 					if (pe == ENDADDRFILE3)
 						break;
 					ps = get_packed_address(i + 1);

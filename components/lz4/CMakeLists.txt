@@ -15,3 +15,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     -Wno-unused-const-variable
     -Wno-implicit-fallthrough
 )
+
+# Size: build the vendored LZ4 library for size. The firmware sdkconfig selects
+# CONFIG_COMPILER_OPTIMIZATION_DEBUG, so debug and release builds compile lz4 with
+# -Og; -Os overrides it per target (see compile_commands.json).
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

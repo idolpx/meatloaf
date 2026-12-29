@@ -308,16 +308,24 @@ int bleep_spc_describe(int row)
 		blk[row]->pilot_len -= SYNCSEQSIZE;
 
 	/* Print pilot byte */
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Pilot byte : $%02X", blk[row]->xi);
 	strcat(info, lin);
+#endif
 
 	/* Extract block ID, chain end and execution address and print these out */
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Block Number : $%02X", hd[BLKNUMOFFSET]);
 	strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Chain end address : $%04X", hd[ENDOFFSETL] + (hd[ENDOFFSETH] << 8) - 1);
 	strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Exe Address : $%04X", hd[EXECOFFSETL] + (hd[EXECOFFSETH] << 8));
 	strcat(info, lin);
+#endif
 
 	/* Extract data and test checksum... */
 	rd_err = 0;
@@ -341,8 +349,10 @@ int bleep_spc_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -353,8 +363,10 @@ int bleep_spc_describe(int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

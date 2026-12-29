@@ -34,14 +34,25 @@
 
 #if defined(IEC_FP_GIJOE) && defined(IEC_IMPL_SOFTLOAD)
 
+// The bus has to be quiet this long after the M-E before the first handshake.
+// The computer's CLOSE 15 sends several ATN bytes with short gaps between
+// them, so one idle poll is not enough; the C64 then waits for our CLK low.
+#define IEC_GIJOE_SETTLE_US 5000
+
+// Bound the settle wait so a stuck line cannot hold the IEC task forever.
+#define IEC_GIJOE_SETTLE_MAX_US 100000
+
+
 // sd2iec leaves this loop when a button on the device is pressed. There is no
 // equivalent here, so the escape is the computer asserting ATN (it wants the
 // bus back) or the RESET line dropping. Both also cover the case of the
 // computer simply being switched off part way through a transfer, which would
-// otherwise leave the IEC task spinning in a wait that never ends.
+// otherwise leave the IEC task spinning in a wait that never ends. The shared
+// bus helpers filter crosstalk glitches on ESP32; split-line boards read raw.
 bool RAMFUNC(IECBusHandler::gijoeAbort)()
 {
-  return !readPinATN() || !isResetPinIdle();
+  if( !isResetPinIdle() ) return true;
+  return !isATNIdleFiltered();
 }
 
 
@@ -146,8 +157,36 @@ bool IECBusHandler::runGIJoeLoader()
   writePinDATA(HIGH);
   writePinCLK(HIGH);
 
-  while( !readPinDATA() || !readPinCLK() )
-    if( gijoeAbort() ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }
+  // Wait for the command channel CLOSE that the computer sends right after
+  // the M-E to finish. ATN is part of that transaction, so it is not an
+  // abort here: the protocol does not use ATN at all. Require every line to
+  // stay idle for IEC_GIJOE_SETTLE_US so a gap between ATN bytes is not
+  // mistaken for the end of the transaction.
+  uint32_t settleStart = micros();
+  uint32_t quietStart = settleStart;
+  bool settled = false;
+  while( true )
+    {
+      if( !isResetPinIdle() ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }
+      if( readPinDATA() && readPinCLK() && readPinATN() )
+        {
+          if( (uint32_t)(micros() - quietStart) >= IEC_GIJOE_SETTLE_US )
+            { settled = true; break; }
+        }
+      else
+        quietStart = micros();
+      if( (uint32_t)(micros() - settleStart) >= IEC_GIJOE_SETTLE_MAX_US ) break;
+    }
+  if( !settled )
+    {
+      // A line stayed low instead of settling. Restore the idle lines and hand
+      // the bus back rather than spinning in a wait that never ends.
+      writePinCLK(HIGH);
+      writePinDATA(HIGH);
+      setATNInterruptEnabled(atnInterruptWasEnabled);
+      if( !readPinATN() ) atnRequest();
+      return true;
+    }
 
   bool running = true;
   while( running )
@@ -186,6 +225,12 @@ bool IECBusHandler::runGIJoeLoader()
             ok = false;
         }
       m_currentDevice->unlisten();
+
+      // The OPEN is queued until the device is serviced. Force it here so the
+      // pending command is cleared and a missing file is answered with the
+      // error marker instead of an empty file; canWrite() runs the pending
+      // command and returns 0 when open failed.
+      if( m_currentDevice->canWrite() <= 0 ) ok = false;
 
       if( !ok )
         {

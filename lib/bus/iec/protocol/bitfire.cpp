@@ -507,13 +507,15 @@ bool IECBusHandler::runBitfireLoader(uint8_t rxtx, uint8_t variant, uint8_t prot
           if( cmd==BF_RESET_CMD ) break;
 
           // A disk change: the command is the id of the disk it wants. Wait
-          // only while another one is mounted. A disk that can't be read is
-          // not the one either: leaving here would release DATA, which tells
-          // the computer that the disk is in.
+          // while another one is mounted, and through a directory (the "/"
+          // step of a mount) that has no medium to read.
           uint8_t idOfs = (variant >= IEC_FLV_BITFIRE_12PR1) ? 0x03 : 0xFF;
           bool found = true;
-          while( !bitfireLoadDir(dirBuf, 0) || dirBuf[idOfs]!=cmd )
-            if( !(found = waitForDiskChange()) ) break;
+          while( true )
+            {
+              if( bitfireLoadDir(dirBuf, 0) && dirBuf[idOfs]==cmd ) break;
+              if( !(found = waitForDiskChange()) ) break;
+            }
           if( !found ) break;
           s.dirSector = 0;
           s.nextFile  = 0;

@@ -24,6 +24,7 @@
 #include "drive/dos/cmd_dos.h"
 #include "drive/dos/ide64_dos.h"
 #include "drive/dos/open_spec.h"
+#include "drive/dos/open_raw.h"
 
 #include <algorithm>
 #include <new>
@@ -281,7 +282,7 @@ iecChannelHandlerFile::~iecChannelHandlerFile()
     // Media image writes report errors (e.g. DISK FULL) at close time, when
     // the final block and directory entry are committed.
     if( m_stream->mode == std::ios_base::out && m_stream->error() )
-        m_drive->setStatusCode(m_stream->error());
+        m_drive->setStatusCode(writeErrorStatus(m_stream->error()));
 
     // If a .config file was just saved, drop the cached lookups so its
     // base_url redirect takes effect immediately instead of after the TTL.
@@ -470,7 +471,7 @@ uint8_t iecChannelHandlerFile::readBufferData()
                 Debug_printv("Error: read failed: got[%lu]", (unsigned long)got);
                 return ST_DRIVE_NOT_READY;
             }
-        } while( m_len<BUFFER_SIZE && !m_stream->eos() );
+        } while( m_len<BUFFER_SIZE && (!m_stream->eos() || m_stream->sizeIsEstimate()) );
 
         m_byteCount += m_len;
 
@@ -1335,17 +1336,28 @@ void iecDrive::begin()
 
 #ifdef PIN_GOCART_CS
 // LOAD of a CRT file with a GOCart.64 cartridge connected: the file is sent to
-// the cartridge, that stores and starts it. The C64 waits in the LOAD until the
+// the cartridge, that starts it from its PSRAM (or stores it on its SD card and
+// starts it, without PSRAM). The C64 waits in the LOAD until the
 // cartridge resets it.
-// Returns false if there is no cartridge: the file is loaded as any other one.
-// Otherwise error is empty if the cartridge is starting
+// Always true: error is empty if the cartridge is starting. Without an answer
+// from the cartridge the LOAD fails ("GOCART NOT FOUND"): a CRT file loaded in
+// the memory of the C64 is of no use, and it overwrites all of it (programs
+// that copy the file read it on another channel)
 static bool gocartLoad(MFile *f, const std::string &path, std::string &error)
 {
     GOCartLink link;
-    if( !link.begin() || !link.present() )
+    if( !link.begin() )
     {
         Debug_printv("GOCart.64: %s", link.error().c_str());
-        return false;
+        error = link.error();
+        for( auto &c : error ) c = toupper((unsigned char) c);
+        return true;
+    }
+    if( !link.present() )
+    {
+        Debug_printv("GOCart.64: %s", link.error().c_str());
+        error = "GOCART NOT FOUND";
+        return true;
     }
 
     auto stream = f->getSourceStream(std::ios_base::in);
@@ -1365,7 +1377,8 @@ static bool gocartLoad(MFile *f, const std::string &path, std::string &error)
     stream->setSequentialAccess(false);
     stream->close();
 
-    Debug_printv("GOCart.64: %s, %lu transactions, %lu without answer", ok ? "starting" : link.error().c_str(),
+    Debug_printv("GOCart.64: %s%s, %lu transactions, %lu without answer", ok ? "starting" : link.error().c_str(),
+                 ok && (link.lastFlags() & GOCartLink::FLAG_IN_PSRAM) ? " from the PSRAM" : "",
                  (unsigned long) link.transactions(), (unsigned long) link.lost());
     if( !ok )
     {
@@ -1387,6 +1400,8 @@ static bool gocartLoad(MFile *f, const std::string &path, std::string &error)
 bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 {
     Debug_printv("iecDrive::open(#%d, %d, \"%s\")", m_devnr, channel, cname);
+
+    const bool rawFilenameOpen = m_rawFilenameOpen;
 
     // A fresh OPEN after a card change must never reuse the previous card's
     // D64/VDrive or directory channel. Continue the OPEN from root after the
@@ -1416,7 +1431,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
         }
         if( m_vdrive!=nullptr )
         {
-            bool ok = m_vdrive->openFile(channel, cname, nameLen);
+            bool ok = m_vdrive->openFile(channel, cname, nameLen, false, rawFilenameOpen);
             Debug_printv("File opened on VDrive");
             setStatusCode(ok ? ST_OK : ST_VDRIVE);
             m_timeStart = esp_timer_get_time();
@@ -1428,7 +1443,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 //#endif
     {
         // determine file name, mode (read/write) and overwrite flag
-        OpenRequest req = parseOpenSpec(channel, std::string_view(cname));
+        OpenRequest req = parseOpenSpec(channel, std::string_view(cname), rawFilenameOpen);
         std::string name = std::move(req.name);
         const std::ios_base::openmode mode = req.mode;
         const bool overwrite = req.overwrite;
@@ -1485,7 +1500,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                 // the ImageBroker instance a directory listing is using.
                 std::unique_ptr<MFile> image(MFSOwner::File(m_cwd->url));
                 std::shared_ptr<MStream> stream = nullptr;
-                if( image && image->isWritable )
+                if( image && image->isWritable && !m_writeProtected )
                     stream = image->getSourceStream(std::ios_base::in | std::ios_base::out);
                 if( (stream == nullptr || !stream->isOpen()) && image )
                 {
@@ -1523,6 +1538,13 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                 Debug_printv("Direct access channel[%d] on [%s] block size[%lu]",
                              channel, m_cwd->url.c_str(), (unsigned long) stream->block_size);
                 return true;
+            }
+
+            if ( m_writeProtected && (mode & std::ios_base::out) )
+            {
+                Debug_printv("Error: drive write protected [%s]", name.c_str());
+                setStatusCode(ST_WRITE_PROTECT_ON);
+                return false;
             }
 
             // "0:" and "1:" select a drive inside a Commodore DOS device;
@@ -1568,18 +1590,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                 name = mstr::toUTF8(name);
                 name = U8Char::decodeACE(name);
             }
-            MFile *f;
-            if ( name == "*" && !m_cwd->isDirectory() )
-            {
-                // m_cwd already points directly at a file (e.g. CD'd onto a file
-                // instead of its parent directory) — LOAD"*" should load that file
-                // rather than wildcard-matching within it.
-                f = MFSOwner::File(m_cwd->url);
-            }
-            else
-            {
-                f = m_cwd->cd(name);
-            }
+            MFile *f = iecResolveOpenFilename(m_cwd.get(), name, rawFilenameOpen);
             if (f == nullptr)
             {
                 Debug_printv("Error: could not find file system for URL [%s]", name.c_str());
@@ -1825,6 +1836,23 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                             m_channels[channel]->setName(f->fullUrl());
                             m_numOpenChannels++;
                             setStatusCode(ST_OK);
+
+                            // N0SD0S IFFL disks keep every packed file in the
+                            // container the intro opened by name. Remember that
+                            // name so the file-read loader can serve file N
+                            // from it when NN.GA is absent.
+                            if( !is_dir && cname!=nullptr && cname[0]!='$' && cname[0]!='#' && cname[0]!='*' )
+                            {
+                                size_t n = strlen(cname);
+                                bool ga = n>=5 && (cname[n-1]=='*' ? n>=6 : true);
+                                if( ga )
+                                {
+                                    const char *p = cname[n-1]=='*' ? cname+n-4 : cname+n-3;
+                                    ga = (p[0]=='.' && (p[1]=='G' || p[1]=='g') && (p[2]=='A' || p[2]=='a'));
+                                }
+                                if( !ga )
+                                    m_n0sd0sContainer = cname;
+                            }
 
                             Debug_printv("isDir[%d] isRandomAccess[%d] isBrowsable[%d]", is_dir, new_stream->isRandomAccess(), new_stream->isBrowsable());
                             if ( f->type == MFILE_OTHER )
@@ -2113,6 +2141,12 @@ uint8_t iecDrive::write(uint8_t channel, uint8_t *data, uint8_t dataLen, bool eo
     }
 #endif
 
+    if ( m_writeProtected )
+    {
+        setStatusCode(ST_WRITE_PROTECT_ON);
+        return 0;
+    }
+
 //#ifdef USE_VDRIVE
     if( Meatloaf.use_vdrive && m_vdrive!=nullptr )
     {
@@ -2316,9 +2350,9 @@ bool iecDrive::blockTransfer(uint8_t channel_num, uint8_t track, uint8_t sector,
     }
 
     auto stream = block->getStream();
-    if( for_write && !(stream->mode & std::ios_base::out) )
+    if( for_write && (m_writeProtected || !(stream->mode & std::ios_base::out)) )
     {
-        // Opened read-only: OPEN <ch>,8,<sa>,"#,S,W" gets a writable one.
+        // Protected drive, or opened read-only: OPEN <ch>,8,<sa>,"#,S,W" gets a writable one.
         setStatusCode(ST_WRITE_PROTECT_ON, track, sector);
         return false;
     }
@@ -3018,6 +3052,19 @@ void iecDrive::dosTapeCommand(const std::string &command) { tapeCommand(command)
 void iecDrive::dosTapeCommand(const std::string &command) { (void) command; }
 #endif
 driveMemory &iecDrive::dosMemory() { return m_memory; }
+
+bool iecDrive::n0sd0sFileOffset(uint8_t file, uint32_t &offset)
+{
+    uint8_t first = 0, lo = 0, hi = 0, sec = 0;
+    if( m_memory.read(0x0400, &first, 1)!=1 || first!=0 )
+        return false;
+    if( m_memory.read(0x0400+file, &lo, 1)!=1
+        || m_memory.read(0x0480+file, &hi, 1)!=1
+        || m_memory.read(0x0780+file, &sec, 1)!=1 )
+        return false;
+    offset = ((uint32_t)hi<<16) | ((uint32_t)lo<<8) | sec;
+    return file==0 || offset>0;
+}
 void iecDrive::dosEnableFastLoader(uint8_t family, bool enable) { enableFastLoader(family, enable); }
 bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
 {
@@ -3029,6 +3076,8 @@ bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
 // where it is. Only a bus RESET returns it to the image root.
 void iecDrive::dosReset() { reset(); m_resetCwdPending = false; }
 uint8_t iecDrive::dosDeviceNumber() { return m_devnr; }
+bool iecDrive::dosWriteProtected() { return m_writeProtected; }
+void iecDrive::dosSetWriteProtected(bool enable) { m_writeProtected = enable; }
 
 void iecDrive::dosSleepDevice(uint8_t devnr)
 {
@@ -3085,22 +3134,16 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
 
     std::string old_url = m_cwd->url;
 
-#ifdef IEC_SUPPORT_SECTOROPS
-    // The container may be about to change; a cached block stream on the old
-    // one would serve the wrong disk. The change itself is announced once the
-    // new one is in place: a loader waiting for a swap reads the disk as soon
-    // as it sees the generation move, and from another task.
-    dropSectorStream();
-#endif
-
     Debug_printv( ANSI_MAGENTA_BOLD_HIGH_INTENSITY "Changing directory to [%s][%s]", m_cwd ? m_cwd->url.c_str() : "<null>", path.c_str());
     if ( m_cwd->url == path)
     {
-        Debug_printv("Already in directory [%s]", path.c_str());
-        setStatusCode(ST_OK);
+        // Re-selecting the same path is still an explicit request to look at
+        // the medium again (a file replaced on the SD card, for example).
 #ifdef IEC_SUPPORT_SECTOROPS
         releaseSectorStream();
 #endif
+        Debug_printv("Already in directory [%s]", path.c_str());
+        setStatusCode(ST_OK);
         return;
     }
 
@@ -3113,20 +3156,24 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
             m_cwd.reset(n);
             selectDos();
             setStatusCode(ST_OK);
+#ifdef IEC_SUPPORT_SECTOROPS
+            // Announce the new medium only now that the working directory
+            // points at it: a loader waiting for a disk swap must read the new
+            // image, never the one that was mounted when the change began.
+            releaseSectorStream();
+#endif
             persistConfig();
             notify_activity(activitySource(), "path", m_cwd->url);
         } else {
             setStatusCode(ST_FILE_NOT_FOUND);
         }
-#ifdef IEC_SUPPORT_SECTOROPS
-        releaseSectorStream();
-#endif
         return;
     }
 
     std::unique_ptr<MFile> root(fromRoot ? MFSOwner::File("/", true) : nullptr);
     MFile *from = fromRoot ? root.get() : m_cwd.get();
     MFile *n = from ? from->cd( path ) : nullptr;
+    bool mediumChanged = false;
     if( n != nullptr )
     {
         // bug in HTTPMFile: must call isDirectory() before getSourceStream(), otherwise
@@ -3161,11 +3208,13 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
                 // we were able to creata a VDrive => this is a valid disk image
                 Debug_printv("Created VDrive for URL %s", vdrive_url.c_str());
                 setStatusCode(ST_OK);
+                releaseSectorStream();
                 delete n;
             }
             else if( n->exists() && (isDirectory || haveStream) )
             {
                 m_cwd.reset( n );
+                mediumChanged = true;
                 setStatusCode(ST_OK);
             }
             else
@@ -3178,6 +3227,7 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
         else if( n->exists() && (isDirectory || haveStream) )
         {
             m_cwd.reset( n );
+            mediumChanged = true;
             setStatusCode(ST_OK);
         }
         else
@@ -3190,6 +3240,14 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
     else
         setStatusCode(ST_SYNTAX_INVALID);
 
+#ifdef IEC_SUPPORT_SECTOROPS
+    // A loader waiting for a disk swap wakes on this counter. Bump it only after
+    // the working directory points at the new medium, so the wake never reads
+    // the image or directory that was current when the change began.
+    if ( mediumChanged )
+        releaseSectorStream();
+#endif
+
     // Don't persist if new working directory is OTHER
     // QR://, HASH://, etc. are not persistent across reboots
     if (m_cwd->type != MFILE_OTHER)
@@ -3199,10 +3257,6 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
         notify_activity(activitySource(), "path", m_cwd->url);
 
     selectDos();
-
-#ifdef IEC_SUPPORT_SECTOROPS
-    releaseSectorStream();
-#endif
 }
 
 
@@ -3462,20 +3516,14 @@ std::shared_ptr<MStream> iecDrive::sectorStream()
 }
 
 
-void iecDrive::dropSectorStream()
-{
-    m_sectorStream = nullptr;
-    m_sectorStreamUrl.clear();
-}
-
-
 // Called wherever the medium behind this drive has changed -- set_cwd() (and
 // mount() through it), unmount(). Bumping the generation counter is what a
 // loader waiting for a disk swap is waiting for, so the new medium has to be
 // in place by then.
 void iecDrive::releaseSectorStream()
 {
-    dropSectorStream();
+    m_sectorStream = nullptr;
+    m_sectorStreamUrl.clear();
     m_mediaGeneration++;
 }
 #endif
@@ -3510,6 +3558,9 @@ bool iecDrive::epyxReadSector(uint8_t track, uint8_t sector, uint8_t *buffer)
 
 bool iecDrive::epyxWriteSector(uint8_t track, uint8_t sector, uint8_t *buffer)
 {
+    if ( m_writeProtected )
+        return false;
+
     if ( m_vdrive != nullptr )
         return m_vdrive->writeSector(track, sector, buffer);
 
@@ -3543,6 +3594,37 @@ uint8_t iecDrive::sectorsPerTrack(uint8_t track)
 }
 
 
+#if defined(IEC_FP_KRILL)
+// drvchkme: the M-E program complements the byte at $0300, which the host
+// reads back with M-R (sd2iec answers with a custom magic value instead).
+bool iecDrive::krillDriveCheck()
+{
+    uint8_t v = 0;
+    if ( m_memory.read(0x0300, &v, 1) != 1 ) return false;
+    v = (uint8_t)~v;
+    m_memory.write(0x0300, &v, 1);
+    return true;
+}
+
+// The installer's second M-E probe leaves $0300 = $7F when executed on a
+// 1541; the host only checks that bit 7 is clear.
+bool iecDrive::krillDriveCheckProbe()
+{
+    uint8_t v = 0x7F;
+    m_memory.write(0x0300, &v, 1);
+    return true;
+}
+#endif
+
+#if defined(IEC_FP_TRANSWARP)
+void iecDrive::transwarpSetSignature(bool present)
+{
+    uint8_t v[2] = { (uint8_t)(present ? 'T' : 0), (uint8_t)(present ? 'W' : 0) };
+    m_memory.write(0x0159, v, 2);
+}
+#endif
+
+
 uint8_t iecDrive::imageType()
 {
     if ( m_vdrive != nullptr )
@@ -3573,10 +3655,16 @@ uint8_t iecDrive::imageType()
 bool iecDrive::startFastLoader(uint8_t variant, uint8_t param, uint8_t rxtx, const uint8_t *cmd, uint8_t cmdLen, uint16_t crc)
 {
     uint16_t address = cmdLen>=5 ? (cmd[3] | (cmd[4]<<8)) : 0;
+    if( cmdLen>=2 && (cmd[0]=='U' || cmd[0]=='u') )
+      {
+        char u = cmd[1];
+        if( u>='3' && u<='8' ) address = 0x0500 + (u-'3')*3;
+        else if( u>='C' && u<='H' ) address = 0x0500 + (u-'C')*3;
+      }
 
     // variant is IEC_FLV_NONE here only for a catch-all row matched on the
-    // address alone; an M-E that matched nothing goes to fastLoaderNotMatched().
-    Debug_printv("M-E address[%04X] crc[%04X] - %s", address, crc, iecFastLoadName(variant));
+    // address alone; an M-E/U that matched nothing goes to fastLoaderNotMatched().
+    Debug_printv("M-E/U address[%04X] crc[%04X] - %s", address, crc, iecFastLoadName(variant));
 
     bool started = SystemFileDevice::startFastLoader(variant, param, rxtx, cmd, cmdLen, crc);
     if( variant != IEC_FLV_NONE && !started )

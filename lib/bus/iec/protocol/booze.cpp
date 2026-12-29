@@ -37,10 +37,8 @@
 // it sees a low/high/low/high pattern on ATN with each phase about 18 us,
 // which the drive answers by asserting DATA for 18 us.
 //
-// Disk flips are not supported: the protocol lets the computer ask for another
-// disk by id, and sd2iec waits for a disk-change event. Nothing at this layer
-// reports one, so a request for a disk that is not mounted ends the session
-// instead of waiting forever.
+// A request for another disk by id waits for the medium to change, like
+// sd2iec, using the device's media generation counter.
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
@@ -264,7 +262,7 @@ bool IECBusHandler::runBoozeLoader()
 
       uint8_t cmd;
       if( !receiveBoozeByte(cmd) ) break;
-      if( !readPinATN() ) break;   // probably a host reset
+      if( readPinATN() ) break;   // probably a host reset
 
       if( dirSector!=0 || (cmd & 0x80)!=0 )
         {
@@ -282,10 +280,27 @@ bool IECBusHandler::runBoozeLoader()
             }
           else
             {
-              // A request for a different disk: wait for the medium to change
-              // and then look again, which is what the swap prompt on screen
-              // is asking the user to do.
-              if( !waitForDiskChange() ) break;
+              // Disk request: wait for the requested disk, then acknowledge it.
+              uint8_t diskId = cmd & 0x7F;
+              while( true )
+                {
+                  if( !m_currentDevice->epyxReadSector(BOOZE_BOOT_TRACK, BOOZE_BOOT_SECTOR, m_buffer) )
+                    goto done;
+                  if( m_buffer[BOOZE_DISK_ID_OFFSET]==diskId ) break;
+                  if( !waitForDiskChange() ) goto done;
+                }
+
+              if( dirSector!=0 )
+                {
+                  if( !m_currentDevice->epyxReadSector(BOOZE_BOOT_TRACK, dirSector, dirBuf) )
+                    goto done;
+                }
+              else
+                boozeFindDir(dirSector, dirBuf);
+
+              writePinDATA(HIGH);
+              if( !fastWaitATN(HIGH, 0) ) goto done;
+              writePinDATA(LOW);
               continue;
             }
         }

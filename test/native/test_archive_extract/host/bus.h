@@ -17,11 +17,30 @@
 
 // Host stub for the system bus.
 //
-// tnfslib.cpp reaches exactly one member of it, the shutdown flag.
+// tnfslib.cpp reaches exactly one member of it, the shutdown flag. The N:
+// protocols need the command frame, which lib/bus/iec/iec.h declares like this.
 #ifndef ML_STUB_BUS_H
 #define ML_STUB_BUS_H
 
 #include <atomic>
+#include <cstdint>
+
+union cmdFrame_t
+{
+    struct
+    {
+        uint8_t device;
+        uint8_t comnd;
+        uint8_t aux1;
+        uint8_t aux2;
+        uint8_t cksum;
+    };
+    struct
+    {
+        uint32_t commanddata;
+        uint8_t checksum;
+    } __attribute__((packed));
+};
 
 class MlStubBus
 {

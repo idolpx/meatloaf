@@ -498,8 +498,10 @@ int cbm_describe(int row)
 
 			// Fill in the info buffer
 			strcat(info, "\n - File ID : ");
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, blk[row]->xi == REPEAT?"REPEAT":"FIRST");
 			strcat(info, lin);
+#endif
 
 			strcat(info, "\n - DATA FILE type : Data block for SEQ file");
 
@@ -521,13 +523,17 @@ int cbm_describe(int row)
 			hd[i] = cbm_readbyte(s + (i * PULSESINABYTE));
 
 		if (blk[row]->xi == REPEAT) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - File ID : REPEAT");
 			strcat(info, lin);
+#endif
 		}
 
 		if (blk[row]->xi == FIRST) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - File ID : FIRST");
 			strcat(info, lin);
+#endif
 		}
 
 		/* get info about this header... */
@@ -551,29 +557,41 @@ int cbm_describe(int row)
 		if (b == 5)
 			strcpy(tmp, " - DATA FILE type : End-of-Tape");
 
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n%s", tmp);
 		strcat(info, lin);
+#endif
 
 		_dfs = hd[1] + (hd[2] << 8);	/* remember load address of DATA block. */
 		_dfe = hd[3] + (hd[4] << 8);	/* remember end address of DATA block.  */
 		_dfx = _dfe - _dfs;		/* remember size of DATA block.         */
 
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - DATA FILE Load address : $%04X", _dfs);
 		strcat(info, lin);
+#endif
 		if (hd[0] == 1 && _dfs != startadr) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, " (fake address, actual=$%04X)", startadr);
 			strcat(info, lin);
+#endif
 		}
 
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - DATA FILE End address : $%04X", _dfe);
 		strcat(info, lin);
+#endif
 		if (hd[0] == 1 && _dfs != startadr) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, " (fake address, actual=$%04X)", startadr + _dfx);
 			strcat(info, lin);
+#endif
 		}
 
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - DATA FILE Size (calculated) : %d bytes", _dfx);
 		strcat(info, lin);
+#endif
 
 		/* BASIC filetypes always load to $0801 (C64)/$1001 (VIC20)*/
 
@@ -604,12 +622,16 @@ int cbm_describe(int row)
 
 	if (blk[row]->lt == CBM_DATA) {
 		if (blk[row]->xi == REPEAT) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - File ID : REPEAT");
 			strcat(info, lin);
+#endif
 		}
 		if (blk[row]->xi == FIRST) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - File ID : FIRST");
 			strcat(info, lin);
+#endif
 		}
 
 		blk[row]->cs = _dfs;
@@ -619,8 +641,10 @@ int cbm_describe(int row)
 		/* report inconsistancy between size in header and actual size... */
 
 		if (blk[row]->cx != (_dfe - _dfs)) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, " (Warning, Data size differs from header info!.)");
 			strcat(info, lin);
+#endif
 		}
 	}
 

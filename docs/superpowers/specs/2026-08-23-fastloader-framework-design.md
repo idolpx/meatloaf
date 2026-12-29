@@ -106,7 +106,7 @@ rather than return garbage.
 ## Plan
 
 Status as of 2026-08-24: all phases are done and building. Every loader sd2iec supports is
-implemented. The classic set — Turbodisk, GI Joe, Nippon, ULoad Model 3, ELoad1, MMZak, N0SDOS,
+implemented. The classic set — Turbodisk, GI Joe, Nippon, ULoad Model 3, ELoad1, MMZak, N0SD0S,
 Sam's Journey, FC3 older-freezed, DreamLoad, GEOS and Wheels — plus the modern demoscene set the
 2026-08-24 refresh added: Ultraboot, Krill, Booze, Spindle 2.x and 3.x, Bitfire and Sparkle.
 EpyxCart, the AR6 1581 pair and Hypra-Load are routed to protocols `IECBusHandler` already speaks.
@@ -151,7 +151,7 @@ Phase 4 — remaining loaders
 
 11. Dreamload, ULoad3, ELoad1, GI Joe, Nippon, EpyxCart, AR6 1581 load/save, and the four that the
     updated sd2iec adds: FC3 old-freezed (PAL and NTSC, which differ only in send timing), Maniac
-    Mansion / Zak McKracken, N0SDOS file read, and Sam's Journey.
+    Mansion / Zak McKracken, N0SD0S file read, and Sam's Journey.
 12. GEOS and Wheels last, as their own phase. They are about 25 of the CRC table entries, need the
     stage-1 decryption-key capture and four distinct rx/tx timing variants — disproportionate to
     everything else combined.
@@ -163,9 +163,9 @@ from it. What changed upstream, and what that meant here:
 
 - **Four new loaders**: `FL_FC3_OLDFREEZED` (which belongs to the FC3 family and carries its own
   PAL/NTSC send-timing pair, `RXTX_FC3OF_PAL` / `RXTX_FC3OF_NTSC`), `FL_MMZAK`,
-  `FL_N0SDOS_FILEREAD` and `FL_SAMSJOURNEY`. The last three are new families here
-  (`IEC_FP_MMZAK`, `IEC_FP_N0SDOS`, `IEC_FP_SAMSJOURNEY`).
-- **A new excluded address, `0x1802`** — VIA 1 DDRB, which N0SDOS writes to work around an Action
+  `FL_N0SD0S_FILEREAD` and `FL_SAMSJOURNEY`. The last three are new families here
+  (`IEC_FP_MMZAK`, `IEC_FP_N0SD0S`, `IEC_FP_SAMSJOURNEY`).
+- **A new excluded address, `0x1802`** — VIA 1 DDRB, which N0SD0S writes to work around an Action
   Replay problem. Like 119 and the VIA 2 timer registers it carries no loader code and must not
   reach the CRC.
 - **GI Joe now has a CRC entry too** (`0x0C92`, from a hacked-up loader in an Eidolon crack), in

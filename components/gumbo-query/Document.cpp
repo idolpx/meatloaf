@@ -64,7 +64,7 @@ CDocument::~CDocument()
 	reset();
 }
 
-CSelection CDocument::find(std::string aSelector)
+CSelection CDocument::find(const std::string& aSelector)
 {
 	if (mpOutput == NULL)
 	{

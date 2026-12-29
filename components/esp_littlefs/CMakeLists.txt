@@ -42,3 +42,8 @@ endif()
 if(NOT CONFIG_LITTLEFS_ASSERTS)
     target_compile_definitions(${COMPONENT_LIB} PUBLIC -DLFS_NO_ASSERT)
 endif()
+
+# Size: build the vendored library for size. The firmware sdkconfig selects
+# CONFIG_COMPILER_OPTIMIZATION_DEBUG, so debug and release builds compile
+# esp_littlefs with -Og; -Os overrides it per target (see compile_commands.json).
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

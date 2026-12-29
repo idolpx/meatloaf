@@ -66,3 +66,6 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     -Wno-old-style-definition
     -Wno-pedantic
 )
+
+# Size: the firmware sdkconfig selects -Og; compile libiscsi for size when enabled.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

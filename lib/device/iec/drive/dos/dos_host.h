@@ -55,6 +55,10 @@ public:
   virtual void     dosReset() = 0;
   virtual uint8_t  dosDeviceNumber() = 0;
 
+  // Per-drive write protect (the sd2iec W-1 / W-0 command).
+  virtual bool     dosWriteProtected() = 0;
+  virtual void     dosSetWriteProtected(bool enable) = 0;
+
   // Sleep/wake a device by ID, or the current device if no ID given.
   virtual void     dosSleepDevice(uint8_t devnr) = 0;
   virtual void     dosWakeDevice(uint8_t devnr) = 0;

@@ -222,4 +222,9 @@ else() ##### ESP_PLATFORM
 
   register_component()
 
+  # Size: the firmware sdkconfig compiles libsmb2 with -Og in both debug and release
+  # builds. Build this component for size instead (SMB transfers may run a little
+  # slower).
+  target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+
 endif() ##### ESP_PLATFORM

@@ -119,11 +119,49 @@ void RAMFUNC(IECBusHandler::transmitFC3Bytes)(uint8_t *data)
 #define FC3_OFFSET 0
 #endif
 
+#ifdef ESP_PLATFORM
+  // The four unrolled FC3_TRANSMIT_BYTE expansions cost 2 KB of IRAM, while
+  // iram0_0 has only ~4.8 KB free on the WROVER boards.  The timing points
+  // are absolute, so the same writes from a loop keep the same schedule.  The
+  // byte base is 20.5 + 51*index us (173 us for the last byte), in half-us.
+  // timer_wait_until() cannot take a runtime argument without pulling in
+  // software doubles, so wait against timer_cycles_per_us_div2 directly.
+#define FC3_WAIT_HALF(h) \
+  { uint32_t to = (uint32_t)(h) * timer_cycles_per_us_div2; \
+    while( (esp_cpu_get_cycle_count() - timer_start_cycles) < to ); }
+  for(uint8_t i=0; i<4; i++)
+    {
+      uint8_t b = data[i];
+      uint32_t t = (i==3) ? 346 : (uint32_t)(41 + 102*i);
+      JDEBUG0();
+      writePinCLK(b & bit(0));
+      writePinDATA(b & bit(1));
+      JDEBUG1();
+      FC3_WAIT_HALF(t);
+      JDEBUG0();
+      writePinCLK(b & bit(2));
+      writePinDATA(b & bit(3));
+      JDEBUG1();
+      FC3_WAIT_HALF(t + 26);
+      JDEBUG0();
+      writePinCLK(b & bit(4));
+      writePinDATA(b & bit(5));
+      JDEBUG1();
+      FC3_WAIT_HALF(t + 50);
+      JDEBUG0();
+      writePinCLK(b & bit(6));
+      writePinDATA(b & bit(7));
+      JDEBUG1();
+      FC3_WAIT_HALF(t + 74);
+    }
+  (void)FC3_OFFSET;
+#else
   // transmit four bytes (for timing values see table above)
   FC3_TRANSMIT_BYTE(data[0],  20.5 + FC3_OFFSET);
   FC3_TRANSMIT_BYTE(data[1],  71.5 + FC3_OFFSET);
   FC3_TRANSMIT_BYTE(data[2], 122.5 + FC3_OFFSET);
   FC3_TRANSMIT_BYTE(data[3], 173   + FC3_OFFSET);
+#endif
 
   // release CLK
   writePinCLK(HIGH);
@@ -151,7 +189,8 @@ bool RAMFUNC(IECBusHandler::receiveFC3Byte)(uint8_t *pdata)
 #endif
   timer_start();
 
-  // abort if ATN low
+  // abort if ATN low. Raw read here: ATN low also ends the transfer, and a
+  // delayed filtered abort would sample one spurious byte during the ATN edge.
   if( !readPinATN() ) { JDEBUG0(); return false; }
   
   // sender sets bits 7(CLK) and 5(DATA) 12us after CLK high

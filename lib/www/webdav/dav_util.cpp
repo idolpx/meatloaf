@@ -444,4 +444,18 @@ namespace WebDav
         return nullptr;
     }
 
+    bool pathsOverlap(const std::string &a, const std::string &b)
+    {
+        auto onSd = [](const std::string &p) { return p == "/sd" || p.compare(0, 4, "/sd/") == 0; };
+        if (onSd(a) != onSd(b))
+            return false;
+        const std::string &outer = a.size() <= b.size() ? a : b;
+        const std::string &inner = a.size() <= b.size() ? b : a;
+        auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; };
+        for (size_t i = 0; i < outer.size(); ++i)
+            if (onSd(a) ? fold(outer[i]) != fold(inner[i]) : outer[i] != inner[i])
+                return false;
+        return outer.size() == inner.size() || outer == "/" || inner[outer.size()] == '/';
+    }
+
 } // namespace WebDav

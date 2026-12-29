@@ -34,9 +34,9 @@
 // 38 and 48 us after the handshake. Both numbers come from the assembly's
 // delay_cycles counts at 8 MHz, where one delay_cycles unit of 8 is 1 us.
 //
-// A byte is inverted on the wire in both directions, and the two directions
-// disagree about which level means one: we send bit 1 as a released line, and
-// read bit 1 as an asserted one. That asymmetry is in the original and is not
+// The two directions do not encode bits the same way: we send value bit 1 as a
+// released line (sd2iec's eload.txt: low for 0, high for 1), while the received
+// byte is inverted after sampling. That asymmetry is in the original and is not
 // a transcription slip -- the computer's port inverts on its side.
 // -----------------------------------------------------------------------------
 
@@ -55,7 +55,7 @@ bool RAMFUNC(IECBusHandler::uload3Handshake)()
 
   while( readPinDATA() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -66,7 +66,7 @@ bool RAMFUNC(IECBusHandler::uload3Handshake)()
 
   while( !readPinDATA() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -135,7 +135,7 @@ bool RAMFUNC(IECBusHandler::transmitULoad3Byte)(uint8_t value)
 
   while( readPinCLK() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -146,7 +146,7 @@ bool RAMFUNC(IECBusHandler::transmitULoad3Byte)(uint8_t value)
 
   while( !readPinCLK() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -157,7 +157,7 @@ bool RAMFUNC(IECBusHandler::transmitULoad3Byte)(uint8_t value)
   timer_reset();
   timer_start();
 
-  uint8_t v = ~value;
+  uint8_t v = value;
   uint32_t t = 14;
   for(uint8_t pair=0; pair<4; pair++)
     {
@@ -284,14 +284,13 @@ bool IECBusHandler::runULoad3Loader()
 
           if( !uload3TransferChain(track, sector, cmd==2) ) break;
         }
+      else if( cmd=='$' )
+        {
+          // the directory chain starts at the first directory block of a D64
+          if( !uload3TransferChain(18, 1, false) ) break;
+        }
       else
         {
-          // '$' asks for the directory chain, which needs the first block of
-          // the current directory. Nothing here can supply that for the media
-          // Meatloaf mounts -- it is only a fixed track/sector on a D64 -- so
-          // it is refused along with every other unknown command. A directory
-          // read under ULoad3 therefore fails cleanly instead of serving the
-          // wrong blocks.
           noInterrupts();
           transmitULoad3Byte(0xFF);
           interrupts();

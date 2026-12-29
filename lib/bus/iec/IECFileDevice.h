@@ -173,6 +173,7 @@ class IECFileDevice : public IECDevice
   virtual uint8_t write(uint8_t *buffer, uint8_t bufferSize, bool eoi);
   virtual uint8_t read();
   virtual uint8_t read(uint8_t *buffer, uint8_t bufferSize);
+  virtual bool openFailed() const { return m_channel<15 && m_readBufferLen[m_channel]==-128; }
   virtual uint8_t peek();
 
   void fillReadBuffer();

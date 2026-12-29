@@ -363,8 +363,10 @@ int lexpeed_describe(int row)
 
 	/* Extract execution address and print it out */
 	exec = blk[row]->meta1;
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Exe Address : $%04X (%s)", exec, exec ? "in use" : "unused");
 	strcat(info, lin);
+#endif
 
 	/* Extract data and test checksum... */
 	rd_err = 0;
@@ -388,8 +390,10 @@ int lexpeed_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -400,8 +404,10 @@ int lexpeed_describe(int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;
