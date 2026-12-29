@@ -277,6 +277,8 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
       return runN0SD0SIfflLoader(param);
     case IEC_FLV_N0SD0S_SNAPLOAD:
       return runN0SD0SSnapLoader();
+    case IEC_FLV_NOSTALGIA:
+      return runNostalgiaLoader();
 #endif
 
 #if defined(IEC_FP_SAMSJOURNEY) && defined(IEC_IMPL_SOFTLOAD)

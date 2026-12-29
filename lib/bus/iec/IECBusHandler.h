@@ -110,6 +110,12 @@ class IECBusHandler
   // but has no implementation here, which leaves the computer free to fall
   // back to the standard protocol.
   bool runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param, uint8_t rxtx, const uint8_t *cmd, uint8_t cmdLen, const uint8_t *captured);
+
+#ifdef IEC_FP_N0SD0S
+  // For a computer that looks at DATA soon after it has started its loader:
+  // say that the drive is busy, before runFastLoader is called
+  void holdDATA();
+#endif
 #endif
 
 #ifdef IEC_FP_DOLPHIN
@@ -739,6 +745,9 @@ class IECBusHandler
   bool snapSendByte(uint8_t value, bool &stopped);
   bool snapSendFile(uint8_t track, uint8_t sector, uint8_t offset, uint8_t endTrack, uint8_t endSector);
   bool runN0SD0SSnapLoader();
+  bool nosWaitATNLow();
+  bool transmitNostalgiaByte(uint8_t value);
+  bool runNostalgiaLoader();
 #endif
 
 #if defined(IEC_FP_NECIFFL) && defined(IEC_IMPL_SOFTLOAD)

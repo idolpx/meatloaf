@@ -897,6 +897,12 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
         // a loader the user has turned off is reported but not started
         if( flVariant!=IEC_FLV_NONE && !isFastLoaderEnabled(iecFastLoadFamily(flVariant)) )
           { flDisabled = flVariant; flVariant = IEC_FLV_NONE; flMatched = false; }
+
+#if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+        // its computer is about to look at DATA: before anything else, even the
+        // log, say that the drive is busy
+        if( flVariant==IEC_FLV_NOSTALGIA && m_handler!=NULL ) m_handler->holdDATA();
+#endif
       };
 
       if( m_writeBufferLen>=5 && strncmp_P(cmd, PSTR("M-E"), 3)==0 )
