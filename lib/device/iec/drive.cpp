@@ -3045,6 +3045,12 @@ iecChannelHandler *iecDrive::dosChannel(uint32_t n) { return n < 16 ? m_channels
 void iecDrive::dosClearReadBuffer(uint8_t channel) { clearReadBuffer(channel); }
 bool iecDrive::dosPositionChannel(uint32_t ch, uint32_t pos, bool within_block) { return positionChannel(ch, pos, within_block); }
 bool iecDrive::dosBlockTransfer(uint8_t ch, uint8_t t, uint8_t s, bool for_write, bool cbm) { return blockTransfer(ch, t, s, for_write, cbm); }
+const uint8_t *iecDrive::dosBlockData(uint8_t ch)
+{
+    if ( ch > 15 || m_channels[ch] == nullptr ) return nullptr;
+    iecChannelHandlerBlock *block = m_channels[ch]->blockChannel();
+    return block ? block->blockData() : nullptr;
+}
 void iecDrive::dosChangePartition(int pnum) { changePartition(pnum); }
 #ifndef DISABLE_TAPE   // MEATLOAF-GATE
 void iecDrive::dosTapeCommand(const std::string &command) { tapeCommand(command); }
