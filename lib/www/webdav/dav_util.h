@@ -70,6 +70,11 @@ namespace WebDav
                       const std::function<bool(const std::string &)> &tokenHeld,
                       const std::string &etag);
 
+    // True when two local paths name the same file or folder, or one lies inside
+    // the other. Case is ignored on the SD card (FAT) for A-Z, not on flash
+    // (LittleFS). The card is not inside the flash root.
+    bool pathsOverlap(const std::string &a, const std::string &b);
+
     // See lib/utils/private_files.h.
     using ::PRIVATE_KEY_FILES;
     using ::isPrivateKeyFolder;

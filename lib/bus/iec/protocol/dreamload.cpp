@@ -52,9 +52,16 @@ bool IECBusHandler::dreamloadWait(bool atnNotCLK, bool state)
 {
   while( (atnNotCLK ? readPinATN() : readPinCLK()) != state )
     {
-      if( !isResetPinIdle() ) return false;
+      if( !isResetPinIdle() )
+        {
+          delayMicrosecondsISafe(10);
+          if( !isResetPinIdle() ) return false;
+        }
 #ifdef ESP_PLATFORM
-      if( !timer_less_than(IWDT_FEED_TIME) )
+      // Feed the interrupt WDT only while interrupts are off. The job-code
+      // wait runs with them on; turning them back off there would leave the
+      // task spinning with the system tick disabled once the feed fires.
+      if( !haveInterrupts && !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
 #endif
     }
@@ -75,15 +82,44 @@ bool RAMFUNC(IECBusHandler::receiveDreamloadByte)(uint8_t &data)
   for(uint8_t i=0; i<4; i++)
     {
       if( !dreamloadWait(false, LOW) ) return false;
+      delayMicrosecondsISafe(3);
       v <<= 1;
       if( readPinDATA() ) v |= 1;
 
       if( !dreamloadWait(false, HIGH) ) return false;
+      delayMicrosecondsISafe(3);
       v <<= 1;
       if( readPinDATA() ) v |= 1;
     }
 
   data = (uint8_t) ~v;
+  return true;
+}
+
+
+// Old variant: ATN is the strobe and CLK/DATA carry two data bits each way.
+// First ATN low: CLK=bit7, DATA=bit5; ATN high: CLK=bit6, DATA=bit4; then
+// the same pair for bits 3/1 and 2/0. Low on the bus means 1.
+bool RAMFUNC(IECBusHandler::receiveDreamloadByteOld)(uint8_t &data)
+{
+  uint8_t v = 0;
+
+  for(uint8_t i=0; i<2; i++)
+    {
+      v <<= 4;
+
+      if( !dreamloadWait(true, LOW) ) return false;
+      delayMicrosecondsISafe(3);
+      if( !readPinCLK() )  v |= 1 << 3;
+      if( !readPinDATA() ) v |= 1 << 1;
+
+      if( !dreamloadWait(true, HIGH) ) return false;
+      delayMicrosecondsISafe(3);
+      if( !readPinCLK() )  v |= 1 << 2;
+      if( !readPinDATA() ) v |= 1 << 0;
+    }
+
+  data = v;
   return true;
 }
 
@@ -151,10 +187,10 @@ bool IECBusHandler::runDreamloadLoader()
   uint8_t type = 0;
   bool ok = true;
   noInterrupts();
-  for(uint16_t i=0; i<4*256 && ok; i++)
+  for(uint16_t i=0; i<4*256; i++)
     {
       uint8_t b;
-      ok = receiveDreamloadByte(b);
+      if( !receiveDreamloadByte(b) ) { ok = false; break; }
       type ^= b;
     }
   interrupts();
@@ -169,7 +205,10 @@ bool IECBusHandler::runDreamloadLoader()
 
       uint8_t track, sector;
       noInterrupts();
-      ok = receiveDreamloadByte(track) && receiveDreamloadByte(sector);
+      if( oldProtocol )
+        ok = receiveDreamloadByteOld(track) && receiveDreamloadByteOld(sector);
+      else
+        ok = receiveDreamloadByte(track) && receiveDreamloadByte(sector);
       interrupts();
       if( !ok ) break;
 

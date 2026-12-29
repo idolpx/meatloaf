@@ -141,6 +141,10 @@ class IECBusHandler
   // early. Devices are restored through their own reset(), which reloads the
   // persisted enabled flag, so a device configured as disabled stays disabled.
   void setBusExclusive(IECDevice *dev);
+  // Give dev the bus exclusively when the loader detected for it needs the bus
+  // alone. See iecFastLoadRequiresExclusiveBus(). rxtx is 0 (IEC_FLRX_NONE)
+  // when the loader family alone decides it.
+  void claimBusExclusive(IECDevice *dev, uint8_t variant, uint8_t rxtx = 0);
   // 0 rather than NULL: this header only includes <stdint.h>
   bool isBusExclusive() const { return m_exclusiveDevice!=0; }
 
@@ -149,9 +153,16 @@ class IECBusHandler
   bool inTransaction();
 
   // True if the RESET pin currently reads idle (not asserted), or if this
-  // board has no RESET pin wired at all. Defined inline in
+  // board has no RESET pin wired at all. On ESP32 boards without split lines a
+  // low shorter than IEC_RESET_FILTER_US (500 us) is treated as idle and the
+  // check is an out-of-line RAMFUNC in IECBusHandler.cpp; other targets and
+  // boards with IEC_SPLIT_LINES define it inline in
   // IECBusHandlerInternal.h, which every caller must include.
   bool isResetPinIdle();
+  // True if the ATN pin reads idle (released), or has been low for less than
+  // IEC_ATN_FILTER_US (25 us). The check is non-blocking. Same out-of-line /
+  // inline split as isResetPinIdle(); split-line boards read the raw pin.
+  bool isATNIdleFiltered();
   void sendSRQ();
   // Send one byte to the computer as SRQ pulses (IECSrqTx.h). Blocks for
   // 2-4 ms; false when the board has no SRQ output or the byte could not be
@@ -253,7 +264,7 @@ class IECBusHandler
   bool atnHostReady();
   bool waitTimeout(uint16_t timeout, uint8_t cond = 0);
 
-  void waitPinATN(bool state);
+  bool waitPinATN(bool state, uint32_t timeoutMs = 0);
   bool waitPinCLK(bool state, uint16_t timeout = 1000);
   bool waitPinDATA(bool state, uint16_t timeout = 1000);
   bool waitPinSRQ(bool state, uint16_t timeout = 1000);
@@ -261,6 +272,8 @@ class IECBusHandler
 
   void attachATNInterrupt();
   void atnRequest();
+  void markAtnStuck();
+  bool waitAtnRelease();
   bool receiveIECByteATN(uint8_t &data, uint8_t bytenum);
   bool receiveIECByte(bool canWriteOk);
   bool transmitIECByte(uint8_t numData);
@@ -308,6 +321,20 @@ class IECBusHandler
   volatile uint32_t m_timeoutStart;
   volatile bool m_inTask;
   volatile bool m_atnClkLowSeen;
+  // Set when ATN is left low by a host that stopped clocking (for example a
+  // Krill transfer that timed out). While set, task() ignores the low level
+  // and waits for ATN to be released so the board keeps serving the system.
+  volatile bool m_atnStuck;
+  uint32_t m_atnHighSince;
+  // RESET line debounce. A computer reset holds the line low for
+  // milliseconds; bus crosstalk can pull an unbuffered input low for a few
+  // microseconds. isResetPinIdle() and task() require the line to stay low
+  // for IEC_RESET_FILTER_US before treating it as asserted.
+  uint32_t m_resetLowStart = 0;
+  bool m_resetLowActive = false;
+  // Shared ATN glitch filter state (IEC_ATN_FILTER_US).
+  uint32_t m_atnLowStart = 0;
+  bool m_atnLowActive = false;
   volatile bool m_hostMode;
   bool m_atnInterruptEnabled;
   volatile uint8_t m_flags;
@@ -523,11 +550,14 @@ class IECBusHandler
 #endif
 
 #if defined(IEC_FP_KRILL) && defined(IEC_IMPL_SOFTLOAD)
-  bool krillReadByte(uint8_t rxtx, uint8_t &data);
+  bool krillReadByte(uint8_t rxtx, uint8_t &data, bool atnData = false);
   bool krillSendByte(uint8_t rxtx, uint8_t b);
-  bool krillLoadDrivecode(uint8_t rxtx);
+  bool krillSendBlock(uint8_t rxtx, uint8_t variant, const uint8_t *hdr,
+                      uint8_t hdrLen, const uint8_t *data, uint16_t dataLen,
+                      uint16_t &crc);
+  bool krillLoadDrivecode(uint8_t rxtx, uint8_t variant);
   int16_t krillReadFilename(uint8_t rxtx, uint8_t variant, char *name,
-                            uint8_t maxLen, bool firstFile);
+                            uint8_t maxLen, bool allowTS);
   void krillBlockHeader(uint8_t variant, uint8_t bi, uint8_t lastUsed,
                         bool eoi, uint8_t hd[2]);
   bool krillSendFile(uint8_t rxtx, uint8_t variant, const char *name,
@@ -565,6 +595,24 @@ class IECBusHandler
   bool sparkleSendBundle(SparkleSession &s, uint8_t *dirBuf, uint8_t bundle);
   bool sparkleHandleSave(SparkleSession &s);
   bool runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen);
+#endif
+
+#if defined(IEC_FP_TRANSWARP) && defined(IEC_IMPL_SOFTLOAD)
+  void twBootPair(uint8_t pair);
+  bool twFindBootTS(uint8_t &bootT, uint8_t &bootS);
+  uint16_t twSendBootBlock(const uint8_t *data, uint32_t readyTimeoutUs);
+  uint8_t twWaitATNRise(uint32_t timeoutUs, uint32_t cps, uint32_t &tHigh);
+  uint8_t twReceivePairs(uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress, uint32_t firstHalfUs, uint8_t errBase);
+  uint8_t twReceiveStageA(uint8_t *out, uint32_t timeoutUs, uint32_t cps, uint16_t *progress);
+  uint8_t twReceiveStageB(uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress);
+  uint8_t twSendDirAndReceiveStageC(const uint8_t *dir, uint8_t dirLen, uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress);
+#ifdef ESP_PLATFORM
+  static void twSendGetByte(IECBusHandler *h, uint8_t b, uint32_t t0, uint32_t cps);
+  static uint8_t twSendBaseBlock(IECBusHandler *h, const uint8_t *packed, uint8_t driveChk, uint8_t lastInTrack, uint32_t cps, uint32_t timeoutUs);
+  static void twSendBufferBlock(IECBusHandler *h, const uint8_t *packed, uint32_t t0High, uint32_t cps);
+  bool twRunPayload(const uint8_t *stageC, const uint8_t *dir, uint32_t cps, uint16_t *progress);
+#endif
+  bool runTranswarpLoader(const uint8_t *cmd, uint8_t cmdLen);
 #endif
 
 #if defined(IEC_FP_SPINDLE) && defined(IEC_IMPL_SOFTLOAD)
@@ -619,6 +667,7 @@ class IECBusHandler
 #if defined(IEC_FP_DREAMLOAD) && defined(IEC_IMPL_SOFTLOAD)
   bool dreamloadWait(bool atnNotCLK, bool state);
   bool receiveDreamloadByte(uint8_t &data);
+  bool receiveDreamloadByteOld(uint8_t &data);
   bool transmitDreamloadByte(uint8_t value);
   bool dreamloadSendBlock(const uint8_t *data);
   bool runDreamloadLoader();
@@ -669,10 +718,16 @@ class IECBusHandler
   static uint8_t samsHexPairToByte(const char *s, uint8_t len);
 #endif
 
-#if defined(IEC_FP_N0SDOS) && defined(IEC_IMPL_SOFTLOAD)
-  bool receiveN0SDOSByte(uint8_t &data);
-  bool transmitN0SDOSByte(uint8_t value);
-  bool runN0SDOSLoader();
+#if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+  bool receiveN0SD0SByte(uint8_t &data, bool lsbFirst = false);
+  bool transmitN0SD0SByte(uint8_t value, bool detectRequest = false);
+  bool transmitDefenderByte(uint8_t value);
+  bool transmitDefenderPhases(uint8_t pLow, uint8_t qLow, uint8_t pHigh, uint8_t qHigh);
+  uint8_t defenderBuildTables(uint8_t *page);
+  bool sendN0SD0SBlock(uint8_t header, const uint8_t *payload, uint8_t count, bool *aborted, bool detectRequest = false);
+  bool openN0SD0SFile(const char *name);
+  bool skipN0SD0SBytes(uint32_t count);
+  bool runN0SD0SLoader(uint16_t address);
 #endif
 
 #if defined(IEC_FP_BKSLOAD) && defined(IEC_IMPL_SOFTLOAD)

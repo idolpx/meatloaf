@@ -19,7 +19,7 @@ What the checks cover, by group:
 
 | group | checks |
 |---|---|
-| uploads | `put_zero_cl`, `put_zero_chunked`, `put_roundtrip_1m`, `put_abort`, `put_chunked_status_fast`, `put_expect_prompt`, `put_no_parent`, `put_on_collection` |
+| uploads | `put_zero_cl`, `put_zero_chunked`, `put_roundtrip_1m`, `put_abort`, `put_chunked_status_fast`, `put_chunked_answer`, `put_expect_prompt`, `put_no_parent`, `put_on_collection` |
 | downloads | `get_length`, `get_zero`, `get_ranges`, `head`, `webroot_raw`, `etag_full_length` |
 | listings | `propfind_infinity`, `propfind_collection_href`, `propfind_props`, `propfind_speed`, `missing_fast`, `names` |
 | locking | `lock_create`, `lock_put`, `lock_conflict`, `lock_refresh`, `unlock_unknown`, `lockdiscovery`, `lock_token_header_not_a_pass`, `delete_drops_member_locks`, `move_drops_source_lock` |
@@ -62,9 +62,9 @@ for t in basic copymove props locks http; do ./$t http://meatloaf.local/sd/zz_li
 (`./litmus` looks for the suites in the install prefix; `TESTROOT=$PWD ./litmus URL`
 works too, but stops after the first suite with a failure.) Expected on
 2026-11-28: basic 15/16, copymove 13/13, locks 40/40, http 4/4, props 25/33.
-The two expected failure groups are deliberate: `put_location` PUTs a name
-containing `#`, which the server refuses (MFile reads `#` as a URL fragment),
-and eight `props` tests need dead-property storage, which is not implemented.
+The eight `props` failures are deliberate: they need dead-property storage, which
+is not implemented. `put_location` in basic failed because it PUTs a name
+containing `#`, which the server refused then and stores now.
 
 ## Finder
 

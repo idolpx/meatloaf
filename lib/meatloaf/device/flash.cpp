@@ -178,7 +178,8 @@ bool FlashMFile::rename(std::string pathTo) {
     pathTo = basepath + pathToFile() + pathTo;
     Debug_printv("from[%s] to[%s]", fullPath().c_str(), pathTo.c_str());
     // Under another name a private key could be read.
-    if (isPrivateKeyPath(fullPath()) || isPrivateKeyPath(pathTo) || folderHoldsPrivateKey(fullPath()))
+    if (isPrivateKeyPath(fullPath()) || isPrivateKeyPath(pathTo) || folderHoldsPrivateKey(fullPath()) ||
+        folderMovePlantsPrivateKey(fullPath(), pathTo))
         return false;
     int rc = ::rename( fullPath().c_str(), pathTo.c_str() );
     flashSpaceChanged();
@@ -331,7 +332,7 @@ bool FlashMFile::readEntry( std::string filename )
                     if ( apath != "/" )
                         apath += "/";
                     
-                    resetURL(apath + entryFilename);
+                    resetURL(apath + entryFilename, true);
                     //Debug_printv( "Found! file[%s] url[%s]", name.c_str(), url.c_str() );
                     //_exists = true;
                     closedir( d );

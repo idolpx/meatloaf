@@ -245,6 +245,11 @@ static std::unique_ptr<MFile> webdav_mfile(const std::string &path)
     if (stat(path.c_str(), &st) == 0)
         return std::make_unique<FlashMFile>(path);
 
+    // A redirect makes the path a URL, which would cut the name at its '#'
+    // and answer for another file.
+    if (path.find('#') != std::string::npos)
+        return std::make_unique<FlashMFile>(path);
+
     // A missing path can only be redirected if some parent folder holds a
     // .config; when none does, it is a plain missing local file. Finder asks
     // about missing paths constantly (before every PUT, after every DELETE)
@@ -323,6 +328,7 @@ static int mfile_copy_recursive(const std::string &source, const std::string &de
             return -ENOSPC;
         }
         int ret = 0;
+        uint32_t copied = 0;
         for (;;) {
             uint32_t r = srcStream->read(chunk, chunkSize);
             if (r == 0)
@@ -331,10 +337,18 @@ static int mfile_copy_recursive(const std::string &source, const std::string &de
                 ret = -ENOSPC;
                 break;
             }
+            copied += r;
         }
         free(chunk);
+        // A move deletes the source after this, so an incomplete copy must not
+        // pass for a whole one. A network stream may not know its size.
+        if (ret == 0 && srcFile->scheme.empty() && copied < srcStream->size())
+            ret = -EIO;
         srcStream->close();
         dstStream->close();
+        // What was still buffered is written at close.
+        if (ret == 0 && dstStream->error())
+            ret = -ENOSPC;
         return ret;
     }
 
@@ -591,10 +605,10 @@ std::string Server::uriToPath(std::string uri)
     // not the form-encoding of a space.
     std::string decodedUri = mstr::urlDecode(uri, false);
 
-    // MFile parsing treats '#' as a fragment (#cache=sd) and '?' as a query,
-    // so a name containing either would be stored under a SHORTER name than
-    // the client asked for ("a#b.txt" became "a"). Refuse it (403) instead.
-    if (decodedUri.find_first_of("#?") != std::string::npos)
+    // MFile parsing treats '?' as a query, so a name containing one would be
+    // stored under a SHORTER name than the client asked for ("a?b.txt" became
+    // "a"). Refuse it (403) instead; FAT cannot store it either.
+    if (decodedUri.find('?') != std::string::npos)
         return "";
     std::string normalizedUri;
     if (!normalizeAbsolutePath(decodedUri, normalizedUri))
@@ -875,9 +889,16 @@ int Server::doCopy(Request &req, Response &resp)
         return destinationExists ? 204 : 201;
     }
 
-
-    if (source == destination)
+    // Replacing the destination would delete the source with it, and a folder
+    // cannot be copied into itself.
+    if (pathsOverlap(source, destination))
         return 403;
+
+    {
+        auto srcFile = webdav_mfile(source);
+        if (!srcFile || !srcFile->exists())
+            return 404;
+    }
 
     if (int ls = lockStatus(req, destination, false))
         return ls;
@@ -1035,12 +1056,16 @@ int Server::doGet(Request &req, Response &resp)
 
     uint64_t size = stream->size();
     uint32_t first_read = 0;
-    bool known = true;
-    if (size == 0)
+    // A disk image entry's size is only a directory estimate: stream it
+    // chunked (no Content-Length, no ranges) until the block chain ends.
+    bool known = !stream->sizeIsEstimate();
+    if (!known || size == 0)
     {
         // Either a 0-byte file or a stream that does not know its size.
         first_read = stream->read(chunk, chunkSize);
         known = (first_read == 0);
+        if (known)
+            size = 0;
     }
 
     int status = 200;
@@ -1394,13 +1419,20 @@ int Server::doMove(Request &req, Response &resp)
     if (folderHoldsPrivateKey(source))
         return 403;
 
+    // On the SD card a name that differs only in case is the same file, so
+    // that is a rename and there is no destination to replace.
+    bool overlap = pathsOverlap(source, destination);
+    bool changesCase = overlap && source != destination && source.size() == destination.size();
+    if (overlap && !changesCase)
+        return 403;
+
     if (int ls = lockStatus(req, source, true))
         return ls;
     if (int ls = lockStatus(req, destination, false))
         return ls;
 
     auto dstFile = webdav_mfile(destination);
-    bool destinationExists = dstFile && dstFile->exists();
+    bool destinationExists = !changesCase && dstFile && dstFile->exists();
 
     if (!parentIsCollection(destination))
         return 409;
@@ -1418,14 +1450,14 @@ int Server::doMove(Request &req, Response &resp)
             return 412;
         if (folderHoldsPrivateKey(destination))
             return 403;
-
-        mfile_rm_rf(destination);
     }
 
     if (!sameLocalFs(source, destination))
     {
         // Across filesystems (flash <-> /sd) or on a network path: copy, and
         // remove the source only once the whole copy has succeeded.
+        if (destinationExists)
+            mfile_rm_rf(destination);
         int ret = mfile_copy_recursive(source, destination, 32, true);
         if (ret == 0)
         {
@@ -1441,8 +1473,19 @@ int Server::doMove(Request &req, Response &resp)
         }
     }
 
+    if (folderMovePlantsPrivateKey(source, destination))
+        return 403;
+
     // Same local filesystem: an instant rename, for files and whole folders.
+    // The destination is deleted only when the rename says it is in the way:
+    // FAT can find the source itself under another spelling of its name.
     int ret = ::rename(source.c_str(), destination.c_str());
+    if (ret != 0 && destinationExists &&
+        (errno == EEXIST || errno == ENOTEMPTY || errno == EISDIR || errno == ENOTDIR))
+    {
+        mfile_rm_rf(destination);
+        ret = ::rename(source.c_str(), destination.c_str());
+    }
 
     if (ret == 0)
     {

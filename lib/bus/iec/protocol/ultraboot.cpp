@@ -74,7 +74,7 @@ bool RAMFUNC(IECBusHandler::transmitUltrabootByte)(uint8_t value)
 
   while( !readPinDATA() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -168,7 +168,7 @@ bool IECBusHandler::runUltrabootLoader(const uint8_t *cmd, uint8_t cmdLen)
 
   // wait for the computer to release DATA
   while( !readPinDATA() )
-    if( !readPinATN() || !isResetPinIdle() ) goto done;
+    if( !isATNIdleFiltered() || !isResetPinIdle() ) goto done;
 
   // one frame, so the computer's screen is off before the transfer starts
   delay(20);

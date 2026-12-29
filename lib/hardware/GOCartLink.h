@@ -17,8 +17,8 @@
 
 // GOCart.64 - multicart for the C64 expansion port (RP2350)
 //
-// Sends a CRT file to the cartridge with SPI: the cartridge stores it on its
-// SD card and starts it. This is the master side of the protocol described in
+// Sends a CRT file to the cartridge with SPI: the cartridge starts it from its
+// PSRAM, or stores it on its SD card and starts it. This is the master side of the protocol described in
 // https://github.com/gtortone/GOCart.64/blob/main/docs/spi_protocol.md
 //
 // Only for the boards that define the PIN_GOCART_* pins in their pinmap.
@@ -58,12 +58,13 @@ public:
         uint16_t session;
         uint8_t state;
         uint8_t error;
-        uint16_t flags;         // bit 0: PSRAM, bit 1: SD card
+        uint16_t flags;         // bit 0: PSRAM, bit 1: SD card, bit 2: file in the PSRAM
         uint32_t max_size;
     };
 
     static constexpr uint16_t FLAG_PSRAM = 0x0001;
     static constexpr uint16_t FLAG_SD = 0x0002;
+    static constexpr uint16_t FLAG_IN_PSRAM = 0x0004;   // not stored on the SD card
 
     // Reads up to size bytes of the file, returns 0 at the end
     using Reader = std::function<uint32_t(uint8_t *buf, uint32_t size)>;
@@ -87,9 +88,17 @@ public:
     // Send a file. size is 0 if it is not known, name is the one on the SD card
     // of the cartridge (see makeName()). True if the file has been stored and,
     // if requested, started. Without wait_start it returns when the cartridge is
-    // about to start, before the reset of the C64
+    // about to start, before the reset of the C64.
+    // A file to start goes to the PSRAM of the cartridge, if it has one, and is
+    // not stored (its saves still go to the SD card of the cartridge): store
+    // asks for the copy of the CRT on the SD card too, to have it in the menu of
+    // the cartridge. See lastFlags()
     bool send(const std::string &name, uint32_t size, bool start,
-              const Reader &read, const Progress &progress, bool wait_start = true);
+              const Reader &read, const Progress &progress, bool wait_start = true,
+              bool store = false);
+
+    // flags of the last response (FLAG_IN_PSRAM: the file sent is in the PSRAM)
+    uint16_t lastFlags() const { return _last_flags; }
 
     // Reason of the last failure
     const std::string &error() const { return _error; }
@@ -119,6 +128,7 @@ private:
     uint32_t _lost_in_a_row = 0;
     int64_t _lost_since = 0;
     uint32_t _answer_timeout;   // us
+    uint16_t _last_flags = 0;
     std::string _error;
 
     bool fail(const std::string &reason);

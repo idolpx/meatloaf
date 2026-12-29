@@ -22,7 +22,6 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 
 | Improvement | Why | Where to start |
 |---|---|---|
-| Keep trying to reconnect to WiFi | Seen 2026-12-19: after a short outage the board made 4 attempts and one scan in about 13 s, then stayed offline until it was reset | `lib/hardware/fnWiFi.cpp`, `_wifi_event_handler()`; `FNWIFI_RECONNECT_RETRIES` |
 | Find the Sonos every time | Seen 2026-12-19: the Sonos Play:1 was missing from all five searches after one restart of the board, and found in every search after others. Rokus were found each time by the same method (SSDP), which sends its request only once | `ssdpSearch()` in `lib/meatloaf/service/cast/cast_ssdp.cpp` |
 | Test Sonos on a real speaker | Never tried on hardware. A Sonos Play:1 is on the network now; Meatloaf finds it and reads its status | `lib/meatloaf/service/cast/cast_sonos*`, `docs/cast-sonos.md` |
 | Drive AirPlay 2 from a C64 | Tested only from the Meatloaf console | `docs/cast-appletv.md` has a BASIC example |
@@ -36,7 +35,6 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 | AirPlay 1: clear the old photo when a second one fails | The status keeps saying the first photo is showing |
 | AirPlay 1: notice a photo refused during upload | It answers `image send failed`, and an Apple TV whose model is unknown is not switched to AirPlay 2 |
 | Add a line ending in the console's `write` | `write 2 play <url>` does nothing on a `cast://` channel until a `0x0D` is sent too, which is easy to miss |
-| YouTube on Apple TV: buffering reads as playing | While YouTube buffers, the TV reports Playing with rate 0 and the status reads `playing` with a frozen time. Playing with rate 0 should read `buffering` (seen on hardware 2026-12-20) |
 | A name that tells two Meatloaf boards apart | The TV's "Remote App and Devices" list would call both "Meatloaf" |
 | Native tests for the AirPlay 2 playback states | The rules that decide started, ended and stopped are only tested on hardware |
 | Chromecast: protect a reconnect in progress | `ChromecastDriver::acquire()` reconnects without marking the session busy, so the cleanup can drop it and the next command opens a second connection. Put `acquireIO()`/`releaseIO()` around that `connect()` |
@@ -49,7 +47,6 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 |---|---|
 | Write the Fire TV key safely | `/.sys/adbkey` is written in place, so losing power during the write destroys it. `airplay.json` is written to a temporary file and renamed |
 | Keep a damaged pairing file | An `airplay.json` that cannot be parsed, or is over 8 KB, counts as missing, so the next pairing replaces it. A renamed backup would allow recovery |
-| Refuse a folder move that plants a key file | With no key file in `/.sys`, a WebDAV `MOVE` onto it can bring in someone else's `airplay.json` |
 | Answer 404 for a missing web page | Seen: `GET /index.html` with no such file answers 200 with the text `Error 404` |
 | Faster WebDAV folder copies on internal flash | Seen: copying `/.sys` took 51 s |
 | Find a crash when a C64 lists an HTTPS folder | Seen once (2026-12-09, fujiloaf-rev0): `CORRUPT HEAP: Bad tail` right after the lookup of `_.r00` for `LOAD"$:*"` of `https://api.meatloaf.cc/media/`, following a 15 minute transfer |

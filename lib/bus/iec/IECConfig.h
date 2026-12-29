@@ -106,7 +106,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 #define IEC_FP_NIPPON       16 // Nippon
 #define IEC_FP_ELOAD1       17 // ELoad version 1
 #define IEC_FP_MMZAK        18 // Maniac Mansion / Zak McKracken
-#define IEC_FP_N0SDOS       19 // N0SDOS file read
+#define IEC_FP_N0SD0S       19 // N0SD0S file read
 #define IEC_FP_SAMSJOURNEY  20 // Sam's Journey
 #define IEC_FP_ULTRABOOT    21 // Ultraboot
 #define IEC_FP_KRILL        22 // Krill's loader (r58 through r192)

@@ -117,7 +117,7 @@ bool RAMFUNC(IECBusHandler::geosWaitByteStart)()
 {
   while( !readPinCLK() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -126,7 +126,7 @@ bool RAMFUNC(IECBusHandler::geosWaitByteStart)()
 
   while( readPinCLK() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -262,7 +262,7 @@ bool RAMFUNC(IECBusHandler::geosSendByteCommon)()
 
   while( readPinCLK() )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }

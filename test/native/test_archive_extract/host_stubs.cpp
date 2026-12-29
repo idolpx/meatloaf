@@ -24,7 +24,7 @@
 // parse the path.
 MFile::MFile(std::string path)
 {
-    resetURL(path);
+    resetURL(path, true);
 }
 
 // MFSOwner::File() for this suite. The real one is in meatloaf.cpp, which

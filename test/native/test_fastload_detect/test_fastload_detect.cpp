@@ -109,6 +109,30 @@ void test_wheels64_1581_keeps_2mhz_timing() {
     TEST_ASSERT_EQUAL_UINT8(IEC_FLRX_WHEELS_2MHZ, d.rxtx());
 }
 
+void test_exclusive_bus_loaders() {
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_DREAMLOAD, IEC_FLRX_NONE));
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_SAMSJOURNEY, IEC_FLRX_NONE));
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_NIPPON, IEC_FLRX_NONE));
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_KRILL_R164, IEC_FLRX_KRILL_CLOCK));
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_BOOZE, IEC_FLRX_NONE));
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_SPINDLE_21, IEC_FLRX_NONE));
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_BITFIRE_12, IEC_FLRX_BITFIRE_DATA));
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_SPARKLE_32, IEC_FLRX_NONE));
+    TEST_ASSERT_TRUE(iecFastLoadRequiresExclusiveBus(IEC_FLV_HYPRALOAD, IEC_FLRX_HYPRALOAD_10));
+}
+
+void test_non_exclusive_bus_loaders() {
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_NONE, IEC_FLRX_NONE));
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_KRILL_SLEEP, IEC_FLRX_NONE));
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_SPINDLE_SLEEP, IEC_FLRX_NONE));
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_BITFIRE_SLEEP, IEC_FLRX_NONE));
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_TRANSWARP_SLEEP, IEC_FLRX_NONE));
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_HYPRALOAD, IEC_FLRX_HYPRALOAD_21));
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_GEOS_S23_1541, IEC_FLRX_GEOS_1MHZ));
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_WHEELS_S2, IEC_FLRX_WHEELS_2MHZ));
+    TEST_ASSERT_FALSE(iecFastLoadRequiresExclusiveBus(IEC_FLV_TURBODISK, IEC_FLRX_NONE));
+}
+
 static void checkCatchAll(uint16_t address, uint8_t expectedParam) {
     d.reset();
     uint8_t p = 0xAA;
@@ -145,6 +169,8 @@ int main(int, char **) {
     RUN_TEST(test_wheels64_hd_native_uses_cmdhd_timing);
     RUN_TEST(test_wheels64_hd_emulation_uses_cmdhd_timing);
     RUN_TEST(test_wheels64_1581_keeps_2mhz_timing);
+    RUN_TEST(test_exclusive_bus_loaders);
+    RUN_TEST(test_non_exclusive_bus_loaders);
     RUN_TEST(test_catch_all_rows);
     return UNITY_END();
 }

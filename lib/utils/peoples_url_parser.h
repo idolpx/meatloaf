@@ -30,7 +30,7 @@ private:
     void processUserPass(const std::string &userPass);
     void processAuthority(const std::string &pastTheColon);
     void cleanPath();
-    void processPath();
+    void processPath(bool isFilePath);
 
 protected:
     PeoplesUrlParser() {};
@@ -69,8 +69,23 @@ public:
      */
     static bool hasScheme(const std::string &u);
 
+    /**
+     * @brief Apply MFSOwner's path cleanup before splitting into components.
+     *
+     * CBM DOS separates a filename from its path with a colon
+     * ("/settings/:components.t"), so each "/:" in the path portion loses its
+     * colon. Query and fragment bytes are untouched, and the authority of a
+     * scheme ("tcp://:6400") is not a path. A literal file name from a
+     * fast-loader raw lookup must keep a leading colon (Fishbomb Side B entry
+     * 34 is ": .'-..."): literal_name returns the path unchanged.
+     */
+    static std::string normalizeLookupPath(const std::string &path, bool literal_name = false);
+
     static std::unique_ptr<PeoplesUrlParser> parseURL(const std::string &u);
-    void resetURL(const std::string &u);
+
+    // isFilePath: u may be the path of a local file, where a '#' is part of
+    // the name. With a scheme or a host it still starts the fragment.
+    void resetURL(const std::string &u, bool isFilePath = false);
     std::string rebuildUrl(void);
     bool isValidUrl();
 

@@ -69,7 +69,7 @@
 #define IEC_FLV_ELOAD1              23
 #define IEC_FLV_FC3_OLDFREEZED      24
 #define IEC_FLV_MMZAK               25
-#define IEC_FLV_N0SDOS_FILEREAD     26
+#define IEC_FLV_N0SD0S_FILEREAD     26
 #define IEC_FLV_SAMSJOURNEY         27
 #define IEC_FLV_ULTRABOOT           28
 #define IEC_FLV_HYPRALOAD           29
@@ -153,8 +153,18 @@ uint16_t iecCrc16Block(uint16_t crc, const uint8_t *data, size_t len);
 // compiled in.
 uint8_t iecFastLoadFamily(uint8_t variant);
 
+// The address a U3..U8 / UC..UH command jumps to ($0500 + 3*n), or 0 if "cmd"
+// is not one of those commands. Both letter cases are accepted.
+uint16_t iecFastLoadUserAddress(const uint8_t *cmd, size_t len);
+
 // Human-readable name of a variant, for logging. Never NULL.
 const char *iecFastLoadName(uint8_t variant);
+
+// True when the loader needs the bus to itself: it uses ATN as a clock or
+// protocol signal, or it is documented to fail with another drive present.
+// The drive that detected it gives the bus to itself with setBusExclusive().
+// Bus-silence uploads (the *_SLEEP variants) are not loaders and return false.
+bool iecFastLoadRequiresExclusiveBus(uint8_t variant, uint8_t rxtx);
 
 // Per-drive detection state. One instance per drive: each drive has its own
 // RAM and receives its own uploads.
@@ -179,7 +189,11 @@ class IECFastLoadDetect
   // IEC_FLV_NONE deliberately and are matched on the address alone, for
   // loaders that identify themselves from the M-E command rather than from a
   // CRC of their upload. Dispatch on *matched, not on the variant.
-  uint8_t memExec(uint16_t address, uint8_t *param, bool *matched = 0);
+  //
+  // catchAll = false skips the catch-all pass, so only a row for the variant
+  // this upload identified can match. A U3..U8 jump uses that: it must not
+  // land on a catch-all row at $0500 merely because the address matches.
+  uint8_t memExec(uint16_t address, uint8_t *param, bool *matched = 0, bool catchAll = true);
 
   // Called when the drive is reset or initialised.
   void reset();
