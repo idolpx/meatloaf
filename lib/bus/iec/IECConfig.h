@@ -140,7 +140,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 // convenience macro, IEC_SUPPORT_FASTLOAD is defined if any fast-load protocols
 // are enabled
 #if defined(IEC_FP_JIFFY) || defined(IEC_FP_EPYX) || defined(IEC_FP_FC3) || defined(IEC_FP_AR6) || defined(IEC_FP_DOLPHIN) || defined(IEC_FP_SPEEDDOS) || defined(IEC_FP_HYPRALOAD) || \
-    defined(IEC_FP_TURBODISK) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_GIJOE) || defined(IEC_FP_GEOS) || defined(IEC_FP_NIPPON) || defined(IEC_FP_ELOAD1) || defined(IEC_FP_MMZAK) || defined(IEC_FP_N0SDOS) || defined(IEC_FP_SAMSJOURNEY) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_KRILL) || defined(IEC_FP_BOOZE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP) || defined(IEC_FP_BKSLOAD)
+    defined(IEC_FP_TURBODISK) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_GIJOE) || defined(IEC_FP_GEOS) || defined(IEC_FP_NIPPON) || defined(IEC_FP_ELOAD1) || defined(IEC_FP_MMZAK) || defined(IEC_FP_N0SD0S) || defined(IEC_FP_SAMSJOURNEY) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_KRILL) || defined(IEC_FP_BOOZE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP) || defined(IEC_FP_BKSLOAD)
 #define IEC_SUPPORT_FASTLOAD
 #endif
 
@@ -148,7 +148,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 // detected from uploaded drive code is enabled. Those loaders need the CRC
 // tracking in driveMemory and the detection tables in fastload.cpp.
 #if defined(IEC_FP_TURBODISK) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_GIJOE) || \
-    defined(IEC_FP_GEOS) || defined(IEC_FP_NIPPON) || defined(IEC_FP_ELOAD1) || defined(IEC_FP_MMZAK) || defined(IEC_FP_N0SDOS) || defined(IEC_FP_SAMSJOURNEY) || defined(IEC_FP_FC3) || defined(IEC_FP_AR6) || defined(IEC_FP_EPYX) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_KRILL) || defined(IEC_FP_BOOZE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP) || defined(IEC_FP_BKSLOAD)
+    defined(IEC_FP_GEOS) || defined(IEC_FP_NIPPON) || defined(IEC_FP_ELOAD1) || defined(IEC_FP_MMZAK) || defined(IEC_FP_N0SD0S) || defined(IEC_FP_SAMSJOURNEY) || defined(IEC_FP_FC3) || defined(IEC_FP_AR6) || defined(IEC_FP_EPYX) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_KRILL) || defined(IEC_FP_BOOZE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP) || defined(IEC_FP_BKSLOAD)
 #define IEC_SUPPORT_SOFTLOAD
 #endif
 
