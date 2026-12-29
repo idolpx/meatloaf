@@ -23,7 +23,7 @@ CSelection::CSelection(GumboNode* apNode)
 	mNodes.push_back(apNode);
 }
 
-CSelection::CSelection(std::vector<GumboNode*> aNodes)
+CSelection::CSelection(const std::vector<GumboNode*>& aNodes)
 {
 	mNodes = aNodes;
 }
@@ -32,7 +32,7 @@ CSelection::~CSelection()
 {
 }
 
-CSelection CSelection::find(std::string aSelector)
+CSelection CSelection::find(const std::string& aSelector)
 {
 	CSelector* sel = CParser::create(aSelector);
 	// FujiNet: exception-free - a malformed selector returns NULL, not a throw.
@@ -45,7 +45,7 @@ CSelection CSelection::find(std::string aSelector)
 	{
 		GumboNode* pNode = *it;
 		std::vector<GumboNode*> matched = sel->matchAll(pNode);
-		ret = CQueryUtil::unionNodes(ret, matched);
+		CQueryUtil::unionNodes(ret, matched);
 	}
 	sel->release();
 	return CSelection(ret);

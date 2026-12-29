@@ -16,18 +16,27 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include <cctype>
+#include <cerrno>
 #include "open_spec.h"
 #include <cstring>
 
-OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn)
+OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn, bool rawName)
 {
-    OpenRequest r;
-
     // iecDrive::open() receives a C string, so a NUL ends the spec.
     const char *raw = rawIn.data();
     size_t n = rawIn.size();
     for (size_t k = 0; k < n; k++)
         if (raw[k] == '\0') { n = k; break; }
+
+    if (rawName)
+    {
+        OpenRequest r;
+        r.name = std::string(rawIn.substr(0, n));
+        r.mode = (channel == 1) ? std::ios_base::out : std::ios_base::in;
+        return r;
+    }
+
+    OpenRequest r;
 
     // Fields are split at commas like util_tokenize(): no token after a trailing comma.
     size_t c1 = n;
@@ -96,15 +105,20 @@ OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn)
         mode != (std::ios_base::in | std::ios_base::out))
         mode = std::ios_base::in | std::ios_base::out;
 
-    if (nameLen > 0 && name[0] == '@')
+    // A leading '@' or ':' asks CBM DOS to replace an existing file on SAVE.
+    // On a read it is part of the file name (Nippon's second-stage file is "@").
+    if ((mode & std::ios_base::out) != 0)
     {
-        r.overwrite = true;
-        name++; nameLen--;
-    }
-    if (nameLen > 0 && name[0] == ':')
-    {
-        r.overwrite = true;
-        name++; nameLen--;
+        if (nameLen > 0 && name[0] == '@')
+        {
+            r.overwrite = true;
+            name++; nameLen--;
+        }
+        if (nameLen > 0 && name[0] == ':')
+        {
+            r.overwrite = true;
+            name++; nameLen--;
+        }
     }
     if (nameLen >= 2 && name[0] == '0' && name[1] == ':')
     {
@@ -403,4 +417,11 @@ std::string extensionModeStatus(int mode, bool hide)
     s += (char)('0' + mode);
     s += hide ? '+' : '-';
     return s;
+}
+
+uint8_t writeErrorStatus(int error)
+{
+    if ( error == 71 || error == 72 )   // ST_DIR_ERROR, ST_DISK_FULL
+        return (uint8_t)error;
+    return error == ENOSPC ? 72 : 25;   // ST_DISK_FULL, ST_WRITE_VERIFY
 }

@@ -23,18 +23,16 @@
 #include "Selector.h"
 #include "QueryUtil.h"
 
-CParser::CParser(std::string aInput)
+CParser::CParser(const std::string& aInput)
+	: mInput(aInput), mOffset(0), mError(false)
 {
-	mInput = aInput;
-	mOffset = 0;
-	mError = false;
 }
 
 CParser::~CParser()
 {
 }
 
-CSelector* CParser::create(std::string aInput)
+CSelector* CParser::create(const std::string& aInput)
 {
 	CParser parser(aInput);
 	CSelector* ret = parser.parseSelectorGroup();
@@ -274,7 +272,7 @@ void CParser::parseNth(int& aA, int& aB)
 		{
 			std::string id = parseName();
 			if (mError) return;
-			id = CQueryUtil::tolower(id);
+			CQueryUtil::tolower(id);
 			if (id == "odd")
 			{
 				aA = 2;
@@ -448,7 +446,7 @@ CSelector* CParser::parsePseudoclassSelector()
 	mOffset++;
 	std::string name = parseIdentifier();
 	if (mError) return NULL;
-	name = CQueryUtil::tolower(name);
+	CQueryUtil::tolower(name);
 	if (name == "not" || name == "has" || name == "haschild")
 	{
 		if (!consumeParenthesis())
@@ -512,7 +510,7 @@ CSelector* CParser::parsePseudoclassSelector()
 			value = parseIdentifier();
 		}
 		if (mError) return NULL;
-		value = CQueryUtil::tolower(value);
+		CQueryUtil::tolower(value);
 		skipWhitespace();
 
 		if (!consumeClosingParenthesis())

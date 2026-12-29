@@ -198,11 +198,14 @@ bool IECBusHandler::runSpindleLoader(const uint8_t *cmd, uint8_t cmdLen)
     {
     case 0x6027:
       // 3.x is a different loader wearing the same name; see spindle3.cpp
+      claimBusExclusive(m_currentDevice, IEC_FLV_SPINDLE_3);
       return runSpindleV3Loader();
     case 0xe438: variant = IEC_FLV_NONE;        break;  // 2.x, version found later
     case 0x2c76: variant = IEC_FLV_SPINDLE_23;  break;  // 2.3 with custom drivecode
     default:     return false;
     }
+
+  claimBusExclusive(m_currentDevice, variant==IEC_FLV_NONE ? IEC_FLV_SPINDLE_21 : variant);
 
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);

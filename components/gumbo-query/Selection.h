@@ -30,13 +30,13 @@ class CSelection: public CObject
 
 		CSelection(GumboNode* apNode);
 
-		CSelection(std::vector<GumboNode*> aNodes);
+		CSelection(const std::vector<GumboNode*>& aNodes);
 
 		virtual ~CSelection();
 
 	public:
 
-		CSelection find(std::string aSelector);
+		CSelection find(const std::string& aSelector);
 
 		CNode nodeAt(size_t i);
 

@@ -27,3 +27,6 @@ idf_component_register(
         "src"
     REQUIRES
 )
+
+# Size: the firmware sdkconfig selects -Og; compile the converter for size when enabled.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

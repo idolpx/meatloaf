@@ -1346,6 +1346,7 @@ static const unsigned char ccc_index[] = {
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0,37,38,};
 
+#if !defined(ESP_PLATFORM)
 struct unicode_decomposition_table {
 	uint32_t nfc;
 	uint32_t cp1;
@@ -2285,5 +2286,6 @@ static const struct unicode_decomposition_table u_decomposition_table[] = {
 	{ 0x1109C , 0x1109B , 0x110BA },
 	{ 0x110AB , 0x110A5 , 0x110BA },
 };
+#endif /* !ESP_PLATFORM */
 
 #endif /* !ARCHIVE_STRING_COMPOSITION_H_INCLUDED */

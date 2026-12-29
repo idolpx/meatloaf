@@ -43,6 +43,27 @@
 static nvs_handle_t s_nvs_handle;
 static sdmmc_card_t *sdcard_info = NULL;
 
+static esp_err_t open_nvs(void) {
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ret = nvs_flash_erase();
+        if (ret == ESP_OK) {
+            ret = nvs_flash_init();
+        }
+    }
+    if (ret != ESP_OK) {
+        printf("Failed to initialize NVS: %s\r\n", esp_err_to_name(ret));
+        return ret;
+    }
+
+    printf("Opening NVS namespace...\r\n");
+    ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs_handle);
+    if (ret != ESP_OK) {
+        printf("Failed to open NVS namespace: %s\r\n", esp_err_to_name(ret));
+    }
+    return ret;
+}
+
 // Clear NVS update key
 static esp_err_t clear_nvs_update(void) {
     uint8_t value = 0;
@@ -229,7 +250,6 @@ static esp_err_t get_file_sha256(FILE *file, size_t file_size, unsigned char *sh
 
     // Update SHA256 context with file data
     rewind(file);
-    size_t total_read = 0;
     for (size_t offset = 0; offset < file_size; offset += BUFFER_SIZE) {
         size_t bytes_to_read = file_size - offset;
         if (bytes_to_read > BUFFER_SIZE) bytes_to_read = BUFFER_SIZE;
@@ -250,7 +270,6 @@ static esp_err_t get_file_sha256(FILE *file, size_t file_size, unsigned char *sh
 #else
         mbedtls_sha256_update(&sha256_ctx, buffer, bytes_read);
 #endif
-        total_read += bytes_read;
     }
 
     // Get SHA256 hash
@@ -324,12 +343,10 @@ static esp_err_t flash_write_file(const char *sd_file_path, const esp_partition_
     rewind(sd_file);
 
     // Partition details
-    printf("Partition Label: %s\r\n", partition->label);
-    printf("Partition Type: 0x%02x\r\n", partition->type);
-    printf("Partition Subtype: 0x%02x\r\n", partition->subtype);
-    printf("Partition Address: 0x%08lx\r\n", partition->address);
-    printf("Partition Size: 0x%08lx\r\n", partition->size);
-    printf("Partition Erase Size: 0x%08lx\r\n", partition->erase_size);
+    printf("Partition Label: %s\r\nPartition Type: 0x%02x\r\nPartition Subtype: 0x%02x\r\n"
+           "Partition Address: 0x%08lx\r\nPartition Size: 0x%08lx\r\nPartition Erase Size: 0x%08lx\r\n",
+           partition->label, partition->type, partition->subtype,
+           partition->address, partition->size, partition->erase_size);
 
     // Validate file size against partition
     if (file_size > partition->size) {
@@ -451,11 +468,11 @@ cleanup:
 }
 
 // Flash all files in FIRMWARE_PATH except files with the skip_prefix name.
-static int process_files(const char *skip_prefix, int *processed) {
+static void process_files(const char *skip_prefix) {
     DIR *dir = opendir(FIRMWARE_PATH);
     if (!dir) {
         printf("Failed to open SD card directory %s\r\n", FIRMWARE_PATH);
-        return -1;
+        return;
     }
 
     struct dirent *entry;
@@ -475,14 +492,10 @@ static int process_files(const char *skip_prefix, int *processed) {
                 esp_partition_t partition;
                 get_partition_name_from_path(file_path, partition_name, MAX_NAME_LEN);
                 printf("File found: '%s', using partition name: '%s'\r\n", file_path, partition_name);
-                if (get_partition(partition_name, &partition)) {
-                    esp_err_t ret = flash_write_file(file_path, &partition);
-                    if (ret == ESP_OK) {
-                        printf("Successfully processed '%s'\r\n", file_path);
-                        file_count++;
-                    } else {
-                        printf("Failed to process '%s'\r\n", file_path);
-                    }
+                if (get_partition(partition_name, &partition) &&
+                    flash_write_file(file_path, &partition) == ESP_OK) {
+                    printf("Successfully processed '%s'\r\n", file_path);
+                    file_count++;
                 } else {
                     printf("Failed to process '%s'\r\n", file_path);
                 }
@@ -493,8 +506,11 @@ static int process_files(const char *skip_prefix, int *processed) {
     }
     closedir(dir);
 
-    if (processed) *processed = file_count;
-    return 0;
+    if (file_count == 0) {
+        printf("No .bin files found on SD card\r\n");
+    } else {
+        printf("Processed %d .bin files\r\n", file_count);
+    }
 }
 
 void mlff_update(uint8_t sd_cs, uint8_t sd_miso, uint8_t sd_mosi, uint8_t sd_sck) {
@@ -506,24 +522,8 @@ void mlff_update(uint8_t sd_cs, uint8_t sd_miso, uint8_t sd_mosi, uint8_t sd_sck
     sdcard_pins_c.gpio_mosi = sd_mosi;
     sdcard_pins_c.gpio_sck = sd_sck;
 
-    // Initialize NVS
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ret = nvs_flash_erase();
-        if (ret == ESP_OK) {
-            ret = nvs_flash_init();
-        }
-    }
+    esp_err_t ret = open_nvs();
     if (ret != ESP_OK) {
-        printf("Failed to initialize NVS: %s\r\n", esp_err_to_name(ret));
-        goto fail_exit;
-    }
-
-    // Open NVS
-    printf("Opening NVS namespace...\r\n");
-    ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs_handle);
-    if (ret != ESP_OK) {
-        printf("Failed to open NVS namespace: %s\r\n", esp_err_to_name(ret));
         goto fail_exit;
     }
 
@@ -559,14 +559,7 @@ void mlff_update(uint8_t sd_cs, uint8_t sd_miso, uint8_t sd_mosi, uint8_t sd_sck
     nvs_close(s_nvs_handle);
 
     // The host app mounts the SD card at SD_MOUNT_POINT. Skip the main partition.
-    int file_count = 0;
-    if (process_files("main", &file_count) == 0) {
-        if (file_count == 0) {
-            printf("No .bin files found on SD card\r\n");
-        } else {
-            printf("Processed %d .bin files\r\n", file_count);
-        }
-    }
+    process_files("main");
 
 fail_exit:
     esp_restart();
@@ -575,24 +568,8 @@ fail_exit:
 void mlff_update_main(void) {
     bool nvs_opened = false;
 
-    // Initialize NVS
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ret = nvs_flash_erase();
-        if (ret == ESP_OK) {
-            ret = nvs_flash_init();
-        }
-    }
+    esp_err_t ret = open_nvs();
     if (ret != ESP_OK) {
-        printf("Failed to initialize NVS: %s\r\n", esp_err_to_name(ret));
-        goto fail_exit;
-    }
-
-    // Open NVS
-    printf("Opening NVS namespace...\r\n");
-    ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs_handle);
-    if (ret != ESP_OK) {
-        printf("Failed to open NVS namespace: %s\r\n", esp_err_to_name(ret));
         goto fail_exit;
     }
     nvs_opened = true;
@@ -606,14 +583,7 @@ void mlff_update_main(void) {
     }
 
     // Skip the update partition.
-    int file_count = 0;
-    if (process_files("update", &file_count) == 0) {
-        if (file_count == 0) {
-            printf("No .bin files found on SD card\r\n");
-        } else {
-            printf("Processed %d .bin files\r\n", file_count);
-        }
-    }
+    process_files("update");
 
     ret = esp_vfs_fat_sdcard_unmount(SD_MOUNT_POINT, sdcard_info);
     if (ret != ESP_OK) {

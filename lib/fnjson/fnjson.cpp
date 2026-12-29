@@ -318,7 +318,7 @@ bool FNJSON::parse()
     _parseBuffer.clear();
     _protocol->status(&ns);
 #ifdef VERBOSE_PROTOCOL
-    Debug_printf("json parse, initial status: ns.rxBW: %d, ns.conn: %d, ns.err: %d\r\n", ns.rxBytesWaiting, ns.connected, ns.error);
+    Debug_printf("json parse, initial status: ns.rxBW: %d, ns.conn: %d, ns.err: %d\r\n", ns.rxBytesWaiting, ns.connected, (int)ns.error);
 #endif
 #ifdef ESP_PLATFORM
     while (ns.connected)
@@ -363,6 +363,6 @@ bool FNJSON::status(NetworkStatus *s)
     // Debug_printf("FNJSON::status(%u) %s\r\n", json_bytes_remaining, getValue(_item).c_str());
     s->connected = true;
     s->rxBytesWaiting = json_bytes_remaining;
-    s->error = json_bytes_remaining == 0 ? 136 : 0;
+    s->error = json_bytes_remaining == 0 ? NDEV_STATUS::END_OF_FILE : (nDevStatus_t)0;
     return false;
 }

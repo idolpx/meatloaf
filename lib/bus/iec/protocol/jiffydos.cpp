@@ -115,7 +115,9 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByte)(bool canWriteOk)
   timer_start();
   JDEBUG0();
 
-  // abort if ATN low
+  // abort if ATN low. Raw read here: ATN low is also how the computer ends the
+  // filename/fast-save transfer, and a delayed filtered abort makes the fixed
+  // timing sampler decode one spurious byte (0x5C) before it sees ATN.
   if( !readPinATN() )
     { interrupts(); return false; }
 

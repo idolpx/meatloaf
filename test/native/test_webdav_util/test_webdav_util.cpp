@@ -5,11 +5,37 @@
 #include "../../../lib/www/webdav/dav_util.h"
 
 #include <cerrno>
+#include <cstdio>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace WebDav;
 
+// A scratch folder for the folder move checks. The "#" is part of its name.
+static const std::string SCRATCH = "test_webdav_util#scratch";
+
+static std::string scratchFile(const char *key)
+{
+    return SCRATCH + (key + 5);   // "/.sys/adbkey" -> "<scratch>/adbkey"
+}
+
+static void touch(const std::string &path)
+{
+    FILE *f = fopen(path.c_str(), "w");
+    TEST_ASSERT_NOT_NULL(f);
+    fclose(f);
+}
+
 void setUp() {}
-void tearDown() {}
+void tearDown()
+{
+    for (const char *key : PRIVATE_KEY_FILES)
+        remove(scratchFile(key).c_str());
+    remove((SCRATCH + "/config.json").c_str());
+    remove((SCRATCH + "/.sys/adbkey").c_str());
+    rmdir((SCRATCH + "/.sys").c_str());
+    rmdir(SCRATCH.c_str());
+}
 
 static void test_range_basic()
 {
@@ -269,6 +295,37 @@ static void test_private_key_folders()
         TEST_ASSERT_FALSE_MESSAGE(isPrivateKeyFolder(p), p);
 }
 
+static void test_folder_move_that_plants_a_key_is_refused()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(SCRATCH.c_str(), 0755));
+    const char *targets[] = {"/.sys", "/.sys/", "//.sys", "/x/../.sys", "/x?/../.sys", "/:.sys"};
+    for (const char *key : PRIVATE_KEY_FILES)
+    {
+        touch(scratchFile(key));
+        for (const char *to : targets)
+            TEST_ASSERT_TRUE_MESSAGE(folderMovePlantsPrivateKey(SCRATCH, to), key);
+        TEST_ASSERT_TRUE_MESSAGE(folderMovePlantsPrivateKey(SCRATCH + "/", "/.sys"), key);
+        TEST_ASSERT_EQUAL_INT(0, remove(scratchFile(key).c_str()));
+    }
+
+    TEST_ASSERT_EQUAL_INT(0, mkdir((SCRATCH + "/.sys").c_str(), 0755));
+    touch(SCRATCH + "/.sys/adbkey");
+    TEST_ASSERT_TRUE(folderMovePlantsPrivateKey(SCRATCH, "/"));
+}
+
+static void test_folder_move_without_a_key_is_allowed()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(SCRATCH.c_str(), 0755));
+    touch(SCRATCH + "/config.json");
+    TEST_ASSERT_FALSE(folderMovePlantsPrivateKey(SCRATCH, "/.sys"));
+    TEST_ASSERT_FALSE(folderMovePlantsPrivateKey(SCRATCH + "/config.json", "/.sys"));
+
+    touch(SCRATCH + "/adbkey");
+    const char *elsewhere[] = {"/games", "/sd/.sys", "/.sys/x", "/.syst", "/.sy", "/"};
+    for (const char *to : elsewhere)
+        TEST_ASSERT_FALSE_MESSAGE(folderMovePlantsPrivateKey(SCRATCH, to), to);
+}
+
 static void test_private_key_open_is_refused()
 {
     errno = 0;
@@ -277,6 +334,23 @@ static void test_private_key_open_is_refused()
     FILE *f = fopenUnlessPrivate("/dev/null", "r");
     TEST_ASSERT_NOT_NULL(f);
     fclose(f);
+}
+
+static void test_paths_overlap()
+{
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/a.txt", "/sd/a.txt"));
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/a", "/sd/a/b"));
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/a/b/c", "/sd/a"));
+    TEST_ASSERT_TRUE(pathsOverlap("/", "/a"));
+    TEST_ASSERT_FALSE(pathsOverlap("/sd/a", "/sd/ab"));
+    TEST_ASSERT_FALSE(pathsOverlap("/sd/a/b", "/sd/a/c"));
+    // FAT ignores case, LittleFS does not
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/Game.d64", "/sd/GAME.D64"));
+    TEST_ASSERT_TRUE(pathsOverlap("/sd/Dir", "/sd/dir/x"));
+    TEST_ASSERT_FALSE(pathsOverlap("/Game.d64", "/GAME.D64"));
+    // The card is a filesystem of its own, not a folder of the flash root
+    TEST_ASSERT_FALSE(pathsOverlap("/", "/sd/backup"));
+    TEST_ASSERT_FALSE(pathsOverlap("/a", "/sd/a"));
 }
 
 int main(int, char **)
@@ -300,6 +374,9 @@ int main(int, char **)
     RUN_TEST(test_lock_release_under_keeps_ancestor);
     RUN_TEST(test_private_key_paths);
     RUN_TEST(test_private_key_folders);
+    RUN_TEST(test_folder_move_that_plants_a_key_is_refused);
+    RUN_TEST(test_folder_move_without_a_key_is_allowed);
     RUN_TEST(test_private_key_open_is_refused);
+    RUN_TEST(test_paths_overlap);
     return UNITY_END();
 }

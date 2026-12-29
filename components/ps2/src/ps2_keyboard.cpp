@@ -299,11 +299,109 @@ int PS2Keyboard::type(std::initializer_list<scancodes::Key> keys)
 }
 int PS2Keyboard::type(const char *str)
 {
+  struct CharKey { uint8_t key; uint8_t shift; };
+  static const CharKey kCharMap[] = {
+    {scancodes::K_SPACE, 0}, // 0x20 ' '
+    {scancodes::K_1, 1}, // 0x21 '!'
+    {scancodes::K_QUOTE, 1}, // 0x22 '"'
+    {scancodes::K_3, 1}, // 0x23 '#'
+    {scancodes::K_4, 1}, // 0x24 '$'
+    {0xFF, 0}, // 0x25 '%'
+    {scancodes::K_7, 1}, // 0x26 '&'
+    {scancodes::K_QUOTE, 0}, // 0x27 "'"
+    {scancodes::K_9, 1}, // 0x28 '('
+    {scancodes::K_0, 1}, // 0x29 ')'
+    {scancodes::K_8, 1}, // 0x2A '*'
+    {scancodes::K_EQUALS, 1}, // 0x2B '+'
+    {scancodes::K_COMMA, 0}, // 0x2C ','
+    {scancodes::K_MINUS, 0}, // 0x2D '-'
+    {scancodes::K_PERIOD, 0}, // 0x2E '.'
+    {scancodes::K_SLASH, 0}, // 0x2F '/'
+    {scancodes::K_0, 0}, // 0x30 '0'
+    {scancodes::K_1, 0}, // 0x31 '1'
+    {scancodes::K_2, 0}, // 0x32 '2'
+    {scancodes::K_3, 0}, // 0x33 '3'
+    {scancodes::K_4, 0}, // 0x34 '4'
+    {scancodes::K_5, 0}, // 0x35 '5'
+    {scancodes::K_6, 0}, // 0x36 '6'
+    {scancodes::K_7, 0}, // 0x37 '7'
+    {scancodes::K_8, 0}, // 0x38 '8'
+    {scancodes::K_9, 0}, // 0x39 '9'
+    {scancodes::K_SEMICOLON, 1}, // 0x3A ':'
+    {scancodes::K_SEMICOLON, 0}, // 0x3B ';'
+    {scancodes::K_COMMA, 1}, // 0x3C '<'
+    {scancodes::K_EQUALS, 0}, // 0x3D '='
+    {scancodes::K_PERIOD, 1}, // 0x3E '>'
+    {scancodes::K_SLASH, 1}, // 0x3F '?'
+    {scancodes::K_2, 1}, // 0x40 '@'
+    {scancodes::K_A, 1}, // 0x41 'A'
+    {scancodes::K_B, 1}, // 0x42 'B'
+    {scancodes::K_C, 1}, // 0x43 'C'
+    {scancodes::K_D, 1}, // 0x44 'D'
+    {scancodes::K_E, 1}, // 0x45 'E'
+    {scancodes::K_F, 1}, // 0x46 'F'
+    {scancodes::K_G, 1}, // 0x47 'G'
+    {scancodes::K_H, 1}, // 0x48 'H'
+    {scancodes::K_I, 1}, // 0x49 'I'
+    {scancodes::K_J, 1}, // 0x4A 'J'
+    {scancodes::K_K, 1}, // 0x4B 'K'
+    {scancodes::K_L, 1}, // 0x4C 'L'
+    {scancodes::K_M, 1}, // 0x4D 'M'
+    {scancodes::K_N, 1}, // 0x4E 'N'
+    {scancodes::K_O, 1}, // 0x4F 'O'
+    {scancodes::K_P, 1}, // 0x50 'P'
+    {scancodes::K_Q, 1}, // 0x51 'Q'
+    {scancodes::K_R, 1}, // 0x52 'R'
+    {scancodes::K_S, 1}, // 0x53 'S'
+    {scancodes::K_T, 1}, // 0x54 'T'
+    {scancodes::K_U, 1}, // 0x55 'U'
+    {scancodes::K_V, 1}, // 0x56 'V'
+    {scancodes::K_W, 1}, // 0x57 'W'
+    {scancodes::K_X, 1}, // 0x58 'X'
+    {scancodes::K_Y, 1}, // 0x59 'Y'
+    {scancodes::K_Z, 1}, // 0x5A 'Z'
+    {scancodes::K_LEFTBRACKET, 0}, // 0x5B '['
+    {scancodes::K_BACKSLASH, 0}, // 0x5C '\\'
+    {scancodes::K_RIGHTBRACKET, 0}, // 0x5D ']'
+    {scancodes::K_6, 1}, // 0x5E '^'
+    {scancodes::K_MINUS, 1}, // 0x5F '_'
+    {scancodes::K_BACKQUOTE, 0}, // 0x60 '`'
+    {scancodes::K_A, 0}, // 0x61 'a'
+    {scancodes::K_B, 0}, // 0x62 'b'
+    {scancodes::K_C, 0}, // 0x63 'c'
+    {scancodes::K_D, 0}, // 0x64 'd'
+    {scancodes::K_E, 0}, // 0x65 'e'
+    {scancodes::K_F, 0}, // 0x66 'f'
+    {scancodes::K_G, 0}, // 0x67 'g'
+    {scancodes::K_H, 0}, // 0x68 'h'
+    {scancodes::K_I, 0}, // 0x69 'i'
+    {scancodes::K_J, 0}, // 0x6A 'j'
+    {scancodes::K_K, 0}, // 0x6B 'k'
+    {scancodes::K_L, 0}, // 0x6C 'l'
+    {scancodes::K_M, 0}, // 0x6D 'm'
+    {scancodes::K_N, 0}, // 0x6E 'n'
+    {scancodes::K_O, 0}, // 0x6F 'o'
+    {scancodes::K_P, 0}, // 0x70 'p'
+    {scancodes::K_Q, 0}, // 0x71 'q'
+    {scancodes::K_R, 0}, // 0x72 'r'
+    {scancodes::K_S, 0}, // 0x73 's'
+    {scancodes::K_T, 0}, // 0x74 't'
+    {scancodes::K_U, 0}, // 0x75 'u'
+    {scancodes::K_V, 0}, // 0x76 'v'
+    {scancodes::K_W, 0}, // 0x77 'w'
+    {scancodes::K_X, 0}, // 0x78 'x'
+    {scancodes::K_Y, 0}, // 0x79 'y'
+    {scancodes::K_Z, 0}, // 0x7A 'z'
+    {0xFF, 0}, // 0x7B '{'
+    {0xFF, 0}, // 0x7C '|'
+    {0xFF, 0}, // 0x7D '}'
+    {0xFF, 0}, // 0x7E '~'
+  };
   int result = 0;
   size_t i = 0;
   while (str[i] != '\0')
   {
-    char c = str[i];
+    unsigned char c = (unsigned char)str[i];
     scancodes::Key key;
     bool shift = false;
     switch (c)
@@ -318,323 +416,17 @@ int PS2Keyboard::type(const char *str)
     case '\n':
       key = scancodes::Key::K_RETURN;
       break;
-    case ' ':
-      key = scancodes::Key::K_SPACE;
-      break;
-    case '!':
-      shift = true;
-      key = scancodes::Key::K_1;
-      break;
-    case '\"':
-      shift = true;
-      key = scancodes::Key::K_QUOTE;
-      break;
-    case '#':
-      shift = true;
-      key = scancodes::Key::K_3;
-      break;
-    case '$':
-      shift = true;
-      key = scancodes::Key::K_4;
-      break;
-    case '&':
-      shift = true;
-      key = scancodes::Key::K_7;
-      break;
-    case '\'':
-      key = scancodes::Key::K_QUOTE;
-      break;
-    case '(':
-      shift = true;
-      key = scancodes::Key::K_9;
-      break;
-    case ')':
-      shift = true;
-      key = scancodes::Key::K_0;
-      break;
-    case '*':
-      shift = true;
-      key = scancodes::Key::K_8;
-      break;
-    case '+':
-      shift = true;
-      key = scancodes::Key::K_EQUALS;
-      break;
-    case ',':
-      key = scancodes::Key::K_COMMA;
-      break;
-    case '-':
-      key = scancodes::Key::K_MINUS;
-      break;
-    case '.':
-      key = scancodes::Key::K_PERIOD;
-      break;
-    case '/':
-      key = scancodes::Key::K_SLASH;
-      break;
-    case '0':
-      key = scancodes::Key::K_0;
-      break;
-    case '1':
-      key = scancodes::Key::K_1;
-      break;
-    case '2':
-      key = scancodes::Key::K_2;
-      break;
-    case '3':
-      key = scancodes::Key::K_3;
-      break;
-    case '4':
-      key = scancodes::Key::K_4;
-      break;
-    case '5':
-      key = scancodes::Key::K_5;
-      break;
-    case '6':
-      key = scancodes::Key::K_6;
-      break;
-    case '7':
-      key = scancodes::Key::K_7;
-      break;
-    case '8':
-      key = scancodes::Key::K_8;
-      break;
-    case '9':
-      key = scancodes::Key::K_9;
-      break;
-    case ':':
-      shift = true;
-      key = scancodes::Key::K_SEMICOLON;
-      break;
-    case ';':
-      key = scancodes::Key::K_SEMICOLON;
-      break;
-    case '<':
-      shift = true;
-      key = scancodes::Key::K_COMMA;
-      break;
-    case '=':
-      key = scancodes::Key::K_EQUALS;
-      break;
-    case '>':
-      shift = true;
-      key = scancodes::Key::K_PERIOD;
-      break;
-    case '\?':
-      shift = true;
-      key = scancodes::Key::K_SLASH;
-      break;
-    case '@':
-      shift = true;
-      key = scancodes::Key::K_2;
-      break;
-    case '[':
-      key = scancodes::Key::K_LEFTBRACKET;
-      break;
-    case '\\':
-      key = scancodes::Key::K_BACKSLASH;
-      break;
-    case ']':
-      key = scancodes::Key::K_RIGHTBRACKET;
-      break;
-    case '^':
-      shift = true;
-      key = scancodes::Key::K_6;
-      break;
-    case '_':
-      shift = true;
-      key = scancodes::Key::K_MINUS;
-      break;
-    case '`':
-      key = scancodes::Key::K_BACKQUOTE;
-      break;
-    case 'a':
-      key = scancodes::Key::K_A;
-      break;
-    case 'b':
-      key = scancodes::Key::K_B;
-      break;
-    case 'c':
-      key = scancodes::Key::K_C;
-      break;
-    case 'd':
-      key = scancodes::Key::K_D;
-      break;
-    case 'e':
-      key = scancodes::Key::K_E;
-      break;
-    case 'f':
-      key = scancodes::Key::K_F;
-      break;
-    case 'g':
-      key = scancodes::Key::K_G;
-      break;
-    case 'h':
-      key = scancodes::Key::K_H;
-      break;
-    case 'i':
-      key = scancodes::Key::K_I;
-      break;
-    case 'j':
-      key = scancodes::Key::K_J;
-      break;
-    case 'k':
-      key = scancodes::Key::K_K;
-      break;
-    case 'l':
-      key = scancodes::Key::K_L;
-      break;
-    case 'm':
-      key = scancodes::Key::K_M;
-      break;
-    case 'n':
-      key = scancodes::Key::K_N;
-      break;
-    case 'o':
-      key = scancodes::Key::K_O;
-      break;
-    case 'p':
-      key = scancodes::Key::K_P;
-      break;
-    case 'q':
-      key = scancodes::Key::K_Q;
-      break;
-    case 'r':
-      key = scancodes::Key::K_R;
-      break;
-    case 's':
-      key = scancodes::Key::K_S;
-      break;
-    case 't':
-      key = scancodes::Key::K_T;
-      break;
-    case 'u':
-      key = scancodes::Key::K_U;
-      break;
-    case 'v':
-      key = scancodes::Key::K_V;
-      break;
-    case 'w':
-      key = scancodes::Key::K_W;
-      break;
-    case 'x':
-      key = scancodes::Key::K_X;
-      break;
-    case 'y':
-      key = scancodes::Key::K_Y;
-      break;
-    case 'z':
-      key = scancodes::Key::K_Z;
-      break;
-    case 'A':
-      shift = true;
-      key = scancodes::Key::K_A;
-      break;
-    case 'B':
-      shift = true;
-      key = scancodes::Key::K_B;
-      break;
-    case 'C':
-      shift = true;
-      key = scancodes::Key::K_C;
-      break;
-    case 'D':
-      shift = true;
-      key = scancodes::Key::K_D;
-      break;
-    case 'E':
-      shift = true;
-      key = scancodes::Key::K_E;
-      break;
-    case 'F':
-      shift = true;
-      key = scancodes::Key::K_F;
-      break;
-    case 'G':
-      shift = true;
-      key = scancodes::Key::K_G;
-      break;
-    case 'H':
-      shift = true;
-      key = scancodes::Key::K_H;
-      break;
-    case 'I':
-      shift = true;
-      key = scancodes::Key::K_I;
-      break;
-    case 'J':
-      shift = true;
-      key = scancodes::Key::K_J;
-      break;
-    case 'K':
-      shift = true;
-      key = scancodes::Key::K_K;
-      break;
-    case 'L':
-      shift = true;
-      key = scancodes::Key::K_L;
-      break;
-    case 'M':
-      shift = true;
-      key = scancodes::Key::K_M;
-      break;
-    case 'N':
-      shift = true;
-      key = scancodes::Key::K_N;
-      break;
-    case 'O':
-      shift = true;
-      key = scancodes::Key::K_O;
-      break;
-    case 'P':
-      shift = true;
-      key = scancodes::Key::K_P;
-      break;
-    case 'Q':
-      shift = true;
-      key = scancodes::Key::K_Q;
-      break;
-    case 'R':
-      shift = true;
-      key = scancodes::Key::K_R;
-      break;
-    case 'S':
-      shift = true;
-      key = scancodes::Key::K_S;
-      break;
-    case 'T':
-      shift = true;
-      key = scancodes::Key::K_T;
-      break;
-    case 'U':
-      shift = true;
-      key = scancodes::Key::K_U;
-      break;
-    case 'V':
-      shift = true;
-      key = scancodes::Key::K_V;
-      break;
-    case 'W':
-      shift = true;
-      key = scancodes::Key::K_W;
-      break;
-    case 'X':
-      shift = true;
-      key = scancodes::Key::K_X;
-      break;
-    case 'Y':
-      shift = true;
-      key = scancodes::Key::K_Y;
-      break;
-    case 'Z':
-      shift = true;
-      key = scancodes::Key::K_Z;
-      break;
-
     default:
-      i++;
-      continue;
+    {
+      if (c < 0x20 || c > 0x7E || kCharMap[c - 0x20].key == 0xFF)
+      {
+        i++;
+        continue;
+      }
+      key = (scancodes::Key)kCharMap[c - 0x20].key;
+      shift = kCharMap[c - 0x20].shift != 0;
       break;
+    }
     }
     if (shift)
     {

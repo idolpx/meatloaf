@@ -122,8 +122,10 @@ int audiogenic_describe(int row)
 
 	b = readttbyte(blk[row]->p2 + (258 * 8), lp, sp, tp, en);
 	if (b != -1) { /* (luigi) */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Trailer byte (not broken) : $%02X", b);
 		strcat(info, lin);
+#endif
 	}
 
 	/* extract data and test checksum... */

@@ -166,6 +166,13 @@ private:
     void fsop(unsigned char comnd);
 
     /**
+     * @brief create the protocol for the prefix and payload, without opening it
+     * @param channel_data receives the protocol
+     * @return true if the URL has a protocol
+     */
+    bool create_protocol(NetworkData &channel_data);
+
+    /**
      * @brief called to open a connection to a protocol
      */
     void iec_open();
@@ -213,7 +220,7 @@ private:
      */
     struct _iecStatus
     {
-        int8_t error;
+        uint8_t error;
         uint8_t cmd;
         std::string msg;
         bool connected;

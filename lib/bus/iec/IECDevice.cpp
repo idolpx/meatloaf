@@ -30,6 +30,7 @@ IECDevice::IECDevice(uint8_t devnr)
   m_devnr      = devnr; 
   m_handler    = NULL;
   m_isActive   = true;
+  m_rawFilenameOpen = false;
   m_flEnabled  = 0;
   m_flFlags    = 0;
   m_flProtocol = IEC_FL_PROT_NONE;

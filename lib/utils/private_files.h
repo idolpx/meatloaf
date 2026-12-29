@@ -41,5 +41,9 @@ bool isPrivateKeyFolder(const std::string &path);
 // True when removing or moving the folder at path would take a private key file with it.
 bool folderHoldsPrivateKey(const std::string &path);
 
+// True when renaming the folder at from to to would put one of its files where a
+// private key file lives ("/x" holding "adbkey", renamed to "/.sys").
+bool folderMovePlantsPrivateKey(const std::string &from, const std::string &to);
+
 // fopen(), refusing a private key file with EACCES.
 FILE *fopenUnlessPrivate(const char *path, const char *mode);

@@ -45,3 +45,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     -Wno-implicit-fallthrough
     -Wno-unused-function
 )
+
+# Size: build the vendored library for size. The firmware sdkconfig selects
+# CONFIG_COMPILER_OPTIMIZATION_DEBUG, so debug and release builds compile
+# liblzma with -Og; -Os overrides it per target (see compile_commands.json).
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

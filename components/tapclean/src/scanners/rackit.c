@@ -418,11 +418,13 @@ int rackit_describe (int row)
 	sp = ft[THISLOADER].sp;
 	lp = ft[THISLOADER].lp;
 
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Pilot : $%02X, Sync : $%02X, Endianness : %s",
 		ft[THISLOADER].pv,
 		ft[THISLOADER].sv,
 		ENDIANNESS_TO_STRING(en));
 	strcat(info, lin);
+#endif
 
 	/* Set read pointer to the beginning of the payload */
 	s = blk[row]->p2;
@@ -437,12 +439,18 @@ int rackit_describe (int row)
 
 		xor = hd[XOROFFSET];
 
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Header Size : %d bytes", HEADERSIZE);
 		strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Block Number : $%02X", hd[BLKNUMOFFSET]);
 		strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - XOR cypher value : $%02X", xor);
 		strcat(info, lin);
+#endif
 
 		/* Extract load and end locations */
 		blk[row]->cs = hd[LOADOFFSETL] + (hd[LOADOFFSETH] << 8);
@@ -495,8 +503,10 @@ int rackit_describe (int row)
 				rd_err++;
 
 				/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 				strcat(info, lin);
+#endif
 			}
 		}
 
@@ -505,8 +515,10 @@ int rackit_describe (int row)
 			unsigned int exe_address;
 
 			exe_address = (unsigned int) blk[row]->dd[0] | (((unsigned int) blk[row]->dd[1]) << 8);
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Exe Address : $%04X", exe_address);
 			strcat(info, lin);
+#endif
 		}
 
 		blk[row]->cs_exp = cb & 0xFF;
@@ -519,10 +531,14 @@ int rackit_describe (int row)
 		for (i = 0; i < HEADERSIZEV1; i++)
 			hd[i] = readttbyte(s + i * BITSINABYTE, lp, sp, tp, en);
 
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Header Size : %d bytes", HEADERSIZEV1);
 		strcat(info, lin);
+#endif
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Block Number : $%02X", hd[BLKNUMOFFSETV1]);
 		strcat(info, lin);
+#endif
 
 		/* Extract load and end locations */
 		blk[row]->cs = hd[LOADOFFSETLV1] + (hd[LOADOFFSETHV1] << 8);
@@ -574,8 +590,10 @@ int rackit_describe (int row)
 				rd_err++;
 
 				/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 				strcat(info, lin);
+#endif
 			}
 		}
 
@@ -584,8 +602,10 @@ int rackit_describe (int row)
 			unsigned int exe_address;
 
 			exe_address = (unsigned int) blk[row]->dd[0] | (((unsigned int) blk[row]->dd[1]) << 8);
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Exe Address : $%04X", exe_address);
 			strcat(info, lin);
+#endif
 		}
 
 		blk[row]->cs_exp = cb & 0xFF;

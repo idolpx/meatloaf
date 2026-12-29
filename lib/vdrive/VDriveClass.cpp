@@ -235,7 +235,7 @@ int VDrive::getFileNumBlocks(const char *name, bool convertNameToPETSCII)
 }
 
 
-bool VDrive::openFile(uint8_t channel, const char *name, int nameLen, bool convertNameToPETSCII)
+bool VDrive::openFile(uint8_t channel, const char *name, int nameLen, bool convertNameToPETSCII, bool rawName)
 {
   bool res = false;
 
@@ -246,7 +246,9 @@ bool VDrive::openFile(uint8_t channel, const char *name, int nameLen, bool conve
 
   if( nameLen<0 ) nameLen = strlen(name);
 
-  if( convertNameToPETSCII )
+  if( rawName )
+    res = vdrive_iec_open_raw(m_drive, (uint8_t *) name, (unsigned int) nameLen, channel)==0;
+  else if( convertNameToPETSCII )
     {
       char *pname = lib_strdup(name);
       charset_petconvstring((uint8_t *)pname, CONVERT_TO_PETSCII);

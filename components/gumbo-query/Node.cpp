@@ -67,7 +67,7 @@ CNode CNode::childAt(size_t i)
 	return CNode((GumboNode*) mpNode->v.element.children.data[i]);
 }
 
-std::string CNode::attribute(std::string key)
+std::string CNode::attribute(const std::string& key)
 {
 	if (mpNode->type != GUMBO_NODE_ELEMENT)
 	{
@@ -159,7 +159,7 @@ std::string CNode::tag()
 	return gumbo_normalized_tagname(mpNode->v.element.tag);
 }
 
-CSelection CNode::find(std::string aSelector)
+CSelection CNode::find(const std::string& aSelector)
 {
 	CSelection c(mpNode);
 	return c.find(aSelector);

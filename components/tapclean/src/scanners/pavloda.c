@@ -333,8 +333,10 @@ int pav_describe(int row)
       rd_err++;
 
       /* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
       sprintf(lin, "\n - Read Error on checkbyte @$%X", s + off);
       strcat(info, lin);
+#endif
    }
 
    blk[row]->cs_exp= cb;

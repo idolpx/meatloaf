@@ -412,8 +412,8 @@ static int iec_open_write(vdrive_t *vdrive, unsigned int secondary,
  * directory slot.
  */
 
-int vdrive_iec_open(vdrive_t *vdrive, const uint8_t *name, unsigned int length,
-                    unsigned int secondary, cbmdos_cmd_parse_t *cmd_parse_ext)
+static int vdrive_iec_open_internal(vdrive_t *vdrive, const uint8_t *name, unsigned int length,
+                    unsigned int secondary, cbmdos_cmd_parse_t *cmd_parse_ext, int raw_name)
 {
     bufferinfo_t *p = &(vdrive->buffers[secondary]);
     uint8_t *slot; /* Current directory entry */
@@ -421,6 +421,8 @@ int vdrive_iec_open(vdrive_t *vdrive, const uint8_t *name, unsigned int length,
     unsigned int opentype;
     cbmdos_cmd_parse_plus_t cmd_parse_stat;
     cbmdos_cmd_parse_plus_t *cmd_parse = &cmd_parse_stat;
+
+    memset(&cmd_parse_stat, 0, sizeof(cmd_parse_stat));
 
     /* 1541 ignores one CR at end of file name if file name is longer than one character */
     if( VDRIVE_IS_1541(vdrive) && length>1 && name[length-1]==13 ) length--;
@@ -501,7 +503,23 @@ int vdrive_iec_open(vdrive_t *vdrive, const uint8_t *name, unsigned int length,
     cmd_parse->mode = 2;
     cmd_parse->drive = -1;
 
-    if (cmd_parse_ext == NULL) {
+    if (raw_name) {
+        if (name == NULL || length == 0) {
+            vdrive_command_set_error(vdrive, CBMDOS_IPE_NO_NAME, 0, 0);
+            status = SERIAL_ERROR;
+            goto out;
+        }
+        cmd_parse->full = (uint8_t *)name;
+        cmd_parse->fulllength = length;
+        cmd_parse->secondary = secondary;
+        cmd_parse->filelength = (length > CBMDOS_SLOT_NAME_LENGTH)
+                              ? CBMDOS_SLOT_NAME_LENGTH : length;
+        cmd_parse->file = lib_calloc(1, cmd_parse->filelength + 1);
+        memcpy(cmd_parse->file, name, cmd_parse->filelength);
+        cmd_parse->file[cmd_parse->filelength] = 0;
+        cmd_parse->filetype = (secondary < 2) ? CBMDOS_FT_PRG : 0;
+        cmd_parse->readmode = (secondary == 1) ? CBMDOS_FAM_WRITE : CBMDOS_FAM_READ;
+    } else if (cmd_parse_ext == NULL) {
         cmd_parse->full = (uint8_t *)name;
         cmd_parse->fulllength = length;
         cmd_parse->secondary = secondary;
@@ -747,6 +765,18 @@ out:
     }
 
     return status;
+}
+
+int vdrive_iec_open(vdrive_t *vdrive, const uint8_t *name, unsigned int length,
+                    unsigned int secondary, cbmdos_cmd_parse_t *cmd_parse_ext)
+{
+    return vdrive_iec_open_internal(vdrive, name, length, secondary, cmd_parse_ext, 0);
+}
+
+int vdrive_iec_open_raw(vdrive_t *vdrive, const uint8_t *name, unsigned int length,
+                        unsigned int secondary)
+{
+    return vdrive_iec_open_internal(vdrive, name, length, secondary, NULL, 1);
 }
 
 /* ------------------------------------------------------------------------- */

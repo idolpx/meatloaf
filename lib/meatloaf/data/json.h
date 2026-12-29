@@ -23,20 +23,14 @@
 #ifndef MEATLOAF_DATA_JSON
 #define MEATLOAF_DATA_JSON
 
-#include <cstdlib>
 #include <string>
 #include <vector>
-// This build has no -DNDEBUG, so nlohmann's default JSON_ASSERT -> assert()
-// pulls __PRETTY_FUNCTION__ strings into .flash.rodata. Keep the abort on a
-// failed invariant, without the assert text.
-#ifndef JSON_ASSERT
-#define JSON_ASSERT(x) do { if (!(x)) std::abort(); } while (0)
-#endif
-#include <json.hpp>
+#include "mlConfig.h"
 #include "meatloaf.h"
 #include "utils.h"
 
-using json = nlohmann::json;
+// Use the shared psram_json type so the device links one nlohmann instantiation.
+using json = psram_json;
 
 /********************************************************
  * MStream I

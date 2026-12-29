@@ -1,6 +1,8 @@
 #include <unity.h>
 #include <random>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include "media/disk/d64.h"
 #include "media/disk/d71.h"
@@ -40,7 +42,7 @@ void tearDown(void)
     static const char* kFormatPrefixes[] = {
         "build_geom_", "build_t0_", "build_t0g_", "build_t1_",
         "build_t2a_", "build_t2b_", "build_t2c_", "build_t2d_",
-        "build_t2e_", "build_t2f_", "build_t2g_", "build_t2h_", "build_t2i_", "build_t2j_", "build_t2k_",
+        "build_t2e_", "build_t2f_", "build_t2g_", "build_t2h_", "build_t2i_", "build_t2j_", "build_t2k_", "build_t2l_",
         "build_t3_",
     };
     for (const char* prefix : kFormatPrefixes)
@@ -129,6 +131,25 @@ void test_engine_constructs_with_expected_geometry(void)
     // Close the underlying file before removing it - on Windows an open
     // handle (still held via src's shared_ptr) blocks remove().
     src->close();
+    remove(path);
+}
+
+// Sectors count from 0, so one numbered as high as the track's sector count is
+// not on it. It used to pass and reach the first sector of the next track.
+void test_sector_past_the_end_of_a_track_is_refused(void)
+{
+    const char* path = "build_sector_range.d64";
+    const FormatFixture& f = all_formats()[0]; // d64
+    remove(path);
+    {
+        auto src = std::make_shared<FileContainerStream>(path, f.size);
+        auto image = f.make(src);
+
+        TEST_ASSERT_EQUAL_INT(20 * 256, image->sectorByteOffset(1, 20));
+        TEST_ASSERT_EQUAL_INT(-1, image->sectorByteOffset(1, 21));
+        TEST_ASSERT_TRUE(image->seekSector((uint8_t)18, (uint8_t)18));
+        TEST_ASSERT_FALSE(image->seekSector((uint8_t)18, (uint8_t)19));
+    }
     remove(path);
 }
 
@@ -893,6 +914,12 @@ static bool open_and_save(const FormatFixture& f,
     return save_file(*image, name, data);
 }
 
+static std::string file_bytes(const std::string& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
 // Opens an existing image and deletes one file from it, the same way
 // D64MFile::remove() does: resolvePath() to position on the directory entry,
 // then scratchEntry() to free the chain and blank the slot.
@@ -976,6 +1003,61 @@ void test_tier2_multiblock_crossing_tracks(void)
         assert_image_sound(f, path, "after multi-track write");
         remove(path.c_str());
     }
+}
+
+// writeEntry() is protected, and no drive command uses it yet.
+struct EntryAccess : public D64MStream
+{
+    static bool read(D64MStream& image, uint16_t index)
+    {
+        return (image.*(&EntryAccess::readEntry))(index);
+    }
+    static bool write(D64MStream& image, uint16_t index)
+    {
+        return (image.*(&EntryAccess::writeEntry))(index);
+    }
+};
+
+void test_tier2_write_entry_changes_only_that_entry(void)
+{
+    const FormatFixture& f = current_format();
+    std::string path = std::string("build_t2l_") + f.name + "." + f.ext;
+    remove(path.c_str());
+    {
+        auto src = std::make_shared<FileContainerStream>(path, f.size);
+        auto image = f.make(src);
+        TEST_ASSERT_TRUE(image->formatImage("testdisk", "01"));
+    }
+    // Nine files, so that the last entry is in a second directory sector
+    std::vector<uint8_t> payload(100, 0x5A);
+    for (int n = 1; n <= 9; n++)
+    {
+        auto image = f.make(std::make_shared<FileContainerStream>(path));
+        TEST_ASSERT_TRUE(save_file(*image, "slot" + std::to_string(n), payload));
+    }
+
+    std::string expected = file_bytes(path);
+    for (int index : {1, 2, 8, 9, 0, 17})
+    {
+        char msg[64];
+        snprintf(msg, sizeof(msg), "%s: entry %d", f.name, index);
+        const bool exists = index >= 1 && index <= 9;
+        {
+            auto image = f.make(std::make_shared<FileContainerStream>(path));
+            image->mode = std::ios_base::in | std::ios_base::out;
+            TEST_ASSERT_TRUE_MESSAGE(EntryAccess::read(*image, exists ? index : 1), msg);
+            image->entry.filename[0] = 'X';
+            TEST_ASSERT_EQUAL_MESSAGE(exists, EntryAccess::write(*image, index), msg);
+        }
+        if (exists)
+        {
+            size_t at = expected.find("SLOT" + std::to_string(index) + "\xA0");
+            TEST_ASSERT_TRUE_MESSAGE(at != std::string::npos, msg);
+            expected[at] = 'X';
+        }
+        TEST_ASSERT_TRUE_MESSAGE(file_bytes(path) == expected, msg);
+    }
+    remove(path.c_str());
 }
 
 void test_tier2_disk_full_rolls_back(void)
@@ -2779,6 +2861,45 @@ static bool make_two_file_image(const FormatFixture& f, const std::string& path)
     return open_and_save(f, path, "alpha", a) && open_and_save(f, path, "beta", b);
 }
 
+// A damaged file whose last block links back to its first must still end,
+// whatever block count its directory entry gives.
+void test_looped_block_chain_ends(void)
+{
+    const char* path = "build_looped_chain.d64";
+    const FormatFixture& f = all_formats()[0]; // d64
+    TEST_ASSERT_TRUE(make_two_file_image(f, path));
+
+    std::string raw;
+    TEST_ASSERT_TRUE(c1541_read_raw_file(path, raw));
+    long at = dir_entry_type_offset(raw, "BETA"); // 2 blocks
+    TEST_ASSERT_TRUE(at >= 0);
+
+    uint8_t first_t = raw[at + 1], first_s = raw[at + 2];
+    auto off = [](uint8_t t, uint8_t s) { return ((t - 1) * 21 + s) * 256; }; // tracks 1 to 17
+    TEST_ASSERT_TRUE(first_t <= 17);
+    int first = off(first_t, first_s);
+    int last = off(raw[first], raw[first + 1]);
+    raw[last] = (char) first_t;
+    raw[last + 1] = (char) first_s;
+
+    for (int blocks : { 0, 1, 2, 9 })
+    {
+        raw[at + 28] = (char) blocks;
+        TEST_ASSERT_TRUE(write_raw_file(path, raw));
+
+        auto image = f.make(std::make_shared<FileContainerStream>(path));
+        image->mode = std::ios_base::in;
+        TEST_ASSERT_TRUE(image->seekPath("beta"));
+
+        uint8_t buf[256];
+        int reads = 0;
+        while (reads < 1000 && image->read(buf, sizeof(buf)) > 0)
+            reads++;
+        TEST_ASSERT_TRUE_MESSAGE(reads < 1000, "a looped chain never ended");
+    }
+    remove(path);
+}
+
 // On a consistent image validate changes nothing at all - every byte the same.
 // The rebuild clears the BAM and reallocates what the directory reaches, so a
 // single block it forgets, or one it reserves that format did not, shows here.
@@ -3067,6 +3188,8 @@ void process()
     UNITY_BEGIN();
     RUN_TEST(test_file_container_stream_roundtrip);
     RUN_TEST(test_engine_constructs_with_expected_geometry);
+    RUN_TEST(test_sector_past_the_end_of_a_track_is_refused);
+    RUN_TEST(test_looped_block_chain_ends);
     RUN_TEST(test_default_image_sizes);
     RUN_TEST(test_format_image_creates_sized_image);
     RUN_TEST(test_c1541_validates_our_formatted_image);
@@ -3113,6 +3236,7 @@ void process()
         RUN_TEST(test_tier0_declared_size_matches_geometry);
         RUN_TEST(test_tier1_single_file_write);
         RUN_TEST(test_tier2_multiblock_crossing_tracks);
+        RUN_TEST(test_tier2_write_entry_changes_only_that_entry);
         RUN_TEST(test_tier2_disk_full_rolls_back);
         RUN_TEST(test_tier2_directory_extension);
         RUN_TEST(test_tier2_overwrite_reuses_slot);

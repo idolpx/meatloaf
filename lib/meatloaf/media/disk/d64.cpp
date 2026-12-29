@@ -84,7 +84,7 @@ int32_t D64MStream::linearBlock(uint8_t track, uint8_t sector)
         return -1;
 
     // Is this a valid sector?
-    if (sector > getSectorCount(track))
+    if (sector >= getSectorCount(track))
         return -1;
 
     if (dos_version != 0xFF) track--; // D9060/D9090: Track 1 is at index 0, not 1
@@ -114,7 +114,7 @@ bool D64MStream::seekSector(uint8_t track, uint8_t sector, uint8_t offset)
 
     // Is this a valid sector?
     c = getSectorCount(track);
-    if (sector > c)
+    if (sector >= c)
     {
         Debug_printv("Invalid Sector: sector[%d] sectorsPerTrack[%d]", sector, c);
         return false;
@@ -703,6 +703,13 @@ bool D64MStream::seekEntry( std::string filename )
         uint16_t index = 1;
         mstr::replaceAll(filename, "\\", "/");
         bool wildcard = (mstr::contains(filename, "*") || mstr::contains(filename, "?"));
+        // "*" (a pattern of wildcards only) is the "first program" of LOAD"*":
+        // the 1541 opens a LOAD as a PRG file, so it skips the entries of the
+        // other types. Directory art often starts with USR or SEQ separators
+        // (often pointing to the directory track) that must not be loaded. A
+        // pattern with real name characters ("GAM*") is left alone.
+        bool first_program = wildcard &&
+                             filename.find_first_not_of("*?") == std::string::npos;
         while (seekEntry(index))
         {
             if (entry.file_type == 0x00) // Skip deleted/never-used entries
@@ -711,7 +718,13 @@ bool D64MStream::seekEntry( std::string filename )
                 continue;
             }
 
-            if (wildcard && !(entry.file_type & 0b00000111)) // Skip non-PRG files
+            if (wildcard && !(entry.file_type & 0b00000111)) // Skip DEL entries
+            {
+                index++;
+                continue;
+            }
+
+            if (first_program && (entry.file_type & 0b00000111) != 0x02) // only PRG
             {
                 index++;
                 continue;
@@ -792,6 +805,10 @@ bool D64MStream::seekEntry( uint16_t index )
             next_track = entry.next_track;
             next_sector = entry.next_sector;
 
+            // The directory ends before the requested entry
+            if (next_track == 0 && sectorOffset > 0)
+                return false;
+
             //Debug_printv("sectorOffset[%d] -> track[%d] sector[%d]", sectorOffset, track, sector);
 
         } while (sectorOffset-- > 0);
@@ -850,10 +867,19 @@ bool D64MStream::readEntry( uint16_t index ) {
     return seekEntry(index);
 }
 bool D64MStream::writeEntry( uint16_t index) {
-    if ( seekEntry(index - 1) ) {
-        return writeContainer((uint8_t*)&entry, sizeof(entry));
-    }
-    return false;
+    // seekEntry() reads the slot into entry, so keep the new one. The first two
+    // bytes of a sector link to the next one: those stay as they are on the disk.
+    Entry updated = entry;
+    resetEntryCounter();
+    if ( !seekEntry(index) )
+        return false;
+    updated.next_track = entry.next_track;
+    updated.next_sector = entry.next_sector;
+    entry = updated;
+
+    if ( !seekSector(track, sector, ((index - 1) % 8) * sizeof(entry)) )
+        return false;
+    return writeContainer((uint8_t*)&entry, sizeof(entry)) == sizeof(entry);
 }
 
 // --- Streamed new-file write (SAVE into the image) ---------------------
@@ -1952,13 +1978,11 @@ bool D64MStream::seek(uint32_t offset)
     uint8_t s = entry.start_sector;
     uint32_t remaining = offset;
 
-    // Walk the chain from the file's first block. Bounded by the size of the
-    // image, so a corrupt link cannot spin forever on the IEC task. Not by the
-    // entry's block count: that can be too small (0 or 1 on disks with a
-    // decorated listing), and a 1541 only follows the links.
-    uint32_t guard = containerStream->size() / block_size;
-    if ( guard == 0 )
-        guard = 10000;      // size not known
+    // Walk the chain from the file's first block. Bounded by the chain end,
+    // not the directory block count (which can be wrong, e.g. too low on
+    // Bitfire disks); the fixed guard stops a corrupt link from spinning
+    // forever on the IEC task.
+    uint32_t guard = 10000;
     while ( remaining >= data_per_block )
     {
         if ( !seekSector( t, s ) )
@@ -2041,23 +2065,15 @@ uint32_t D64MStream::readFile(uint8_t *buf, uint32_t size)
             // so data = bytes 2..next_sector = next_sector-1 data bytes). Match seekFileSize().
             uint32_t lastBlockBytes = (next_sector > 1) ? (uint32_t)(next_sector - 1) : 0;
 
-            // Adjust _size to reflect actual file size based on last block byte count
-            if ( available() > lastBlockBytes )
-            {
-                _size = _position + lastBlockBytes;
-                //Debug_printv("End of file reached, adjusting size to [%lu] available[%lu]", _size, available());
-            }
-            else if ( available() == 0 )
-            {
-                _size += lastBlockBytes;
-                //Debug_printv("End of file reached with 0 available bytes, adjusting size to [%lu]", _size);
-            }
+            // The chain end is the true size; replace the directory estimate
+            // (it can be too high or too low).
+            _size = _position + lastBlockBytes;
         }
-        else if ( available() == 0 )
+        else if ( _size < _position + (block_size - 2) )
         {
-            // Not end of file, _size should be at least the current position + bytes available in this block
-            _size += (block_size - 2);
-            //Debug_printv("Adjusting size to [%lu] available[%lu]", _size, available());
+            // The chain continues past the estimate: keep _size at least to
+            // the end of this block so available()/eos()/progress stay sane.
+            _size = _position + (block_size - 2);
         }
     }
 
@@ -2065,11 +2081,18 @@ uint32_t D64MStream::readFile(uint8_t *buf, uint32_t size)
 
     if (size > 0)
     {
-        if (size > available())
-            size = available();
-        
+        // The chain bounds the read, not the estimate: in the last block the
+        // sector byte is the last used byte index (so data ends at next_sector
+        // + 1), which also holds when seek() landed inside the last block.
+        uint32_t limit = (next_track == 0) ? ((uint32_t) next_sector + 1) : (uint32_t) block_size;
+        if (sector_offset >= limit)
+            return 0;
+        if (size > limit - sector_offset)
+            size = limit - sector_offset;
+
         // Only read up to the bytes remaining in this sector
-        size = std::min(size, (uint32_t) (block_size - sector_offset % block_size));
+        if (size > (uint32_t) (block_size - sector_offset % block_size))
+            size = (uint32_t) (block_size - sector_offset % block_size);
 
         bytesRead += readContainer(buf, size);
         sector_offset += bytesRead;
@@ -2385,15 +2408,18 @@ bool D64MStream::seekPath(std::string path)
         // Calculate file size
         uint8_t t = entry.start_track;
         uint8_t s = entry.start_sector;
-        //if (containerStream && containerStream->isNetwork()) {
-            // For network streams, skip the expensive block-chain walk (hundreds of RPCs).
-            // entry.blocks * (block_size-2) always >= actual byte size, so the chain-end
-            // marker (track=0) fires before _size is reached — safe upper bound.
+        // A protected disk can have a wrong block count in the directory entry
+        // (Bitfire demos use 1 block for a 10-block boot file). CBM DOS reads
+        // until the sector chain ends, so the count is only an estimate: keep
+        // the fast size for the initial report, and let read() follow the chain
+        // past it (sizeIsEstimate() makes read() skip its _size cap; readFile()
+        // sets the exact size at the chain end). A zero count has no usable
+        // estimate, so walk the chain for that case (boot programs that
+        // checksum the exact file length). An empty file (t == 0) stays size 0.
+        if ( entry.blocks == 0 && t != 0 )
+            _size = seekFileSize(t, s);
+        else
             _size = (uint32_t)entry.blocks * (block_size - 2);
-            //Debug_printv("Network stream: using blocks[%d] → size[%lu]", entry.blocks, _size);
-        //} else {
-        //    _size = seekFileSize(t, s);
-        //}
 
         // Set position to beginning of file
         bool r = seekSector(t, s);

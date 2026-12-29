@@ -136,6 +136,10 @@ class IECDevice
   // which is not efficient.
   // it is highly recommended to override this function in devices supporting JiffyDos or DolphinDos.
   virtual uint8_t read(uint8_t *buffer, uint8_t bufferSize);
+
+  // True when the last open() failed, so a read returning 0 means "not
+  // found" rather than an empty file.
+  virtual bool openFailed() const { return false; }
 #endif
 
 #ifdef IEC_SUPPORT_SECTOROPS
@@ -168,6 +172,19 @@ class IECDevice
   // between two readers -- a loader samples it once and waits for a different
   // value.
   virtual uint32_t mediaGeneration() { return 0; }
+#if defined(IEC_FP_KRILL)
+  // Krill's drvchkme M-E program flips drive RAM $0300 and reads it back
+  // with M-R; emulate that RAM change without running 6502 code.
+  virtual bool krillDriveCheck() { return false; }
+  // The installer's buggy-1541 probe runs an M-E program that leaves $0300
+  // positive on real hardware (bit 7 clear).
+  virtual bool krillDriveCheckProbe() { return false; }
+#endif
+#if defined(IEC_FP_TRANSWARP)
+  // Transwarp's installer reads drive RAM $0159 (its copy of the directory
+  // entry's type bytes) with M-R and continues only when it sees "TW".
+  virtual void transwarpSetSignature(bool present) {}
+#endif
 #endif
 #endif
 
@@ -186,6 +203,10 @@ class IECDevice
 
  protected:
   bool       m_isActive;
+  // Set by a fast loader (Krill) before queueing an OPEN whose name is a raw
+  // directory name, not a CBM DOS OPEN spec. Cleared by IECFileDevice after
+  // the OPEN is processed.
+  bool       m_rawFilenameOpen;
   uint8_t    m_devnr;
   uint32_t   m_flEnabled;  // bit-mask for which fast-loaders are enabled (IEC_FP_* in IECConfig.h)
   uint32_t   m_flFlags;    // internal fast-loader flags

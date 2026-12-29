@@ -804,6 +804,20 @@ void iecFuji::wifi_basic()
         }
         answer(WIFI_OK, networks[n - 1]);
     }
+    else if (command == "mac")
+    {
+        // The station MAC, which a router lists the board by. It's read from
+        // the chip, so it answers whether WiFi is on, off or disconnected.
+        // Lowercase hex: a-f become unshifted PETSCII, readable in both
+        // character modes (A-F would be graphics in uppercase mode).
+        if (!args.empty())
+        {
+            return answer(WIFI_BAD_ARGS, "mac takes no arguments");
+        }
+        std::string mac = fnWiFi.get_mac_str();
+        mstr::toLower(mac);
+        answer(WIFI_OK, mac);
+    }
     else if (command == "forget")
     {
         if (args.size() != 1)
@@ -1022,7 +1036,7 @@ void iecFuji::net_wifi_connect_basic()
     Debug_println("Fuji cmd: WIFI CONNECT");
     int e = fnWiFi.connect();
     response = (e == 0) ? "connected" : "failed";
-    set_fuji_iec_status(e == 0 ? 0 : NETWORK_ERROR_NOT_CONNECTED, response);
+    set_fuji_iec_status(e == 0 ? 0 : (int8_t)NDEV_STATUS::NOT_CONNECTED, response);
 }
 
 void iecFuji::net_wifi_disconnect_basic()
@@ -1048,7 +1062,7 @@ void iecFuji::net_wifi_rssi_basic()
     else
     {
         response = "not connected";
-        set_fuji_iec_status(NETWORK_ERROR_NOT_CONNECTED, response);
+        set_fuji_iec_status((int8_t)NDEV_STATUS::NOT_CONNECTED, response);
     }
 }
 
@@ -2586,7 +2600,7 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
     if (!Config.get_wifi_enabled())
     {
         basic_answer(WIFI_DISABLED, "wifi is disabled");
-        set_fuji_iec_status(NETWORK_ERROR_NOT_CONNECTED, "wifi is disabled");
+        set_fuji_iec_status((int8_t)NDEV_STATUS::NOT_CONNECTED, "wifi is disabled");
         return;
     }
 
@@ -2614,9 +2628,9 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
     basic_answer(test_result == 0 ? WIFI_OK : WIFI_NOT_CONNECTED,
                  test_result == 0 ? "ssid set" : "could not connect");
     set_fuji_iec_status(
-        // this was using NETWORK_ERROR_SUCCESS (1) for a success, but in iec_status, 0 is success, anything else is an error
+        // this was using NDEV_STATUS::SUCCESS (1) for a success, but in iec_status, 0 is success, anything else is an error
         // I don't think we should use network codes for FUJI device success status, same goes for the ERROR really...
-        test_result == 0 ? 0 : NETWORK_ERROR_NOT_CONNECTED,
+        test_result == 0 ? 0 : (int8_t)NDEV_STATUS::NOT_CONNECTED,
         msg
     );
 }

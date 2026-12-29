@@ -87,6 +87,62 @@ void RAMFUNC(IECBusHandler::writePinCTRL)(bool v)
 // their timed windows with interrupts off. From flash, a cache stall held the
 // host 263us after a listener's "ready", past the 200us EOI timeout, and the
 // TALK byte went out as 0x40 with EOI (2 MHz capture 2026-12-15).
+#if defined(ESP_PLATFORM) && !defined(IEC_SPLIT_LINES)
+// Out-of-line RAMFUNC so the pin reads and the debounce exist in one IRAM copy
+// instead of at every fast-loader call site. On ESP32 the unbuffered RESET
+// and ATN pins pick up short low glitches from CLK/DATA switching, so require
+// RESET to stay low for IEC_RESET_FILTER_US and ATN for IEC_ATN_FILTER_US
+// before calling them asserted. Split-line boards have buffered inputs and
+// use the inline raw reads in IECBusHandlerInternal.h instead.
+//
+// The debounce timestamps come from the CPU cycle counter, not micros().
+// fastWaitATN() calls these functions from its poll loop with interrupts off,
+// and on ESP32 micros() (esp_timer_get_time()) calls into flash and can take
+// far longer than the 18-cycle bit-pair window. One glitch-triggered micros()
+// call made the drive miss an ATN edge and fall out of step with the block
+// transfer; at the end of the block its closing wait then had no edge left
+// to acknowledge, so the computer's poll loop saw busy forever.
+bool RAMFUNC(IECBusHandler::isResetPinIdle)()
+{
+  if( readPinRESET() )
+    {
+      m_resetLowActive = false;
+      return true;
+    }
+  if( !m_resetLowActive )
+    {
+      m_resetLowActive = true;
+      m_resetLowStart = esp_cpu_get_cycle_count();
+      return true;
+    }
+  return (uint32_t)(esp_cpu_get_cycle_count() - m_resetLowStart)
+         < (uint32_t)IEC_RESET_FILTER_US * 2UL * timer_cycles_per_us_div2;
+}
+
+
+// Non-blocking, because callers poll CLK for a start pulse that can be only
+// ~9 us long: waiting here for the debounce would miss it and shift every
+// following byte by one. A real ATN assertion stays low for the rest of the
+// transaction, so a low shorter than IEC_ATN_FILTER_US is treated as idle.
+bool RAMFUNC(IECBusHandler::isATNIdleFiltered)()
+{
+  if( readPinATN() )
+    {
+      m_atnLowActive = false;
+      return true;
+    }
+  if( !m_atnLowActive )
+    {
+      m_atnLowActive = true;
+      m_atnLowStart = esp_cpu_get_cycle_count();
+      return true;
+    }
+  return (uint32_t)(esp_cpu_get_cycle_count() - m_atnLowStart)
+         < (uint32_t)IEC_ATN_FILTER_US * 2UL * timer_cycles_per_us_div2;
+}
+#endif
+
+
 bool RAMFUNC(IECBusHandler::waitTimeout)(uint16_t timeout, uint8_t cond)
 {
   // This function may be called in code where interrupts are disabled.
@@ -171,8 +227,11 @@ bool RAMFUNC(IECBusHandler::waitTimeout)(uint16_t timeout, uint8_t cond)
 }
 
 
-void IECBusHandler::waitPinATN(bool state)
+// timeoutMs 0 waits without a timeout (the historic behavior).
+bool IECBusHandler::waitPinATN(bool state, uint32_t timeoutMs)
 {
+  uint32_t start = timeoutMs ? micros() : 0;
+  uint32_t timeoutUs = timeoutMs * 1000;
 #ifdef ESP_PLATFORM
   // waiting indefinitely with interrupts disabled on ESP32 is bad because
   // the interrupt WDT will reboot the system if we wait too long
@@ -180,6 +239,7 @@ void IECBusHandler::waitPinATN(bool state)
   uint64_t t = esp_timer_get_time();
   while( readPinATN()!=state )
     {
+      if( timeoutUs!=0 && (uint32_t)(micros()-start) > timeoutUs ) return false;
       if( !haveInterrupts && (esp_timer_get_time()-t)>IWDT_FEED_TIME )
         {
           interrupts(); noInterrupts();
@@ -187,8 +247,12 @@ void IECBusHandler::waitPinATN(bool state)
         }
     }
 #else
-  while( readPinATN()!=state );
+  while( readPinATN()!=state )
+    {
+      if( timeoutUs!=0 && (uint32_t)(micros()-start) > timeoutUs ) return false;
+    }
 #endif
+  return true;
 }
 
 
@@ -286,7 +350,10 @@ bool RAMFUNC(IECBusHandler::waitPinCLK)(bool state, uint16_t timeout)
 // SRQ and RESET are optional on many boards (pin 0xFF).
 // -----------------------------------------------------------------------------
 
-void RAMFUNC(IECBusHandler::writePinATN)(bool v)
+// Not RAMFUNC: only host mode calls this, and its fast register path is well
+// inside the host's ~32 us turn-around window even with a flash cache miss.
+// Keeping it in flash saves 134 bytes of IRAM on the original ESP32.
+void IECBusHandler::writePinATN(bool v)
 {
 #ifdef IEC_SPLIT_ATN
   if( m_pinATNout==0xFF ) return;
@@ -551,7 +618,23 @@ bool RAMFUNC(IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
   noInterrupts();
 #ifdef ESP_PLATFORM
   esp_cpu_cycle_count_t c0 = esp_cpu_get_cycle_count();
-  writePinATN(true);
+  // writePinATN() is in flash to save IRAM; this RAMFUNC turn-around must not
+  // call flash code, so release ATN with the same register path inline.
+#ifdef IEC_SPLIT_ATN
+  if( m_pinATNout!=0xFF )
+#if defined(IEC_USE_INVERTED_LINE_DRIVERS)
+    digitalWrite(m_pinATNout, LOW);
+#else
+    digitalWrite(m_pinATNout, HIGH);
+#endif
+#else
+  if( m_pinATN!=0xFF )
+#ifdef IOREG_TYPE
+    pinModeFastExt(m_pinATN, m_regATNmode, m_bitATN, INPUT);
+#else
+    digitalWrite(m_pinATN, HIGH);
+#endif
+#endif
   esp_cpu_cycle_count_t c1 = esp_cpu_get_cycle_count();
 #else
   uint32_t c0 = micros();
@@ -998,6 +1081,8 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
   m_numDevices = 0;
   m_exclusiveDevice = NULL;
   m_inTask     = false;
+  m_atnStuck   = false;
+  m_atnHighSince = 0;
   m_hostMode   = false;
   m_atnInterruptEnabled = false;
   m_lastError  = 0;
@@ -1094,6 +1179,7 @@ void IECBusHandler::attachATNInterrupt()
 void IECBusHandler::begin()
 {
   JDEBUGI();
+  timer_init();
 
 #if defined(IEC_USE_LINE_DRIVERS)
   pinMode(m_pinCLKout,  OUTPUT);
@@ -1157,6 +1243,12 @@ void IECBusHandler::begin()
   if( m_pinCTRL<0xFF )  pinMode(m_pinCTRL,  OUTPUT);
   if( m_pinRESET<0xFF ) pinMode(m_pinRESET, INPUT);
   m_flags = 0;
+  m_resetLowStart = 0;
+  m_resetLowActive = false;
+  m_atnLowStart = 0;
+  m_atnLowActive = false;
+  m_atnStuck = false;
+  m_atnHighSince = 0;
   m_currentDevice = NULL;
 
   // allow ATN to pull DATA low in hardware
@@ -1204,6 +1296,8 @@ void IECBusHandler::end()
   // asserting a stale value, so the next task() call resyncs it from a real
   // readPinRESET() rather than possibly reporting a phantom falling edge.
   m_flags = 0;
+  m_atnStuck = false;
+  m_atnHighSince = 0;
 
   // release CLK/DATA (switch to high-Z input) so we stop driving the bus,
   // as if this device were physically unplugged
@@ -1251,6 +1345,11 @@ void IECBusHandler::setATNInterruptEnabled(bool enable)
 
   if( enable==m_atnInterruptEnabled )
     return;
+
+  // Loader sessions disable the ATN interrupt while they own the bus. Clear
+  // the shared glitch filter state at that boundary so it is not carried from
+  // one session to the next.
+  m_atnLowActive = false;
 
   if( enable )
     {
@@ -1325,6 +1424,13 @@ void IECBusHandler::setBusExclusive(IECDevice *dev)
 }
 
 
+void IECBusHandler::claimBusExclusive(IECDevice *dev, uint8_t variant, uint8_t rxtx)
+{
+  if( dev!=NULL && iecFastLoadRequiresExclusiveBus(variant, rxtx) )
+    setBusExclusive(dev);
+}
+
+
 IECDevice *IECBusHandler::findDevice(uint8_t devnr, bool includeInactive)
 {
   for(uint8_t i=0; i<m_numDevices; i++)
@@ -1344,7 +1450,7 @@ void IECBusHandler::selectCurrentDevice(IECDevice *dev)
 
 void RAMFUNC(IECBusHandler::atnInterruptFcn)(INTERRUPT_FCN_ARG)
 { 
-  if( s_bushandler!=NULL && !s_bushandler->m_inTask && ((s_bushandler->m_flags & P_ATN)==0) )
+  if( s_bushandler!=NULL && !s_bushandler->m_inTask && !s_bushandler->m_atnStuck && ((s_bushandler->m_flags & P_ATN)==0) )
     s_bushandler->atnRequest();
 }
 
@@ -1414,8 +1520,8 @@ uint32_t IECBusHandler::getSupportedFastLoaders()
 #ifdef IEC_FP_MMZAK
   mask |= (1UL<<IEC_FP_MMZAK);
 #endif
-#ifdef IEC_FP_N0SDOS
-  mask |= (1UL<<IEC_FP_N0SDOS);
+#ifdef IEC_FP_N0SD0S
+  mask |= (1UL<<IEC_FP_N0SD0S);
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   mask |= (1UL<<IEC_FP_SAMSJOURNEY);
@@ -1560,6 +1666,11 @@ void IECBusHandler::fastLoadRequest(IECDevice *dev, uint8_t protocol, uint8_t re
 // ------------------------------------  IEC protocol support routines  ------------------------------------  
 
 
+// An ATN byte takes well under 1 ms. Give a host that stops clocking (or a
+// device that never releases DATA) 50 ms before abandoning the sequence, so
+// a hung computer cannot wedge the task loop.
+#define IEC_ATN_STALL_TIMEOUT_US 50000
+
 bool RAMFUNC(IECBusHandler::receiveIECByteATN)(uint8_t &data, uint8_t bytenum)
 {
 #if defined(IEC_FP_SPEEDDOS)
@@ -1612,14 +1723,15 @@ bool RAMFUNC(IECBusHandler::receiveIECByteATN)(uint8_t &data, uint8_t bytenum)
 #endif
 
   // wait for CLK=1
-  if( !waitPinCLK(HIGH, 0) ) return false;
+  if( !waitPinCLK(HIGH, IEC_ATN_STALL_TIMEOUT_US) ) return false;
 
   // release DATA ("ready-for-data")
   writePinDATA(HIGH);
 
   // other devices on the bus may be holding DATA low, the bus master
-  // starts its 200us timeout (see below) once DATA goes high.
-  if( !waitPinDATA(HIGH, 0) ) return false;
+  // starts its 200us timeout (see below) once DATA goes high. Give them
+  // 50 ms, then abandon the sequence instead of wedging the task loop.
+  if( !waitPinDATA(HIGH, IEC_ATN_STALL_TIMEOUT_US) ) return false;
 
   // wait for sender to set CLK=0 ("ready-to-send")
   if( !waitPinCLK(LOW, 200) )
@@ -1633,11 +1745,11 @@ bool RAMFUNC(IECBusHandler::receiveIECByteATN)(uint8_t &data, uint8_t bytenum)
       if( !waitTimeout(80) ) return false;
       writePinDATA(HIGH);
 
-      // keep waiting for CLK=0
-      // must wait indefinitely since other devices may be holding DATA low until
-      // they are ready but bus master will start sending as soon as all devices
-      // have released DATA
-      if( !waitPinCLK(LOW, 0) ) return false;
+      // keep waiting for CLK=0. The bus master starts sending as soon as all
+      // devices have released DATA, so a healthy computer does this within
+      // microseconds; bound the wait so a host that stopped clocking cannot
+      // wedge the task loop.
+      if( !waitPinCLK(LOW, IEC_ATN_STALL_TIMEOUT_US) ) return false;
     }
 
   // receive data bits
@@ -1887,6 +1999,10 @@ void RAMFUNC(IECBusHandler::atnRequest)()
   // check if ATN is actually LOW, if not then just return (stray interrupt request)
   if( readPinATN() ) return;
 
+  // ATN was left low by a host that stopped clocking; wait for it to be
+  // released before answering a new request.
+  if( m_atnStuck ) return;
+
 #ifdef IEC_FP_HYPRALOAD
   // Hypra-Load uses ATN to clock bytes during fastload
   if( m_currentDevice!=NULL && m_currentDevice->m_flProtocol == ((IEC_FP_HYPRALOAD<<3) | IEC_FL_PROT_LOAD) )
@@ -1941,7 +2057,40 @@ void RAMFUNC(IECBusHandler::atnRequest)()
 }
 
 
-void RAMFUNC(IECBusHandler::handleATNSequence)()
+// Park ATN handling until the host releases the line. Shared by the ATN
+// dispatch timeout and a failed Krill transfer.
+void IECBusHandler::markAtnStuck()
+{
+  m_atnStuck = true;
+  m_atnHighSince = 0;
+  m_flags &= ~P_ATN;
+}
+
+
+// Wait for the host to release ATN at the end of an ATN sequence. A host
+// that stopped clocking can hold it low forever, so after the bound mark it
+// stuck and release the bus; task() keeps serving the system and re-arms
+// when ATN has been released.
+bool IECBusHandler::waitAtnRelease()
+{
+  if( waitPinATN(HIGH, 1000) ) return true;
+
+  markAtnStuck();
+  m_flags &= ~(P_LISTENING | P_TALKING | P_DONE);
+  writePinCLK(HIGH);
+  writePinDATA(HIGH);
+  writePinCTRL(LOW);
+  m_inTask = false;
+  return false;
+}
+
+
+// Not RAMFUNC: standard ATN bytes use a clocked handshake and this dispatcher
+// already calls device/file code in flash after decoding the address. The
+// first ATN response (atnRequest) and receiveIECByteATN stay in IRAM; keeping
+// this dispatcher in flash recovers 1139 bytes for the original ESP32 boards
+// (fujiloaf-rev0 overflowed iram0_0_seg by 68 bytes with it in IRAM).
+void IECBusHandler::handleATNSequence()
 {
   // no more interrupts until the ATN sequence is finished. If we allowed interrupts
   // and a long interrupt occurred close to the end of the sequence then we may miss
@@ -1996,7 +2145,7 @@ void RAMFUNC(IECBusHandler::handleATNSequence)()
         }
 
       // make sure ATN has been released
-      waitPinATN(HIGH);
+      if( !waitAtnRelease() ) { interrupts(); return; }
       m_flags &= ~P_ATN;
 
       // allow ATN to pull DATA low in hardware
@@ -2109,7 +2258,7 @@ void RAMFUNC(IECBusHandler::handleATNSequence)()
       delayMicrosecondsISafe(150);
       writePinCLK(HIGH);
       writePinDATA(HIGH);
-      waitPinATN(HIGH);
+      if( !waitAtnRelease() ) { interrupts(); return; }
       m_flags &= ~P_ATN;
 
       // if someone else was told to start talking then we must stop
@@ -2421,12 +2570,17 @@ void IECBusHandler::task()
   // responds to the C64's reset line regardless of its own power state.
 
   if( readPinRESET() )
-    m_flags |= P_RESET;
-  else if( (m_flags & P_RESET)!=0 )
+    {
+      m_resetLowActive = false;
+      m_flags |= P_RESET;
+    }
+  else if( (m_flags & P_RESET)!=0 && !isResetPinIdle() )
     {
       // falling edge on RESET pin
       m_currentDevice = NULL;
       m_flags = 0;
+      m_atnStuck = false;
+      m_atnHighSince = 0;
 
       // release CLK and DATA, allow ATN to pull DATA low in hardware
       writePinCLK(HIGH);
@@ -2456,10 +2610,26 @@ void IECBusHandler::task()
   // and hasn't seen a RESET-line transition yet (handled above)
   if( !m_enabled ) return;
 
+  // A host that holds ATN low while stopped (for example after a Krill
+  // transfer timed out) must not look like a new ATN request on every pass.
+  // Re-arm only after ATN has been released for 1 ms.
+  if( m_atnStuck )
+    {
+      if( readPinATN() )
+        {
+          uint32_t now = micros();
+          if( m_atnHighSince==0 ) m_atnHighSince = now ? now : 1;
+          else if( (uint32_t)(now - m_atnHighSince) > 1000UL )
+            { m_atnStuck = false; m_atnHighSince = 0; }
+        }
+      else
+        m_atnHighSince = 0;
+    }
+
   // prevent interrupt handler from calling atnRequest()
   m_inTask = true;
 
-  if( !(m_flags & P_ATN) && !readPinATN() )
+  if( !m_atnStuck && !(m_flags & P_ATN) && !readPinATN() )
     {
       // falling edge on ATN (bus master addressing all devices)
       atnRequest();
@@ -2474,11 +2644,11 @@ void IECBusHandler::task()
 
 #ifdef ESP_PLATFORM
   // see comment in atnRequest function
-  if( (m_flags & P_ATN)!=0 && !readPinATN() &&
+  if( !m_atnStuck && (m_flags & P_ATN)!=0 && !readPinATN() &&
       (m_timeoutStart==0xFFFFFFFF ? (m_timeoutStart=micros(),false) : (micros()-m_timeoutStart)>100) &&
       readPinCLK() && atnHostReady() )
 #else
-  if( (m_flags & P_ATN)!=0 && !readPinATN() && (micros()-m_timeoutStart)>100 && readPinCLK() && atnHostReady() )
+  if( !m_atnStuck && (m_flags & P_ATN)!=0 && !readPinATN() && (micros()-m_timeoutStart)>100 && readPinCLK() && atnHostReady() )
 #endif
     {
       // we are under ATN, have waited 100us and the host has released CLK
@@ -2721,7 +2891,7 @@ void IECBusHandler::task()
 
   // if ATN is low and we don't have P_ATN then we missed the falling edge,
   // make sure to process it before we leave
-  if( m_atnInterrupt!=NOT_AN_INTERRUPT && !readPinATN() && !(m_flags & P_ATN) ) { noInterrupts(); atnRequest(); interrupts(); }
+  if( m_atnInterrupt!=NOT_AN_INTERRUPT && !m_atnStuck && !readPinATN() && !(m_flags & P_ATN) ) { noInterrupts(); atnRequest(); interrupts(); }
 
   // call "task" function for attached devices
   for(uint8_t i=0; i<m_numDevices; i++)

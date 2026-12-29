@@ -75,3 +75,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     -Wno-incompatible-pointer-types
 )
 
+# Size: the firmware sdkconfig compiles libnfs with -Og in both debug and release
+# builds. Build this component for size instead (NFS transfers may run a little
+# slower).
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+

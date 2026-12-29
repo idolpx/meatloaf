@@ -43,7 +43,7 @@ class CNode
 
 		CNode childAt(size_t i);
 
-		std::string attribute(std::string key);
+		std::string attribute(const std::string& key);
 
 		std::string text();
 
@@ -59,7 +59,7 @@ class CNode
 
 		std::string tag();
 
-		CSelection find(std::string aSelector);
+		CSelection find(const std::string& aSelector);
 
 	private:
 
