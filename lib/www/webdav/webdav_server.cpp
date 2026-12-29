@@ -42,6 +42,7 @@
 #include "fnFsSD.h"
 #endif
 #include "string_utils.h"
+#include "utils.h"
 
 using namespace WebDav;
 
@@ -161,6 +162,14 @@ static int mfile_rm_rf(const std::string &path)
         return mf->rmDir() ? 0 : -1;
     }
     return mf->remove() ? 0 : -1;
+}
+
+// Makes room for what a copy or move puts at path. What a .config redirect
+// answers for is not a local file, and is written over instead.
+static bool removeReplaced(const std::string &path)
+{
+    struct stat info;
+    return stat(path.c_str(), &info) != 0 || mfile_rm_rf(path) == 0;
 }
 
 // Smart MFile factory for WebDAV operations.
@@ -680,24 +689,6 @@ std::string Server::formatTime(time_t t)
     return std::string(buf);
 }
 
-static std::string xmlEscape(const std::string &in)
-{
-    std::string out;
-    out.reserve(in.size());
-    for (char c : in)
-    {
-        switch (c)
-        {
-        case '&': out += "&amp;"; break;
-        case '<': out += "&lt;"; break;
-        case '>': out += "&gt;"; break;
-        case '"': out += "&quot;"; break;
-        default: out += c;
-        }
-    }
-    return out;
-}
-
 static void xmlElement(std::string &s, const char *name, const std::string &value)
 {
     s += "<"; s += name; s += ">"; s += value; s += "</"; s += name; s += ">\r\n";
@@ -709,10 +700,10 @@ void Server::emit(Response &resp, const std::string &xml)
 {
     xmlBuf += xml;
     if (xmlBuf.size() >= 4096)
-        flushXml(resp);
+        flushXML(resp);
 }
 
-void Server::flushXml(Response &resp)
+void Server::flushXML(Response &resp)
 {
     if (!xmlBuf.empty())
         resp.sendChunk(xmlBuf.data(), xmlBuf.size());
@@ -754,7 +745,7 @@ void Server::sendMultiStatusResponse(Response &resp, MultiStatusResponse &msr)
 {
     std::string s;
     s += "<D:response>\r\n";
-    xmlElement(s, "D:href", xmlEscape(msr.href));
+    xmlElement(s, "D:href", util_html_escape(msr.href));
     s += "<D:propstat>\r\n<D:prop>\r\n";
     for (const auto &p : msr.props)
         xmlElement(s, p.first.c_str(), p.second);   // values are already XML
@@ -806,14 +797,14 @@ int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFil
             written = mfile->getLastWrite();
             created = mfile->getCreationTime();
         }
-        r.props["D:creationdate"] = formatIso8601(created);
+        r.props["D:creationdate"] = formatISO8601(created);
         r.props["D:getlastmodified"] = formatTime(written);
         r.props["D:getetag"] = mstr::sha1(path + std::to_string(written));
 
         std::string leaf = getLeafName(path);
-        r.props["D:displayname"] = xmlEscape(leaf.empty() ? "/" : leaf);
+        r.props["D:displayname"] = util_html_escape(leaf.empty() ? "/" : leaf);
         r.props["D:supportedlock"] = SUPPORTED_LOCK;
-        r.props["D:lockdiscovery"] = lockDiscoveryXml(path);
+        r.props["D:lockdiscovery"] = lockDiscoveryXML(path);
 
         r.isCollection = mfile->isDirectory();
         if (!r.isCollection)
@@ -900,7 +891,7 @@ int Server::doCopy(Request &req, Response &resp)
             return 404;
     }
 
-    if (int ls = lockStatus(req, destination, false))
+    if (int ls = lockStatus(req, {destination}, true))
         return ls;
 
     int recurse =
@@ -921,7 +912,11 @@ int Server::doCopy(Request &req, Response &resp)
             return 403;
         // Overwrite: T means DELETE the destination first (RFC 4918 9.8.4),
         // so a file can replace a folder and vice versa.
-        mfile_rm_rf(destination);
+        if (!removeReplaced(destination))
+        {
+            configTouched(destination, true);
+            return 500;
+        }
     }
 
     int ret = mfile_copy_recursive(source, destination, recurse, true);
@@ -973,16 +968,16 @@ int Server::doDelete(Request &req, Response &resp)
     if (folderHoldsPrivateKey(path))
         return 403;
 
-    if (int ls = lockStatus(req, path, true))
+    if (int ls = lockStatus(req, {path}, true))
         return ls;
 
     struct stat st;
     bool isDir = stat(path.c_str(), &st) == 0 ? S_ISDIR(st.st_mode) : true;   // unknown: assume a folder
 
-    if (mfile_rm_rf(path) < 0)
-        return 404;
-
+    int ret = mfile_rm_rf(path);
     configTouched(path, isDir);
+    if (ret < 0)
+        return stat(path.c_str(), &st) == 0 ? 500 : 404;
 
     dropLocks(path);
 
@@ -1226,29 +1221,35 @@ void Server::dropLocks(const std::string &path)
     locks.releaseUnder(path, lockNow());
 }
 
-// 0 when the request may modify path, else the status to answer.
-// primary: path is the request URI. Only there is the If header evaluated
-// (RFC 4918 10.4; false -> 412); a destination is only checked for locks it
-// is not allowed past (423).
-int Server::lockStatus(Request &req, const std::string &path, bool primary)
+int Server::lockStatus(Request &req, std::initializer_list<std::string> paths, bool removes)
 {
     std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     time_t now = lockNow();
     std::string ifh = req.getHeader("If");
-    if (primary && !ifh.empty())
+    if (!ifh.empty())
     {
-        auto held = [&](const std::string &t) { return locks.tokenCovers(t, path, now); };
-        if (!evalIfHeader(ifh, held, etagFor(path)))
+        auto pathOf = [&](const std::string &resource) {
+            return uriToPath(resource.empty() ? req.getPath() : req.localPath(resource));
+        };
+        auto held = [&](const std::string &resource, const std::string &token) {
+            return locks.tokenCovers(token, pathOf(resource), now);
+        };
+        auto etagOf = [&](const std::string &resource) {
+            std::string path = pathOf(resource);
+            return path.empty() ? std::string() : etagFor(path);
+        };
+        if (!evalIfHeader(ifh, held, etagOf))
             return 412;
     }
     // Only the If header submits tokens (RFC 4918 10.4); Lock-Token is
     // UNLOCK's argument and means nothing on a write.
-    if (locks.blocks(path, ifh, now))
-        return 423;
+    for (const std::string &path : paths)
+        if (removes ? locks.blocksRemoval(path, ifh, now) : locks.blocks(path, ifh, now))
+            return 423;
     return 0;
 }
 
-std::string Server::activeLockXml(const Lock &l, time_t now)
+std::string Server::activeLockXML(const Lock &l, time_t now)
 {
     std::string s = "<D:activelock><D:locktype><D:write/></D:locktype>";
     s += l.shared ? "<D:lockscope><D:shared/></D:lockscope>" : "<D:lockscope><D:exclusive/></D:lockscope>";
@@ -1257,17 +1258,19 @@ std::string Server::activeLockXml(const Lock &l, time_t now)
         s += "<D:owner>" + l.owner + "</D:owner>";
     s += "<D:timeout>Second-" + std::to_string((long)(l.expires - now)) + "</D:timeout>";
     s += "<D:locktoken><D:href>" + l.token + "</D:href></D:locktoken>";
-    s += "<D:lockroot><D:href>" + xmlEscape(pathToURI(l.path)) + "</D:href></D:lockroot>";
+    s += "<D:lockroot><D:href>" + util_html_escape(pathToURI(l.path)) + "</D:href></D:lockroot>";
     s += "</D:activelock>";
     return s;
 }
 
-std::string Server::lockDiscoveryXml(const std::string &path)
+std::string Server::lockDiscoveryXML(const std::string &path)
 {
     std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     time_t now = lockNow();
-    const Lock *l = locks.find(path, now);
-    return l ? activeLockXml(*l, now) : "";
+    std::string xml;
+    for (const Lock &lock : locks.covering(path, now))
+        xml += activeLockXML(lock, now);
+    return xml;
 }
 
 int Server::doLock(Request &req, Response &resp)
@@ -1343,11 +1346,10 @@ int Server::doLock(Request &req, Response &resp)
         }
     }
 
-    // Report the lock by its token: a refresh may name a resource below the
-    // lock's root, where find(path) would see nothing.
+    // Report the lock by its token: other locks may cover the path too.
     const Lock *held = locks.findToken(token, now);
     std::string xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
-                      "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>" + (held ? activeLockXml(*held, now) : std::string()) +
+                      "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>" + (held ? activeLockXML(*held, now) : std::string()) +
                       "</D:lockdiscovery></D:prop>\r\n";
 
     resp.setStatus(created ? 201 : 200);
@@ -1382,6 +1384,9 @@ int Server::doMkcol(Request &req, Response &resp)
         if (!parentFile || !parentFile->exists())
             return 409;
     }
+
+    if (int ls = lockStatus(req, {path}, false))
+        return ls;
 
     if (!mfile || !mfile->mkDir())
         return 500;
@@ -1426,9 +1431,7 @@ int Server::doMove(Request &req, Response &resp)
     if (overlap && !changesCase)
         return 403;
 
-    if (int ls = lockStatus(req, source, true))
-        return ls;
-    if (int ls = lockStatus(req, destination, false))
+    if (int ls = lockStatus(req, {source, destination}, true))
         return ls;
 
     auto dstFile = webdav_mfile(destination);
@@ -1456,12 +1459,13 @@ int Server::doMove(Request &req, Response &resp)
     {
         // Across filesystems (flash <-> /sd) or on a network path: copy, and
         // remove the source only once the whole copy has succeeded.
-        if (destinationExists)
-            mfile_rm_rf(destination);
+        if (destinationExists && !removeReplaced(destination))
+            return 500;
         int ret = mfile_copy_recursive(source, destination, 32, true);
         if (ret == 0)
         {
-            mfile_rm_rf(source);
+            if (mfile_rm_rf(source) != 0)
+                return 500;
             dropLocks(source);
             return destinationExists ? 204 : 201;
         }
@@ -1483,7 +1487,8 @@ int Server::doMove(Request &req, Response &resp)
     if (ret != 0 && destinationExists &&
         (errno == EEXIST || errno == ENOTEMPTY || errno == EISDIR || errno == ENOTDIR))
     {
-        mfile_rm_rf(destination);
+        if (mfile_rm_rf(destination) != 0)
+            return 500;
         ret = ::rename(source.c_str(), destination.c_str());
     }
 
@@ -1571,7 +1576,7 @@ int Server::doPropfind(Request &req, Response &resp)
     // for the same path, avoiding a duplicate exists()/isDirectory() round-trip.
     sendPropResponse(resp, path, recurse, mfile.get(), true);
     emit(resp, "</D:multistatus>\r\n");
-    flushXml(resp);
+    flushXML(resp);
     resp.closeChunk();
 
     return 207;
@@ -1659,7 +1664,7 @@ int Server::doProppatch(Request &req, Response &resp)
             return 404;
     }
 
-    if (int ls = lockStatus(req, path, true))
+    if (int ls = lockStatus(req, {path}, false))
         return ls;
 
     std::string href = pathToURI(path);
@@ -1672,7 +1677,7 @@ int Server::doProppatch(Request &req, Response &resp)
     s += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n";
     s += "<D:multistatus xmlns:D=\"DAV:\"" + namespaceDecls(body) + ">\r\n";
     s += "<D:response>\r\n";
-    xmlElement(s, "D:href", xmlEscape(href));
+    xmlElement(s, "D:href", util_html_escape(href));
     s += "<D:propstat>\r\n<D:prop>";
     for (const auto &n : proppatchNames(body))
         s += "<" + n + "/>";
@@ -1710,7 +1715,7 @@ int Server::doPut(Request &req, Response &resp)
     }
 
 
-    if (int ls = lockStatus(req, path, true))
+    if (int ls = lockStatus(req, {path}, false))
     {
         discardRequestBody(req);
         return ls;

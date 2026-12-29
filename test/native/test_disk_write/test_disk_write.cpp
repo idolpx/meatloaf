@@ -2900,6 +2900,28 @@ void test_looped_block_chain_ends(void)
     remove(path);
 }
 
+// A file whose last block is full must end there, not go on with the sector
+// that happens to follow it on the disk.
+void test_file_with_a_full_last_block_ends(void)
+{
+    const FormatFixture& f = current_format();
+    std::string path = std::string("build_full_block_") + f.name + "." + f.ext;
+    TEST_ASSERT_TRUE_MESSAGE(make_two_file_image(f, path), f.name);
+    std::vector<uint8_t> data(2 * 254, 0x55);
+    TEST_ASSERT_TRUE_MESSAGE(open_and_save(f, path, "full", data), f.name);
+
+    auto image = f.make(std::make_shared<FileContainerStream>(path));
+    image->mode = std::ios_base::in;
+    TEST_ASSERT_TRUE_MESSAGE(image->seekPath("full"), f.name);
+
+    uint8_t buf[256];
+    uint32_t got = 0, n;
+    while (got < 10000 && (n = image->read(buf, sizeof(buf))) > 0)
+        got += n;
+    remove(path.c_str());
+    TEST_ASSERT_EQUAL_MESSAGE(data.size(), got, f.name);
+}
+
 // On a consistent image validate changes nothing at all - every byte the same.
 // The rebuild clears the BAM and reallocates what the directory reaches, so a
 // single block it forgets, or one it reserves that format did not, shows here.
@@ -3247,6 +3269,7 @@ void process()
         RUN_TEST(test_tier2_remove_missing_file_is_a_noop);
         RUN_TEST(test_tier2_unremove_recovers_a_scratched_file);
         RUN_TEST(test_tier2_unremove_refuses_when_blocks_reused);
+        RUN_TEST(test_file_with_a_full_last_block_ends);
         RUN_TEST(test_tier2_validate_leaves_a_clean_image_unchanged);
         RUN_TEST(test_tier2_validate_rebuilds_a_damaged_bam);
         RUN_TEST(test_tier2_validate_scratches_an_unclosed_file);

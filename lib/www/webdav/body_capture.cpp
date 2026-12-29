@@ -25,11 +25,10 @@
 
 #include "../../include/debug.h"
 
-// The real socket read behind the session recv function. Declared in the
-// component's private header (esp_httpd_priv.h), but a plain exported symbol --
-// the same access the WebDAV code already relies on for httpd_recv(). Wrapping
-// it (rather than calling recv() directly) keeps the component's timeout and
-// control-socket semantics intact.
+// Exported by esp_http_server but not in its public header: httpd_recv() is in
+// no header, the other two are in the private esp_httpd_priv.h. Wrapping
+// httpd_default_recv() (rather than calling recv() directly) keeps the
+// component's timeout and control-socket semantics intact.
 extern "C" int httpd_default_recv(httpd_handle_t hd, int sockfd, char *buf, size_t buf_len, int flags);
 extern "C" int httpd_recv(httpd_req_t *r, char *buf, size_t buf_len);
 extern "C" int httpd_default_send(httpd_handle_t hd, int sockfd, const char *buf, size_t buf_len, int flags);

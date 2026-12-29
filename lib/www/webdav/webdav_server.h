@@ -21,6 +21,7 @@
 #include "response.h"
 #include "meatloaf.h"
 #include "dav_util.h"
+#include <initializer_list>
 #include <mutex>
 
 namespace WebDav {
@@ -28,9 +29,10 @@ namespace WebDav {
 class Server {
 public:
         Server(std::string rootURI, std::string rootPath);
-        // 0 when the request may modify path, else 412 (If names no lock
-        // covering it; only for the request URI) or 423 (locked).
-        int lockStatus(Request &req, const std::string &path, bool primary);
+        // 0 when the request may change these paths, else 412 (the If header
+        // does not hold) or 423 (locked). removes: they may be deleted, so
+        // the locks below them count too.
+        int lockStatus(Request &req, std::initializer_list<std::string> paths, bool removes);
         // Drops the locks on path and below it (after DELETE, MOVE's source).
         void dropLocks(const std::string &path);
         ~Server() {};
@@ -58,9 +60,9 @@ private:
         void setFileHeaders(Response &resp, const std::string &path, MFile *mfile);
         int sendPropResponse(Response &resp, std::string path, int recurse, MFile* hint = nullptr, bool top = false);
         void emit(Response &resp, const std::string &xml);
-        void flushXml(Response &resp);
-        std::string lockDiscoveryXml(const std::string &path);
-        std::string activeLockXml(const Lock &l, time_t now);
+        void flushXML(Response &resp);
+        std::string lockDiscoveryXML(const std::string &path);
+        std::string activeLockXML(const Lock &l, time_t now);
         std::string etagFor(const std::string &path);
         std::string xmlBuf;
         LockTable locks;

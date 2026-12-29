@@ -19,6 +19,9 @@
 #include <unity.h>
 #include <cmath>
 #include <climits>
+#include <cstdio>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "cast_command.h"
 #include "cast_stream.h"
 #include "string_utils.h"
@@ -41,8 +44,21 @@
 #include <mbedtls/rsa.h>
 #include "fixtures/adbkey_fixture.h"
 
+// A scratch folder for the adb key file writes.
+static const std::string KEY_DIR = "test_cast_scratch";
+static const std::string KEY_PATH = KEY_DIR + "/adbkey";
+static const std::string KEY_TMP = KEY_PATH + ".tmp";
+static const std::string KEY_BLOCKER = KEY_DIR + "/blocker";
+
 void setUp() {}
-void tearDown() {}
+void tearDown()
+{
+    remove(KEY_PATH.c_str());
+    remove(KEY_TMP.c_str());
+    remove((KEY_BLOCKER + "/x").c_str());
+    rmdir(KEY_BLOCKER.c_str());
+    rmdir(KEY_DIR.c_str());
+}
 
 static const std::vector<std::string> ROOTS = {"/.www/", "/sd/.www/"};
 
@@ -1847,6 +1863,63 @@ static void test_adb_key_parse_malformed()
     for (int rc : rcs) TEST_ASSERT_FALSE_MESSAGE(adbKeyParseNoMemory(rc), std::to_string(rc).c_str());
 }
 
+static bool keyFileExists(const std::string &path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0;
+}
+
+static std::string keyFileRead(const std::string &path)
+{
+    FILE *file = fopen(path.c_str(), "r");
+    TEST_ASSERT_NOT_NULL_MESSAGE(file, path.c_str());
+    char buf[64] = {};
+    size_t len = fread(buf, 1, sizeof(buf), file);
+    fclose(file);
+    return std::string(buf, len);
+}
+
+static void keyFileWrite(const std::string &path, const char *text)
+{
+    FILE *file = fopen(path.c_str(), "w");
+    TEST_ASSERT_NOT_NULL_MESSAGE(file, path.c_str());
+    fputs(text, file);
+    fclose(file);
+}
+
+static void test_adb_key_write_file()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(KEY_DIR.c_str(), 0755));
+    keyFileWrite(KEY_TMP, "left over by a power cut");
+    TEST_ASSERT_TRUE(adbKeyWriteFile(KEY_PATH.c_str(), KEY_TMP.c_str(), "first key"));
+    TEST_ASSERT_EQUAL_STRING("first key", keyFileRead(KEY_PATH).c_str());
+    TEST_ASSERT_FALSE(keyFileExists(KEY_TMP));
+#ifndef _WIN32 // Windows rename() does not replace a file
+    TEST_ASSERT_TRUE(adbKeyWriteFile(KEY_PATH.c_str(), KEY_TMP.c_str(), "second"));
+    TEST_ASSERT_EQUAL_STRING("second", keyFileRead(KEY_PATH).c_str());
+    TEST_ASSERT_FALSE(keyFileExists(KEY_TMP));
+#endif
+}
+
+static void test_adb_key_write_file_failure_keeps_old()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(KEY_DIR.c_str(), 0755));
+    keyFileWrite(KEY_PATH, "old key");
+    std::string missing = KEY_DIR + "/missing/adbkey.tmp";
+    TEST_ASSERT_FALSE(adbKeyWriteFile(KEY_PATH.c_str(), missing.c_str(), "new key"));
+    TEST_ASSERT_EQUAL_STRING("old key", keyFileRead(KEY_PATH).c_str());
+}
+
+static void test_adb_key_write_file_rename_failure_removes_tmp()
+{
+    TEST_ASSERT_EQUAL_INT(0, mkdir(KEY_DIR.c_str(), 0755));
+    TEST_ASSERT_EQUAL_INT(0, mkdir(KEY_BLOCKER.c_str(), 0755));
+    keyFileWrite(KEY_BLOCKER + "/x", "x");
+    TEST_ASSERT_FALSE(adbKeyWriteFile(KEY_BLOCKER.c_str(), KEY_TMP.c_str(), "new key"));
+    TEST_ASSERT_FALSE(keyFileExists(KEY_TMP));
+    TEST_ASSERT_EQUAL_STRING("x", keyFileRead(KEY_BLOCKER + "/x").c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -1869,6 +1942,9 @@ int main(int, char **)
     RUN_TEST(test_key_file_is_missing_only_for_enoent);
     RUN_TEST(test_adb_key_parse_no_memory);
     RUN_TEST(test_adb_key_parse_malformed);
+    RUN_TEST(test_adb_key_write_file);
+    RUN_TEST(test_adb_key_write_file_failure_keeps_old);
+    RUN_TEST(test_adb_key_write_file_rename_failure_removes_tmp);
     RUN_TEST(test_parse_volume); RUN_TEST(test_cc_volume); RUN_TEST(test_sonos_rendering_envelope);
     RUN_TEST(test_sonos_hms); RUN_TEST(test_sonos_envelope_escapes_uri); RUN_TEST(test_sonos_parse_status);
     RUN_TEST(test_sonos_fault_and_names); RUN_TEST(test_sonos_stream_without_extension_uses_radio_form); RUN_TEST(test_sonos_mdns_name); RUN_TEST(test_dedupe_sonos_beats_airplay);

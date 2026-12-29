@@ -59,6 +59,15 @@ std::string adbPublicKeyBlob(const uint32_t n[64], const uint32_t rr[64], uint32
 // high-level code: the key may be fine.
 bool adbKeyParseNoMemory(int rc);
 
+// Where the RSA key is kept on internal flash, and the file it is written to first. Both must be
+// listed in PRIVATE_KEY_FILES.
+#define ADB_KEY_PATH "/.sys/adbkey"
+#define ADB_KEY_TMP ADB_KEY_PATH ".tmp"
+
+// Writes pem to tmp and renames tmp over path (LittleFS rename replaces atomically), so a power
+// cut or a full flash leaves the old file intact. On failure tmp is removed.
+bool adbKeyWriteFile(const char *path, const char *tmp, const char *pem);
+
 // Android key codes sent with `input keyevent`.
 #define ADB_KEY_PLAY 126
 #define ADB_KEY_PAUSE 127
