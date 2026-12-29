@@ -68,7 +68,8 @@ namespace WebDav
     // the resource tag before the list, "" (the request URI) without one. An
     // empty header holds.
     bool evalIfHeader(const std::string &header,
-                      const std::function<bool(const std::string &resource, const std::string &token)> &tokenHeld,
+                      const std::function<bool(const std::string &resource,
+                                               const std::string &token)> &tokenHeld,
                       const std::function<std::string(const std::string &resource)> &etagOf);
 
     // True when two local paths name the same file or folder, or one lies inside

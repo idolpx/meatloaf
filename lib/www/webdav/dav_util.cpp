@@ -155,7 +155,8 @@ namespace WebDav
     }
 
     bool evalIfHeader(const std::string &h,
-                      const std::function<bool(const std::string &resource, const std::string &token)> &tokenHeld,
+                      const std::function<bool(const std::string &resource,
+                                               const std::string &token)> &tokenHeld,
                       const std::function<std::string(const std::string &resource)> &etagOf)
     {
         std::string resource;
@@ -322,9 +323,12 @@ namespace WebDav
         if (path.size() < folder.size())
             return false;
         bool ignoreCase = isOnSd(path) && isOnSd(folder);
-        auto fold = [&](char c) { return ignoreCase && c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; };
-        for (size_t i = 0; i < folder.size(); ++i)
-            if (fold(path[i]) != fold(folder[i]))
+        auto fold = [&](char letter) {
+            bool upper = ignoreCase && letter >= 'A' && letter <= 'Z';
+            return upper ? static_cast<char>(letter + 32) : letter;
+        };
+        for (size_t idx = 0; idx < folder.size(); ++idx)
+            if (fold(path[idx]) != fold(folder[idx]))
                 return false;
         return path.size() == folder.size() || folder == "/" || path[folder.size()] == '/';
     }
@@ -453,8 +457,8 @@ namespace WebDav
     {
         if (blocks(path, ifHeader, now))
             return true;
-        for (const Lock &l : locks)
-            if (isWithin(l.path, path) && blocks(l.path, ifHeader, now))
+        for (const Lock &lock : locks)
+            if (isWithin(lock.path, path) && blocks(lock.path, ifHeader, now))
                 return true;
         return false;
     }
@@ -463,9 +467,9 @@ namespace WebDav
     {
         reap(now);
         std::vector<Lock> found;
-        for (const Lock &l : locks)
-            if (covers(l, path))
-                found.push_back(l);
+        for (const Lock &lock : locks)
+            if (covers(lock, path))
+                found.push_back(lock);
         return found;
     }
 
