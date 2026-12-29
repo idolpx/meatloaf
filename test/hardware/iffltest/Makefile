@@ -14,7 +14,15 @@ iffltest.prg: iffltest.s n0sdos_drive.bin
 iffltest.d64: iffltest.prg mkd64.py
 	$(PYTHON) mkd64.py iffltest.prg $@
 
-clean:
-	rm -f iffltest.prg iffltest.d64 *.o
+# key 3: make skyshark SKYSHARK=<the d64 of Sky Shark>
+iffltest_skyshark.d64: iffltest.prg skyshark.py $(SKYSHARK)
+	$(PYTHON) skyshark.py $(SKYSHARK) iffltest.prg $@
 
-.PHONY: all clean
+skyshark:
+	@test -n "$(SKYSHARK)" || { echo "usage: make skyshark SKYSHARK=<d64 of Sky Shark>"; exit 1; }
+	$(MAKE) iffltest_skyshark.d64
+
+clean:
+	rm -f iffltest.prg iffltest.d64 iffltest_skyshark.d64 *.o
+
+.PHONY: all clean skyshark
