@@ -737,6 +737,15 @@ class IECBusHandler
   bool runN0SD0SIfflLoader(uint8_t param);
 #endif
 
+#if defined(IEC_FP_NECIFFL) && defined(IEC_IMPL_SOFTLOAD)
+  bool necWaitATN();
+  bool transmitNecIfflByte(uint8_t value);
+  bool necReadTable(uint8_t sector, uint8_t file, uint8_t &first, uint8_t &next);
+  bool necSendFile(uint8_t file);
+  bool necHoldBusy(uint32_t us);
+  bool runNecIfflLoader(uint8_t param);
+#endif
+
 #if defined(IEC_FP_BKSLOAD) && defined(IEC_IMPL_SOFTLOAD)
   bool bksWaitATN(bool state);
   bool receiveBksByte(uint8_t &data);

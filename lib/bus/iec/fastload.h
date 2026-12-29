@@ -110,6 +110,7 @@
 #define IEC_FLV_TRANSWARP_SLEEP     64
 #define IEC_FLV_BKSLOAD             65
 #define IEC_FLV_N0SD0S_IFFL         66
+#define IEC_FLV_NEC_IFFL            67
 
 // Byte transfer timing. Which pair applies is a property of the uploaded code,
 // so it comes out of the CRC table rather than being decided by the handler.

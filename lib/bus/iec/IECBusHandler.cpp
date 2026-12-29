@@ -1550,6 +1550,9 @@ uint32_t IECBusHandler::getSupportedFastLoaders()
 #ifdef IEC_FP_BKSLOAD
   mask |= (1UL<<IEC_FP_BKSLOAD);
 #endif
+#ifdef IEC_FP_NECIFFL
+  mask |= (1UL<<IEC_FP_NECIFFL);
+#endif
   return mask;
 }
 
