@@ -110,6 +110,7 @@ ml_boot:
     beq ml_boot_rts
     jsr ml_load_cfg
     jsr ml_read_mac
+    jsr ml_wifi_mark
 ml_boot_rts:
     rts
 
@@ -379,6 +380,7 @@ ml_cmd_wifi_done:
 
 ml_cmd_wifi_fields:
     jsr ml_wifi_query
+    jsr ml_wifi_mark
     jsr ml_reply_begin
     lda #<ml_wifi_ssid
     ldy #>ml_wifi_ssid
@@ -428,11 +430,17 @@ ml_cmd_wifi_save:
     lda #<ml_wifi_cmd
     ldy #>ml_wifi_cmd
     jsr ml_dev30_cmd
+    jsr ml_wifi_query
+    lda ml_wifi_up
+    beq ml_cmd_wifi_save_done
+    jsr ml_detect_http
 ml_cmd_wifi_save_done:
     jsr ml_reply_empty
     rts
 
 ml_cmd_config:
+    jsr ml_wifi_query
+    jsr ml_wifi_mark
     jsr ml_reply_begin
     lda #<ml_configured
     ldy #>ml_configured
@@ -890,7 +898,27 @@ ml_urgent_copy_done:
 // ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
+// Presence and WiFi state come from device 30. A WIFI reply means Meatloaf
+// is on the bus even when it is not connected yet. HTTP is probed only after
+// WIFI reports connected, so a board that is still offline is not treated
+// as missing.
 ml_detect:
+    lda #0
+    sta ml_present
+    lda #8
+    sta ml_device
+    jsr ml_wifi_query
+    lda ml_wifi_reply
+    beq ml_detect_rts
+    lda #1
+    sta ml_present
+    lda ml_wifi_up
+    beq ml_detect_rts
+    jsr ml_detect_http
+ml_detect_rts:
+    rts
+
+ml_detect_http:
     lda #8
     sta ml_device
 ml_detect_loop:
@@ -904,13 +932,9 @@ ml_detect_loop:
     bne ml_detect_loop
     lda #8
     sta ml_device
-    lda #0
-    sta ml_present
     rts
 ml_detect_ok:
     jsr ml_close_http
-    lda #1
-    sta ml_present
     rts
 
 ml_open_ascii:
@@ -3233,6 +3257,33 @@ ml_wifi_copy_ssid_done:
     sta ml_wifi_up
     rts
 ml_wifi_query_rts:
+    rts
+
+// Official WiFi save sends status 2 when the cartridge is not already
+// fully configured. The C64 sends that status as screen code 2, and this
+// backend stores the matching ASCII byte. Status 3 and 4 stay as they are.
+ml_wifi_mark:
+    lda ml_wifi_up
+    beq ml_wifi_mark_rts
+    lda ml_configured
+    cmp #2
+    beq ml_wifi_mark_rts
+    cmp #3
+    beq ml_wifi_mark_rts
+    cmp #4
+    beq ml_wifi_mark_rts
+    cmp #'b'
+    beq ml_wifi_mark_rts
+    cmp #'c'
+    beq ml_wifi_mark_rts
+    cmp #'d'
+    beq ml_wifi_mark_rts
+    lda #'b'
+    sta ml_configured
+    lda #0
+    sta ml_configured+1
+    jsr ml_save_cfg
+ml_wifi_mark_rts:
     rts
 
 ml_wifi_last_comma:
