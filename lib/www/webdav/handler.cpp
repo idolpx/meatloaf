@@ -43,9 +43,12 @@
 // request body was not read to its end: a chunked body has no Content-Length
 // for the server to skip by, so the leftover bytes would be parsed as the next
 // request. connectionReusable() is false in exactly that case (an unterminated
-// or errored chunked body).
-static esp_err_t finish(WebDav::Request &req)
+// or errored chunked body). A response that broke off can only be ended by
+// closing it too.
+static esp_err_t finish(WebDav::Request &req, const WebDav::Response &resp)
 {
+    if (resp.sendFailed())
+        return ESP_FAIL;
     req.finishBody();
     return req.connectionReusable() ? ESP_OK : ESP_FAIL;
 }
@@ -66,12 +69,12 @@ static esp_err_t serve_get(httpd_req_t *httpd_req)
 
     int ret = s_dav_server->doGet(req, resp);
     if (ret == 200 || ret == 206 || ret == 416)
-        return finish(req);   // response already sent (raw)
+        return finish(req, resp);   // response already sent (raw)
     if (ret < 0)
         return ESP_FAIL;      // failed mid-body: drop the connection
     resp.setStatus(ret);
     HttpServer::send_http_error(httpd_req, ret);
-    return finish(req);
+    return finish(req, resp);
 }
 
 static esp_err_t serve_dav(httpd_req_t *httpd_req)
@@ -111,19 +114,19 @@ static esp_err_t serve_dav(httpd_req_t *httpd_req)
     case HTTP_GET:
         ret = server->doGet(req, resp);
         if ( ret == 200 || ret == 206 || ret == 416 )
-            return finish(req);
+            return finish(req, resp);
         if ( ret < 0 )
             return ESP_FAIL;
         break;
     case HTTP_HEAD:
         ret = server->doHead(req, resp);
         if ( ret == 200 )
-            return finish(req);
+            return finish(req, resp);
         break;
     case HTTP_LOCK:
         ret = server->doLock(req, resp);
         if ( ret == 200 )
-            return finish(req);
+            return finish(req, resp);
         break;
     case HTTP_MKCOL:
         ret = server->doMkcol(req, resp);
@@ -137,12 +140,12 @@ static esp_err_t serve_dav(httpd_req_t *httpd_req)
     case HTTP_PROPFIND:
         ret = server->doPropfind(req, resp);
         if (ret == 207)
-            return finish(req);
+            return finish(req, resp);
         break;
     case HTTP_PROPPATCH:
         ret = server->doProppatch(req, resp);
         if (ret == 207)
-            return finish(req);
+            return finish(req, resp);
         break;
     case HTTP_PUT:
         ret = server->doPut(req, resp);
@@ -156,7 +159,7 @@ static esp_err_t serve_dav(httpd_req_t *httpd_req)
 
     // The method already sent its own response (e.g. an error with a body).
     if ( resp.wasSent() )
-        return finish(req);
+        return finish(req, resp);
 
     // .config cache invalidation happens inside the methods themselves
     // (Server::configTouched): only they know whether a folder or a .config
@@ -179,7 +182,7 @@ static esp_err_t serve_dav(httpd_req_t *httpd_req)
         resp.closeBody();
     }
 
-    return finish(req);
+    return finish(req, resp);
 }
 
 // ---- Big transfers on a worker task -----------------------------------------
