@@ -218,7 +218,7 @@ Meatloaf recognises **65 uploaded routines across 19 families** by CRC of the up
 detection table sd2iec uses:
 
 > Hypra-Load · Turbodisk · DreamLoad · ULoad Model 3 · GI Joe · GEOS · Wheels · Nippon · ELoad 1 ·
-> Maniac Mansion / Zak McKracken · N0SDOS · Sam's Journey · Ultraboot · **Krill** (r58–r192) ·
+> Maniac Mansion / Zak McKracken · N0SD0S · Sam's Journey · Ultraboot · **Krill** (r58–r192) ·
 > **Booze Design** · **Spindle** 2.1–3.x · **Bitfire** 0.1–1.3 · **Sparkle** 1.0–3.2 · Transwarp
 
 That covers the loaders behind most of the modern demoscene as well as the classics. A recognised

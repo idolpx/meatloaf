@@ -326,6 +326,8 @@ public:
   std::string consoleStatus(bool *isError = nullptr);
 
   uint8_t getStatusCode() { return m_statusCode; }
+  const char *n0sd0sContainer() const { return m_n0sd0sContainer.c_str(); }
+  bool n0sd0sFileOffset(uint8_t file, uint32_t &offset);
   bool    utf8Mode() const { return m_utf8Mode; }
   void    setUtf8Mode(bool enable) { m_utf8Mode = enable; }
   void    setStatusCode(uint8_t code, uint8_t trk = 0, uint8_t sec = 0);
@@ -400,6 +402,13 @@ protected:
   virtual uint8_t sectorsPerTrack(uint8_t track);
   virtual uint8_t imageType();
   virtual uint32_t mediaGeneration() { return m_mediaGeneration; }
+#if defined(IEC_FP_KRILL)
+  virtual bool krillDriveCheck();
+  virtual bool krillDriveCheckProbe();
+#endif
+#if defined(IEC_FP_TRANSWARP)
+  virtual void transwarpSetSignature(bool present);
+#endif
 #endif
 #endif
 
@@ -472,6 +481,8 @@ protected:
   bool     dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx) override;
   void     dosReset() override;
   uint8_t  dosDeviceNumber() override;
+  bool     dosWriteProtected() override;
+  void     dosSetWriteProtected(bool enable) override;
   void     dosSleepDevice(uint8_t devnr) override;
   void     dosWakeDevice(uint8_t devnr) override;
   bool     dosUseVDrive() override;
@@ -487,6 +498,7 @@ protected:
   uint8_t m_statusCode, m_statusTrk, m_statusSec, m_numOpenChannels;
   std::string m_statusMessage;   // when non-empty, replaces getStatus()'s canned text
   bool m_utf8Mode = false;       // runtime-only per-drive UTF-8 passthrough
+  bool m_writeProtected = false; // runtime-only per-drive write protect (W-1)
 //#ifdef USE_VDRIVE
   VDrive   *m_vdrive;
 //#endif
@@ -497,6 +509,7 @@ protected:
 #endif
 
   driveMemory m_memory;
+  std::string m_n0sd0sContainer;
 
 #if defined(IEC_SUPPORT_SECTOROPS) && defined(IEC_IMPL_SOFTLOAD)
   std::shared_ptr<MStream> m_sectorStream;

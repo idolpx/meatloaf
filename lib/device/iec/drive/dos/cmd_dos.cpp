@@ -116,6 +116,11 @@ void CmdHdDos::cmdGetPartitionInfo()
 // free (63), the old one must exist (62).
 void CmdHdDos::cmdRenamePartition(const std::string& arg)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
     std::string body = fromWire(arg);
     size_t eq = body.find('=');
     if ( eq == std::string::npos )
@@ -165,6 +170,11 @@ void CmdHdDos::cmdRenamePartition(const std::string& arg)
 // D-P <count> <partition...> [$FF] (vdrive_command_deletepart): CMD FD only.
 void CmdHdDos::cmdDeletePartition()
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
     uint8_t len = m_rawLen;
     if ( m_raw != nullptr && len > 0 && m_raw[len - 1] == 0x0D )
         len--;
@@ -244,6 +254,11 @@ void CmdHdDos::cmdPartitionAdmin(const std::string& args)
     };
 
     const std::string& verb = a[0];
+    if ( m_host.dosWriteProtected() && verb != "dump" )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
 
     // partition:write,<n>,<file>: a D64/D71/D81/DNP into an existing partition
     if ( verb == "write" )

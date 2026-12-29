@@ -301,6 +301,38 @@ bool PeoplesUrlParser::hasScheme(const std::string &u) {
     return true;
 }
 
+std::string PeoplesUrlParser::normalizeLookupPath(const std::string &path, bool literal_name) {
+    if (literal_name)
+        return path;
+
+    // CBM DOS separates a filename from its path with a colon
+    // ("/settings/:components.t"). Normalise it away HERE, before the string is
+    // split into components: pathInStream is built by joining those raw
+    // components, so it never goes through PeoplesUrlParser and a colon left in
+    // place survives into the in-image path, where it matches no entry.
+    // Only the path portion is touched, so a query or fragment keeps its own.
+    // Most paths have no CBM separator at all; skip the copies for them.
+    if (path.find("/:") == std::string::npos)
+        return path;
+    size_t tail = path.find_first_of("?#");
+    std::string head = (tail == std::string::npos) ? path : path.substr(0, tail);
+    // Start after a scheme's "://": an authority with no host
+    // ("tcp://:6400", a listener) would otherwise lose the colon before
+    // its port and read as host "6400".
+    size_t from = 0;
+    size_t scheme_end = head.find("://");
+    if (scheme_end != std::string::npos && head.find('/') == scheme_end + 1)
+    {
+        from = scheme_end + 3;
+    }
+    size_t sep;
+    while ((sep = head.find("/:", from)) != std::string::npos)
+    {
+        head.erase(sep + 1, 1);
+    }
+    return (tail == std::string::npos) ? head : head + path.substr(tail);
+}
+
 std::unique_ptr<PeoplesUrlParser> PeoplesUrlParser::parseURL(const std::string &u) {
     // Directly creating a unique_ptr using a private constructor workaround. If direct constructor was available, this wouldn't be needed
     struct MakeUniqueEnabler : public PeoplesUrlParser {};

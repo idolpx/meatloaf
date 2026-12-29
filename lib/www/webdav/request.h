@@ -58,6 +58,8 @@ namespace WebDav
 
         bool parseRequest();
         std::string getDestination();
+        // The path part of a URI on this server, "" for one on another host.
+        std::string localPath(const std::string &uri);
 
         // Chunked transfer encoding (macOS Finder PUTs bodies this way; the
         // esp_http_server can't dechunk, so we read the raw body captured by
@@ -77,6 +79,10 @@ namespace WebDav
         // that header is for. 0 when absent.
         size_t expectedEntityLength();
 
+        // Call once the response is out, before connectionReusable(): reads the
+        // framing that was held back, so the connection can be kept.
+        void finishBody();
+
         bool connectionReusable()
         {
             // unterminated: we stopped on the expected length without reading
@@ -86,7 +92,10 @@ namespace WebDav
             // httpd cannot drain it for an async (offloaded) request, and the
             // leftover bytes would be parsed as the next request.
             bool bodyLeft = !isChunked() && req && req->content_len > bodyRead;
-            return !broken && !unterminated && !bodyLeft && (!isChunked() || chunksDone);
+            // Bytes captured past a chunked body belong to the next request,
+            // which httpd would not see.
+            return !broken && !unterminated && !bodyLeft &&
+                   (!isChunked() || (chunksDone && capPos == capEnd));
         }
 
         std::string getPath() { return path; }
@@ -127,7 +136,7 @@ namespace WebDav
         // reports the short body as an error.
         int readBody(char *buf, int len)
         {
-            for (int tries = 0; tries < RECV_TIMEOUT_RETRIES; ++tries)
+            for (int tries = 0; tries < recvTries; ++tries)
             {
                 int ret = httpd_req_recv(req, buf, len);
                 if (ret > 0)
@@ -137,12 +146,13 @@ namespace WebDav
             }
 
             Debug_printv("recv timed out %d times, giving up len[%d]",
-                         RECV_TIMEOUT_RETRIES, len);
+                         recvTries, len);
             return -1;
         }
 
     private:
         httpd_req_t *req;
+        int recvTries = RECV_TIMEOUT_RETRIES;
 
         // Chunked-decoder state
         bool chunkedKnown = false;
@@ -171,6 +181,7 @@ namespace WebDav
         int recvRaw(char *buf, size_t len);
         bool recvByte(char *c);
         bool readChunkLine(char *line, size_t cap);
+        void readEnding();
         int chunkFail()
         {
             broken = true;

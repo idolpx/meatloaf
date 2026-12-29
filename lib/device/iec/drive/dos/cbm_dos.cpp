@@ -451,6 +451,13 @@ void CbmDos::cmdMemoryWrite(uint16_t address)
 // which needs an extension to say what kind.
 void CbmDos::cmdNew(const std::string& command, size_t colon_position)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        Debug_printv("format refused: write protect on");
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
+
     // N0:name.dhd (or .d1m .d2m .d4m) makes a new CMD container - also in
     // VDrive mode, whose own N: cannot create these types.
     {
@@ -519,6 +526,11 @@ void CbmDos::cmdNew(const std::string& command, size_t colon_position)
 // L[d]:name toggles the lock bit (vdrive_command_lockunlock).
 void CbmDos::cmdLock(const std::string& arg)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
     std::string name = stripDrivePrefix(fromWire(arg));
     if ( name.empty() || hasWildcard(name) )
     {
@@ -539,6 +551,11 @@ void CbmDos::cmdLock(const std::string& arg)
 // S[path]:pattern - scratch every matching file.
 void CbmDos::cmdScratch(const std::string& command, size_t colon_position)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
     Debug_printv("scratch");
     uint8_t n = 0;
 
@@ -716,6 +733,11 @@ bool CbmDos::trackSectorInRange(int track, int sector)
 
 std::shared_ptr<MStream> CbmDos::openImageForUpdate(std::unique_ptr<MFile>& image)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return nullptr;
+    }
     MFile *cwd = m_host.dosCwd();
     if ( cwd == nullptr )
     {
@@ -776,6 +798,11 @@ bool CbmDos::hasWildcard(const std::string& name)
 // new name must be free (63), the old one must exist (62).
 void CbmDos::cmdRename(const std::string& arg)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
     std::string body = fromWire(arg);
     size_t eq = body.find('=');
     if ( eq == std::string::npos )
@@ -826,6 +853,11 @@ void CbmDos::cmdRename(const std::string& arg)
 // R-H:name (vdrive_command_renameheader)
 void CbmDos::cmdRenameHeader(const std::string& arg)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
     std::string name = stripDrivePrefix(fromWire(arg));
     if ( hasWildcard(name) )
     {
@@ -849,6 +881,11 @@ void CbmDos::cmdRenameHeader(const std::string& arg)
 // first source's type and the rest are appended. REL is not concatenated.
 void CbmDos::cmdCopy(const std::string& arg)
 {
+    if ( m_host.dosWriteProtected() )
+    {
+        m_host.dosSetStatus(ST_WRITE_PROTECT_ON);
+        return;
+    }
     std::string body = fromWire(arg);
     size_t eq = body.find('=');
     if ( eq == std::string::npos )

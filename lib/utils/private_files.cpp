@@ -23,7 +23,8 @@
 #include <sys/stat.h>
 #include <vector>
 
-const char *const PRIVATE_KEY_FILES[3] = {"/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey"};
+const char *const PRIVATE_KEY_FILES[4] = {"/.sys/airplay.json", "/.sys/airplay.json.tmp",
+                                          "/.sys/adbkey", "/.sys/adbkey.tmp"};
 
 // The path MFile and the filesystem end up with, always absolute. MFile stops at a "?" or "#"
 // (url); for fopen() they are ordinary characters of a name.
@@ -88,6 +89,22 @@ bool folderHoldsPrivateKey(const std::string &path)
         for (const char *key : PRIVATE_KEY_FILES)
             if (stat(key, &st) == 0)
                 return true;
+    return false;
+}
+
+bool folderMovePlantsPrivateKey(const std::string &from, const std::string &to)
+{
+    struct stat st;
+    for (bool url : {true, false})
+    {
+        std::string dest = resolvedPath(to, url);
+        if (dest != "/")
+            dest += '/';
+        for (const char *key : PRIVATE_KEY_FILES)
+            if (strncmp(key, dest.c_str(), dest.size()) == 0 &&
+                stat((from + "/" + (key + dest.size())).c_str(), &st) == 0)
+                return true;
+    }
     return false;
 }
 

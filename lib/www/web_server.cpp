@@ -96,7 +96,7 @@ static char *get_extension(const char *filename);
 static const char *find_mimetype_str(const char *extension);
 static void set_file_content_type(httpd_req_t *req, const char *filepath);
 static void send_file(httpd_req_t *req, const char *filename);
-static void send_file_parsed(httpd_req_t *req, const char *filename);
+static void send_file_parsed(httpd_req_t *req, const char *filename, int errnum = 0);
 
 static std::unique_ptr<MFile> make_mfile(const std::string &path)
 {
@@ -246,7 +246,13 @@ httpd_handle_t HttpServer::start_server(serverstate &state)
     config.max_uri_handlers = 16;
     config.max_resp_headers = 16;
     config.max_open_sockets = 10;
-    config.keep_alive_enable = false;
+    // A client that vanished mid-upload holds up the server until its connection
+    // is given up: 10 s with these, 30 s without. A slow client answers the
+    // probes and is not cut off.
+    config.keep_alive_enable = true;
+    config.keep_alive_idle = 5;
+    config.keep_alive_interval = 1;
+    config.keep_alive_count = 5;
     // Purge the least-recently-used idle session when the pool is full so a
     // new client can always connect. Browsers hold ~6 idle keep-alive
     // connections; without this, browser + WebDAV client together fill all
@@ -391,7 +397,8 @@ static void send_file(httpd_req_t *req, const char *filename)
     httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "*");
 
-    if (is_parsable(get_extension(filename)))
+    // A page that exists only gzipped (index.html.gz) is served as it is below.
+    if (is_parsable(get_extension(filename)) && (exists(fpath) || !exists(fpath + ".gz")))
         return send_file_parsed(req, fpath.c_str());
 
     std::string content_type_path = fpath;
@@ -430,7 +437,9 @@ static void send_file(httpd_req_t *req, const char *filename)
 
     uint32_t fsize = stream->size();
 
-    if (fsize > 0)
+    // An estimated size (a disk image entry's directory block count) is not
+    // a buffer length: stream chunks until the chain ends instead.
+    if (fsize > 0 && !stream->sizeIsEstimate())
     {
         char *buf = (char *)psram_malloc((size_t)fsize);
         if (buf != nullptr)
@@ -458,7 +467,9 @@ static void send_file(httpd_req_t *req, const char *filename)
     free(buf);
 }
 
-static void send_file_parsed(httpd_req_t *req, const char *filename)
+// errnum is set by send_http_error(), which has already set the status: a
+// missing error page then answers in plain text instead of looking for another.
+static void send_file_parsed(httpd_req_t *req, const char *filename, int errnum)
 {
     Debug_printv("filename[%s]", filename);
 
@@ -468,9 +479,11 @@ static void send_file_parsed(httpd_req_t *req, const char *filename)
     if (!stream || !stream->isOpen())
     {
         Debug_printv("Failed to open file for parsing: [%s]", filename);
+        if (errnum == 0)
+            return HttpServer::send_http_error(req, 404);
         httpd_resp_set_type(req, "text/plain");
         char msg[16];
-        snprintf(msg, sizeof(msg), "Error %d", 404);
+        snprintf(msg, sizeof(msg), "Error %d", errnum);
         httpd_resp_send(req, msg, strlen(msg));
         return;
     }
@@ -593,7 +606,7 @@ void HttpServer::send_http_error(httpd_req_t *req, int errnum)
         }
     }
 
-    send_file_parsed(req, error_path.c_str());
+    send_file_parsed(req, error_path.c_str(), errnum);
 }
 
 void HttpServer::updateNetworkState()

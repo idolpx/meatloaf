@@ -29,6 +29,7 @@
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
+#include <string.h>
 
 // ------------------------------------  Turbodisk support routines  ------------------------------------
 
@@ -213,7 +214,7 @@ bool IECBusHandler::startTurbodiskLoad(const uint8_t *cmd, uint8_t cmdLen)
     {
       int8_t ok;
       while( (ok = m_currentDevice->canWrite())<0 )
-        if( !readPinATN() ) return false;
+        if( !isATNIdleFiltered() ) return false;
 
       if( ok==0 ) return false;
       m_currentDevice->write(cmd[10+i], i<n-1);
@@ -269,9 +270,9 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
       return runMMZakLoader();
 #endif
 
-#if defined(IEC_FP_N0SDOS) && defined(IEC_IMPL_SOFTLOAD)
-    case IEC_FLV_N0SDOS_FILEREAD:
-      return runN0SDOSLoader();
+#if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+    case IEC_FLV_N0SD0S_FILEREAD:
+      return runN0SD0SLoader(cmdLen>=5 ? (uint16_t)(cmd[3] | (cmd[4]<<8)) : 0);
 #endif
 
 #if defined(IEC_FP_SAMSJOURNEY) && defined(IEC_IMPL_SOFTLOAD)
@@ -347,20 +348,80 @@ bool IECBusHandler::runFastLoader(IECDevice *dev, uint8_t variant, uint8_t param
       return runWheelsStage2Loader(rxtx, variant);
 #endif
 
-#if defined(IEC_FP_ULTRABOOT) && defined(IEC_IMPL_SOFTLOAD)
+#if (defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP) || defined(IEC_FP_BOOZE) || defined(IEC_FP_KRILL)) && defined(IEC_IMPL_SOFTLOAD)
     case IEC_FLV_NONE:
+      {
       // A catch-all row: the M-E address matched but no CRC identified a
       // loader, so whoever handles it identifies itself from the command.
       // Each identifies itself from the command; the first one that claims
       // it wins.
+#if defined(IEC_FP_KRILL) && defined(IEC_IMPL_SOFTLOAD)
+      // r192 and later identify themselves with "KRILL" at command_buffer+5.
+      // 0x0209 starts the request loop; 0x020b is the ATN responder/bus-sleep
+      // upload (sd2iec magic_string_matches / bus_sleep_krill).
+      uint16_t meAddr = (cmdLen>=5) ? (uint16_t)(cmd[3] | (cmd[4]<<8)) : 0;
+
+      if( meAddr==0x020b && cmdLen>=10 && memcmp(cmd+5, "KRILL", 5)==0 )
+        {
+          dev->setActive(false);
+          return true;
+        }
+
+      // drvchkme: <= r186 is identified by its M-E command CRC, >= r192 by
+      // the "KRILL" ID string at $020a (sd2iec drvchkme_krill).
+      if( meAddr==0x0205 && (cmdLen==0x1a || cmdLen==0x17) )
+        {
+          uint16_t crc = 0xFFFF;
+          for(uint8_t i=5; i<cmdLen; i++) crc = iecCrc16Update(crc, cmd[i]);
+
+          if( crc==0xca5b || crc==0xfc4f )
+            return dev->krillDriveCheck();
+        }
+
+      // The installer then runs a short M-E program to check for buggy 1541
+      // firmware. On a real 1541 it leaves $0300 = $7F (bit 7 clear).
+      if( meAddr==0x0205 && cmdLen==0x29 && cmd[5]==0x78 && cmd[6]==0x88 &&
+          cmd[7]==0x8C && cmd[8]==0x00 && cmd[9]==0x03 )
+        return dev->krillDriveCheckProbe();
+
+      if( meAddr==0x020a && cmdLen>=10 && memcmp(cmd+5, "KRILL", 5)==0 )
+        return dev->krillDriveCheck();
+
+      if( meAddr==0x0209 && cmdLen>=19 && memcmp(cmd+5, "KRILL", 5)==0 )
+        {
+          claimBusExclusive(dev, IEC_FLV_KRILL_R192, IEC_FLRX_KRILL_CLOCK);
+          return runKrillLoader(IEC_FLRX_KRILL_CLOCK, IEC_FLV_KRILL_R192, cmd, cmdLen);
+        }
+#endif
+#if defined(IEC_FP_ULTRABOOT) && defined(IEC_IMPL_SOFTLOAD)
       if( runUltrabootLoader(cmd, cmdLen) ) return true;
+#endif
 #if defined(IEC_FP_SPINDLE) && defined(IEC_IMPL_SOFTLOAD)
       if( runSpindleLoader(cmd, cmdLen) ) return true;
 #endif
 #if defined(IEC_FP_SPARKLE) && defined(IEC_IMPL_SOFTLOAD)
       if( runSparkleLoader(cmd, cmdLen) ) return true;
 #endif
+#if defined(IEC_FP_TRANSWARP) && defined(IEC_IMPL_SOFTLOAD)
+      if( runTranswarpLoader(cmd, cmdLen) ) return true;
+#endif
+#if defined(IEC_FP_BOOZE) && defined(IEC_IMPL_SOFTLOAD)
+      if( cmdLen>=7 )
+        {
+          uint16_t crc = 0xFFFF;
+          for(uint8_t i=5; i<cmdLen-2; i++) crc = iecCrc16Update(crc, cmd[i]);
+
+          if( (cmdLen==0x29 && (crc==0xe711 || crc==0xab17)) ||
+              (cmdLen==0x27 && crc==0xf674) ||
+              (cmdLen==0x26 && crc==0xf700) )
+            {
+              claimBusExclusive(dev, IEC_FLV_BOOZE);
+              return runBoozeLoader();
+            }
+        }
+#endif
       return false;
+      }
 #endif
 
     default:

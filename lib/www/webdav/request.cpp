@@ -19,6 +19,8 @@
 #include "body_capture.h"
 
 #include <esp_http_server.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <cctype>
 #include <cstring>
 #include <string>
@@ -53,21 +55,24 @@ bool Request::parseRequest() {
 }
 
 std::string Request::getDestination() {
-    std::string destination = getHeader("Destination");
+    return localPath(getHeader("Destination"));
+}
+
+std::string Request::localPath(const std::string &uri) {
     std::string host = getHeader("Host");
 
     // RFC 4918 10.3 allows an absolute path as well as an absolute URI.
-    if (!destination.empty() && destination[0] == '/')
-        return destination;
+    if (!uri.empty() && uri[0] == '/')
+        return uri;
 
-    if (destination.empty() || host.empty())
+    if (uri.empty() || host.empty())
         return "";
 
-    size_t pos = destination.find(host);
+    size_t pos = uri.find(host);
     if (pos == std::string::npos)
         return "";
 
-    return destination.substr(pos + host.length());
+    return uri.substr(pos + host.length());
 }
 
 bool Request::isChunked() {
@@ -149,12 +154,12 @@ int Request::recvRaw(char *buf, size_t len) {
     if (captureFailed)
         return -1;      // no reliable prefix: cannot continue the chunked body
 
-    for (int tries = 0; tries < RECV_TIMEOUT_RETRIES; ++tries) {
+    for (int tries = 0; tries < recvTries; ++tries) {
         int r = httpd_default_recv(req->handle, httpd_req_to_sockfd(req), buf, len, 0);
         if (r != HTTPD_SOCK_ERR_TIMEOUT)
             return r;   // data, peer close (0), or a genuine error
     }
-    Debug_printv("recv timed out %d times, giving up len[%d]", RECV_TIMEOUT_RETRIES, (int)len);
+    Debug_printv("recv timed out %d times, giving up len[%d]", recvTries, (int)len);
     return -1;
 }
 
@@ -184,6 +189,41 @@ bool Request::readChunkLine(char *line, size_t cap) {
     }
     line[n] = 0;
     return true;
+}
+
+void Request::finishBody() {
+    if (unterminated)
+        readEnding();
+    // httpd still holds the start of a chunked body and would run it as the
+    // next request.
+    if (isChunked() && connectionReusable())
+        body_capture_drop_read_ahead(req);
+}
+
+void Request::readEnding() {
+    // Closing with these bytes unread resets the connection, and the client
+    // can lose the response. Wait half a second at most: some never send them.
+    int fd = httpd_req_to_sockfd(req);
+    struct timeval usual = {};
+    socklen_t size = sizeof(usual);
+    if (getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &usual, &size) != 0)
+        return;
+    struct timeval brief = {};
+    brief.tv_usec = 500000;
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &brief, sizeof(brief)) != 0)
+        return;
+    recvTries = 1;
+
+    char line[128];
+    if (readChunkLine(line, sizeof(line)) && !line[0]) {
+        chunksDone = false;
+        if (readBodyChunked(line, 1) == 0)      // the 0-chunk and its trailer
+            unterminated = false;
+    }
+
+    // A connection stuck with the brief timeout must not be used again.
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &usual, sizeof(usual)) != 0)
+        broken = true;
 }
 
 int Request::readBodyChunked(char *buf, int len) {
@@ -243,8 +283,8 @@ int Request::readBodyChunked(char *buf, int len) {
         // Stop here if the client told us the body length and we now have it.
         // macOS webdavfs holds back the CRLF + 0-chunk that close the body until
         // it has seen a response, so reading on would deadlock: it waits for our
-        // reply, we wait for its framing. The bytes we leave unread desync the
-        // connection, so it must not be reused -- see connectionReusable().
+        // reply, we wait for its framing. finishBody() reads the rest once the
+        // response is out.
         size_t expected = expectedEntityLength();
         if (expected > 0 && bodyDone >= expected) {
             chunksDone = true;

@@ -77,4 +77,7 @@ namespace WebDav
     // length.
     bool body_capture_get(httpd_req_t *req, const char **body, size_t *body_len);
 
+    // Drop what the server has read ahead of the handler on this connection. It
+    // keeps the start of a chunked body there and never removes it itself.
+    void body_capture_drop_read_ahead(httpd_req_t *req);
 } // namespace WebDav

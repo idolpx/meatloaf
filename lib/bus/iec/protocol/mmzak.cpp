@@ -99,7 +99,9 @@ bool RAMFUNC(IECBusHandler::receiveMMZakByte)(uint8_t &data)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitMMZakError)()
+// Error reply path only; callers are in flash and the transfer is
+// handshake-clocked, so this does not need IRAM.
+bool IECBusHandler::transmitMMZakError()
 {
   writePinCLK(HIGH);
   writePinDATA(HIGH);
@@ -188,7 +190,9 @@ bool IECBusHandler::runMMZakLoader()
 
   // wait for the computer to release both lines
   while( !readPinCLK() || !readPinDATA() )
+  {
     if( !isResetPinIdle() ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }
+  }
 
   bool done = false;
   while( !done )
@@ -198,8 +202,12 @@ bool IECBusHandler::runMMZakLoader()
       writePinDATA(HIGH);
       delayMicrosecondsISafe(3);
 
+      // The computer can pause a long time between sectors (title screen,
+      // cutscenes), so this wait stays open until the next command or reset.
       while( readPinDATA() )
+      {
         if( !isResetPinIdle() ) { done = true; break; }
+      }
       if( done ) break;
 
       writePinCLK(HIGH);

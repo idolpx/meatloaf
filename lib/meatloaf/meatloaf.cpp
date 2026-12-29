@@ -50,6 +50,7 @@
 
 #include "string_utils.h"
 #include "peoples_url_parser.h"
+#include "mfs_lookup.h"
 #include "utils.h"
 #ifndef MEATLOAF_FS
 #include "../encoding/hash.h"
@@ -804,39 +805,12 @@ static std::string localParentDir(const std::string& path)
     return p.substr(0, slash);
 }
 
-MFile* MFSOwner::File(std::string path, bool default_fs) {
+MFile* mfsFileLookup(std::string path, bool default_fs, bool literal_name) {
 
     if ( path.empty() )
         return nullptr;
 
-    // CBM DOS separates a filename from its path with a colon
-    // ("/settings/:components.t"). Normalise it away HERE, before the string is
-    // split into components: pathInStream is built by joining those raw
-    // components, so it never goes through PeoplesUrlParser and a colon left in
-    // place survives into the in-image path, where it matches no entry.
-    // Only the path portion is touched, so a query or fragment keeps its own.
-    // Most paths have no CBM separator at all; skip the copies for them.
-    if (path.find("/:") != std::string::npos)
-    {
-        size_t end = path.find_first_of("?#");
-        if (end == std::string::npos)
-            end = path.size();
-        // Start after a scheme's "://": an authority with no host
-        // ("tcp://:6400", a listener) would otherwise lose the colon before
-        // its port and read as host "6400".
-        size_t from = 0;
-        size_t scheme_end = path.find("://");
-        if (scheme_end < end && path.find('/') == scheme_end + 1)
-        {
-            from = scheme_end + 3;
-        }
-        size_t sep;
-        while ((sep = path.find("/:", from)) != std::string::npos && sep < end)
-        {
-            path.erase(sep + 1, 1);
-            end--;
-        }
-    }
+    path = PeoplesUrlParser::normalizeLookupPath(path, literal_name);
 
     if ( !default_fs )
     {
@@ -850,7 +824,7 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
 #endif
         {
             // Check for Encoder/Link/Loader/Scanner/Wrapper
-            for(auto i = availableOther.begin(); i < availableOther.end() ; i ++) {
+            for(auto i = MFSOwner::availableOther.begin(); i < MFSOwner::availableOther.end() ; i ++) {
                 auto ellpsw = (*i);
 
                 //Debug_printv("Checking symbol[%s]", ellpsw->symbol);
@@ -890,15 +864,15 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
     if ( !default_fs )
     {
         //Debug_printv("Finding Target FS for path[%s]", path.c_str());
-        targetFileSystem = findParentFS(begin, pathIterator);
+        targetFileSystem = MFSOwner::findParentFS(begin, pathIterator);
     }
     else if ( PeoplesUrlParser::hasScheme(path) && paths.size() > 1 )
     {
         // Raw bytes of a network file: its scheme's filesystem, still with no
         // extension sniffing. defaultFS cannot open "smb://...".
         auto schemeEnd = begin + 1;
-        MFileSystem *schemeFS = findParentFS(begin, schemeEnd);
-        if ( schemeFS != *availableFS.begin() )
+        MFileSystem *schemeFS = MFSOwner::findParentFS(begin, schemeEnd);
+        if ( schemeFS != *MFSOwner::availableFS.begin() )
             targetFileSystem = schemeFS;
     }
 
@@ -936,7 +910,7 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
             sourcePath = mstr::joinToString(&begin, &pathIterator, "/");
             sourcePathInStream = mstr::joinToString(&pathIterator, &end, "/");
             //Debug_printv("Finding Source FS for sourcePath[%s]", sourcePath.c_str());
-            sourceFileSystem = findParentFS(begin, pathIterator);
+            sourceFileSystem = MFSOwner::findParentFS(begin, pathIterator);
         }
 
         // If the target is a root filesystem, then the sourcePathInStream is part of the sourcePath
@@ -953,7 +927,7 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
             // folder): its own pathInStream ("os/drivers") is the folder, so
             // the entry is APPENDED to it - overwriting it looked the entry up
             // at the image root.
-            targetFile->sourceFile = File(sourcePath);
+            targetFile->sourceFile = MFSOwner::File(sourcePath);
             std::string &inner = targetFile->sourceFile->pathInStream;
             if ( inner.empty() || sourcePathInStream.empty() )
                 inner += sourcePathInStream;
@@ -1019,7 +993,7 @@ MFile* MFSOwner::File(std::string path, bool default_fs) {
                     remoteUrl += "#cache=" + cacheIt->second;
 
                 delete targetFile;
-                return File(remoteUrl);
+                return MFSOwner::File(remoteUrl);
             }
 
             // Stop at the filesystem root.

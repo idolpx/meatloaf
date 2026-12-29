@@ -52,40 +52,60 @@
 #define KR_CBM_NAME_LENGTH 16
 #define KR_R192_NAME_LENGTH (KR_CBM_NAME_LENGTH+1)
 
-// r58pre shuffles its bits on the way out; every later revision does not.
-static const uint8_t s_krEncoding58pre[8] = {
-  1<<7, 1<<5, 1<<6, 1<<4, 1<<3, 1<<1, 1<<2, 1<<0
-};
+// The closing wait takes the final ATN edge of the block: the computer's
+// fourth sample write for the last byte, 18 cycles after the edge that
+// released the last pair. In step this returns almost at once. If an edge
+// was missed, the pair stream stays shifted and this line never comes while
+// the computer polls for the next block; the long bound ends the session so
+// the board recovers instead of sitting in IRAM with interrupts off.
+#define KR_ATN_READY_TIMEOUT_MS 10000
 
+// Productions that need a pause between blocks, keyed by the CRC of the
+// previous file (sd2iec fl-krill.c file_quirks).
 struct KrillQuirk { uint16_t crc; uint8_t blockDelayMs; };
 static const KrillQuirk s_krQuirks[] = {
+  { 0x1ba6,  20 }, // coma light 13 / SAMPLE
+  { 0xe5ac,  80 }, // coma light 13 / PICDAT
+  { 0xfe43,  80 }, // protogeo 100% / 13th file
+  { 0x7f19, 120 }, // pearls for pigs / 03
+  { 0x8e1e,  20 }, // cause of death / PLOTBALL
+  { 0xe3cb,  80 }, // the wild bunch / 02
+  { 0xcea3, 100 }, // out of contex / FREE NAME KEK3
+  { 0x449f, 160 }, // flashbang / 0002
+  { 0x279d,  20 }, // vicious sid 2 / LOADER for CREDITS
+  { 0x3493,  20 }, // vicious sid 2 / LOADER for GREETS1
+  { 0xd366,  80 }, // we are all connected / UO
+  { 0x0974, 240 }, // time paradox 90% / F3
+  { 0x24ba, 240 }, // time paradox 90% / F5
+  { 0xa139, 240 }, // time paradox 90% / F7
+  { 0x9d06, 240 }, // time paradox 90% / C2
   { 0, 0 }
 };
 
 
-// One byte, clocked by the computer: a bit per edge of the request line, with
-// the data line's sense inverted.
-bool IECBusHandler::krillReadByte(uint8_t rxtx, uint8_t &data)
+// One byte, clocked by the computer: a bit per edge of the clock line, with
+// the data line's sense inverted. Three line pairings are used: r164 reads its
+// filename with ATN as the data line, r159 and later clock on DATA, and
+// everything earlier clocks on CLK.
+bool IECBusHandler::krillReadByte(uint8_t rxtx, uint8_t &data, bool atnData)
 {
-  // r164 asks on ATN while its data still rides CLK; everything else pairs
-  // CLK with DATA one way round or the other
-  bool clkIsRequest = (rxtx==IEC_FLRX_KRILL_CLOCK);
+  bool clkOnData = (rxtx==IEC_FLRX_KRILL_CLOCK) && !atnData;
 
   uint8_t b = 0;
-  bool prev = clkIsRequest ? readPinDATA() : readPinCLK();
+  bool prev = clkOnData ? readPinDATA() : readPinCLK();
 
   for(uint8_t i=8; i!=0; i--)
     {
       uint32_t start = micros();
-      while( (clkIsRequest ? readPinDATA() : readPinCLK()) == prev )
+      while( (clkOnData ? readPinDATA() : readPinCLK()) == prev )
         {
           if( !isResetPinIdle() ) return false;
           if( (micros()-start) > 90000UL ) return false;   // 90ms: host reset
         }
 
       delayMicrosecondsISafe(2);
-      prev = clkIsRequest ? readPinDATA() : readPinCLK();
-      bool bit = clkIsRequest ? readPinCLK() : readPinDATA();
+      prev = clkOnData ? readPinDATA() : readPinCLK();
+      bool bit = atnData ? readPinATN() : (clkOnData ? readPinCLK() : readPinDATA());
       b = (uint8_t)((b >> 1) | (bit ? 0 : 0x80));
     }
 
@@ -94,21 +114,26 @@ bool IECBusHandler::krillReadByte(uint8_t rxtx, uint8_t &data)
 }
 
 
-bool IECBusHandler::krillSendByte(uint8_t rxtx, uint8_t b)
+bool RAMFUNC(IECBusHandler::krillSendByte)(uint8_t rxtx, uint8_t b)
 {
   if( rxtx==IEC_FLRX_KRILL_58PRE )
     {
+      // r58pre shuffles its bits on the way out: bit pairs {7,5} {6,4}
+      // {3,1} {2,0} (sd2iec encoding_r58pre). Worked out from the bit numbers
+      // rather than read from a table so this stays out of flash while the
+      // computer is clocking.
       uint8_t v = (uint8_t) ~b;
-      for(uint8_t i=0; i<8; i+=2)
+      for(uint8_t k=0; k<4; k++)
         {
           uint8_t o = 0;
-          if( v & s_krEncoding58pre[i]   ) o |= 0x01;
-          if( v & s_krEncoding58pre[i+1] ) o |= 0x02;
+          uint8_t sh = (uint8_t)((k<2 ? 7 : 5) - k);
+          if( v & (uint8_t)(1u << sh) )     o |= 0x01;
+          if( v & (uint8_t)(1u << (sh-2)) ) o |= 0x02;
 
-          if( i & 2 )
+          if( k & 1 )
             { if( !fastWaitATN(LOW, 1000) ) return false; }
           else
-            { if( !fastWaitATN(HIGH, 0) ) return false; }
+            { if( !fastWaitATN(HIGH, 1000) ) return false; }
 
           writePinCLK (o & 1);
           writePinDATA(o & 2);
@@ -121,21 +146,113 @@ bool IECBusHandler::krillSendByte(uint8_t rxtx, uint8_t b)
 }
 
 
-// Consume the drive code the computer uploads. Its bytes are not kept: the CRC
-// of this same upload is what already identified the revision.
-bool IECBusHandler::krillLoadDrivecode(uint8_t rxtx)
+// One whole timed block: data ready, metadata, payload, the closing
+// acknowledge and busy. Runs from IRAM, including the CRC update between
+// payload bytes (sd2iec keeps it inside the loop as well): the computer
+// samples CLK/DATA about 10 us after it toggles ATN, and a flash cache miss
+// between those steps is longer than that.
+bool RAMFUNC(IECBusHandler::krillSendBlock)(uint8_t rxtx, uint8_t variant,
+                                           const uint8_t *hdr, uint8_t hdrLen,
+                                           const uint8_t *data, uint16_t dataLen,
+                                           uint16_t &crc)
 {
+  // data ready -- r164 signals on the opposite lines from everything else
+  writePinDATA(variant == IEC_FLV_KRILL_R164);
+  writePinCLK (variant != IEC_FLV_KRILL_R164);
+
+  if( variant <= IEC_FLV_KRILL_R146 )
+    {
+      if( !fastWaitATN(LOW, 1000) ) return false;
+    }
+
+  for(uint8_t i=0; i<hdrLen; i++)
+    { if( !krillSendByte(rxtx, hdr[i]) ) return false; }
+
+  for(uint16_t i=0; i<dataLen; i++)
+    {
+      uint8_t b = data[i];
+      if( !krillSendByte(rxtx, b) ) return false;
+      crc ^= b;
+      for(uint8_t j=0; j<8; j++)
+        crc = (crc & 1) ? (uint16_t)((crc >> 1) ^ 0xA001) : (uint16_t)(crc >> 1);
+    }
+
+  // the two-bit sender leaves the last pair unacknowledged; the closing wait
+  // is for the computer's final sample write, which also ends its receive
+  // loop. The long bound only matters when an edge was missed.
+  if( !fastWaitATN(HIGH, KR_ATN_READY_TIMEOUT_MS) ) return false;
+
+  // busy
+  writePinCLK (variant == IEC_FLV_KRILL_R164);
+  writePinDATA(variant != IEC_FLV_KRILL_R164);
+
+  return true;
+}
+
+
+// Consume the drive code the computer uploads. Its bytes are not kept: the CRC
+// of this same upload is what already identified the revision. The handshake
+// and the line pairing depend on the revision (sd2iec load_drivecode).
+bool IECBusHandler::krillLoadDrivecode(uint8_t rxtx, uint8_t variant)
+{
+  (void) rxtx;
+
+  uint8_t readRxtx = (variant >= IEC_FLV_KRILL_R159) ? IEC_FLRX_KRILL_CLOCK
+                                                      : IEC_FLRX_KRILL_DATA;
+
+  // The drive signals ready on CLK, then waits for the computer to pull ATN
+  // (>= r184) or DATA (earlier) low before releasing CLK and receiving.
+  writePinCLK(LOW);
+
+  uint32_t start = micros();
+  bool waitAtn = (variant >= IEC_FLV_KRILL_R184);
+  while( waitAtn ? readPinATN() : readPinDATA() )
+    {
+      if( !isResetPinIdle() ) { writePinCLK(HIGH); return false; }
+      if( (micros()-start) > 1000000UL ) { writePinCLK(HIGH); return false; }
+    }
+
   writePinCLK(HIGH);
   writePinDATA(HIGH);
+  delayMicrosecondsISafe(2);
 
+  // Once the last build-time option byte has arrived, hold the busy line so
+  // the first request cannot arrive while the rest of the upload drains
+  // (sd2iec ld_variants: busy starts at max option offset + 2).
+  uint16_t busyAt;
+  switch( variant )
+    {
+    case IEC_FLV_KRILL_R184: busyAt = 0x386; break;
+    case IEC_FLV_KRILL_R186: busyAt = 0x3a3; break;
+    case IEC_FLV_KRILL_R164: busyAt = 0x435; break;
+    case IEC_FLV_KRILL_R146: busyAt = 0x3fb; break;
+    case IEC_FLV_KRILL_R58:  busyAt = 0x344; break;
+    default:                 busyAt = 0x0F1; break;
+    }
+
+  uint16_t i = 0;
+  bool timedOut = false;
   while( true )
     {
       uint8_t b;
-      if( !krillReadByte(IEC_FLRX_KRILL_CLOCK, b) ) break;
-      if( !isResetPinIdle() ) return false;
+      if( !krillReadByte(readRxtx, b, false) )
+        {
+          timedOut = isResetPinIdle();
+          break;
+        }
+
+      if( i == busyAt )
+        {
+          if( variant >= IEC_FLV_KRILL_R184 ) writePinCLK(LOW);
+          else if( variant == IEC_FLV_KRILL_R164 ) writePinDATA(LOW);
+        }
+      i++;
     }
 
-  (void) rxtx;
+  if( !timedOut ) return false;
+
+  writePinCLK(LOW);
+  if( variant < IEC_FLV_KRILL_R184 ) writePinDATA(LOW);
   return true;
 }
 
@@ -144,7 +261,7 @@ bool IECBusHandler::krillLoadDrivecode(uint8_t rxtx)
 // valid track and sector are taken as a block address instead -- see the
 // header comment about the one-character-filename case that misreads.
 int16_t IECBusHandler::krillReadFilename(uint8_t rxtx, uint8_t variant,
-                                         char *name, uint8_t maxLen, bool firstFile)
+                                         char *name, uint8_t maxLen, bool allowTS)
 {
   uint8_t limit = (variant >= IEC_FLV_KRILL_R192) ? (KR_R192_NAME_LENGTH+2) : maxLen;
 
@@ -155,12 +272,14 @@ int16_t IECBusHandler::krillReadFilename(uint8_t rxtx, uint8_t variant,
   for(; i<limit; i++)
     {
       uint8_t b;
-      if( !krillReadByte(rxtx, b) ) return -1;
+      if( !krillReadByte(rxtx, b, variant==IEC_FLV_KRILL_R164) ) return -1;
       name[i] = (char) b;
       if( b==0 ) break;
 
-      // a plausible track/sector pair ends the request early
-      if( i==1 && firstFile )
+      // A plausible track/sector pair ends the request early. Only <= r146
+      // supports track/sector addressing; once it starts it stays for the
+      // rest of the session (sd2iec ts_load). Later revisions use names.
+      if( i==1 && allowTS && variant <= IEC_FLV_KRILL_R146 )
         {
           uint8_t t = (uint8_t) name[0], sec = (uint8_t) name[1];
           uint8_t spt = m_currentDevice->sectorsPerTrack(t);
@@ -176,11 +295,17 @@ int16_t IECBusHandler::krillReadFilename(uint8_t rxtx, uint8_t variant,
       name[0] = '*';   // match the next file
       name[1] = 0;
     }
-  else if( maxLen < KR_CBM_NAME_LENGTH )
+  else
     {
-      // only maxLen characters have to match, so the rest is a prefix
-      name[maxLen]   = '*';
-      name[maxLen+1] = 0;
+      // a full-length name has no trailing zero from the host
+      name[i] = 0;
+
+      if( maxLen < KR_CBM_NAME_LENGTH )
+        {
+          // only maxLen characters have to match, so the rest is a prefix
+          name[maxLen]   = '*';
+          name[maxLen+1] = 0;
+        }
     }
 
   return i;
@@ -230,6 +355,41 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
 
   bool found;
   uint8_t track = 0, sector = 0;
+  uint8_t got = 0;
+  bool eoi = false;
+  bool haveNext = false;
+  uint8_t nextByte = 0;
+
+  // Read one 254-byte block from the open file. A full block needs a one-byte
+  // peek to know whether the file ends on the block boundary: IECFileDevice
+  // stops reading as soon as the requested count is reached, so its EOI flag
+  // is only set when the next read comes back empty. Keep the peeked byte for
+  // the next block.
+  auto readBlock = [&]() -> uint8_t
+  {
+    uint8_t n = 0;
+    m_currentDevice->talk(0);
+    m_inTask = false;
+    if( haveNext )
+      {
+        m_buffer[2] = nextByte;
+        n = 1;
+        haveNext = false;
+      }
+    n += m_currentDevice->read(m_buffer+2+n, (uint8_t)(254-n));
+    if( n==254 )
+      {
+        uint8_t b;
+        if( m_currentDevice->read(&b, 1)==0 )
+          eoi = true;
+        else
+          { nextByte = b; haveNext = true; }
+      }
+    else
+      eoi = true;
+    m_inTask = true;
+    return n;
+  };
 
   if( byTS )
     {
@@ -240,25 +400,40 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
   else
     {
       m_currentDevice->listen(0xF0);
-      found = true;
-      for(uint8_t i=0; name[i] && found; i++)
+      bool sent = true;
+      for(uint8_t i=0; name[i] && sent; i++)
         {
           int8_t w;
           while( (w = m_currentDevice->canWrite())<0 )
-            if( !isResetPinIdle() ) { found = false; break; }
+            if( !isResetPinIdle() ) { sent = false; break; }
 
-          if( found && w>0 )
+          if( sent && w>0 )
             m_currentDevice->write((uint8_t)name[i], name[i+1]==0);
           else
-            found = false;
+            sent = false;
         }
+      // Krill requests are raw directory names (e.g. ",+"), not CBM OPEN specs.
+      m_currentDevice->m_rawFilenameOpen = true;
       m_currentDevice->unlisten();
+
+      // Process the open and read the first block now: a failed open must
+      // still answer the computer with the 0xFF "not found" marker.
+      found = sent;
+      got = 0;
+      if( found )
+        {
+          got = readBlock();
+          if( got==0 && m_currentDevice->openFailed() ) found = false;
+        }
+      m_currentDevice->m_rawFilenameOpen = false;
     }
 
   if( found ) fileCrc = 0xFFFF;
 
+  // Missing named files answer 0xFF. Only a "next file" request at the end of
+  // the directory gets the EOF marker instead (sd2iec send_file).
   uint8_t hd[2] = { 0xFF, 0 };
-  if( !found )
+  if( !found && name[0]=='*' )
     hd[0] = (variant > IEC_FLV_KRILL_R146) ? 0 : 0xFE;
 
   uint8_t bi = 0;
@@ -267,83 +442,86 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
   while( ok )
     {
       uint16_t n = 0;
-      bool eoi = true;
+      bool last = true;
 
       if( found )
         {
           if( byTS )
             {
               // a block chain: byte 0 is the next track, 0 when this is the last
-              eoi = (m_buffer[0]==0);
-              n   = eoi ? (uint16_t)(m_buffer[1]) : 255;
-              krillBlockHeader(variant, bi, (uint8_t)n, eoi, hd);
+              last = (m_buffer[0]==0);
+              n    = last ? (uint16_t)(m_buffer[1]) : 255;
+              krillBlockHeader(variant, bi, (uint8_t)n, last, hd);
             }
           else
             {
-              m_currentDevice->talk(0);
-              m_inTask = false;
-              uint8_t got = m_currentDevice->read(m_buffer+2, 254);
-              m_inTask = true;
-              if( got==0 ) break;
-              eoi = (got < 254);
+              last = eoi;
               n = (uint16_t)(got + 1);
-              krillBlockHeader(variant, bi, (uint8_t)n, eoi, hd);
+              krillBlockHeader(variant, bi, (uint8_t)n, last, hd);
             }
         }
 
       noInterrupts();
 
-      // data ready -- r164 signals on the opposite lines from everything else
-      writePinDATA(variant == IEC_FLV_KRILL_R164);
-      writePinCLK (variant != IEC_FLV_KRILL_R164);
-
       if( variant >= IEC_FLV_KRILL_R192 )
         {
-          // r192 can ask only whether a file EXISTS, without loading it
-          while( readPinATN() && readPinCLK() )
+          // data ready -- the exists check below samples CLK after releasing it
+          writePinDATA(false);
+          writePinCLK(true);
+
+          // This check runs before every r192 block. r192 can also ask only
+          // whether a file EXISTS, without loading it: host holds ATN low and
+          // sets CLK low before the metadata goes out. Let the released CLK
+          // line rise before sampling it (the ESP32 open-collector emulation
+          // otherwise reads its own pull-down).
+          delayMicrosecondsISafe(20);
+          while( !readPinATN() && readPinCLK() )
             if( !isResetPinIdle() ) { ok = false; break; }
 
           if( ok && !readPinCLK() )
             {
-              if( !fastWaitATN(LOW, 0) ) ok = false;
+              if( !fastWaitATN(HIGH, 1000) ) ok = false;
               writePinDATA(found);
+              // The host pulls ATN low again to go on with the session.
+              // Returning with ATN high ends the session in the outer loop,
+              // and "done:" would release the reply before the host reads it.
+              if( ok && !fastWaitATN(LOW, 50) ) ok = false;
               interrupts();
               break;
             }
         }
-      else if( variant <= IEC_FLV_KRILL_R146 )
-        {
-          if( !fastWaitATN(LOW, 0) ) ok = false;
-        }
 
-      if( ok ) ok = krillSendByte(rxtx, hd[0]);
+      // data ready, metadata, payload, closing acknowledge and busy all run
+      // from IRAM; see krillSendBlock.
+      if( ok )
+        ok = krillSendBlock(rxtx, variant, hd, (uint8_t)(found ? 2 : 1),
+                            m_buffer + 2, found ? (uint16_t)(n - 1) : 0, fileCrc);
 
-      if( ok && found )
-        {
-          ok = krillSendByte(rxtx, hd[1]);
-          for(uint16_t i=2; i<=n && ok; i++)
-            {
-              ok = krillSendByte(rxtx, m_buffer[i]);
-              fileCrc = iecCrc16Update(fileCrc, m_buffer[i]);
-            }
-        }
-
-      // the two-bit sender leaves the last pair unacknowledged
-      if( ok ) ok = fastWaitATN(HIGH, 0);
-
-      // busy
-      writePinCLK (variant == IEC_FLV_KRILL_R164);
-      writePinDATA(variant != IEC_FLV_KRILL_R164);
       interrupts();
 
-      if( !ok ) break;
+      if( !ok )
+        {
+          Debug_printv("krill: block send failed at block %u ATN[%d] CLK[%d] DATA[%d]",
+                       bi, readPinATN()?1:0, readPinCLK()?1:0, readPinDATA()?1:0);
+          break;
+        }
       if( found && blockDelay!=0 ) delay(blockDelay);
 
-      if( !found ) break;
+      if( !found )
+        {
+          if( variant==IEC_FLV_KRILL_R58PRE && !fastWaitATN(LOW, 1000) ) ok = false;
+          if( ok ) fastWaitATN(LOW, 1000);
+          break;
+        }
 
-      if( (variant > IEC_FLV_KRILL_R146) && !fastWaitATN(LOW, 1000) ) break;
+      if( (variant > IEC_FLV_KRILL_R146) && !fastWaitATN(LOW, 1000) )
+        {
+          Debug_printv("krill: request wait failed at block %u ATN[%d] CLK[%d] DATA[%d]",
+                       bi, readPinATN()?1:0, readPinCLK()?1:0, readPinDATA()?1:0);
+          break;
+        }
 
-      if( !eoi )
+      if( !last )
         {
           if( byTS )
             {
@@ -352,7 +530,12 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
               else { bi++; continue; }
             }
           else
-            { bi++; continue; }
+            {
+              bi++;
+              got = readBlock();
+              if( got==0 ) { hd[0] = 0xFF; found = false; }
+              continue;
+            }
         }
       else
         {
@@ -374,24 +557,47 @@ bool IECBusHandler::krillSendFile(uint8_t rxtx, uint8_t variant, const char *nam
 bool IECBusHandler::runKrillLoader(uint8_t rxtx, uint8_t variant,
                                    const uint8_t *cmd, uint8_t cmdLen)
 {
+  uint16_t meAddr = (cmdLen>=5) ? (uint16_t)(cmd[3] | (cmd[4]<<8)) : 0;
+
+#if defined(IEC_FP_KRILL) && defined(IEC_IMPL_SOFTLOAD)
+  // r146 drvchkme is identified by its M-W CRC, then executed at $0300.
+  if( variant==IEC_FLV_KRILL_R146 && meAddr==0x0300 && m_currentDevice )
+    return m_currentDevice->krillDriveCheck();
+#else
+  (void) meAddr;
+#endif
+
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
 
   uint8_t maxLen = (variant != IEC_FLV_KRILL_R58PRE) ? KR_CBM_NAME_LENGTH : 2;
 
   // r192 announces itself with an id string in the M-E and carries its
-  // parameters there
-  if( variant >= IEC_FLV_KRILL_R192 && cmdLen>=19 )
-    maxLen = cmd[cmdLen-1];
+  // parameters there. ID_FN_MAXLEN is byte 17 of the command:
+  // M-E $0209 KRILL AD AD RV RV PF DR DT FL CF
+  if( variant >= IEC_FLV_KRILL_R192 && cmdLen>=18 )
+    maxLen = cmd[17];
   if( maxLen==0 || maxLen>KR_CBM_NAME_LENGTH ) maxLen = KR_CBM_NAME_LENGTH;
 
-  if( !krillLoadDrivecode(rxtx) ) goto done;
+  bool failed = false;
+
+  if( !krillLoadDrivecode(rxtx, variant) ) { failed = true; goto done; }
+
+  // Wait for the host to assert ATN after the drive-code upload.
+  {
+    uint32_t start = micros();
+    while( readPinATN() )
+      {
+        if( !isResetPinIdle() || (micros()-start) > 1000000UL ) { failed = true; goto done; }
+      }
+  }
 
   {
   // r159 and r184 and later request on DATA; the rest on ATN
   bool reqOnData = (variant==IEC_FLV_KRILL_R159 || variant >= IEC_FLV_KRILL_R184);
   uint16_t fileCrc = 0xFFFF;
   bool firstFile = true;
+  bool tsLoad = false;
   char name[KR_R192_NAME_LENGTH+4];
 
   while( !readPinATN() )
@@ -401,7 +607,7 @@ bool IECBusHandler::runKrillLoader(uint8_t rxtx, uint8_t variant,
 
       // wait for a request
       while( !(reqOnData ? readPinDATA() : readPinATN()) )
-        if( !isResetPinIdle() ) goto done;
+        if( !isResetPinIdle() ) { failed = true; goto done; }
 
       delayMicrosecondsISafe(10);
 
@@ -418,20 +624,23 @@ bool IECBusHandler::runKrillLoader(uint8_t rxtx, uint8_t variant,
       // which is not supported -- see the header comment
       if( variant >= IEC_FLV_KRILL_R186 && !readPinCLK() ) break;
 
-      int16_t len = krillReadFilename(rxtx, variant, name, maxLen, firstFile);
-      if( len < 0 ) break;
+      int16_t len = krillReadFilename(rxtx, variant, name, maxLen, tsLoad || firstFile);
+      if( len < 0 ) { failed = true; break; }
 
       // more than 17 bytes can only be r192 announcing a drive-code upload
       if( len > KR_R192_NAME_LENGTH ) break;
 
-      bool byTS = (len==2 && firstFile);
+      bool byTS = (len==2 && (tsLoad || firstFile) && variant <= IEC_FLV_KRILL_R146);
+      if( byTS ) tsLoad = true;
       firstFile = false;
 
-      if( !krillSendFile(rxtx, variant, name, byTS, fileCrc) ) break;
+      if( !krillSendFile(rxtx, variant, name, byTS, fileCrc) ) { failed = true; break; }
 
-      // wait for the request line to be set again
-      while( !(reqOnData ? readPinDATA() : readPinATN()) )
-        if( !isResetPinIdle() ) goto done;
+      // r192 leaves the request line high for the next file as soon as the
+      // EOF marker is acknowledged; waiting for a drop would deadlock.
+      if( variant < IEC_FLV_KRILL_R192 )
+        while( reqOnData ? readPinDATA() : readPinATN() )
+          if( !isResetPinIdle() ) { failed = true; goto done; }
     }
   }
 
@@ -440,7 +649,22 @@ bool IECBusHandler::runKrillLoader(uint8_t rxtx, uint8_t variant,
   writePinDATA(HIGH);
   setATNInterruptEnabled(atnInterruptWasEnabled);
 
-  if( !readPinATN() ) atnRequest();
+  if( !readPinATN() )
+    {
+      if( failed )
+        {
+          // The computer may still be holding ATN low from the clocked
+          // transfer or a decompression pause. That low level is not a new
+          // ATN request; wait for ATN to be released before answering again.
+          Debug_printv("krill: transfer failed with ATN low, waiting for release");
+          markAtnStuck();
+        }
+      else
+        {
+          Debug_printv("krill done: ATN low, requesting ATN");
+          atnRequest();
+        }
+    }
 
   return true;
 }

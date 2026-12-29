@@ -160,6 +160,13 @@ public:
         return _size;
     };
 
+    // True when size() is only an estimate (e.g. a disk directory block count)
+    // and the real end is found by reading the block chain until it ends.
+    // MMediaStream::read() then lets readFile() find the end instead of
+    // stopping at _size, and callers that must not trust the size (HTTP
+    // Content-Length, read loops) can fall back to streaming until EOF.
+    virtual bool sizeIsEstimate() { return false; };
+
     // Declare the extent of a stream that cannot work it out for itself. A
     // media stream opened with NO entry selected (direct access, "#") is the
     // raw container, and nothing sets _size for that view -- which leaves
@@ -858,6 +865,10 @@ public:
     static std::vector<MFileSystem*> availableOther;
 
     static MFile* File(std::string name, bool default_fs = false);
+    // Fast-loader raw-name lookup in a container: the last path component is a
+    // literal directory-entry name, so a leading ':' must survive the CBM "/:"
+    // path cleanup (Fishbomb Side B entry 34 is ": .'-...").
+    static MFile* FileRawName(std::string name);
     static MFile* File(std::shared_ptr<MFile> file);
     static MFile* File(MFile* file);
     //static MFile* SourceFile(MFile* file);

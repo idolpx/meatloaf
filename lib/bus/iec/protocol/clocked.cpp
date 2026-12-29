@@ -35,25 +35,41 @@
 
 bool RAMFUNC(IECBusHandler::fastWaitATN)(bool state, uint32_t timeoutMs)
 {
-  // micros() rather than millis(): it is the clock the bus handler's own
-  // timing helpers use and the one available on every platform here.
-  uint32_t start = micros();
-  uint32_t timeoutUs = timeoutMs * 1000;
-
 #ifdef ESP_PLATFORM
+  // The receiver samples the bus about 10 us after each ATN edge, so the
+  // poll loop must not call into flash: micros() (esp_timer_get_time()) can
+  // stall on a flash access conflict with the other core. The cycle counter
+  // is a single instruction, the same clock the other timing helpers use.
+  uint32_t start = esp_cpu_get_cycle_count();
+  uint32_t timeoutCycles = timeoutMs ? (uint32_t)timeoutMs * 2000UL * timer_cycles_per_us_div2 : 0;
   // Leave interrupts as the caller had them. Some callers wait here with
   // interrupts on; switching them off for good trips the interrupt watchdog
   // at the caller's next long wait.
   const bool feed = !haveInterrupts;
+#else
+  // micros() rather than millis(): it is the clock the bus handler's own
+  // timing helpers use and the one available on every platform here.
+  uint32_t start = micros();
+  uint32_t timeoutUs = timeoutMs * 1000;
 #endif
 
   while( readPinATN()!=state )
     {
       if( !isResetPinIdle() ) return false;
-      if( timeoutUs!=0 && (micros()-start) > timeoutUs ) return false;
 #ifdef ESP_PLATFORM
-      if( feed && !timer_less_than(IWDT_FEED_TIME) )
+      if( timeoutCycles!=0 && (uint32_t)(esp_cpu_get_cycle_count()-start) > timeoutCycles ) return false;
+      // Feed the interrupt watchdog only once this wait has been quiet for a
+      // while. Inside a block the ATN edges are 18 us apart, and letting a
+      // pending Wi-Fi/SD interrupt run there can overrun the edge and shift
+      // every following pair by two, which ends in the block-end deadlock.
+      // The feed timer is shared, so it can expire in the middle of a
+      // transfer even though interrupts were only off since the block began.
+      if( feed
+          && (uint32_t)(esp_cpu_get_cycle_count()-start) > 2000UL*2UL*timer_cycles_per_us_div2
+          && !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
+#else
+      if( timeoutUs!=0 && (micros()-start) > timeoutUs ) return false;
 #endif
     }
 
@@ -96,8 +112,8 @@ bool IECBusHandler::waitForDiskChange()
 
   while( m_currentDevice->mediaGeneration()==gen )
     {
-      // the computer asserting ATN means it has given up waiting
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      // ATN high means the computer has given up waiting
+      if( readPinATN() || !isResetPinIdle() ) return false;
 
       // The swap comes from another task -- the console, the web UI, the SD
       // card being changed -- so this has to yield rather than spin, and it

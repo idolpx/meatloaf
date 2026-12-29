@@ -354,6 +354,12 @@ public:
 
     virtual bool seekPath(std::string path) override;
 
+    // A selected entry's _size comes from the directory block count, which
+    // can be wrong in either direction (Bitfire demos store 1 block for a
+    // 10-block boot file). readFile() follows the chain and sets the exact
+    // size at the chain end, so read() must not stop at _size.
+    bool sizeIsEstimate() override { return seekCalled; }
+
     // REL files: the selected entry's record length (0 when it is not a REL
     // file) and a RELStorage that finds record bytes through the side
     // sectors. Valid only while this stream is alive and the entry stays
@@ -506,7 +512,7 @@ public:
 
     uint8_t next_track = 0;
     uint8_t next_sector = 0;
-    uint8_t sector_offset = 0;
+    uint16_t sector_offset = 0;     // 256 after a whole block
 
 protected:
 
