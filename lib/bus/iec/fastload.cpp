@@ -239,6 +239,9 @@ static const IECFastLoadCrcEntry s_crcTable[] =
   { 0xb89a, IEC_FLV_BITFIRE_12,        IEC_FLRX_BITFIRE_DATA,     },
   { 0xc1bc, IEC_FLV_BITFIRE_13,        IEC_FLRX_BITFIRE_IDATA,    },
 #endif
+#ifdef IEC_FP_BKSLOAD
+  { 0xbe9b, IEC_FLV_BKSLOAD,           IEC_FLRX_NONE,             }, // not from sd2iec
+#endif
 
   { 0, IEC_FLV_NONE, IEC_FLRX_NONE } // end marker
 };
@@ -433,6 +436,9 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
   { 0x0700, IEC_FLV_BITFIRE_12,        6 },
   { 0x0600, IEC_FLV_BITFIRE_13,        6 },
 #endif
+#ifdef IEC_FP_BKSLOAD
+  { 0x0736, IEC_FLV_BKSLOAD,           0 },
+#endif
 };
 
 // FL_NONE is a VALID loadertype in this table -- sd2iec's newer dispatch uses
@@ -530,6 +536,7 @@ uint8_t iecFastLoadFamily(uint8_t variant)
   IEC_FP_SPARKLE,
   IEC_FP_SPARKLE,
   IEC_FP_TRANSWARP,
+  IEC_FP_BKSLOAD,
   };
 
   if( variant >= (sizeof(families)/sizeof(families[0])) ) return 0xFF;
@@ -645,7 +652,8 @@ const char *iecFastLoadName(uint8_t variant)
     "sparkle 20",
     "sparkle 21",
     "sparkle 32",
-    "transwarp sleep"
+    "transwarp sleep",
+    "bks speedload"
   };
 
   if( variant >= (sizeof(names)/sizeof(names[0])) ) return names[0];
