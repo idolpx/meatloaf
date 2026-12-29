@@ -42,6 +42,7 @@
 #include "fnFsSD.h"
 #endif
 #include "string_utils.h"
+#include "utils.h"
 
 using namespace WebDav;
 
@@ -688,24 +689,6 @@ std::string Server::formatTime(time_t t)
     return std::string(buf);
 }
 
-static std::string xmlEscape(const std::string &in)
-{
-    std::string out;
-    out.reserve(in.size());
-    for (char c : in)
-    {
-        switch (c)
-        {
-        case '&': out += "&amp;"; break;
-        case '<': out += "&lt;"; break;
-        case '>': out += "&gt;"; break;
-        case '"': out += "&quot;"; break;
-        default: out += c;
-        }
-    }
-    return out;
-}
-
 static void xmlElement(std::string &s, const char *name, const std::string &value)
 {
     s += "<"; s += name; s += ">"; s += value; s += "</"; s += name; s += ">\r\n";
@@ -762,7 +745,7 @@ void Server::sendMultiStatusResponse(Response &resp, MultiStatusResponse &msr)
 {
     std::string s;
     s += "<D:response>\r\n";
-    xmlElement(s, "D:href", xmlEscape(msr.href));
+    xmlElement(s, "D:href", util_html_escape(msr.href));
     s += "<D:propstat>\r\n<D:prop>\r\n";
     for (const auto &p : msr.props)
         xmlElement(s, p.first.c_str(), p.second);   // values are already XML
@@ -819,7 +802,7 @@ int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFil
         r.props["D:getetag"] = mstr::sha1(path + std::to_string(written));
 
         std::string leaf = getLeafName(path);
-        r.props["D:displayname"] = xmlEscape(leaf.empty() ? "/" : leaf);
+        r.props["D:displayname"] = util_html_escape(leaf.empty() ? "/" : leaf);
         r.props["D:supportedlock"] = SUPPORTED_LOCK;
         r.props["D:lockdiscovery"] = lockDiscoveryXML(path);
 
@@ -1275,7 +1258,7 @@ std::string Server::activeLockXML(const Lock &l, time_t now)
         s += "<D:owner>" + l.owner + "</D:owner>";
     s += "<D:timeout>Second-" + std::to_string((long)(l.expires - now)) + "</D:timeout>";
     s += "<D:locktoken><D:href>" + l.token + "</D:href></D:locktoken>";
-    s += "<D:lockroot><D:href>" + xmlEscape(pathToURI(l.path)) + "</D:href></D:lockroot>";
+    s += "<D:lockroot><D:href>" + util_html_escape(pathToURI(l.path)) + "</D:href></D:lockroot>";
     s += "</D:activelock>";
     return s;
 }
@@ -1694,7 +1677,7 @@ int Server::doProppatch(Request &req, Response &resp)
     s += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n";
     s += "<D:multistatus xmlns:D=\"DAV:\"" + namespaceDecls(body) + ">\r\n";
     s += "<D:response>\r\n";
-    xmlElement(s, "D:href", xmlEscape(href));
+    xmlElement(s, "D:href", util_html_escape(href));
     s += "<D:propstat>\r\n<D:prop>";
     for (const auto &n : proppatchNames(body))
         s += "<" + n + "/>";
