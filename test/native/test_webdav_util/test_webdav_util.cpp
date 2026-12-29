@@ -203,7 +203,7 @@ static void test_xml_well_formed()
 // ANDed, Not negates, DAV:no-lock is never a held token.
 static void test_if_header()
 {
-    auto held = [](const std::string &, const std::string &t) { return t == "opaquelocktoken:good"; };
+    auto held = [](const std::string &, const std::string &token) { return token == "opaquelocktoken:good"; };
     auto etag = [](const std::string &) { return std::string("ABC123"); };
     TEST_ASSERT_TRUE(evalIfHeader("(<opaquelocktoken:good>)", held, etag));
     TEST_ASSERT_FALSE(evalIfHeader("(<opaquelocktoken:bad>)", held, etag));
@@ -223,8 +223,12 @@ static void test_if_header()
 // about the request URI ("").
 static void test_if_header_resource_tags()
 {
-    auto held = [](const std::string &r, const std::string &t) { return r == "http://h/sd/b" && t == "opaquelocktoken:b"; };
-    auto etag = [](const std::string &r) { return r.empty() ? std::string("REQ") : std::string("OTHER"); };
+    auto held = [](const std::string &resource, const std::string &token) {
+        return resource == "http://h/sd/b" && token == "opaquelocktoken:b";
+    };
+    auto etag = [](const std::string &resource) {
+        return std::string(resource.empty() ? "REQ" : "OTHER");
+    };
     TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/b> (<opaquelocktoken:b>)", held, etag));
     TEST_ASSERT_FALSE(evalIfHeader("(<opaquelocktoken:b>)", held, etag));
     TEST_ASSERT_FALSE(evalIfHeader("<http://h/sd/a> (<opaquelocktoken:b>)", held, etag));
@@ -232,7 +236,8 @@ static void test_if_header_resource_tags()
     TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/a> ([OTHER])", held, etag));
     TEST_ASSERT_FALSE(evalIfHeader("<http://h/sd/a> ([REQ])", held, etag));
     // the tag holds for every list up to the next one
-    TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/a> ([X]) <http://h/sd/b> ([X]) (<opaquelocktoken:b>)", held, etag));
+    TEST_ASSERT_TRUE(evalIfHeader("<http://h/sd/a> ([X]) <http://h/sd/b> ([X]) (<opaquelocktoken:b>)",
+                                  held, etag));
 }
 
 // A token in the If header must match EXACTLY: a corrupted token that merely
@@ -252,13 +257,13 @@ static void test_lock_token_exact_match()
 static void test_lock_blocks_removal()
 {
     LockTable t(8, next_rand);
-    std::string f, g;
-    TEST_ASSERT(t.acquire("/sd/dir/f", false, "", 600, 0, f) == LockTable::Status::Ok);
-    TEST_ASSERT(t.acquire("/sd/dir/s/g", false, "", 600, 0, g) == LockTable::Status::Ok);
+    std::string first, second;
+    TEST_ASSERT(t.acquire("/sd/dir/f", false, "", 600, 0, first) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/dir/s/g", false, "", 600, 0, second) == LockTable::Status::Ok);
     TEST_ASSERT_FALSE(t.blocks("/sd/dir", "", 0));
     TEST_ASSERT_TRUE(t.blocksRemoval("/sd/dir", "", 0));
-    TEST_ASSERT_TRUE(t.blocksRemoval("/sd/dir", "(<" + f + ">)", 0));   // the other one is missing
-    TEST_ASSERT_FALSE(t.blocksRemoval("/sd/dir", "(<" + f + ">) (<" + g + ">)", 0));
+    TEST_ASSERT_TRUE(t.blocksRemoval("/sd/dir", "(<" + first + ">)", 0));   // the other one is missing
+    TEST_ASSERT_FALSE(t.blocksRemoval("/sd/dir", "(<" + first + ">) (<" + second + ">)", 0));
     TEST_ASSERT_FALSE(t.blocksRemoval("/sd/di", "", 0));
     TEST_ASSERT_FALSE(t.blocksRemoval("/sd/dir", "", 601));             // expired
 }
@@ -267,14 +272,14 @@ static void test_lock_blocks_removal()
 static void test_lock_ignores_case_on_sd_only()
 {
     LockTable t(8, next_rand);
-    std::string a, b, x;
-    TEST_ASSERT(t.acquire("/sd/A.txt", false, "", 600, 0, a) == LockTable::Status::Ok);
+    std::string onCard, onFlash, refused;
+    TEST_ASSERT(t.acquire("/sd/A.txt", false, "", 600, 0, onCard) == LockTable::Status::Ok);
     TEST_ASSERT_TRUE(t.blocks("/sd/a.TXT", "", 0));
-    TEST_ASSERT(t.acquire("/sd/a.txt", false, "", 600, 0, x) == LockTable::Status::Conflict);
-    TEST_ASSERT(t.acquire("/A.txt", false, "", 600, 0, b) == LockTable::Status::Ok);
+    TEST_ASSERT(t.acquire("/sd/a.txt", false, "", 600, 0, refused) == LockTable::Status::Conflict);
+    TEST_ASSERT(t.acquire("/A.txt", false, "", 600, 0, onFlash) == LockTable::Status::Ok);
     TEST_ASSERT_FALSE(t.blocks("/a.txt", "", 0));
     t.releaseUnder("/sd/a.txt", 0);
-    TEST_ASSERT_NULL(t.findToken(a, 0));
+    TEST_ASSERT_NULL(t.findToken(onCard, 0));
 }
 
 static void test_lock_release_under()

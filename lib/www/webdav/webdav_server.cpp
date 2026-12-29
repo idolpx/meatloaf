@@ -167,8 +167,8 @@ static int mfile_rm_rf(const std::string &path)
 // answers for is not a local file, and is written over instead.
 static bool removeReplaced(const std::string &path)
 {
-    struct stat st;
-    return stat(path.c_str(), &st) != 0 || mfile_rm_rf(path) == 0;
+    struct stat info;
+    return stat(path.c_str(), &info) != 0 || mfile_rm_rf(path) == 0;
 }
 
 // Smart MFile factory for WebDAV operations.
@@ -1285,8 +1285,8 @@ std::string Server::lockDiscoveryXML(const std::string &path)
     std::lock_guard<std::recursive_mutex> lockGuard(lockMu);
     time_t now = lockNow();
     std::string xml;
-    for (const Lock &l : locks.covering(path, now))
-        xml += activeLockXML(l, now);
+    for (const Lock &lock : locks.covering(path, now))
+        xml += activeLockXML(lock, now);
     return xml;
 }
 
