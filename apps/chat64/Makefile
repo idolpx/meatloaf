@@ -15,26 +15,15 @@
 # You should have received a copy of the GNU General Public License
 # along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-CL65 ?= cl65
-CC ?= gcc
-CFLAGS_HOST ?= -std=c99 -Wall -Wextra -O2 -DCHAT64_HOST
+JAVA ?= java
+KICKASS ?= /tmp/kickass/KickAss.jar
 
-PRG = chat64.prg
-C64_SRC = chat64.c mlhttp.c protocol.c
-HOST_TEST = test_protocol
+.PHONY: all clean
 
-.PHONY: all test clean
+all: chat64.prg
 
-all: $(PRG)
-
-$(PRG): $(C64_SRC) protocol.h mlhttp.h
-	$(CL65) -t c64 -O -o $@ $(C64_SRC)
-
-$(HOST_TEST): test_protocol.c protocol.c protocol.h
-	$(CC) $(CFLAGS_HOST) -o $@ test_protocol.c protocol.c
-
-test: $(HOST_TEST)
-	./$(HOST_TEST)
+chat64.prg: chat64.asm meatloaf.asm
+	$(JAVA) -jar $(KICKASS) -o $@ chat64.asm
 
 clean:
-	rm -f $(PRG) $(HOST_TEST) *.o
+	rm -f chat64.sym
