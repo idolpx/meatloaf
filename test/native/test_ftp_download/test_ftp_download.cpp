@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -98,6 +99,8 @@ enum Ending
 
 static std::string contents;
 static Ending ending;
+static bool knows_passive;  // if not, it connects to the client
+static std::string stored;  // what STOR sent
 
 static int listen_on_loopback(unsigned short &port)
 {
@@ -124,10 +127,27 @@ static void send_all(int fd, const std::string &data)
     }
 }
 
+static int connect_to(unsigned short port)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(port);
+    if (connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0)
+        return fd;
+    close(fd);
+    return -1;
+}
+
 static void serve(int control_listener, int data_listener, unsigned short data_port)
 {
     int control = accept(control_listener, nullptr, nullptr);
     send_all(control, "220 ready\r\n");
+    unsigned short client_port = 0;
+    auto open_data = [&] {
+        return knows_passive ? accept(data_listener, nullptr, nullptr) : connect_to(client_port);
+    };
     std::string line;
     for (char c; recv(control, &c, 1, 0) == 1;)
     {
@@ -135,27 +155,40 @@ static void serve(int control_listener, int data_listener, unsigned short data_p
         if (c != '\n')
             continue;
         std::string command = line.substr(0, 4);
+        unsigned int high, low;
+        if (sscanf(line.c_str(), "PORT 127,0,0,1,%u,%u", &high, &low) == 2)
+            client_port = high * 256 + low;
         line.clear();
 
         if (command == "USER")
             send_all(control, "331 password\r\n");
         else if (command == "PASS")
             send_all(control, "230 logged in\r\n");
-        else if (command == "TYPE")
+        else if (command == "TYPE" || command == "PORT")
             send_all(control, "200 ok\r\n");
-        else if (command == "EPSV")
+        else if (command == "EPSV" && knows_passive)
             send_all(control, "229 ok (|||" + std::to_string(data_port) + "|)\r\n");
         else if (command == "RETR")
         {
             if (ending != REPLY_FIRST)
                 send_all(control, "150 sending\r\n");
-            int data = accept(data_listener, nullptr, nullptr);
+            int data = open_data();
             send_all(data, contents);
             close(data);
             if (ending == REPLY_FIRST)
                 send_all(control, "150 sending\r\n");
             if (ending == REPLY_LATE)
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            send_all(control, "226 done\r\n");
+        }
+        else if (command == "STOR")
+        {
+            send_all(control, "150 receiving\r\n");
+            int data = open_data();
+            char buf[512];
+            for (ssize_t got; (got = recv(data, buf, sizeof(buf), 0)) > 0;)
+                stored.append(buf, got);
+            close(data);
             send_all(control, "226 done\r\n");
         }
         else // SIZE among them
@@ -205,7 +238,7 @@ static void check_downloads(size_t size, Ending how)
     }
 }
 
-void setUp() {}
+void setUp() { knows_passive = true; }
 void tearDown() {}
 
 void test_short_file() { check_downloads(1, REPLY_AT_ONCE); }
@@ -213,6 +246,43 @@ void test_file_of_a_few_blocks() { check_downloads(30000, REPLY_AT_ONCE); }
 void test_large_file() { check_downloads(1000000, REPLY_AT_ONCE); }
 void test_server_finished_before_the_first_read() { check_downloads(30000, REPLY_FIRST); }
 void test_reply_after_the_data_connection_closed() { check_downloads(30000, REPLY_LATE); }
+
+// Without EPSV and PASV the client opens the port and the server connects to it.
+void test_download_without_passive_mode()
+{
+    knows_passive = false;
+    check_downloads(30000, REPLY_AT_ONCE);
+}
+
+void test_upload_without_passive_mode()
+{
+    knows_passive = false;
+    stored.clear();
+    unsigned short control_port, data_port;
+    int control_listener = listen_on_loopback(control_port);
+    int data_listener = listen_on_loopback(data_port);
+    std::thread server(serve, control_listener, data_listener, data_port);
+
+    bool started;
+    int closed = -1;
+    {
+        FileSystemFTP fs;
+        started = fs.start(("ftp://127.0.0.1:" + std::to_string(control_port) + "/").c_str());
+        FileHandler *file = started ? fs.filehandler_open("/file.prg", "w") : nullptr;
+        if (file != nullptr)
+        {
+            file->write("data", 1, 4);
+            closed = file->close(true);
+        }
+    } // hangs up, which ends the server
+    server.join();
+    close(control_listener);
+    close(data_listener);
+
+    TEST_ASSERT_TRUE(started);
+    TEST_ASSERT_EQUAL(0, closed);
+    TEST_ASSERT_EQUAL_STRING("data", stored.c_str());
+}
 
 int main(int, char **)
 {
@@ -222,5 +292,7 @@ int main(int, char **)
     RUN_TEST(test_large_file);
     RUN_TEST(test_server_finished_before_the_first_read);
     RUN_TEST(test_reply_after_the_data_connection_closed);
+    RUN_TEST(test_download_without_passive_mode);
+    RUN_TEST(test_upload_without_passive_mode);
     return UNITY_END();
 }
