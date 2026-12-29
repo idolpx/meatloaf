@@ -11,7 +11,7 @@
 ; Every byte is compared and the wrong ones are counted.
 ;
 ; Before each round "TIM" and a number of us go in the drive RAM at $07FC:
-; Meatloaf moves all of its times by that much (n0sdos_iffl.cpp). Each value
+; Meatloaf moves all of its times by that much (n0sd0s_iffl.cpp). Each value
 ; from -8 to +8 is tried three times: with the screen off, as the loader of
 ; Sky Shark does, a second time from the same loader, and with 8 sprites on
 ; too, which make the computer late. That is key 1.
