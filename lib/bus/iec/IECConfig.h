@@ -106,7 +106,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 #define IEC_FP_NIPPON       16 // Nippon
 #define IEC_FP_ELOAD1       17 // ELoad version 1
 #define IEC_FP_MMZAK        18 // Maniac Mansion / Zak McKracken
-#define IEC_FP_N0SD0S       19 // N0SD0S file read
+#define IEC_FP_N0SD0S       19 // N0SD0S file read and IFFL
 #define IEC_FP_SAMSJOURNEY  20 // Sam's Journey
 #define IEC_FP_ULTRABOOT    21 // Ultraboot
 #define IEC_FP_KRILL        22 // Krill's loader (r58 through r192)
@@ -169,7 +169,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 // asks the device for raw track/sector access rather than for a file. The
 // hooks are still called epyxReadSector/epyxWriteSector because Epyx was the
 // first loader to need them, but they are not Epyx-specific.
-#if (defined(IEC_FP_EPYX) && defined(IEC_FP_EPYX_SECTOROPS)) || (defined(IEC_IMPL_SOFTLOAD) && (defined(IEC_FP_NIPPON) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_MMZAK) || defined(IEC_FP_GEOS) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_BOOZE) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_KRILL) || defined(IEC_FP_BKSLOAD)))
+#if (defined(IEC_FP_EPYX) && defined(IEC_FP_EPYX_SECTOROPS)) || (defined(IEC_IMPL_SOFTLOAD) && (defined(IEC_FP_NIPPON) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_MMZAK) || defined(IEC_FP_GEOS) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_BOOZE) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_KRILL) || defined(IEC_FP_BKSLOAD) || defined(IEC_FP_N0SD0S)))
 #define IEC_SUPPORT_SECTOROPS
 #endif
 

@@ -2880,6 +2880,15 @@ private:
     bool     grew_ = false;                       // the image was changed by grow()
 };
 
+bool D64MStream::startBlock(uint8_t& track, uint8_t& sector)
+{
+    if (!seekCalled || entry.start_track == 0)
+        return false;
+    track = entry.start_track;
+    sector = entry.start_sector;
+    return true;
+}
+
 uint8_t D64MStream::relRecordLength()
 {
     if (!seekCalled || (entry.file_type & 0x07) != 4)
