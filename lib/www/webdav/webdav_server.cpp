@@ -842,7 +842,7 @@ int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFil
 
         mfile->rewindDirectory();
         MFile *de;
-        while ((de = mfile->getNextFileInDir()) != nullptr)
+        while (!resp.sendFailed() && (de = mfile->getNextFileInDir()) != nullptr)
         {
             std::unique_ptr<MFile> entry(de);
             if (entry->name == "." || entry->name == "..")
