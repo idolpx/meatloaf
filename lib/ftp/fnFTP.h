@@ -12,7 +12,8 @@
 
 using std::string;
 
-#define FTP_TIMEOUT 15000 // This is how long we wait for a reply packet from the server
+#define FTP_TIMEOUT 15000 // This is how long we wait for a reply packet or data from the server
+#define FTP_DATA_POLL_MS 10 // Between looks at an empty data connection: one tick at 100 Hz
 
 // The registered port for implicit FTPS, where the TLS handshake happens the
 // moment the socket is up and the banner arrives already encrypted. Explicit
@@ -226,6 +227,13 @@ public:
      * @return # of bytes waiting in data socket
      */
     int data_available();
+
+    /**
+     * @brief wait until received data can be read.
+     * @return success if there is data. If not, the transfer has ended or, with
+     * status() 421, the server sent nothing for FTP_TIMEOUT.
+     */
+    success_is_true wait_for_data();
 
     /**
      * @brief return if data connected

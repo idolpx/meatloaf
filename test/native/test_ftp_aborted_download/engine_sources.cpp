@@ -33,6 +33,9 @@ extern "C" {
 #include "../../../lib/tcpip/fnDNS.cpp"
 #include "../../../lib/tcpip/fnTcpClient.cpp"
 #include "../../../lib/tcpip/fnTcpServer.cpp"
+#include "../../../lib/ftp/fnFTP.h"
+#undef FTP_TIMEOUT
+#define FTP_TIMEOUT 3000 // the tests of a server that stalls wait this long
 #include "../../../lib/ftp/fnFTP.cpp"
 #include "../../../lib/FileSystem/fnFS.cpp"
 #include "../../../lib/FileSystem/fnFile.cpp"
