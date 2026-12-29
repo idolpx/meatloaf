@@ -15,8 +15,8 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-// FTP downloads that the server breaks off, by answering 426 or by hanging up.
-// fnFTP::data_connected() used to wait for a good reply that never came.
+// FTP downloads that the server breaks off, by answering 426 or by hanging up,
+// and logins that it ends while nobody reads.
 //
 // The FTP client is the real one, talking to a small server on loopback.
 // FileCache is replaced by one that keeps the file in memory.
@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -93,6 +94,7 @@ enum Failure
 {
     REPLY_426,
     HANG_UP,
+    HANG_UP_FOR_GOOD, // and take no REST after that
 };
 
 static const size_t FILE_SIZE = 30000;
@@ -101,6 +103,7 @@ static const size_t SENT = 10000; // what gets out before the server breaks off
 static std::string contents;
 static Failure failure;
 static bool has_size;             // answers SIZE and REST
+static std::atomic<bool> has_rest;
 static std::atomic<int> failures; // how many more downloads to break off
 
 static int listen_on_loopback(unsigned short &port)
@@ -152,10 +155,15 @@ static void serve_login(int control, int data_listener, unsigned short data_port
             send_all(control, "229 ok (|||" + std::to_string(data_port) + "|)\r\n");
         else if (command == "SIZE" && has_size)
             send_all(control, "213 " + std::to_string(contents.size()) + "\r\n");
-        else if (command == "REST" && has_size)
+        else if (command == "REST" && has_rest)
         {
             offset = std::stoul(argument);
             send_all(control, "350 ok\r\n");
+        }
+        else if (command == "REST" && failure == HANG_UP_FOR_GOOD)
+        {
+            close(accept(data_listener, nullptr, nullptr)); // opened for the RETR that won't come
+            send_all(control, "502 not implemented\r\n");
         }
         else if (command == "RETR")
         {
@@ -167,7 +175,9 @@ static void serve_login(int control, int data_listener, unsigned short data_port
             offset = 0;
             if (fail)
                 failures--;
-            if (fail && failure == HANG_UP)
+            if (fail && failure == HANG_UP_FOR_GOOD)
+                has_rest = false;
+            if (fail && failure != REPLY_426)
                 return;
             send_all(control, fail ? "426 aborted\r\n" : "226 done\r\n");
         }
@@ -207,6 +217,7 @@ static void run(Failure how, bool size, int times, std::string &first, std::stri
         contents += (char)(i * 7 + i / 251);
     failure = how;
     has_size = size;
+    has_rest = size;
     failures = times;
 
     unsigned short control_port, data_port;
@@ -248,23 +259,51 @@ static void check_without_size(Failure how)
 void test_426_without_size() { check_without_size(REPLY_426); }
 void test_hang_up_without_size() { check_without_size(HANG_UP); }
 
-// With a size the file is streamed. The next read asks for the rest.
-void test_426_with_size_resumes()
+// With a size the file is streamed, and the rest is asked for.
+static void check_resumes(Failure how, int times)
 {
     std::string first, second;
-    run(REPLY_426, true, 1, first, second);
+    run(how, true, times, first, second);
     TEST_ASSERT_EQUAL(FILE_SIZE, first.size());
     TEST_ASSERT_TRUE(first == contents);
     TEST_ASSERT_TRUE(second == contents);
 }
 
-void test_hang_up_with_size_ends()
+void test_426_with_size_resumes() { check_resumes(REPLY_426, 1); }
+void test_hang_up_with_size_resumes() { check_resumes(HANG_UP, 1); }
+void test_repeated_hang_ups_with_size_resume() { check_resumes(HANG_UP, 2); }
+
+void test_hang_up_without_resume_ends()
 {
     std::string first, second;
-    run(HANG_UP, true, 1, first, second);
+    run(HANG_UP_FOR_GOOD, true, 1, first, second);
     TEST_ASSERT_EQUAL(SENT, first.size());
     TEST_ASSERT_TRUE(first == contents.substr(0, SENT));
     TEST_ASSERT_TRUE(second == contents);
+}
+
+// The server ends the login where a reply is due.
+void test_no_wait_for_a_server_that_hung_up()
+{
+    unsigned short port;
+    int listener = listen_on_loopback(port);
+    std::thread server([listener] {
+        int control = accept(listener, nullptr, nullptr);
+        send_all(control, "220 ready\r\n");
+        char buf[64];
+        recv(control, buf, sizeof(buf), 0); // USER
+        close(control);
+    });
+
+    auto start = std::chrono::steady_clock::now();
+    fnFTP ftp;
+    bool failed = ftp.login("user", "password", "127.0.0.1", port);
+    auto took = std::chrono::steady_clock::now() - start;
+    server.join();
+    close(listener);
+
+    TEST_ASSERT_TRUE(failed);
+    TEST_ASSERT_TRUE(took < std::chrono::seconds(5)); // FTP_TIMEOUT is 15
 }
 
 // A drive reads through FTPMStream, which must tell a broken off file from a
@@ -272,8 +311,9 @@ void test_hang_up_with_size_ends()
 void test_stream_reports_a_broken_off_download()
 {
     contents.assign(FILE_SIZE, 'x');
-    failure = HANG_UP;
+    failure = HANG_UP_FOR_GOOD;
     has_size = true;
+    has_rest = true;
 
     unsigned short control_port, data_port;
     int control_listener = listen_on_loopback(control_port);
@@ -315,7 +355,10 @@ int main(int, char **)
     RUN_TEST(test_426_without_size);
     RUN_TEST(test_hang_up_without_size);
     RUN_TEST(test_426_with_size_resumes);
-    RUN_TEST(test_hang_up_with_size_ends);
+    RUN_TEST(test_hang_up_with_size_resumes);
+    RUN_TEST(test_repeated_hang_ups_with_size_resume);
+    RUN_TEST(test_hang_up_without_resume_ends);
+    RUN_TEST(test_no_wait_for_a_server_that_hung_up);
     RUN_TEST(test_stream_reports_a_broken_off_download);
     return UNITY_END();
 }
