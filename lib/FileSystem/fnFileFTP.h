@@ -61,6 +61,7 @@ private:
     long int _pos;              // where the NEXT read starts
     bool _started;              // a RETR/STOR is in progress at _pos
     bool _writing;              // STOR handle rather than RETR
+    bool _failed = false;       // STOR: some data did not go out
 };
 
 #endif // FN_FILE_FTP_H
