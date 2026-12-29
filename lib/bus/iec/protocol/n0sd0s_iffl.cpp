@@ -53,6 +53,13 @@
 //
 // With M-E $0165 the drive first sends all the blocks of the file, links
 // included, then goes on as above. It is used with a RAM expansion.
+//
+// "N0SD0S V1.5W" (Arachnophobia) has the same scanner, M-E $0583, tables and
+// bytes. Its loader (M-E $0581, or $0146 to send all the blocks first) differs
+// in what it sends: there is no size, but all of the blocks, up to the one where
+// the next file starts. The computer knows from the data where to stop. It does
+// not write. It looks at CLK only before the first byte of a block: the others
+// come one after the other, every 70 us or so.
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
@@ -61,6 +68,7 @@
 #include "../../../../include/debug.h"
 
 #define N0S_FILES         128
+#define N0S_BLOCKS        800      // more than a disk can hold
 #define N0S_TABLE_SECTOR  0x0400   // block number, low
 #define N0S_TABLE_TRACK   0x0480   // block number, high
 #define N0S_TABLE_OFFSET  0x0780
@@ -148,8 +156,10 @@ bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
 
 
 // Leaves CLK low, that is busy. The computer starts the byte when it brings DATA
-// to 'start': LOW for this loader, HIGH for SNAPLOAD (n0sd0s_snapload.cpp)
-bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start)
+// to 'start': LOW for this loader, HIGH for SNAPLOAD (n0sd0s_snapload.cpp). With
+// 'more' the interrupts stay off, for a computer that does not wait for CLK
+// before the next byte
+bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool more)
 {
   int8_t shift = start==LOW ? s_n0sShift : N0S_RELEASE_SHIFT;
 
@@ -205,7 +215,10 @@ bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start)
   timer_wait_until(N0S_DONE_TIME + shift);
   writePinCLK(LOW);
   writePinDATA(HIGH);
-  interrupts();
+
+  // DATA takes some time to go up: the next byte must not start for that
+  timer_wait_until(N0S_DONE_TIME + N0S_SETTLE_TIME + shift);
+  if( !more ) interrupts();
 
   return true;
 }
@@ -242,6 +255,16 @@ bool IECBusHandler::n0sScanFile(uint8_t *sectors, uint8_t *tracks)
 }
 
 
+// The buffer, from 'pos' to its end
+bool IECBusHandler::n0sSendBuffer(uint8_t pos)
+{
+  for(uint16_t i=pos; i<256; i++)
+    if( !transmitN0SIfflByte(m_buffer[i], LOW, i<255) ) return false;
+
+  return true;
+}
+
+
 // All the blocks of the file, with their links
 bool IECBusHandler::n0sSendBlocks()
 {
@@ -251,13 +274,43 @@ bool IECBusHandler::n0sSendBlocks()
   while( track!=0 )
     {
       if( !m_currentDevice->epyxReadSector(track, sector, m_buffer) ) return false;
-      for(uint16_t i=0; i<256; i++)
-        if( !transmitN0SIfflByte(m_buffer[i]) ) return false;
+      if( !n0sSendBuffer(0) ) return false;
       track  = m_buffer[0];
       sector = m_buffer[1];
     }
 
   return true;
+}
+
+
+// Send one of the files in the file, V1.5W: up to the end of the block where the
+// next one starts. Without it (track 0) up to the end of the links
+bool IECBusHandler::n0sSendFileBlocks(uint8_t track, uint8_t sector, uint8_t offset,
+                                      uint8_t endTrack, uint8_t endSector, uint8_t endOffset)
+{
+  if( track==0 || !m_currentDevice->epyxReadSector(track, sector, m_buffer) ) return false;
+
+  uint8_t pos = offset + 2;
+  if( !transmitN0SIfflByte(pos) ) return false;
+
+  for(uint16_t blocks=0; blocks<N0S_BLOCKS; blocks++)
+    {
+      if( !n0sSendBuffer(pos) ) return false;
+
+      if( track==endTrack && sector==endSector ) return true;
+
+      track  = m_buffer[0];
+      sector = m_buffer[1];
+      if( track==0 ) return true;
+
+      // nothing of this file in the next block
+      if( track==endTrack && sector==endSector && endOffset==0 ) return true;
+
+      if( !m_currentDevice->epyxReadSector(track, sector, m_buffer) ) return false;
+      pos = 2;
+    }
+
+  return false;
 }
 
 
@@ -327,16 +380,27 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
 
+  // V1.5W: whole blocks, and it can send all of the file first, too
+  bool wholeBlocks = param>=2;
+  bool allFirst    = param==1 || param==3;
+
   // The computer can already be waiting. For the first command it pulls DATA
   // and CLK low is the answer, so it must not be low before we are ready. For
   // the blocks of the file instead CLK released means that a byte is ready
-  writePinCLK(param==1 ? LOW : HIGH);
+  writePinCLK(allFirst ? LOW : HIGH);
   writePinDATA(HIGH);
 
   bool ok = m_currentDevice->readDriveRAM(N0S_TABLE_SECTOR, sectors, N0S_FILES) &&
             m_currentDevice->readDriveRAM(N0S_TABLE_TRACK,  tracks,  N0S_FILES) &&
-            m_currentDevice->readDriveRAM(N0S_TABLE_OFFSET, offsets, N0S_FILES) &&
-            n0sScanFile(sectors, tracks);
+            m_currentDevice->readDriveRAM(N0S_TABLE_OFFSET, offsets, N0S_FILES);
+
+  // the block numbers go up: at the first that does not, there are no more files
+  uint8_t files = 1;
+  while( ok && files<N0S_FILES &&
+         (sectors[files] | (tracks[files]<<8)) >= (sectors[files-1] | (tracks[files-1]<<8)) )
+    files++;
+
+  ok = ok && n0sScanFile(sectors, tracks);
 
   // times moved by test/hardware/iffltest, for this session only
   uint8_t tim[4];
@@ -349,7 +413,7 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
       Debug_printv("n0sd0s iffl: test, times moved by %d us", s_n0sShift);
     }
 
-  if( ok && param==1 ) ok = n0sSendBlocks();
+  if( ok && allFirst ) ok = n0sSendBlocks();
 
   // until the computer pulls ATN to talk to the drive
   while( ok )
@@ -370,7 +434,16 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
       interrupts();
 
       uint8_t file = cmd & 0x7F;
-      ok = ok && n0sTransferFile(tracks[file], sectors[file], offsets[file], (cmd & 0x80)!=0);
+      if( ok && wholeBlocks )
+        {
+          bool next = file+1<files;
+          ok = file<files &&
+               n0sSendFileBlocks(tracks[file], sectors[file], offsets[file],
+                                 next ? tracks[file+1] : 0, next ? sectors[file+1] : 0,
+                                 next ? offsets[file+1] : 0);
+        }
+      else
+        ok = ok && n0sTransferFile(tracks[file], sectors[file], offsets[file], (cmd & 0x80)!=0);
     }
 
   writePinCLK(HIGH);
