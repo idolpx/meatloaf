@@ -52,6 +52,7 @@ struct MrpPlaying {
     std::string app, title;
     CastState state = CastState::Idle;
     double position = -1, duration = -1; // seconds, -1 unknown; duration may be 0 or INFINITY = live
+    bool rate_zero = false;              // the TV reported a playback rate of 0
     bool hasItem() const { return !title.empty() || duration > 0; }
 };
 
@@ -73,6 +74,7 @@ private:
     struct Item {
         std::string id, title;
         double duration = -1, elapsed = -1, stamp = -1, rate = 0;
+        bool rate_zero = false;            // a rate of 0 was reported, not the default
         double seek = -1;                  // a sent seek's target, until reported
         int64_t seek_at = 0;               // local ms it was sent
         double seek_tv = -1;               // ... and TV time, -1 unknown
