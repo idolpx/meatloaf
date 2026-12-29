@@ -139,12 +139,6 @@ bool AFPMSession::connect()
         return false;
     }
 
-    // Refresh volume list from server.
-    if (afp_getsrvrparms(_server) != 0) {
-        Debug_printv("AFP: afp_getsrvrparms failed for %s", host.c_str());
-        // Non-fatal — we may still connect; list will be empty.
-    }
-
     _connection_id = _server->connection_id;
 
     connected = true;
@@ -697,8 +691,8 @@ void AFPMStream::close()
 {
     if (!_fp) return;
 
-    // The library frees the files of a session that the server ended.
-    if (isOpen()) ml_close(_volume, _file_path.c_str(), _fp);
+    // What the server did not close stays in the library's list, which frees it.
+    if (isOpen() && ml_close(_volume, _file_path.c_str(), _fp) == 0) free(_fp);
     _fp     = nullptr;
     _volume = nullptr;
     _position = 0;
@@ -797,7 +791,7 @@ void AFPHandle::dispose()
 {
     if (_fp && _session && _session->isConnected()) {
         auto vol = getVolume();
-        if (vol) ml_close(vol, _file_path.c_str(), _fp);
+        if (vol && ml_close(vol, _file_path.c_str(), _fp) == 0) free(_fp);
     }
     _fp = nullptr;
     _session.reset();
