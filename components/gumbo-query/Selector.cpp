@@ -269,7 +269,7 @@ bool CBinarySelector::match(GumboNode* apNode)
 	return false;
 }
 
-CAttributeSelector::CAttributeSelector(TOperator aOp, std::string aKey, std::string aValue)
+CAttributeSelector::CAttributeSelector(TOperator aOp, const std::string& aKey, const std::string& aValue)
 {
 	mKey = aKey;
 	mValue = aValue;
@@ -424,7 +424,7 @@ bool CTextSelector::match(GumboNode* apNode)
 			return false;
 	}
 
-	text = CQueryUtil::tolower(text);
+	CQueryUtil::tolower(text);
 	return text.find(mValue) != std::string::npos;
 }
 

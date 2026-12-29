@@ -199,6 +199,7 @@ TCP, UDP, Telnet, SSH and more live on the network device (device 16), FujiNet-c
 | Protocol | Notes |
 |---|---|
 | `TCP` `UDP` | Raw sockets, client and server |
+| `TLS` | Encrypted client socket, `tls://host:port`. The certificate is checked; add `?verify=0` for a self-signed one |
 | `TELNET` | With terminal negotiation — dial a BBS |
 | `HTTP` `HTTPS` | Full verb set, headers, JSON |
 | `FTP` `TNFS` `SMB` `SSH` `SD` | Directory-capable protocols |

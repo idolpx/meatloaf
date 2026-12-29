@@ -20,11 +20,12 @@
 
 #include "cast_chromecast_json.h"
 
-#include <json.hpp>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include "mlConfig.h"
 
-using json = nlohmann::json;
+using json = psram_json;
 
 static bool parseObj(const std::string &s, json &j)
 {

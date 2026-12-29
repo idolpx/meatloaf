@@ -193,8 +193,10 @@ static int strncat_from_utf8_to_utf8(struct archive_string *, const void *,
     size_t, struct archive_string_conv *);
 static int archive_string_normalize_C(struct archive_string *, const void *,
     size_t, struct archive_string_conv *);
+#if !defined(ESP_PLATFORM)
 static int archive_string_normalize_D(struct archive_string *, const void *,
     size_t, struct archive_string_conv *);
+#endif
 static int archive_string_append_unicode(struct archive_string *,
     const void *, size_t, struct archive_string_conv *);
 
@@ -537,8 +539,10 @@ archive_wstring_append_from_mbs_in_codepage(struct archive_wstring *dest,
 		u16.buffer_length = dest->buffer_length;
 		if (sc->flag & SCONV_NORMALIZATION_C)
 			ret = archive_string_normalize_C(&u16, s, count, sc);
+#if !defined(ESP_PLATFORM)
 		else
 			ret = archive_string_normalize_D(&u16, s, count, sc);
+#endif
 		dest->s = (wchar_t *)u16.s;
 		dest->length = u16.length >> 1;
 		dest->buffer_length = u16.buffer_length;
@@ -1014,9 +1018,12 @@ setup_converter(struct archive_string_conv *sc)
 		/*
 		 * At least we should normalize a UTF-16BE string.
 		 */
+#if !defined(ESP_PLATFORM)
 		if (sc->flag & SCONV_NORMALIZATION_D)
 			add_converter(sc,archive_string_normalize_D);
-		else if (sc->flag & SCONV_NORMALIZATION_C)
+		else
+#endif
+		if (sc->flag & SCONV_NORMALIZATION_C)
 			add_converter(sc, archive_string_normalize_C);
 
 		if (sc->flag & SCONV_TO_UTF8) {
@@ -1064,9 +1071,12 @@ setup_converter(struct archive_string_conv *sc)
 		/*
 		 * At least we should normalize a UTF-8 string.
 		 */
+#if !defined(ESP_PLATFORM)
 		if (sc->flag & SCONV_NORMALIZATION_D)
 			add_converter(sc,archive_string_normalize_D);
-		else if (sc->flag & SCONV_NORMALIZATION_C)
+		else
+#endif
+		if (sc->flag & SCONV_NORMALIZATION_C)
 			add_converter(sc, archive_string_normalize_C);
 
 		/*
@@ -1925,6 +1935,7 @@ archive_string_conversion_set_opt(struct archive_string_conv *sc, int opt)
 			setup_converter(sc);
 		}
 		break;
+#if !defined(ESP_PLATFORM)
 	case SCONV_SET_OPT_NORMALIZATION_D:
 #if defined(HAVE_ICONV)
 		/*
@@ -1943,6 +1954,7 @@ archive_string_conversion_set_opt(struct archive_string_conv *sc, int opt)
 			setup_converter(sc);
 		}
 		break;
+#endif /* !ESP_PLATFORM */
 	default:
 		break;
 	}
@@ -3248,6 +3260,7 @@ archive_string_normalize_C(struct archive_string *as, const void *_p,
 	return (ret);
 }
 
+#if !defined(ESP_PLATFORM)
 static int
 get_nfd(uint32_t *cp1, uint32_t *cp2, uint32_t uc)
 {
@@ -3287,12 +3300,14 @@ get_nfd(uint32_t *cp1, uint32_t *cp2, uint32_t uc)
 	}
 	return (0);
 }
+#endif /* !ESP_PLATFORM */
 
 #define REPLACE_UC_WITH(cp) do {		\
 	uc = cp;				\
 	ucptr = NULL;				\
 } while (0)
 
+#if !defined(ESP_PLATFORM)
 /*
  * Normalize UTF-8 characters to Form D and copy the result.
  */
@@ -3462,6 +3477,7 @@ check_first_code:
 		as->s[as->length+1] = '\0';
 	return (ret);
 }
+#endif /* !ESP_PLATFORM */
 
 /*
  * libarchive 2.x made incorrect UTF-8 strings in the wrong assumption

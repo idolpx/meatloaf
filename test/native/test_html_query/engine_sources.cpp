@@ -27,4 +27,8 @@
 #include "../../../components/gumbo-query/Selection.cpp"
 #include "../../../components/gumbo-query/Selector.cpp"
 
+#include "../../../lib/utils/punycode.cpp"
+#undef min
+#include "../../../lib/utils/U8Char.cpp"
+#include "../../../lib/utils/string_utils.cpp"
 #include "../../../lib/meatloaf/network/http/html_query.cpp"

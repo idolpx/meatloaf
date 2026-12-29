@@ -117,6 +117,8 @@ extra_scripts =
     ; Applies fixes to the ESP-IDF package that upstream has not released yet.
     ; Idempotent; see the script for what and why.
     pre:patch_framework.py
+    ; Compiles the selected first-party sources with -Os via one forced include.
+    pre:os_optimize.py
 ;    post:build_firmwarezip.py
 
 [env]
@@ -346,6 +348,26 @@ build_flags =
     -I lib/config-ml
     -I lib/console
     -I components/nlohmann
+    ; test_file_chunks: the public headers fnFileSMB.h and fnFileNFS.h include
+    -I components/libsmb2/include
+    -I components/libnfs/include
+    ; test_qrcode: qrmanager.h, which codec/qr.h includes by name
+    -I lib/qrcode
+    ; test_tnfs_wait: lib/TNFSlib and the socket classes it includes by name
+    -I lib/tcpip
+    -I lib/TNFSlib
+    ; test_n_protocols: libssh.h, which SSH.h includes by name (the calls are faked)
+    -I components/libssh/include
+    ; test_n_file_protocols: fnFTP.h, and what lib/device/iec/network.cpp includes by name
+    -I lib/ftp
+    -I lib/network-protocol
+    -I lib/fnjson
+    -I lib/display
+    ; test_n_http: the HTTP client, and stubs for the ESP-IDF headers it names
+    -I lib/http
+    -I lib/fn_esp_http_client
+    -I lib/webdav
+    -I test/native/test_n_http/host
     -I test/native/test_archive_extract/host
     -include test/native/test_archive_extract/host/host_posix_compat.h
     ;-lgcov

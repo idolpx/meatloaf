@@ -27,6 +27,8 @@ private:
     TaskHandle_t _taskh_subtask = nullptr;
 
     bool _ignore_response_body = false;
+    // How long the HTTP task keeps a block of data that nobody reads
+    TickType_t _consumer_wait = pdMS_TO_TICKS(20000);
     bool _transaction_begin = false;
     bool _transaction_done = false;
     int _redirect_count = 0;
@@ -64,6 +66,12 @@ public:
 
     bool begin(const std::string &url);
     void close();
+
+    // The response can be read slowly, with any pause: never drop data
+    void wait_for_consumer() { _consumer_wait = portMAX_DELAY; }
+    // Give up a response that was not read to the end. To be called before
+    // close(), that would kill the HTTP task even in the middle of a receive
+    void cancel();
 
     int GET();
     int HEAD();

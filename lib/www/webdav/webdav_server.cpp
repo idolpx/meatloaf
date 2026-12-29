@@ -49,6 +49,33 @@ using namespace WebDav;
 // runs. Measured on fujiloaf-rev0 (4 MB, SDSPI): 8 KB = PUT 281-304 KB/s,
 // GET 197 KB/s; 4 KB = PUT 233-257, GET 169-182; 16 KB = same as 8 KB.
 static const int DAV_IO_BUF = 8192;
+// Keep this much internal DMA-capable DRAM free when choosing the internal
+// chunk. If the chunk is in PSRAM, SDSPI still needs a 512-byte bounce block
+// per sector plus SPI DMA alignment buffers, and lwIP needs small internal
+// allocations. A PSRAM chunk is slower but must leave enough DMA RAM for those
+// allocations or the transfer must fail cleanly instead of entering SD I/O.
+static const size_t DAV_INTERNAL_RESERVE = 2048;
+static const size_t DAV_DMA_MIN_FREE = 3072;
+static const size_t DAV_DMA_MIN_LARGEST = 2048;
+
+static uint8_t *dav_alloc_chunk(int chunkSize)
+{
+    const uint32_t dmaCaps = MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
+    uint8_t *chunk = nullptr;
+    if (heap_caps_get_largest_free_block(dmaCaps) >= (size_t)chunkSize + DAV_INTERNAL_RESERVE)
+        chunk = (uint8_t *)heap_caps_malloc(chunkSize, dmaCaps);
+    if (!chunk)
+    {
+        // A PSRAM chunk needs the SD bounce block, SPI DMA private buffers and
+        // lwIP state to fit in DMA-capable internal RAM. Refuse rather than
+        // risk a failed SD read/write or a driver allocation crash.
+        if (heap_caps_get_free_size(dmaCaps) < DAV_DMA_MIN_FREE ||
+            heap_caps_get_largest_free_block(dmaCaps) < DAV_DMA_MIN_LARGEST)
+            return nullptr;
+        chunk = (uint8_t *)malloc(chunkSize);
+    }
+    return chunk;
+}
 
 // Lock timeouts run on the monotonic clock: wall time jumps when SNTP syncs.
 static time_t lockNow()
@@ -56,13 +83,6 @@ static time_t lockNow()
     return (time_t)(esp_timer_get_time() / 1000000);
 }
 
-
-static std::string toLowerCopy(std::string value)
-{
-    for (char &ch : value)
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    return value;
-}
 
 static std::string getLeafName(const std::string &path)
 {
@@ -85,7 +105,7 @@ static bool isJunkLeafName(const std::string &leafName)
     if (leafName.empty())
         return false;
 
-    std::string lowerLeaf = toLowerCopy(leafName);
+    std::string lowerLeaf = mstr::toLowerCopy(leafName);
 
     if (lowerLeaf.rfind("._", 0) == 0)
         return true;
@@ -225,6 +245,11 @@ static std::unique_ptr<MFile> webdav_mfile(const std::string &path)
     if (stat(path.c_str(), &st) == 0)
         return std::make_unique<FlashMFile>(path);
 
+    // A redirect makes the path a URL, which would cut the name at its '#'
+    // and answer for another file.
+    if (path.find('#') != std::string::npos)
+        return std::make_unique<FlashMFile>(path);
+
     // A missing path can only be redirected if some parent folder holds a
     // .config; when none does, it is a plain missing local file. Finder asks
     // about missing paths constantly (before every PUT, after every DELETE)
@@ -303,6 +328,7 @@ static int mfile_copy_recursive(const std::string &source, const std::string &de
             return -ENOSPC;
         }
         int ret = 0;
+        uint32_t copied = 0;
         for (;;) {
             uint32_t r = srcStream->read(chunk, chunkSize);
             if (r == 0)
@@ -311,10 +337,18 @@ static int mfile_copy_recursive(const std::string &source, const std::string &de
                 ret = -ENOSPC;
                 break;
             }
+            copied += r;
         }
         free(chunk);
+        // A move deletes the source after this, so an incomplete copy must not
+        // pass for a whole one. A network stream may not know its size.
+        if (ret == 0 && srcFile->scheme.empty() && copied < srcStream->size())
+            ret = -EIO;
         srcStream->close();
         dstStream->close();
+        // What was still buffered is written at close.
+        if (ret == 0 && dstStream->error())
+            ret = -ENOSPC;
         return ret;
     }
 
@@ -571,10 +605,10 @@ std::string Server::uriToPath(std::string uri)
     // not the form-encoding of a space.
     std::string decodedUri = mstr::urlDecode(uri, false);
 
-    // MFile parsing treats '#' as a fragment (#cache=sd) and '?' as a query,
-    // so a name containing either would be stored under a SHORTER name than
-    // the client asked for ("a#b.txt" became "a"). Refuse it (403) instead.
-    if (decodedUri.find_first_of("#?") != std::string::npos)
+    // MFile parsing treats '?' as a query, so a name containing one would be
+    // stored under a SHORTER name than the client asked for ("a?b.txt" became
+    // "a"). Refuse it (403) instead; FAT cannot store it either.
+    if (decodedUri.find('?') != std::string::npos)
         return "";
     std::string normalizedUri;
     if (!normalizeAbsolutePath(decodedUri, normalizedUri))
@@ -855,9 +889,16 @@ int Server::doCopy(Request &req, Response &resp)
         return destinationExists ? 204 : 201;
     }
 
-
-    if (source == destination)
+    // Replacing the destination would delete the source with it, and a folder
+    // cannot be copied into itself.
+    if (pathsOverlap(source, destination))
         return 403;
+
+    {
+        auto srcFile = webdav_mfile(source);
+        if (!srcFile || !srcFile->exists())
+            return 404;
+    }
 
     if (int ls = lockStatus(req, destination, false))
         return ls;
@@ -1001,12 +1042,11 @@ int Server::doGet(Request &req, Response &resp)
     if (!stream || !stream->isOpen())
         return 404;
 
-    // Internal DMA-capable RAM, like doPut: from PSRAM the SD driver reads
-    // one bounced sector at a time.
+    // Internal DMA-capable RAM, like doPut, when it leaves DMA headroom for the
+    // SD driver; otherwise PSRAM (the SD driver reads one bounced sector at a
+    // time, which is slower but keeps the small DMA buffers available).
     const int chunkSize = DAV_IO_BUF;
-    uint8_t *chunk = (uint8_t *)heap_caps_malloc(chunkSize, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-    if (!chunk)
-        chunk = (uint8_t *)malloc(chunkSize);
+    uint8_t *chunk = dav_alloc_chunk(chunkSize);
     if (!chunk) {
         stream->close();
         return 500;
@@ -1375,13 +1415,20 @@ int Server::doMove(Request &req, Response &resp)
     if (folderHoldsPrivateKey(source))
         return 403;
 
+    // On the SD card a name that differs only in case is the same file, so
+    // that is a rename and there is no destination to replace.
+    bool overlap = pathsOverlap(source, destination);
+    bool changesCase = overlap && source != destination && source.size() == destination.size();
+    if (overlap && !changesCase)
+        return 403;
+
     if (int ls = lockStatus(req, source, true))
         return ls;
     if (int ls = lockStatus(req, destination, false))
         return ls;
 
     auto dstFile = webdav_mfile(destination);
-    bool destinationExists = dstFile && dstFile->exists();
+    bool destinationExists = !changesCase && dstFile && dstFile->exists();
 
     if (!parentIsCollection(destination))
         return 409;
@@ -1399,14 +1446,14 @@ int Server::doMove(Request &req, Response &resp)
             return 412;
         if (folderHoldsPrivateKey(destination))
             return 403;
-
-        mfile_rm_rf(destination);
     }
 
     if (!sameLocalFs(source, destination))
     {
         // Across filesystems (flash <-> /sd) or on a network path: copy, and
         // remove the source only once the whole copy has succeeded.
+        if (destinationExists)
+            mfile_rm_rf(destination);
         int ret = mfile_copy_recursive(source, destination, 32, true);
         if (ret == 0)
         {
@@ -1422,8 +1469,19 @@ int Server::doMove(Request &req, Response &resp)
         }
     }
 
+    if (folderMovePlantsPrivateKey(source, destination))
+        return 403;
+
     // Same local filesystem: an instant rename, for files and whole folders.
+    // The destination is deleted only when the rename says it is in the way:
+    // FAT can find the source itself under another spelling of its name.
     int ret = ::rename(source.c_str(), destination.c_str());
+    if (ret != 0 && destinationExists &&
+        (errno == EEXIST || errno == ENOTEMPTY || errno == EISDIR || errno == ENOTDIR))
+    {
+        mfile_rm_rf(destination);
+        ret = ::rename(source.c_str(), destination.c_str());
+    }
 
     if (ret == 0)
     {
@@ -1688,11 +1746,10 @@ int Server::doPut(Request &req, Response &resp)
     // buffer the SD driver bounces every 512-byte sector through its own
     // buffer as a separate single-block write. Measured on fujiloaf-rev0
     // (SDSPI, 4 MB PUT): 38.6 s inside write() from PSRAM, 11-12 s from DMA
-    // RAM (see DAV_IO_BUF for the sizes measured). PSRAM is the fallback.
+    // RAM (see DAV_IO_BUF for the sizes measured). PSRAM is the fallback when
+    // the internal chunk would leave too little DMA headroom.
     const int chunkSize = DAV_IO_BUF;
-    uint8_t *chunk = (uint8_t *)heap_caps_malloc(chunkSize, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-    if (!chunk)
-        chunk = (uint8_t *)malloc(chunkSize);
+    uint8_t *chunk = dav_alloc_chunk(chunkSize);
     if (!chunk) {
         stream->close();
         return 500;

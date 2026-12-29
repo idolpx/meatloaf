@@ -19,10 +19,11 @@
 
 #include "cast_sonos_ws.h"
 
-#include <json.hpp>
 #include <cctype>
+#include <cstdlib>
+#include "mlConfig.h"
 
-using json = nlohmann::json;
+using json = psram_json;
 
 // A reply is [header, body]; anything else is not one.
 static bool wsReply(const std::string &s, json &j)

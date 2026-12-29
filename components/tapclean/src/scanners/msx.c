@@ -460,8 +460,10 @@ int msx_describe (int row)
 		blk[row]->cx = 0;
 		blk[row]->ce = 0;
 
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - DATA FILE type : $%02X", hd[0]);
 		strcat(info, lin);
+#endif
 		switch(hd[0]) {
 			case FILE_TYPE_D3_BASIC:
 				strcat(info, " - BASIC File (CSAVE/CLOAD)");
@@ -532,8 +534,10 @@ int msx_describe (int row)
 					dh[i] = b & 0xff;
 				}
 
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "\n - Exe Address : $%04X", dh[D0_EXECOFFSETL] + (dh[D0_EXECOFFSETH] << 8));
 				strcat(info, lin);
+#endif
 
 				if (blk[row]->dd != NULL)
 					free(blk[row]->dd);
@@ -551,8 +555,10 @@ int msx_describe (int row)
 						rd_err++;
 
 						/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 						sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 						strcat(info, lin);
+#endif
 
 						/* For now we don't try to find the next start bit in order to continue reading */
 						break;
@@ -561,8 +567,10 @@ int msx_describe (int row)
 
 				b = msx_read_byte(s + pcount, lt);
 				if (b != -1) {
+#ifndef TAPCLEAN_EMBEDDED
 					sprintf(lin, "\n - Post data byte : $%02X", b & 0xff);
 					strcat(info, lin);
+#endif
 				}
 
 				/* Compute pilot & trailer lengths */
@@ -597,8 +605,10 @@ int msx_describe (int row)
 						rd_err++;
 
 						/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 						sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 						strcat(info, lin);
+#endif
 
 						/* For now we don't try to find the next start bit in order to continue reading */
 						break;

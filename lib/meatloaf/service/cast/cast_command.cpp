@@ -26,24 +26,6 @@
 #include <cstdint>
 #include <cstdlib>
 
-static std::string lowerAscii(std::string s)
-{
-    for (auto &c : s)
-        if (c >= 'A' && c <= 'Z')
-            c = (char)(c - 'A' + 'a');
-    return s;
-}
-
-static std::string trim(const std::string &s)
-{
-    size_t b = 0, e = s.size();
-    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n'))
-        b++;
-    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n'))
-        e--;
-    return s.substr(b, e - b);
-}
-
 static bool parseInt(const std::string &s, long &v)
 {
     if (s.empty())
@@ -56,10 +38,16 @@ static bool parseInt(const std::string &s, long &v)
 
 bool castParseCommand(const std::string &line, CastCommand &out, std::string &err)
 {
-    std::string l = trim(line);
+    std::string l = line;
+    mstr::trim(l);
     size_t sp = l.find_first_of(" \t");
-    std::string verb = lowerAscii(l.substr(0, sp));
-    std::string arg = sp == std::string::npos ? "" : trim(l.substr(sp));
+    std::string verb = mstr::toLowerCopy(l.substr(0, sp));
+    std::string arg;
+    if (sp != std::string::npos)
+    {
+        arg = l.substr(sp);
+        mstr::trim(arg);
+    }
     out = CastCommand();
 
     if (verb == "play")
@@ -81,7 +69,13 @@ bool castParseCommand(const std::string &line, CastCommand &out, std::string &er
             long v;
             if (!parseInt(tail, v) || v > 100) { err = "bad volume"; return false; }
             out.level = (int32_t)v;
-            link = last == std::string::npos ? "" : trim(arg.substr(0, last));
+            if (last != std::string::npos)
+            {
+                link = arg.substr(0, last);
+                mstr::trim(link);
+            }
+            else
+                link.clear();
         }
         if (link.empty()) { err = "clip needs a link"; return false; }
         out.verb = CastVerb::Clip;
@@ -165,7 +159,7 @@ bool castYouTubeId(const std::string &link, std::string &id)
     size_t p = s.find("://");
     if (p != std::string::npos)
         s = s.substr(p + 3);
-    std::string low = lowerAscii(s);
+    std::string low = mstr::toLowerCopy(s);
     const char *prefixes[] = {"www.", "m."};
     for (auto pf : prefixes)
     {
@@ -207,7 +201,7 @@ std::string castContentType(const std::string &path, CastKind &kind)
     kind = CastKind::Unknown;
     size_t d = path.rfind('.');
     size_t sl = path.rfind('/');
-    std::string ext = (d == std::string::npos || (sl != std::string::npos && d < sl)) ? "" : lowerAscii(path.substr(d + 1));
+    std::string ext = (d == std::string::npos || (sl != std::string::npos && d < sl)) ? "" : mstr::toLowerCopy(path.substr(d + 1));
     struct E { const char *ext, *type; CastKind kind; };
     static const E tbl[] = {
         {"mp3", "audio/mpeg", CastKind::Audio}, {"m4a", "audio/mp4", CastKind::Audio},
@@ -302,7 +296,7 @@ bool castResolveMedia(const std::string &arg, const std::string &ip,
         out.value = id;
         return true;
     }
-    std::string low = lowerAscii(arg.substr(0, 8));
+    std::string low = mstr::toLowerCopy(arg.substr(0, 8));
     if (low.compare(0, 7, "http://") == 0 || low.compare(0, 8, "https://") == 0)
     {
         out.kind = CastMedia::Url;
@@ -463,7 +457,7 @@ void castAssignNames(std::vector<CastDevice> &devs)
     }
     for (size_t i = 0; i < out.size(); i++)
     {
-        std::string n = lowerAscii(out[i].name);
+        std::string n = mstr::toLowerCopy(out[i].name);
         for (auto &c : n)
             if (c == '/' || c == ':' || c == '\\' || c == ',' || c == '*' || c == '?' ||
                 c == '=' || c == '"')

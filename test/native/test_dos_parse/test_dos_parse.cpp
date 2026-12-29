@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <unity.h>
 #include <string>
 #include <cstring>
@@ -8,7 +9,7 @@ void setUp(void) {}
 void tearDown(void) {}
 
 using std::ios_base;
-static OpenRequest P(uint8_t ch, const char *s) { return parseOpenSpec(ch, std::string(s)); }
+static OpenRequest P(uint8_t ch, const char *s) { return parseOpenSpec(ch, s); }
 
 void test_mode_channel1_is_out(void) { TEST_ASSERT_TRUE(P(1, "FOO").mode == ios_base::out); }
 void test_mode_default_in(void) { TEST_ASSERT_TRUE(P(2, "FOO").mode == ios_base::in); }
@@ -102,6 +103,36 @@ void test_tokenizer_parity(void)
     TEST_ASSERT_EQUAL_STRING("A", r.name.c_str());
     TEST_ASSERT_TRUE(P(2, "A,S,").mode == ios_base::in);
     TEST_ASSERT_EQUAL_STRING("", P(2, ",X").name.c_str());
+}
+void test_nul_and_prefix_order(void)
+{
+    OpenRequest nul = parseOpenSpec(2, std::string("FOO\0BAR,S,W", 11));
+    TEST_ASSERT_TRUE(nul.mode == ios_base::in);
+    TEST_ASSERT_EQUAL_STRING("FOO", nul.name.c_str());
+
+    OpenRequest atColon = P(2, "@:FOO");
+    TEST_ASSERT_TRUE(atColon.overwrite);
+    TEST_ASSERT_EQUAL_STRING("FOO", atColon.name.c_str());
+
+    OpenRequest atZero = P(2, "@0:FOO");
+    TEST_ASSERT_TRUE(atZero.overwrite);
+    TEST_ASSERT_EQUAL_STRING("FOO", atZero.name.c_str());
+
+    OpenRequest colon = P(2, ":FOO");
+    TEST_ASSERT_TRUE(colon.overwrite);
+    TEST_ASSERT_EQUAL_STRING("FOO", colon.name.c_str());
+
+    OpenRequest zeroColon = P(2, "0:FOO");
+    TEST_ASSERT_FALSE(zeroColon.overwrite);
+    TEST_ASSERT_EQUAL_STRING("FOO", zeroColon.name.c_str());
+
+    TEST_ASSERT_EQUAL_STRING("/X", P(2, "CD/X").name.c_str());
+    TEST_ASSERT_EQUAL_STRING("_X", P(2, "CD_X").name.c_str());
+    TEST_ASSERT_EQUAL_STRING("^X", P(2, "CD^X").name.c_str());
+    TEST_ASSERT_EQUAL_STRING("DIR/:FILE", P(2, "/DIR/:FILE").name.c_str());
+
+    TEST_ASSERT_TRUE(P(1, "DATA,L,\x14").mode == ios_base::in);
+    TEST_ASSERT_TRUE(P(1, "DATA,S").mode == ios_base::out);
 }
 
 static bool PC(const char *s, size_t n, PositionCommand &o) { return parsePositionCommand((const uint8_t *)s, (uint8_t)n, o); }
@@ -386,6 +417,16 @@ void test_utf8_command_parse(void)
     TEST_ASSERT_EQUAL(-1, parseUtf8Command("UTF8:", &enable));
 }
 
+void test_write_error_status(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(71, writeErrorStatus(71));
+    TEST_ASSERT_EQUAL_UINT8(72, writeErrorStatus(72));
+    TEST_ASSERT_EQUAL_UINT8(25, writeErrorStatus(25));
+    TEST_ASSERT_EQUAL_UINT8(72, writeErrorStatus(ENOSPC));
+    TEST_ASSERT_EQUAL_UINT8(25, writeErrorStatus(EIO));
+    TEST_ASSERT_EQUAL_UINT8(25, writeErrorStatus(0));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -396,6 +437,7 @@ int main(int, char **)
     RUN_TEST(test_rel_length_special_bytes); RUN_TEST(test_rel_no_length);
     RUN_TEST(test_rel_length_is_not_mode); RUN_TEST(test_rel_on_channel1_is_not_a_write_open); RUN_TEST(test_types); RUN_TEST(test_empty);
     RUN_TEST(test_tokenizer_parity);
+    RUN_TEST(test_nul_and_prefix_order);
     RUN_TEST(test_p_full); RUN_TEST(test_p_defaults); RUN_TEST(test_p_cr); RUN_TEST(test_p_bad);
     RUN_TEST(test_bp_spaces); RUN_TEST(test_bp_colon_commas); RUN_TEST(test_bp_basic_str); RUN_TEST(test_bp_long_word);
     RUN_TEST(test_bp_fewer); RUN_TEST(test_bp_bad); RUN_TEST(test_bp_hash_and_paren);
@@ -407,5 +449,6 @@ int main(int, char **)
     RUN_TEST(test_memory_identity_overlay_at_fea4);
     RUN_TEST(test_extension_mode_parse);
     RUN_TEST(test_utf8_command_parse);
+    RUN_TEST(test_write_error_status);
     return UNITY_END();
 }

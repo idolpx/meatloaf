@@ -246,8 +246,10 @@ int wild_describe(int row)
 				rd_err++;
 
 				/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), len - 1 - i + 2);
 				strcat(info, lin);
+#endif
 			}
 
 			scnt--;
@@ -260,8 +262,10 @@ int wild_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 			strcat(info, lin);
+#endif
 		}
 
 		blk[row]->cs_exp = cb & 0xFF;
@@ -270,8 +274,10 @@ int wild_describe(int row)
 
 	} else if (blk[row]->lt == WILD_STOP) {
 
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Size : 47 pulses (always)");
 		strcat(info, lin);
+#endif
 
 		/* Set read pointer to the beginning of the payload */
 		s = blk[row]->p2;

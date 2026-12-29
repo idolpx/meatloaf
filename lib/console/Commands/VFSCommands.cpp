@@ -1565,6 +1565,17 @@ static void apply_pragmas(sqlite3 *d)
 
 static void updatedb_compress_gz(void);
 
+// Shared SQL text for the locate database status table (fresh schema and migration).
+static const char kLocateStatusTable[] =
+    "CREATE TABLE IF NOT EXISTS status ("
+    "  id          INTEGER PRIMARY KEY DEFAULT 1,"
+    "  total_dirs  INTEGER NOT NULL DEFAULT 0,"
+    "  total_files INTEGER NOT NULL DEFAULT 0,"
+    "  last_scan   INTEGER NOT NULL DEFAULT 0,"
+    "  duration    INTEGER NOT NULL DEFAULT 0,"
+    "  last_folder TEXT    NOT NULL DEFAULT ''"
+    ")";
+
 // Rebuild the FTS5 index from the existing files+dirs tables.
 // Swaps SQLite to the PSRAM allocator for the duration so FTS5's token hash
 // doesn't exhaust internal DRAM (see sqlite3_esp32_psram_malloc_enter).
@@ -1791,18 +1802,11 @@ static void updatedb_run(void)
             // original text — the full path is reconstructed via JOIN at query time.
             "CREATE VIRTUAL TABLE files_fts USING fts5("
             "  path, content='', tokenize=\"unicode61\""
-            ");"
-            "CREATE TABLE status ("
-            "  id          INTEGER PRIMARY KEY DEFAULT 1,"
-            "  total_dirs  INTEGER NOT NULL DEFAULT 0,"
-            "  total_files INTEGER NOT NULL DEFAULT 0,"
-            "  last_scan   INTEGER NOT NULL DEFAULT 0,"
-            "  duration    INTEGER NOT NULL DEFAULT 0,"
-            "  last_folder TEXT    NOT NULL DEFAULT ''"
             ");";
 
         char *errmsg = nullptr;
-        if (sqlite3_exec(db, schema, nullptr, nullptr, &errmsg) != SQLITE_OK) {
+        if (sqlite3_exec(db, schema, nullptr, nullptr, &errmsg) != SQLITE_OK ||
+            sqlite3_exec(db, kLocateStatusTable, nullptr, nullptr, &errmsg) != SQLITE_OK) {
             Serial.printf("updatedb: %s\r\n", errmsg);
             sqlite3_free(errmsg);
             sqlite3_close(db);
@@ -1842,16 +1846,7 @@ static void updatedb_run(void)
         }
 
         // Migrate: add status table if absent.
-        sqlite3_exec(db,
-            "CREATE TABLE IF NOT EXISTS status ("
-            "  id INTEGER PRIMARY KEY DEFAULT 1,"
-            "  total_files INTEGER NOT NULL DEFAULT 0,"
-            "  total_dirs  INTEGER NOT NULL DEFAULT 0,"
-            "  last_scan   INTEGER NOT NULL DEFAULT 0,"
-            "  duration    INTEGER NOT NULL DEFAULT 0,"
-            "  last_folder TEXT    NOT NULL DEFAULT ''"
-            ")",
-            nullptr, nullptr, nullptr);
+        sqlite3_exec(db, kLocateStatusTable, nullptr, nullptr, nullptr);
 
         // Load fully-scanned directories so we don't re-process them.
         {

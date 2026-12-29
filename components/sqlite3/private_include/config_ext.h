@@ -96,3 +96,11 @@
 /* #define SQLITE_OMIT_DATETIME_FUNCS        1 */
 /* #define SQLITE_OMIT_FLOATING_POINT        1 */
 #define SQLITE_COUNTOFVIEW_OPTIMIZATION      0
+
+/* SQL features with no caller in this build (locate/updatedb use only the
+   fixed statements in VFSCommands.cpp). */
+#define SQLITE_OMIT_AUTOINCREMENT            1
+#define SQLITE_OMIT_COMPLETE                 1
+#define SQLITE_OMIT_DATETIME_FUNCS           1
+#define SQLITE_OMIT_DESERIALIZE              1
+#define SQLITE_OMIT_JSON                     1

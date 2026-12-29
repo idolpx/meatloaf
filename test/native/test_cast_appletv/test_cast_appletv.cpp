@@ -814,6 +814,64 @@ void test_mrp_youtube_playing()
     TEST_ASSERT_FLOAT_WITHIN(0.1, 10.8, m.app(YT, 12049).position);
 }
 
+void test_watch_rate_zero_is_buffering()
+{
+    MrpModel m;
+    auto update = [&](const std::string &meta) {
+        m.message(pint(1, 56) + pstr(60, pstr(1, item("i", meta)) + pstr(2, path(YT, "p"))), 1000);
+    };
+    m.message(setState(YT, "p", 1, pstr(2, item("i", pstr(1, "Rick") + pdbl(14, 212) + pdbl(35, 12) +
+                                                       pflt(39, 0) + pdbl(74, 1000)))), 1000);
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    MrpPlaying p = m.app(YT, 5000);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)p.state); // the model keeps playing
+    CastStatus s = w.status(&p, 5000);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)s.state);
+    TEST_ASSERT_EQUAL_STRING("Rick", s.source.c_str());
+    TEST_ASSERT_EQUAL_INT32(12, s.position);
+    TEST_ASSERT_EQUAL_INT32(212, s.duration);
+    TEST_ASSERT_TRUE(w.seen());
+    std::string err;
+    TEST_ASSERT_EQUAL_INT32(42, mrpSeekTarget(p, YT, 30, true, err));
+
+    update(pdbl(35, 12)); // an update without a rate keeps it
+    p = m.app(YT, 6000);
+    TEST_ASSERT_EQUAL((int)CastState::Buffering, (int)w.status(&p, 6000).state);
+    update(pflt(39, 1));
+    p = m.app(YT, 7000);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)w.status(&p, 7000).state);
+
+    m.message(setState(YT, "p", 2, ""), 8000); // paused with rate 0 stays paused
+    update(pflt(39, 0));
+    p = m.app(YT, 8000);
+    TEST_ASSERT_TRUE(p.rate_zero);
+    TEST_ASSERT_EQUAL((int)CastState::Paused, (int)w.status(&p, 8000).state);
+}
+
+void test_watch_unreported_rate_is_playing()
+{
+    MrpModel m;
+    YouTubeWatch w;
+    w.begin(MrpPlaying(), 0);
+    const std::string meta = pstr(1, "Rick") + pdbl(14, 212) + pdbl(35, 12) + pdbl(74, 1000);
+    m.message(setState(YT, "p", 1, pstr(2, item("i", meta + pflt(39, 0)))), 1000);
+    m.message(setState(YT, "p", 1, pstr(2, item("j", meta))), 2000); // a new queue without a rate
+    MrpPlaying p = m.app(YT, 2000);
+    TEST_ASSERT_FALSE(p.rate_zero);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)w.status(&p, 2000).state);
+    m.message(setState(YT, "p", 1, pstr(2, item("k", meta + pflt(39, NAN)))), 3000);
+    p = m.app(YT, 3000);
+    TEST_ASSERT_FALSE(p.rate_zero);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)w.status(&p, 3000).state);
+
+    MrpModel tv; // the captured YouTube playback
+    feedFixture(tv, "youtube_playing", 1000);
+    p = tv.app(YT, 1000);
+    TEST_ASSERT_FALSE(p.rate_zero);
+    TEST_ASSERT_EQUAL((int)CastState::Playing, (int)w.status(&p, 4000).state);
+}
+
 void test_watch_live_has_no_times()
 {
     YouTubeWatch w;
@@ -1094,6 +1152,8 @@ int main()
     RUN_TEST(test_watch_live_has_no_times);
     RUN_TEST(test_watch_waits_while_the_app_loads);
     RUN_TEST(test_mrp_youtube_playing);
+    RUN_TEST(test_watch_rate_zero_is_buffering);
+    RUN_TEST(test_watch_unreported_rate_is_playing);
     RUN_TEST(test_watch_ignores_the_old_video);
     RUN_TEST(test_watch_without_mrp);
     RUN_TEST(test_watch_lost_connection_is_not_idle);

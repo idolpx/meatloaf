@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <ios>
 #include <string>
+#include <string_view>
 
 enum class DosFileType : char { Default = 0, Prg = 'P', Seq = 'S', Usr = 'U', Rel = 'L', Del = 'D' };
 
@@ -36,7 +37,7 @@ struct OpenRequest {
     bool direct_access = false;       // "#" / "#<n>"
 };
 
-OpenRequest parseOpenSpec(uint8_t channel, const std::string& raw);
+OpenRequest parseOpenSpec(uint8_t channel, std::string_view raw);
 
 struct PositionCommand { uint8_t channel; uint16_t record; uint8_t position; };
 
@@ -112,5 +113,10 @@ std::string extensionModeStatus(int mode, bool hide);
 // UTF8 argument (ST_SYNTAX_UNKNOWN).
 int parseUtf8Command(const std::string& command, bool* enable);
 bool isUtf8Command(const std::string& command);
+
+// The DOS status for a stream's error() after a failed write. Disk images set
+// a DOS status (71, 72), but flash, SD, FTP and CFS images set an errno: "no
+// space" becomes 72 DISK FULL and anything else 25 WRITE ERROR.
+uint8_t writeErrorStatus(int error);
 
 #endif

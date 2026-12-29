@@ -82,7 +82,9 @@ void pause_describe(int row)
 		/* show results... */
 
 		sec = (float)val / 985248;
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Length : %u cycles (%0.4f secs)", val, sec);
 		strcat(info, lin);
+#endif
 	}
 }

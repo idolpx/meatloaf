@@ -67,6 +67,10 @@ void        http_clear_tls_error();
 
 #define HTTP_BLOCK_SIZE 256
 
+// Largest range requested while a file is read from one end to the other. It is
+// also the most that a seek has to drain to keep the connection.
+#define HTTP_MAX_WINDOW 32768
+
 class HTTPMSession;
 
 class HTTPRequestContext {
@@ -99,6 +103,13 @@ class MeatHttpClient {
     esp_http_client_handle_t _http = nullptr;
     static esp_err_t _http_event_handler(esp_http_client_event_t *evt);
     int openAndFetchHeaders(esp_http_client_method_t method, uint32_t position, uint32_t size = HTTP_BLOCK_SIZE);
+
+    // Go on reading at _position with a new range of (at least) size bytes.
+    // Set rebuild if the connection cannot be used anymore.
+    bool nextRange(uint32_t size, bool rebuild);
+
+    // Size of the last range, 0 after a seek: see nextRange()
+    uint32_t _window = 0;
     esp_http_client_method_t lastMethod = HTTP_METHOD_GET;
 
     std::function<int(char*, char*)> onHeader = [] (char*, char*){ return 0; };
@@ -146,6 +157,11 @@ public:
     bool processRedirectsAndOpen(uint32_t position, uint32_t size = HTTP_BLOCK_SIZE);
     bool open(std::string url, esp_http_client_method_t meth);
     bool reopen();
+    // Is the last request of this (shared) client a GET of this URL?
+    bool isServing(std::string dstUrl) const {
+        mstr::replaceAll(dstUrl, " ", "%20");   // as open() does
+        return lastMethod == HTTP_METHOD_GET && url == dstUrl;
+    }
     void close();
     // Configure a deferred GET request that will be sent via perform()
     // in close().  Sets up URL, method, headers and marks the handle
@@ -379,6 +395,11 @@ protected:
 
 private:
     friend class HTTPMFile;
+
+    // Point the shared client back at this stream's URL if another request to
+    // the same host took it. 'reclaimed' is set if a new request was made: the
+    // client is then at offset 0.
+    bool claimClient(bool &reclaimed);
 
     bool _io_held = false;
 

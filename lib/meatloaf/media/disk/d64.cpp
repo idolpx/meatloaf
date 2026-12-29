@@ -84,7 +84,7 @@ int32_t D64MStream::linearBlock(uint8_t track, uint8_t sector)
         return -1;
 
     // Is this a valid sector?
-    if (sector > getSectorCount(track))
+    if (sector >= getSectorCount(track))
         return -1;
 
     if (dos_version != 0xFF) track--; // D9060/D9090: Track 1 is at index 0, not 1
@@ -114,7 +114,7 @@ bool D64MStream::seekSector(uint8_t track, uint8_t sector, uint8_t offset)
 
     // Is this a valid sector?
     c = getSectorCount(track);
-    if (sector > c)
+    if (sector >= c)
     {
         Debug_printv("Invalid Sector: sector[%d] sectorsPerTrack[%d]", sector, c);
         return false;
@@ -703,6 +703,13 @@ bool D64MStream::seekEntry( std::string filename )
         uint16_t index = 1;
         mstr::replaceAll(filename, "\\", "/");
         bool wildcard = (mstr::contains(filename, "*") || mstr::contains(filename, "?"));
+        // "*" (a pattern of wildcards only) is the "first program" of LOAD"*":
+        // the 1541 opens a LOAD as a PRG file, so it skips the entries of the
+        // other types. Directory art often starts with USR or SEQ separators
+        // (often pointing to the directory track) that must not be loaded. A
+        // pattern with real name characters ("GAM*") is left alone.
+        bool first_program = wildcard &&
+                             filename.find_first_not_of("*?") == std::string::npos;
         while (seekEntry(index))
         {
             if (entry.file_type == 0x00) // Skip deleted/never-used entries
@@ -711,7 +718,13 @@ bool D64MStream::seekEntry( std::string filename )
                 continue;
             }
 
-            if (wildcard && !(entry.file_type & 0b00000111)) // Skip non-PRG files
+            if (wildcard && !(entry.file_type & 0b00000111)) // Skip DEL entries
+            {
+                index++;
+                continue;
+            }
+
+            if (first_program && (entry.file_type & 0b00000111) != 0x02) // only PRG
             {
                 index++;
                 continue;
@@ -792,6 +805,10 @@ bool D64MStream::seekEntry( uint16_t index )
             next_track = entry.next_track;
             next_sector = entry.next_sector;
 
+            // The directory ends before the requested entry
+            if (next_track == 0 && sectorOffset > 0)
+                return false;
+
             //Debug_printv("sectorOffset[%d] -> track[%d] sector[%d]", sectorOffset, track, sector);
 
         } while (sectorOffset-- > 0);
@@ -850,10 +867,19 @@ bool D64MStream::readEntry( uint16_t index ) {
     return seekEntry(index);
 }
 bool D64MStream::writeEntry( uint16_t index) {
-    if ( seekEntry(index - 1) ) {
-        return writeContainer((uint8_t*)&entry, sizeof(entry));
-    }
-    return false;
+    // seekEntry() reads the slot into entry, so keep the new one. The first two
+    // bytes of a sector link to the next one: those stay as they are on the disk.
+    Entry updated = entry;
+    resetEntryCounter();
+    if ( !seekEntry(index) )
+        return false;
+    updated.next_track = entry.next_track;
+    updated.next_sector = entry.next_sector;
+    entry = updated;
+
+    if ( !seekSector(track, sector, ((index - 1) % 8) * sizeof(entry)) )
+        return false;
+    return writeContainer((uint8_t*)&entry, sizeof(entry)) == sizeof(entry);
 }
 
 // --- Streamed new-file write (SAVE into the image) ---------------------

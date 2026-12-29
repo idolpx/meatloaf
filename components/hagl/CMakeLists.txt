@@ -26,6 +26,8 @@ if (ESP_PLATFORM)
         INCLUDE_DIRS "./include"
         REQUIRES hagl_hal
     )
+    # Size: the firmware sdkconfig selects -Og; compile the display library for size.
+    target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
     add_definitions("-DHAGL_INCLUDE_SDKCONFIG_H")
 
 else()

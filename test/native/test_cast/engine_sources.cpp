@@ -29,6 +29,7 @@
 #include "../../../lib/meatloaf/service/cast/cast_sonos_ws.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_v2.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_chromecast_json.cpp"
+#include "../../../lib/encoding/base64.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_adb.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_airplay_proto.cpp"
 #include "../../../lib/meatloaf/service/cast/cast_youtube_lounge.cpp"

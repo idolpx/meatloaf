@@ -21,8 +21,11 @@
 //
 // version: 0-40    0 = Automatically select minimum version to fit data
 // ecc:     0-3     ECC_LOW, ECC_MEDIUM, ECC_QUARTILE, ECC_HIGH
+//                  With version 0 this is the lowest level allowed: the best one
+//                  that fits the chosen version is used. Default ECC_LOW for
+//                  version 0 (smallest code), ECC_HIGH for a fixed version.
 // output:  0       BINARY, ANSI, BITMAP, SVG, ATASCII, PETSCII
-// data             Null terminated data to be encoded
+// data             Null terminated data to be encoded, may contain slashes
 //
 
 #ifndef MEATLOAF_SCHEME_QRCODE
@@ -46,25 +49,24 @@ class QRMStream: public MStream
     uint32_t generate(std::string data)
     {
         uint8_t version = 0; // default version
-        uint8_t ecc = ECC_HIGH;     // default ecc
+        uint8_t ecc = ECC_LOW;      // default ecc for an automatic version
 
         //Debug_printv("data[%s]", data.c_str());
-        auto d = util_tokenize(data, '/');
-        if ( d.size() > 1 ) {
-            if (mstr::isNumeric(d[0]))
-            {
-                version = atoi(d[0].c_str());
-
-                if ( d.size() > 2) {
-                    ecc = atoi(d[1].c_str());
-                    data = d[2];
-                }
-                else
-                {
-                    data = d[1];
-                }
-            }
-        }
+        // Only leading numbers are options. The rest is the data, which can
+        // hold slashes of its own ("0/3/https://host/a").
+        auto option = [&data](uint8_t &value) {
+            auto slash = data.find('/');
+            if (slash == std::string::npos)
+                return false;
+            std::string token = data.substr(0, slash);
+            if (!mstr::isNumeric(token))
+                return false;
+            value = atoi(token.c_str());
+            data.erase(0, slash + 1);
+            return true;
+        };
+        if (option(version) && !option(ecc) && version)
+            ecc = ECC_HIGH; // default ecc for a fixed version
 
         //Debug_printv("qrcode version[%d] ecc[%d] data[%s]", version, (qr_ecc_t)ecc, data.c_str());
         // uint16_t len = data.size();

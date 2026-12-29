@@ -26,6 +26,9 @@
 #include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
+#include <mutex>
 
 #include "meatloaf.h"
 #include "meat_session.h"
@@ -633,6 +636,98 @@ std::shared_ptr<MeatHttpClient> HTTPMFile::getClient() {
 }
 
 
+/********************************************************
+ * The last disk image opened, in PSRAM
+ *
+ * The blocks of a file are spread over the disk, so reading it from an image on
+ * a server takes a request for each block, and the round trip can be longer
+ * than the transfer of the block to the C64. Images are small: get all of it
+ * when it is opened. It is replaced when another one is opened.
+ ********************************************************/
+
+namespace {
+
+#define HTTP_IMAGE_MAX_SIZE    (1024 * 1024)
+#define HTTP_IMAGE_FREE_PSRAM  (1024 * 1024)    // always left to the others
+
+struct {
+    std::string key;    // URL requested
+    std::string url;    // the same after the redirects
+    std::shared_ptr<MSession::CachedFile> data;
+} s_image;
+std::mutex s_imageMutex;                        // not held during a download
+
+bool isDiskImage(const std::string& path)
+{
+    static const char* const types[] = { ".d64", ".d41", ".d71", ".d81", ".g64", ".g71", ".nib" };
+    for (auto type : types)
+        if (mstr::endsWith(path, type, false))
+            return true;
+    return false;
+}
+
+// The image in memory, if it is this one
+std::shared_ptr<MStream> imageStream(const std::string& key)
+{
+    std::lock_guard<std::mutex> lock(s_imageMutex);
+    if (s_image.data == nullptr || s_image.key != key)
+        return nullptr;
+    auto stream = s_image.data->openStream(std::ios_base::in);
+    if (stream != nullptr) {
+        stream->url = s_image.url;
+        stream->mode = std::ios_base::in;
+    }
+    return stream;
+}
+
+// Read all of an open stream and keep it. False if it is not possible
+bool loadImage(const std::string& key, MStream& remote)
+{
+    const uint32_t size = remote.size();
+    if (size == 0 || size > HTTP_IMAGE_MAX_SIZE)
+        return false;
+
+    {
+        // A stream still open on the old image keeps it until it is closed
+        std::lock_guard<std::mutex> lock(s_imageMutex);
+        s_image.key.clear();
+        s_image.data.reset();
+    }
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < size + HTTP_IMAGE_FREE_PSRAM ||
+        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < size) {
+        Debug_printv("no room for an image of %lu bytes", (unsigned long)size);
+        return false;
+    }
+
+    const int64_t start = esp_timer_get_time();
+    auto data = std::make_shared<MSession::CachedFile>(0u);
+    bool ok = data->loadViaReader(size, [&remote](uint8_t* buf, uint32_t n) {
+        uint32_t done = 0;
+        while (done < n) {
+            uint32_t got = remote.read(buf + done, n - done);
+            if (got == 0 || got > n - done)
+                break;
+            done += got;
+        }
+        return done;
+    });
+    if (!ok) {
+        Debug_printv("cannot read all of [%s]", key.c_str());
+        return false;
+    }
+    Debug_printv("image in memory: %lu bytes in %lu ms", (unsigned long)size,
+                 (unsigned long)((esp_timer_get_time() - start) / 1000));
+
+    std::lock_guard<std::mutex> lock(s_imageMutex);
+    s_image.key = key;
+    s_image.url = remote.url;
+    s_image.data = data;
+    return true;
+}
+
+} // namespace
+
+
 std::shared_ptr<MStream> HTTPMFile::getSourceStream(std::ios_base::openmode mode) {
     // has to return OPENED stream
     //Debug_printv("Input stream requested: [%s]", url.c_str());
@@ -648,6 +743,18 @@ std::shared_ptr<MStream> HTTPMFile::getSourceStream(std::ios_base::openmode mode
     // etc.
     std::string requestUrl = buildRequestUrl();
     Debug_printv("Request URL: %s", requestUrl.c_str());
+
+    // With a pathInStream the image is opened for what is inside, not to copy it
+    const bool keepImage = mode == std::ios_base::in && !pathInStream.empty() && isDiskImage(requestUrl);
+    if (keepImage) {
+        auto image = imageStream(requestUrl);
+        if (image != nullptr) {
+            size = image->size();
+            resetURL(image->url);
+            return image;
+        }
+    }
+
     auto istream = openStreamWithCache(
         requestUrl,
         mode,
@@ -657,6 +764,19 @@ std::shared_ptr<MStream> HTTPMFile::getSourceStream(std::ios_base::openmode mode
             stream->open(openMode);
             return stream;
         });
+
+    if (keepImage && istream != nullptr && istream->isOpen() && istream->isNetwork()) {
+        if (loadImage(requestUrl, *istream)) {
+            auto image = imageStream(requestUrl);
+            if (image != nullptr) {
+                istream->close();
+                istream = image;
+            }
+        }
+        // Not kept: read it as it is needed, from the beginning
+        if (istream->isNetwork() && istream->position() > 0)
+            istream->seek(0);
+    }
 
     if (istream != nullptr && mstr::startsWith(istream->url, "http")) {
         resetURL(istream->url);
@@ -893,7 +1013,50 @@ bool HTTPMStream::seek(uint32_t pos, int mode) {
     return seek( target );
 }
 
+// The session has ONE MeatHttpClient, and it remembers ONE url. Any other
+// request to the same host:port replaces it, while this stream is still in use:
+// opening an image and then probing for a companion file is enough (Abyss.tap,
+// then a HEAD of Abyss.idx). Without this check the next seek() or read()
+// re-requested the OTHER url - a 404, so the tape looked empty - or, when that
+// one exists, returned its bytes as if they were ours.
+bool HTTPMStream::claimClient(bool &reclaimed) {
+    reclaimed = false;
+
+    if ( !_session || !_session->client )
+        return false;
+
+    // Only plain reads: the other modes build their own request and serve the
+    // response from a buffer.
+    if ( fullMode != FullModeState::SIMPLE || (mode & std::ios_base::out) ||
+         _queuedSend || _queryRequested || !_responseBuffer.empty() )
+        return true;
+
+    auto& client = *_session->client;
+    if ( client.isServing(url) )
+        return true;
+
+    Debug_printv("client was used for [%s], back to [%s]", client.url.c_str(), url.c_str());
+
+    // As in open(): do not serve the response of an old POST
+    client.preservedPostResponse.clear();
+    client.preservedPostResponseSize = 0;
+    client.postResponse.clear();
+    if ( !client.GET(url) )
+        return false;
+    if ( client.wasRedirected )
+        url = client.url;
+
+    reclaimed = true;
+    return true;
+}
+
 bool HTTPMStream::seek(uint32_t pos) {
+    bool reclaimed;
+    if ( !claimClient(reclaimed) ) {
+        _error = 1;
+        return false;
+    }
+
     if ( !_session->client->_is_open )
     {
         if ( !_session->client->reopen() ) {
@@ -918,7 +1081,8 @@ bool HTTPMStream::seek(uint32_t pos) {
     //
     // Only in the plain streaming path: in full mode _position indexes
     // _responseBuffer / the JSON result, which are not HTTP body offsets.
-    if ( _responseBuffer.empty() && !_queryRequested )
+    // Nor after claimClient() made a new request: that one is at 0.
+    if ( _responseBuffer.empty() && !_queryRequested && !reclaimed )
         _session->client->_position = _position;
 
     // Keep this stream's own _position in sync with the client's. Without
@@ -1164,6 +1328,15 @@ uint32_t HTTPMStream::read(uint8_t* buf, uint32_t size) {
         _position = 0;
     }
 
+    if (_session && _session->client) {
+        bool reclaimed;
+        if (!claimClient(reclaimed))
+            return 0;
+        // A new request starts at 0: go back to where this stream was
+        if (reclaimed && _position > 0 && !_session->client->seek(_position))
+            return 0;
+    }
+
     if (size > available())
         size = available();
 
@@ -1339,6 +1512,7 @@ bool MeatHttpClient::open(std::string dstUrl, esp_http_client_method_t meth) {
     // rejected "track 88" on an 80-track disk.  _position has the same
     // shared-client hazard and is already compensated for in HTTPMStream::seek().
     _rangeEnd = UINT32_MAX;
+    _window = 0;
 
     // Save POST response data before init() clears it
     // We want to return POST response data on subsequent GET operations
@@ -1540,6 +1714,10 @@ bool MeatHttpClient::processRedirectsAndOpen(uint32_t position, uint32_t size) {
     _exists = true;
     _position = position;
 
+    // From now on a failure can just be the server closing an idle connection,
+    // or one that had enough requests: connect again at once, without a pause.
+    _reusedHandle = true;
+
     //Debug_printv("size[%lu] avail[%lu] isFriendlySkipper[%d] isText[%d] httpCode[%d] method[%d]", _size, available(), isFriendlySkipper, isText, lastRC, lastMethod);
 
     return true;
@@ -1665,6 +1843,9 @@ bool MeatHttpClient::seek(uint32_t pos) {
     if ( _is_open && pos == _position && !complete() && _rangeEnd == UINT32_MAX )
         return true;
 
+    // Not read in sequence: small ranges again
+    _window = 0;
+
     if(isFriendlySkipper) {
 
         if (_is_open) {
@@ -1739,6 +1920,10 @@ bool MeatHttpClient::seek(uint32_t pos) {
         // Restart from 0 with a range window that reaches the target, then
         // discard up to it. (reopen() only requests the default HTTP_BLOCK_SIZE
         // window, which could never be flushed past.)
+        // The rest of the current response cannot be left on the connection, and
+        // here it can be the whole file: use a new one.
+        if ( _is_open && !complete() )
+            init();
         if ( !processRedirectsAndOpen(0, pos + HTTP_BLOCK_SIZE) )
             return false;
         _position = 0;
@@ -1794,6 +1979,56 @@ bool MeatHttpClient::flush(uint32_t numBytes) {
         flushed += (uint32_t)rc;
     }
     return true;
+}
+
+bool MeatHttpClient::nextRange(uint32_t size, bool rebuild) {
+    // The file is being read in sequence, and a request costs a round trip:
+    // ask for more every time. There is no need to go to the end of the file at
+    // once, as with _sequentialAccess: the reader may stop or seek at any time.
+    _window = (_window == 0) ? HTTP_BLOCK_SIZE * 4 : _window * 4;
+    if (_window > HTTP_MAX_WINDOW)
+        _window = HTTP_MAX_WINDOW;
+    if (size < _window)
+        size = _window;
+
+    const uint32_t position = _position;
+
+    // The server closes a connection that is idle for some seconds, and it can
+    // look idle while the C64 is still reading what was received.
+    int status = 0;
+    if (!rebuild && !_connectionClose)
+        status = openAndFetchHeaders(lastMethod, position, size);
+
+    if (status <= 0 || (status >= 300 && status <= 399)) {
+        Debug_printv("new connection at pos[%lu]", (unsigned long)position);
+        if (_http != nullptr) {
+            esp_http_client_cleanup(_http);
+            _http = nullptr;
+        }
+        _httpOrigin.clear();
+        init();
+        if (!processRedirectsAndOpen(position, size)) {
+            _position = position;
+            return false;
+        }
+        status = lastRC;
+    }
+    _position = position;
+
+    if (status == 206)
+        return true;
+
+    // The whole file: go on from where we were
+    if (status == 200 && (position == 0 || flush(position)))
+        return true;
+
+    Debug_printv("cannot go on at pos[%lu], httpCode=%d", (unsigned long)position, status);
+    if (status >= 400)
+        _error = status;
+    else
+        _error = 1;
+    _is_open = false;
+    return false;
 }
 
 uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
@@ -1856,7 +2091,7 @@ uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
         if (bytesRead < 0) {
             Debug_printv("esp_http_client_read error %d, attempting to reopen", bytesRead);
             _is_open = false;
-            if (processRedirectsAndOpen(_position, size)) {
+            if (nextRange(size, true)) {
                 bytesRead = esp_http_client_read(_http, (char *)buf, size);
             }
             if (bytesRead < 0) {
@@ -1897,26 +2132,27 @@ uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
             // a new Range against a server that already ignored the first one.
             if (rangeExhausted && _rangeEnd != UINT32_MAX && !esp_http_client_is_chunked_response(_http)) {
                 if (totalSize == 0 || _position < totalSize)
-                    // Re-page with the caller's requested size, NOT the default
-                    // HTTP_BLOCK_SIZE. Bulk sequential readers (archive
+                    // Re-page with (at least) the caller's requested size, NOT the
+                    // default HTTP_BLOCK_SIZE. Bulk sequential readers (archive
                     // extraction requests m_buffSize at a time) then get large
                     // ranges instead of ~262-byte windows — a 3.9MB entry drops
                     // from ~15000 range round-trips (which exhausted the
-                    // connection mid-transfer) to a few hundred. Small callers
-                    // (IEC drive block reads) pass a small size and are
-                    // unchanged. esp_http_client_read() fills the full request
-                    // unless the range is exhausted, so a partial read here
-                    // always means "range end" and re-paging at _position
-                    // continues the byte stream seamlessly.
+                    // connection mid-transfer) to a few hundred. For small
+                    // callers (IEC drive block reads) nextRange() asks for more
+                    // than that. Re-paging at _position continues the byte
+                    // stream seamlessly.
                 {
-                    openAndFetchHeaders(lastMethod, _position, size);
+                    // (askedFor: 'size' was capped to the range that just ended)
+                    // If the range did not end, the connection was lost or
+                    // timed out: what is left of it cannot be skipped.
+                    bool opened = nextRange(askedFor, _position <= _rangeEnd);
 
                     // A partial read has data to hand back and the caller will
                     // come round again, but a 0-byte read has nothing -- return
                     // it and the caller sees EOF, which is the very thing the
                     // old +5 lookahead margin existed to avoid. Read once from
                     // the range just opened instead.
-                    if (bytesRead == 0 && _is_open)
+                    if (bytesRead == 0 && opened)
                     {
                         int retry = esp_http_client_read(_http, (char *)buf, size);
                         if (retry > 0)

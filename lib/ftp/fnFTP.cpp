@@ -1569,8 +1569,20 @@ void fnFTP::end_transfer()
 
 bool fnFTP::data_connected()
 {
-    if (_expect_control_response && control->available())
-        _expect_control_response = parse_response();
+    if (_expect_control_response)
+    {
+        // Any reply ends the transfer, also one that reports a failure
+        if (control->available())
+        {
+            parse_response();
+            _expect_control_response = false;
+        }
+        else if (!control->connected())
+        {
+            _statusCode = 421; // server went away without a reply
+            _expect_control_response = false;
+        }
+    }
     return _expect_control_response || data->connected();
 }
 

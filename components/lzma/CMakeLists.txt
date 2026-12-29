@@ -16,3 +16,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     -Wno-unused-const-variable
     -Wno-implicit-fallthrough
 )
+
+# Size: the firmware sdkconfig selects -Og; compile the 7-Zip SDK for size and
+# use loops for the LZMA literal and length bit trees (same decoded output).
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE Z7_LZMA_SIZE_OPT)

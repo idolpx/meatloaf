@@ -21,6 +21,7 @@
 #undef min
 #include "../../../lib/utils/U8Char.cpp"
 #include "../../../lib/utils/string_utils.cpp"
-#include "../../../lib/meatloaf/network/ws_proto.cpp"
-#include "../../../lib/meatloaf/network/ws_stream.cpp"
+#include "../../../lib/encoding/base64.cpp"
+#include "../../../lib/meatloaf/network/ws/ws_proto.cpp"
+#include "../../../lib/meatloaf/network/ws/ws_stream.cpp"
 #include "../test_disk_write/native_stubs.cpp"

@@ -21,10 +21,11 @@
 
 #include "cast_youtube_lounge.h"
 
-#include <json.hpp>
+#include <cstdlib>
 #include <cstring>
+#include "mlConfig.h"
 
-using json = nlohmann::json;
+using json = psram_json;
 
 std::string ytMdxStatusRequest() { return "{\"type\":\"getMdxSessionStatus\"}"; }
 

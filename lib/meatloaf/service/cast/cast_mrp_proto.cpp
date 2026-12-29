@@ -301,7 +301,10 @@ void MrpModel::merge(Item &item, Pb md, int64_t now_ms)
             item.elapsed = validSeconds(md.f64()) ? md.f64() : -1;
             reported = true;
         }
-        else if (f == 39 && w == 5) item.rate = std::isfinite(md.f32()) ? md.f32() : 0;
+        else if (f == 39 && w == 5) {
+            item.rate = std::isfinite(md.f32()) ? md.f32() : 0;
+            item.rate_zero = md.f32() == 0;
+        }
         else if (f == 74 && w == 1) {
             item.stamp = md.f64();
             clock(item.stamp, now_ms);
@@ -443,6 +446,7 @@ MrpPlaying MrpModel::app(const char *bundle_id, int64_t now_ms) const
     const Item &it = pl->item;
     o.title = it.title;
     o.duration = it.duration;
+    o.rate_zero = it.rate_zero;
     o.position = o.state == CastState::Playing ? positionAt(it, clock_ + now_ms / 1000.0) : it.elapsed;
     if (it.seek >= 0 && now_ms - it.seek_at < MRP_SEEK_HOLD_MS) {
         o.position = it.seek;
@@ -520,7 +524,8 @@ CastStatus YouTubeWatch::status(const MrpPlaying *p, int64_t now_ms)
         seen_ = true;
     }
     if (!shows(*p)) return st;
-    st.state = p->state;
+    // While YouTube buffers, the TV still says playing, with a rate of 0.
+    st.state = p->state == CastState::Playing && p->rate_zero ? CastState::Buffering : p->state;
     st.source = p->title;
     st.position = wholeSeconds(p->position);
     st.duration = p->duration > 0 ? wholeSeconds(p->duration) : -1;

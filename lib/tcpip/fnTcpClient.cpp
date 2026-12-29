@@ -233,6 +233,15 @@ int fnTcpClient::connect(in_addr_t ip, uint16_t port, int32_t timeout)
 int fnTcpClient::connect(const char *host, uint16_t port, int32_t timeout)
 {
     in_addr_t ip = get_ip4_addr_by_name(host);
+    if (ip == IPADDR_NONE)
+    {
+#if defined(_WIN32)
+        compat_setsockerr(WSAEHOSTUNREACH);
+#else
+        compat_setsockerr(EHOSTUNREACH);
+#endif
+        return 0;
+    }
     return connect(ip, port, timeout);
 }
 
@@ -482,6 +491,21 @@ size_t fnTcpClient::available()
     if (_rxBuffer.empty())
         updateFIFO();
     return _rxBuffer.size();
+}
+
+void fnTcpClient::wait_readable(uint32_t timeout_ms)
+{
+    int sockfd = fd();
+    if (!_rxBuffer.empty() || sockfd < 0)
+        return;
+
+    fd_set readset;
+    FD_ZERO(&readset);
+    FD_SET(sockfd, &readset);
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    select(sockfd + 1, &readset, nullptr, nullptr, &tv);
 }
 
 // Discard everything received so far: what available() has already pulled

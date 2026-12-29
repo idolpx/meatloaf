@@ -351,7 +351,7 @@ class ArchiveMFile : public MFile {
                     Debug_printv("url[%s] base[%s] inner[%s] resolved[%s]", url.c_str(),
                                  base().c_str(), innerFilename.c_str(), m_resolvedName.c_str());
                     Debug_printv("stream->url[%s]", archiveStream->url.c_str());
-                    resetURL(base());
+                    resetURL(base(), true);
                     return archiveStream;
                 }
             }

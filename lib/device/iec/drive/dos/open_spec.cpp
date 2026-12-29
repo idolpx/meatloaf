@@ -16,33 +16,50 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include <cctype>
+#include <cerrno>
 #include "open_spec.h"
 #include <cstring>
 
-OpenRequest parseOpenSpec(uint8_t channel, const std::string& rawIn)
+OpenRequest parseOpenSpec(uint8_t channel, std::string_view rawIn)
 {
     OpenRequest r;
 
     // iecDrive::open() receives a C string, so a NUL ends the spec.
-    std::string raw = rawIn.substr(0, rawIn.find('\0'));
+    const char *raw = rawIn.data();
+    size_t n = rawIn.size();
+    for (size_t k = 0; k < n; k++)
+        if (raw[k] == '\0') { n = k; break; }
 
     // Fields are split at commas like util_tokenize(): no token after a trailing comma.
-    size_t c1 = raw.find(',');
-    size_t c2 = (c1 == std::string::npos) ? std::string::npos : raw.find(',', c1 + 1);
+    size_t c1 = n;
+    for (size_t k = 0; k < n; k++)
+        if (raw[k] == ',') { c1 = k; break; }
+    size_t c2 = n;
+    if (c1 < n)
+        for (size_t k = c1 + 1; k < n; k++)
+            if (raw[k] == ',') { c2 = k; break; }
 
-    std::string name = raw.substr(0, c1);
-    std::string f1, f2;
-    bool have_f2 = false;
-    if (c1 != std::string::npos && c1 + 1 < raw.size())
-        f1 = raw.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1);
-    if (c2 != std::string::npos && c2 + 1 < raw.size())
+    const char *name = raw;
+    size_t nameLen = c1;
+    const char *f1 = nullptr;
+    size_t f1Len = 0;
+    if (c1 < n && c1 + 1 < n)
     {
-        have_f2 = true;
-        size_t c3 = raw.find(',', c2 + 1);
-        f2 = raw.substr(c2 + 1, c3 == std::string::npos ? std::string::npos : c3 - c2 - 1);
+        f1 = raw + c1 + 1;
+        f1Len = (c2 < n ? c2 : n) - (c1 + 1);
+    }
+    const char *f2 = nullptr;
+    size_t f2Len = 0;
+    if (c2 < n && c2 + 1 < n)
+    {
+        size_t c3 = n;
+        for (size_t k = c2 + 1; k < n; k++)
+            if (raw[k] == ',') { c3 = k; break; }
+        f2 = raw + c2 + 1;
+        f2Len = c3 - (c2 + 1);
     }
 
-    if (f1.size() == 1)
+    if (f1Len == 1)
     {
         switch (f1[0])
         {
@@ -64,53 +81,66 @@ OpenRequest parseOpenSpec(uint8_t channel, const std::string& rawIn)
     if (r.type == DosFileType::Rel)
     {
         // third field is the record-length byte, not a mode token
-        if (have_f2) r.record_length = (uint8_t)raw[c2 + 1];
+        if (f2 != nullptr) r.record_length = (uint8_t)raw[c2 + 1];
     }
-    else if (have_f2)
+    else if (f2 != nullptr)
     {
-        if (f2 == "R") mode = std::ios_base::in;
-        else if (f2 == "W") mode = std::ios_base::out;
+        if (f2Len == 1 && f2[0] == 'R') mode = std::ios_base::in;
+        else if (f2Len == 1 && f2[0] == 'W') mode = std::ios_base::out;
     }
 
     // Network URLs need read-write on channels >= 2 (full-mode protocol).
-    if (name.find("://") != std::string::npos && channel >= 2 &&
+    bool hasScheme = false;
+    for (size_t k = 0; k + 2 < nameLen; k++)
+        if (name[k] == ':' && name[k + 1] == '/' && name[k + 2] == '/') { hasScheme = true; break; }
+    if (hasScheme && channel >= 2 &&
         mode != (std::ios_base::in | std::ios_base::out))
         mode = std::ios_base::in | std::ios_base::out;
 
-    if (!name.empty() && name[0] == '@')
+    if (nameLen > 0 && name[0] == '@')
     {
         r.overwrite = true;
-        name.erase(0, 1);
+        name++; nameLen--;
     }
-    if (!name.empty() && name[0] == ':')
+    if (nameLen > 0 && name[0] == ':')
     {
         r.overwrite = true;
-        name.erase(0, 1);
+        name++; nameLen--;
     }
-    if (name.compare(0, 2, "0:") == 0)
-        name.erase(0, 2);
+    if (nameLen >= 2 && name[0] == '0' && name[1] == ':')
+    {
+        name += 2; nameLen -= 2;
+    }
 
     // "/DIR/:FILE" is relative to the current directory; keyed on "/:" so
     // host-absolute paths such as "/sd/x.d64" are untouched.
-    if (name.size() > 1 && name[0] == '/' && name[1] != '/' &&
-        name.find("/:") != std::string::npos)
-        name.erase(0, 1);
+    bool hasSlashColon = false;
+    for (size_t k = 0; k + 1 < nameLen; k++)
+        if (name[k] == '/' && name[k + 1] == ':') { hasSlashColon = true; break; }
+    if (nameLen > 1 && name[0] == '/' && name[1] != '/' && hasSlashColon)
+    {
+        name++; nameLen--;
+    }
 
-    if (name.compare(0, 2, "CD") == 0 && name.size() > 2)
+    if (nameLen > 2 && name[0] == 'C' && name[1] == 'D')
     {
         char c = name[2];
         if (c == ':' || c == '_' || c == '^' || c == '/')
-            name.erase(0, 2);
+        {
+            name += 2; nameLen -= 2;
+        }
     }
 
     // name ends at the first shifted space
-    size_t i = name.find('\xa0');
-    if (i != std::string::npos) name = name.substr(0, i);
+    for (size_t k = 0; k < nameLen; k++)
+        if ((unsigned char)name[k] == 0xa0) { nameLen = k; break; }
 
-    r.direct_access = !name.empty() && name[0] == '#' &&
-                      name.find_first_not_of("0123456789", 1) == std::string::npos;
+    bool digits = true;
+    for (size_t k = 1; k < nameLen; k++)
+        if (name[k] < '0' || name[k] > '9') { digits = false; break; }
+    r.direct_access = nameLen > 0 && name[0] == '#' && digits;
 
-    r.name = name;
+    if (nameLen > 0) r.name.assign(name, nameLen);
     r.mode = mode;
     return r;
 }
@@ -374,4 +404,11 @@ std::string extensionModeStatus(int mode, bool hide)
     s += (char)('0' + mode);
     s += hide ? '+' : '-';
     return s;
+}
+
+uint8_t writeErrorStatus(int error)
+{
+    if ( error == 71 || error == 72 )   // ST_DIR_ERROR, ST_DISK_FULL
+        return (uint8_t)error;
+    return error == ENOSPC ? 72 : 25;   // ST_DISK_FULL, ST_WRITE_VERIFY
 }

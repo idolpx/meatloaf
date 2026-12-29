@@ -236,24 +236,34 @@ int megasave_describe(int row)
 	blk[row]->pilot_len -= blk[row]->xi;
 
 	/* Extract and log extra useful info from this block */
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Pre-pilot byte count : %d", blk[row]->xi);
 	strcat(info, lin);
+#endif
 
 	b = readttbyte(blk[row]->p2 - BITSINABYTE, lp, sp, tp, en);
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Post-sync value : $%02X", b);
 	strcat(info, lin);
+#endif
 
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Re-execute loader : %s", hd[EXEFLAG1OFFSET] ? "Yes" : "No");
 	strcat(info, lin);
+#endif
 	if (!hd[EXEFLAG1OFFSET]) {
 		if (hd[EXEFLAG2OFFSET]) {
 			unsigned int exec = hd[EXECOFFSETL] + (hd[EXECOFFSETH] << 8);
 
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Execution by : JMP $%04X (SYS %d)", exec, exec);
 			strcat(info, lin);
+#endif
 		} else {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Execution by : BASIC RUN");
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -279,8 +289,10 @@ int megasave_describe(int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -291,8 +303,10 @@ int megasave_describe(int row)
 		rd_err++;
 
 		/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 		sprintf(lin, "\n - Read Error on checkbyte @$%X", s + (i * BITSINABYTE));
 		strcat(info, lin);
+#endif
 	}
 
 	blk[row]->cs_exp = cb & 0xFF;

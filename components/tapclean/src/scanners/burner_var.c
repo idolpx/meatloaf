@@ -312,11 +312,13 @@ int burnervar_describe (int row)
 	sp = ft[THISLOADER].sp;
 	lp = ft[THISLOADER].lp;
 
+#ifndef TAPCLEAN_EMBEDDED
 	sprintf(lin, "\n - Pilot : $%02X, Sync : $%02X, Endianness : %s",
 		ft[THISLOADER].pv,
 		ft[THISLOADER].sv,
 		ENDIANNESS_TO_STRING(en));
 	strcat(info, lin);
+#endif
 
 	/* Set read pointer to the beginning of the payload */
 	s = blk[row]->p2;
@@ -370,8 +372,10 @@ int burnervar_describe (int row)
 			rd_err++;
 
 			/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "\n - Read Error on byte @$%X (prg data offset: $%04X)", s + (i * BITSINABYTE), i + 2);
 			strcat(info, lin);
+#endif
 		}
 	}
 
@@ -389,8 +393,10 @@ int burnervar_describe (int row)
 				rd_err++;
 
 				/* for experts only */
+#ifndef TAPCLEAN_EMBEDDED
 				sprintf(lin, "\n - Read Error on post-data byte @$%X (offset: $%02X)", s + (blk[row]->cx + i) * BITSINABYTE, i);
 				strcat(info, lin);
+#endif
 
 				break;
 			}
@@ -408,8 +414,10 @@ int burnervar_describe (int row)
 		strcat(info, "\n - Execution Ptr : ");
 
 		if (i == POSTDATASIZE) {
+#ifndef TAPCLEAN_EMBEDDED
 			sprintf(lin, "$%04X", (pd[2]<<8) + pd[1]);
 			strcat(info, lin);
+#endif
 		} else {
 			strcat(info, "$----");
 		}

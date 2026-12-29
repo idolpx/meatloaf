@@ -17,3 +17,8 @@
 
 idf_component_register(SRCS "monocypher.c" "monocypher-ed25519.c"
                        INCLUDE_DIRS ".")
+
+# Size: build the vendored library for size. The firmware sdkconfig selects
+# CONFIG_COMPILER_OPTIMIZATION_DEBUG, so debug and release builds compile
+# monocypher with -Og; -Os overrides it per target (see compile_commands.json).
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

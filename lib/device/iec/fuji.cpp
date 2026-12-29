@@ -184,6 +184,7 @@ void iecFuji::process_cmd()
     responseV.clear();
     response.clear();
     is_raw_command = false;
+    basic_handled = false;
     if (current_fuji_cmd == -1) {
         // this is a new command being sent
         is_raw_command = (payload.size() == 2 && payload[0] == 0x01); // marker uint8_t
@@ -256,6 +257,23 @@ void iecFuji::mac_address()
 }
 
 
+// Saves the WiFi enabled flag and starts or stops the radio to match, so the
+// running state and the flag boot reads never disagree. WIFI:ENABLE/DISABLE
+// and the older WIFIENABLE/WIFIDISABLE (which used to save the flag only).
+static void set_wifi_enabled(bool enable)
+{
+    Config.store_wifi_enabled(enable);
+    Config.save();
+    if (enable && !fnWiFi.started())
+    {
+        fnWiFi.start();
+    }
+    else if (!enable && fnWiFi.started())
+    {
+        fnWiFi.stop();
+    }
+}
+
 void iecFuji::process_basic_commands()
 {
     // required for iec_appkey in BASIC
@@ -264,6 +282,7 @@ void iecFuji::process_basic_commands()
     pt = util_tokenize(payload, ',');
 
     Debug_printv("payload[%s]", payload.c_str());
+    basic_handled = true;
     // WIFI first and as a whole word: "wifi:scan" would otherwise go to
     // "scan" below. The old wifienable, wifistatus... are other words.
     if (payload.size() >= 4 && strncasecmp(payload.c_str(), "wifi", 4) == 0 &&
@@ -284,9 +303,13 @@ void iecFuji::process_basic_commands()
     else if (payload.find("scan") != std::string::npos)
         net_scan_networks_basic();
     else if (payload.find("wifienable") != std::string::npos)
-        { Config.store_wifi_enabled(true); Config.save(); }
+    {
+        set_wifi_enabled(true);
+    }
     else if (payload.find("wifidisable") != std::string::npos)
-        { Config.store_wifi_enabled(false); Config.save(); }
+    {
+        set_wifi_enabled(false);
+    }
     else if (payload.find("wifistatus") != std::string::npos)
         net_get_wifi_status_basic();
     else if (payload.find("wifirssi") != std::string::npos)
@@ -375,6 +398,10 @@ void iecFuji::process_basic_commands()
             return;
 
         //IEC.setBitTiming(pt[1], atoi(pt[2].c_str()), atoi(pt[3].c_str()), atoi(pt[4].c_str()), atoi(pt[5].c_str()));
+    }
+    else
+    {
+        basic_handled = false;
     }
 }
 
@@ -634,8 +661,6 @@ void iecFuji::net_scan_networks_basic()
 // argument is a comma.
 void iecFuji::wifi_basic()
 {
-    enum { WIFI_OK = 0, WIFI_BAD_ARGS = 1, WIFI_NOT_FOUND = 2, WIFI_NOT_CONNECTED = 3, WIFI_DISABLED = 4 };
-
     auto answer = [&](int code, const std::string &fields) {
         response = mstr::toPETSCII2(std::to_string(code) + "," + fields);
         set_fuji_iec_status(code, fields);
@@ -762,16 +787,7 @@ void iecFuji::wifi_basic()
     else if (command == "enable" || command == "disable")
     {
         bool enable = (command == "enable");
-        Config.store_wifi_enabled(enable);
-        Config.save();
-        if (enable && !fnWiFi.started())
-        {
-            fnWiFi.start();
-        }
-        else if (!enable && fnWiFi.started())
-        {
-            fnWiFi.stop();
-        }
+        set_wifi_enabled(enable);
         answer(WIFI_OK, enable ? "enabled" : "disabled");
     }
     else if (command == "list")
@@ -787,6 +803,20 @@ void iecFuji::wifi_basic()
             return answer(WIFI_NOT_FOUND, "no such network");
         }
         answer(WIFI_OK, networks[n - 1]);
+    }
+    else if (command == "mac")
+    {
+        // The station MAC, which a router lists the board by. It's read from
+        // the chip, so it answers whether WiFi is on, off or disconnected.
+        // Lowercase hex: a-f become unshifted PETSCII, readable in both
+        // character modes (A-F would be graphics in uppercase mode).
+        if (!args.empty())
+        {
+            return answer(WIFI_BAD_ARGS, "mac takes no arguments");
+        }
+        std::string mac = fnWiFi.get_mac_str();
+        mstr::toLower(mac);
+        answer(WIFI_OK, mac);
     }
     else if (command == "forget")
     {
@@ -861,12 +891,19 @@ void iecFuji::net_get_ssid_raw()
 }
 
 
+// A BASIC answer as WIFI gives it: "<code>,<fields>" in PETSCII, read with
+// INPUT#15,E,E$. Sets no fuji status, which raw commands keep reading.
+void iecFuji::basic_answer(int code, const std::string &fields)
+{
+    response = mstr::toPETSCII2(std::to_string(code) + "," + fields);
+}
+
 void iecFuji::net_set_ssid_basic(bool store)
 {
     if (pt.size() != 2)
     {
         Debug_printv("error: bad args");
-        response = "BAD SSID ARGS";
+        basic_answer(WIFI_BAD_ARGS, "bad ssid or password");
         return;
     }
 
@@ -886,7 +923,7 @@ void iecFuji::net_set_ssid_basic(bool store)
     std::string passphrase = mstr::urlDecode(pt[1], false);
 
     if (ssid.length() > MAX_SSID_LEN || passphrase.length() > MAX_PASSPHRASE_LEN || ssid.length() == 0 || passphrase.length() == 0) {
-        response = "ERROR: BAD SSID/PASSPHRASE";
+        basic_answer(WIFI_BAD_ARGS, "bad ssid or password");
         return;
     }
 
@@ -999,7 +1036,7 @@ void iecFuji::net_wifi_connect_basic()
     Debug_println("Fuji cmd: WIFI CONNECT");
     int e = fnWiFi.connect();
     response = (e == 0) ? "connected" : "failed";
-    set_fuji_iec_status(e == 0 ? 0 : NETWORK_ERROR_NOT_CONNECTED, response);
+    set_fuji_iec_status(e == 0 ? 0 : (int8_t)NDEV_STATUS::NOT_CONNECTED, response);
 }
 
 void iecFuji::net_wifi_disconnect_basic()
@@ -1025,7 +1062,7 @@ void iecFuji::net_wifi_rssi_basic()
     else
     {
         response = "not connected";
-        set_fuji_iec_status(NETWORK_ERROR_NOT_CONNECTED, response);
+        set_fuji_iec_status((int8_t)NDEV_STATUS::NOT_CONNECTED, response);
     }
 }
 
@@ -2559,6 +2596,14 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
     Debug_println("Fuji cmd: SET SSID");
     std::string msg;
 
+    // test_connect() would start the radio behind a disable.
+    if (!Config.get_wifi_enabled())
+    {
+        basic_answer(WIFI_DISABLED, "wifi is disabled");
+        set_fuji_iec_status((int8_t)NDEV_STATUS::NOT_CONNECTED, "wifi is disabled");
+        return;
+    }
+
     int test_result = fnWiFi.test_connect(net_config.ssid, net_config.password);
     if (test_result != 0)
     {
@@ -2580,10 +2625,12 @@ void iecFuji::net_set_ssid(bool store, net_config_t& net_config)
     // and get errors if we're not up yet.
     fnSystem.delay(4000);
 
+    basic_answer(test_result == 0 ? WIFI_OK : WIFI_NOT_CONNECTED,
+                 test_result == 0 ? "ssid set" : "could not connect");
     set_fuji_iec_status(
-        // this was using NETWORK_ERROR_SUCCESS (1) for a success, but in iec_status, 0 is success, anything else is an error
+        // this was using NDEV_STATUS::SUCCESS (1) for a success, but in iec_status, 0 is success, anything else is an error
         // I don't think we should use network codes for FUJI device success status, same goes for the ERROR really...
-        test_result == 0 ? 0 : NETWORK_ERROR_NOT_CONNECTED,
+        test_result == 0 ? 0 : (int8_t)NDEV_STATUS::NOT_CONNECTED,
         msg
     );
 }

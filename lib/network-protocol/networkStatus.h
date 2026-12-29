@@ -6,6 +6,7 @@
 #define NETWORKSTATUS_H
 
 #include <cstdint>
+#include "status_error_codes.h"
 
 
 class NetworkStatus
@@ -29,7 +30,7 @@ public:
     /**
      * Error code to return to CIO or SIO caller. (1-255)
      */
-    uint8_t error;
+    nDevStatus_t error;
 
     /**
      * Reset status
@@ -38,12 +39,12 @@ public:
     {
         rxBytesWaiting=0;
         connected=0;
-        error=0;
+        error=(nDevStatus_t)0;
     }
 
     int checksum()
     {
-        return rxBytesWaiting+connected+error;
+        return rxBytesWaiting+connected+(int)error;
     }
 };
 

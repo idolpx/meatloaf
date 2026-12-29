@@ -103,6 +103,12 @@ public:
         {
             setStatus((const char *)responseV.data(), responseV.size());
         }
+        else if ( basic_handled )
+        {
+            // Ours, with nothing to answer. Never also run it as a DOS
+            // command: "SETSSID:<ssid>,<pass>" was also run as a Scratch.
+            setStatusCode(0); // ST_OK (cbm_defines.h clashes with the modem here)
+        }
         else
         {
             iecDrive::executeData(data, dataLen); // process CBM DOS commands

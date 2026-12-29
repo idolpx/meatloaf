@@ -3,7 +3,11 @@
 #include <sstream>
 #include <iomanip>
 #include <mbedtls/md.h>
+#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+#include <esp_rom_md5.h>
+#else
 #include <mbedtls/md5.h>
+#endif
 #include <mbedtls/sha1.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/sha512.h>
@@ -138,7 +142,14 @@ void Hash::compute_md5() {
     }
 
     hash_output.resize(16);
+#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+    md5_context_t ctx;
+    esp_rom_md5_init(&ctx);
+    esp_rom_md5_update(&ctx, accumulated_data.data(), (uint32_t)accumulated_data.size());
+    esp_rom_md5_final(hash_output.data(), &ctx);
+#else
     mbedtls_md5((const unsigned char *)accumulated_data.data(), accumulated_data.size(), hash_output.data());
+#endif
 
     // mbedtls_md5_context ctx;
     // mbedtls_md5_init(&ctx);

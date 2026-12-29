@@ -12,6 +12,7 @@
 #include "../fn_esp_http_client/fn_esp_http_client.h"
 
 #include "utils.h"
+#include "compat_string.h"
 
 using namespace fujinet;
 
@@ -57,6 +58,10 @@ bool fnHttpClient::begin(const std::string &url)
     cfg.url = url.c_str();
     cfg.event_handler = _httpevent_handler;
     cfg.user_data = this;
+    // Send user:password of the URL (if any) with the first request. Without
+    // this the credentials are only used to retry after a 401, but _perform()
+    // returns as soon as the body of that 401 arrives and never sees the retry.
+    cfg.auth_type = HTTP_AUTH_TYPE_BASIC;
     cfg.timeout_ms = 15000; // Timeouts seem to actually be twice this value (really?)
 
     // Keep track of what the max redirect count is set to (the default is 10)
@@ -87,6 +92,11 @@ int fnHttpClient::available()
 #endif
         return 0;
     }
+
+    // These have no body, but can have the length of one
+    int status = esp_http_client_get_status_code(_handle);
+    if (status == 204 || status == 304)
+        return 0;
 
     int result = 0;
     int len = -1;
@@ -176,6 +186,9 @@ int fnHttpClient::read(uint8_t *dest_buffer, int dest_bufflen)
     {
         // Let the HTTP process task know to fill the buffer
         // Debug_println("::read notifyGive");
+        // If it has no more data it does not touch the buffer: without this the
+        // last block would be returned again
+        _buffer_len = 0;
         xTaskNotifyGive(_taskh_subtask);
         // Wait till the HTTP task lets us know it's filled the buffer
         // Debug_println("::read notifyTake...");
@@ -241,6 +254,22 @@ void fnHttpClient::_flush_response()
 
     } while (!_transaction_done);
     // Debug_println("fnHttpClient::flush_response done");
+}
+
+void fnHttpClient::cancel()
+{
+    if (_taskh_subtask == nullptr)
+        return;
+
+    // The rest of the response is received, but nobody waits for it
+    _ignore_response_body = true;
+    xTaskNotifyGive(_taskh_subtask);
+    for (int i = 0; i < 1000 && _taskh_subtask != nullptr; i++)
+        vTaskDelay(pdMS_TO_TICKS(10)); // 10 s at most
+
+    // It could have been about to notify us
+    ulTaskNotifyTake(pdTRUE, 0);
+    _buffer_len = 0;
 }
 
 // Close connection, but keep request resources
@@ -352,7 +381,9 @@ esp_err_t fnHttpClient::_httpevent_handler(esp_http_client_event_t *evt)
 #ifdef VERBOSE_HTTP
         Debug_println("HTTP_EVENT_ON_DATA: Waiting to start reading");
 #endif
-        ulTaskNotifyTake(1, pdMS_TO_TICKS(HTTPCLIENT_WAIT_FOR_CONSUMER_TASK));
+        ulTaskNotifyTake(1, client->_consumer_wait);
+        if (client->_ignore_response_body) // cancel()
+            break;
 
 #ifdef VERBOSE_HTTP
         Debug_printf("HTTP_EVENT_ON_DATA: Data: %p, Datalen: %d\r\n", evt->data, evt->data_len);
@@ -475,7 +506,17 @@ int fnHttpClient::_perform()
 
     // Start a new task to perform the http client work
     _delete_subtask_if_running();
-    xTaskCreate(_perform_subtask, "perform_subtask", 4096, this, 5, &_taskh_subtask);
+
+    // A task of an earlier request could have notified us when nobody waited for
+    // it. It would be taken for the answer to this one.
+    ulTaskNotifyTake(pdTRUE, 0);
+
+    if (xTaskCreate(_perform_subtask, "perform_subtask", 4096, this, 5, &_taskh_subtask) != pdPASS)
+    {
+        Debug_printf("fnHttpClient::_perform() could not start the task\r\n");
+        _taskh_subtask = nullptr;
+        return -1;
+    }
 #ifdef VERBOSE_HTTP
     // Debug_printf("%08lx _perform subtask created\r\n", fnSystem.millis());
 #endif
@@ -822,7 +863,8 @@ char *fnHttpClient::get_header(int index, char *buffer, int buffer_len)
 
     auto vi = _stored_headers.begin();
     std::advance(vi, index);
-    return strncpy(buffer, vi->second.c_str(), buffer_len);
+    strlcpy(buffer, vi->second.c_str(), buffer_len);
+    return buffer;
 }
 
 const std::string fnHttpClient::get_header(int index)

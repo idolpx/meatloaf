@@ -109,6 +109,31 @@ void test_wheels64_1581_keeps_2mhz_timing() {
     TEST_ASSERT_EQUAL_UINT8(IEC_FLRX_WHEELS_2MHZ, d.rxtx());
 }
 
+static void checkCatchAll(uint16_t address, uint8_t expectedParam) {
+    d.reset();
+    uint8_t p = 0xAA;
+    bool m = false;
+    TEST_ASSERT_EQUAL_UINT8(IEC_FLV_NONE, d.memExec(address, &p, &m));
+    TEST_ASSERT_TRUE(m);
+    TEST_ASSERT_EQUAL_UINT8(expectedParam, p);
+}
+void test_catch_all_rows(void) {
+    checkCatchAll(0x0205, 0);
+    checkCatchAll(0x020b, 1);
+    checkCatchAll(0x020a, 2);
+    checkCatchAll(0x0209, 0);
+    checkCatchAll(0x0417, 0);
+
+    d.reset();
+    for (int i = 0; i < 2; i++) {
+        uint8_t p = 0xAA;
+        bool m = false;
+        TEST_ASSERT_EQUAL_UINT8(IEC_FLV_NONE, d.memExec(0x0205, &p, &m));
+        TEST_ASSERT_TRUE(m);
+        TEST_ASSERT_EQUAL_UINT8(0, p);
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_unarmed_exec_matches_nothing);
@@ -120,5 +145,6 @@ int main(int, char **) {
     RUN_TEST(test_wheels64_hd_native_uses_cmdhd_timing);
     RUN_TEST(test_wheels64_hd_emulation_uses_cmdhd_timing);
     RUN_TEST(test_wheels64_1581_keeps_2mhz_timing);
+    RUN_TEST(test_catch_all_rows);
     return UNITY_END();
 }

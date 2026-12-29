@@ -199,8 +199,10 @@ int cyberload_f3_describe(int row)
 
    if (hd[4] & 0x80)
    {
+#ifndef TAPCLEAN_EMBEDDED
       sprintf(lin, "\n - Exe Address : $%04X", hd[6] + (hd[7] << 8));
       strcat(info, lin);
+#endif
    }
 
    /* get pilot & trailer lengths... */

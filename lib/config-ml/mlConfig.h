@@ -19,9 +19,20 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
+// This build has no -DNDEBUG, so nlohmann's default JSON_ASSERT -> assert()
+// pulls __PRETTY_FUNCTION__ strings into .flash.rodata. Keep the abort on a
+// failed invariant, without the assert text.
+#ifndef JSON_ASSERT
+#define JSON_ASSERT(x) do { if (!(x)) std::abort(); } while (0)
+#endif
 #include <json.hpp>
 #include <esp_heap_caps.h>
+
+// All device JSON uses this one type (psram_json). Using nlohmann::json in
+// other device code would instantiate a second copy of the parser, serializer
+// and basic_json templates in the image.
 
 // Maps a common IANA zone name (e.g. "America/New_York") to its POSIX TZ
 // equivalent (e.g. "EST5EDT,M3.2.0,M11.1.0/2") - newlib has no IANA tzdata

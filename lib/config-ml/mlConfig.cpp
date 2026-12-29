@@ -25,7 +25,11 @@
 #include <string>
 #include <unordered_map>
 
+#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+#include <esp_rom_md5.h>
+#else
 #include "mbedtls/md5.h"
+#endif
 
 #include "esp_log.h"
 #include "fnFS.h"
@@ -139,7 +143,14 @@ std::array<uint8_t, 16> MeatloafConfig::_json_hash(const psram_json &j)
 {
     std::string s = j.dump();
     std::array<uint8_t, 16> digest = {};
+#if defined(ESP_PLATFORM) && !defined(TEST_NATIVE)
+    md5_context_t ctx;
+    esp_rom_md5_init(&ctx);
+    esp_rom_md5_update(&ctx, s.data(), (uint32_t)s.size());
+    esp_rom_md5_final(digest.data(), &ctx);
+#else
     mbedtls_md5(reinterpret_cast<const unsigned char *>(s.data()), s.size(), digest.data());
+#endif
     return digest;
 }
 

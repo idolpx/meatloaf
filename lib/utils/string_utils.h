@@ -39,22 +39,23 @@ inline constexpr auto operator"" _sh(const char *str, size_t len) {
 }
 
 namespace mstr {
-    std::string drop(std::string str, size_t count);
-    std::string dropLast(std::string str, size_t count);
+    std::string drop(const std::string &str, size_t count);
+    std::string dropLast(const std::string &str, size_t count);
 
-    bool startsWith(std::string s, const char *pattern, bool case_sensitive = true);
-    bool endsWith(std::string s, const char *pattern, bool case_sensitive = true);
+    bool startsWith(const std::string &s, const char *pattern, bool case_sensitive = true);
+    bool endsWith(const std::string &s, const char *pattern, bool case_sensitive = true);
 
     bool equals(std::string &s1, std::string &s2, bool case_sensitive = true);
     bool equals(std::string &s1, const char *s2, bool case_sensitive = true);
     bool equals(const char* s1, const char *s2, bool case_sensitive);
-    bool contains(std::string &content, const char *match, bool case_sensitive = true);
+    bool contains(const std::string &content, const char *match, bool case_sensitive = true);
     bool contains(const char *content, const char *match, bool case_sensitive = true);
     bool compare(const std::string &content, const std::string &pattern,  bool case_sensitive = true); // s1 is Wildcard string, s2 is potential match
-    bool compareFilename(std::string &entry, std::string &filename, bool wildcard, bool case_sensitive = true);
+    bool compareFilename(const std::string &entry, std::string &filename, bool wildcard, bool case_sensitive = true);
 
-    std::vector<std::string> split(std::string toSplit, char ch, int limit = 9999);
+    std::vector<std::string> split(const std::string &toSplit, char ch, int limit = 9999);
     void toLower(std::string &s);
+    std::string toLowerCopy(const std::string &s);
     void toUpper(std::string &s);
 
     void ltrim(std::string &s);
@@ -65,8 +66,8 @@ namespace mstr {
 
     void replaceAll(std::string &s, const std::string &search, const std::string &replace);
 
-    std::string joinToString(std::vector<std::string>::iterator* start, std::vector<std::string>::iterator* end, std::string separator);
-    std::string joinToString(std::vector<std::string>, std::string separator);
+    std::string joinToString(std::vector<std::string>::iterator* start, std::vector<std::string>::iterator* end, const std::string &separator);
+    std::string joinToString(const std::vector<std::string> &strings, const std::string &separator);
 
     std::string urlEncode(const std::string &s);
 
@@ -99,7 +100,7 @@ namespace mstr {
     std::string formatDuration(uint64_t seconds);
 
     void cd(std::string &path, std::string newDir);
-    std::string parent(std::string path, std::string plus = "");
-    std::string localParent(std::string path, std::string plus);
+    std::string parent(const std::string &path, const std::string &plus = "");
+    std::string localParent(const std::string &path, const std::string &plus);
 }
 #endif

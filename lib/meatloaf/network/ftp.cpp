@@ -1,3 +1,20 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2025 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
 // Implementations for FTPMFile and FTPMStream
 
 #include "ftp.h"
@@ -285,6 +302,8 @@ uint32_t FTPMStream::read(uint8_t* buf, uint32_t size) {
 #else
     size_t rd = _impl->fh->read(buf, 1, size);
 #endif
+    if (rd == 0 && size > 0 && _position < _size)
+        _error = EIO; // the server broke off the download
     _position += rd;
     return (uint32_t)rd;
 }

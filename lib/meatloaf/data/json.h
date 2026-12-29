@@ -25,11 +25,12 @@
 
 #include <string>
 #include <vector>
-#include <json.hpp>
+#include "mlConfig.h"
 #include "meatloaf.h"
 #include "utils.h"
 
-using json = nlohmann::json;
+// Use the shared psram_json type so the device links one nlohmann instantiation.
+using json = psram_json;
 
 /********************************************************
  * MStream I
