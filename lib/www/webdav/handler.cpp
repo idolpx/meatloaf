@@ -256,13 +256,19 @@ static void dav_worker(void *)
         s_dav_current_fd = -1;
         xSemaphoreGive(s_dav_mu);
         // The handler asked for the connection to close (a body left unread,
-        // or a failed transfer). Shut the READ side before complete(): the
-        // response has been sent, httpd sees end-of-stream when it resumes and
-        // closes the session itself. Triggering a close instead races either
-        // way - before complete() httpd can reuse the slot while for_async_req
-        // is still set; after it, httpd parses the leftover body first.
+        // or a failed transfer). End its input before complete(): the response
+        // has been sent, httpd sees end-of-stream when it resumes and closes
+        // the session itself. Triggering a close instead races either way -
+        // before complete() httpd can reuse the slot while for_async_req is
+        // still set; after it, httpd parses the leftover body first.
+        // shutdown() alone is not enough: lwIP still hands out the data it had
+        // queued, and httpd ran a refused upload's body as requests. It is what
+        // wakes httpd's select() when nothing is queued.
         if (r != ESP_OK)
+        {
+            WebDav::body_capture_end_input(job.req);
             shutdown(fd, SHUT_RD);
+        }
         httpd_req_async_handler_complete(job.req);
 
         xSemaphoreTake(s_dav_mu, portMAX_DELAY);

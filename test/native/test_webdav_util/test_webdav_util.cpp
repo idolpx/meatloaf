@@ -1,10 +1,14 @@
 // Native tests for lib/www/webdav/dav_util: byte ranges, ISO 8601 dates,
-// WebDAV client detection, lock timeouts/tokens and the lock table.
+// WebDAV client detection, lock timeouts/tokens and the lock table. And
+// body_capture: ending the input of a connection.
 #include <unity.h>
 #include <string>
 #include "../../../lib/www/webdav/dav_util.h"
+#include "../../../lib/www/webdav/body_capture.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <cstring>
 
 using namespace WebDav;
 
@@ -296,6 +300,56 @@ static void test_paths_overlap()
     TEST_ASSERT_FALSE(pathsOverlap("/a", "/sd/a"));
 }
 
+// One connection of esp_http_server: a read takes the bytes the server read
+// ahead first, then calls the session's recv function (httpd_recv_with_opt()).
+static std::string s_pending, s_socket;
+static httpd_recv_func_t s_recv;
+static void *s_ctx;
+static httpd_free_ctx_fn_t s_ctx_free;
+
+static int take(std::string &from, char *buf, size_t len)
+{
+    len = std::min(len, from.size());
+    memcpy(buf, from.data(), len);
+    from.erase(0, len);
+    return (int)len;
+}
+extern "C" int httpd_default_recv(httpd_handle_t, int, char *buf, size_t len, int) { return take(s_socket, buf, len); }
+extern "C" int httpd_default_send(httpd_handle_t, int, const char *, size_t len, int) { return (int)len; }
+extern "C" int httpd_recv(httpd_req_t *r, char *buf, size_t len)
+{
+    int pending = take(s_pending, buf, len);
+    if ((size_t)pending == len)
+        return pending;
+    int ret = s_recv(r->handle, 1, buf + pending, len - pending, 0);
+    return ret <= 0 ? ret : pending + ret;
+}
+int httpd_req_to_sockfd(httpd_req_t *) { return 1; }
+void *httpd_sess_get_transport_ctx(httpd_handle_t, int) { return s_ctx; }
+void httpd_sess_set_transport_ctx(httpd_handle_t, int, void *ctx, httpd_free_ctx_fn_t f) { s_ctx = ctx; s_ctx_free = f; }
+esp_err_t httpd_sess_set_recv_override(httpd_handle_t, int, httpd_recv_func_t f) { s_recv = f; return ESP_OK; }
+
+static void test_ended_input_hides_leftover_body()
+{
+    const std::string request = "DELETE /sd/a HTTP/1.1\r\n\r\n";
+    httpd_req_t req{nullptr};
+    char buf[128];
+
+    body_capture_install(nullptr, 1);
+    s_pending = request + request + request;   // more than one read of the drain
+    s_socket = request;
+    // Without it the server gets the rest of the body as its next request
+    TEST_ASSERT_EQUAL_INT(1, httpd_recv(&req, buf, 1));
+    TEST_ASSERT_EQUAL_CHAR('D', buf[0]);
+
+    body_capture_end_input(&req);
+    TEST_ASSERT_EQUAL_INT(0, httpd_recv(&req, buf, 16)); // fits in the bytes read ahead
+    TEST_ASSERT_EQUAL_INT(0, httpd_recv(&req, buf, sizeof(buf)));
+    s_socket += request;                       // still arriving
+    TEST_ASSERT_EQUAL_INT(0, httpd_recv(&req, buf, sizeof(buf)));
+    s_ctx_free(s_ctx);
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -319,5 +373,6 @@ int main(int, char **)
     RUN_TEST(test_private_key_folders);
     RUN_TEST(test_private_key_open_is_refused);
     RUN_TEST(test_paths_overlap);
+    RUN_TEST(test_ended_input_hides_leftover_body);
     return UNITY_END();
 }
