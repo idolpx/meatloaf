@@ -616,6 +616,18 @@ public:
         unlock();
     }
 
+    // Take a session out of the repo; the caller disconnects it. False when it is no longer
+    // there, also when another session has its key by now.
+    static bool remove(const std::shared_ptr<MSession>& session)
+    {
+        lock();
+        auto entry = session_repo.find(session->getKey());
+        bool found = entry != session_repo.end() && entry->second == session;
+        if (found) session_repo.erase(entry);
+        unlock();
+        return found;
+    }
+
     // Dispose of a session now instead of at the next service() passes, unless somebody else has or
     // uses it. Tested under the lock, so no other task can obtain it in between.
     // session is the caller's only reference; with the repo's own that makes two.

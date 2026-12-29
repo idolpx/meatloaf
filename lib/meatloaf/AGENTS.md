@@ -1462,10 +1462,12 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
 
 - **`AFPMSession`** (`network/afp.h` lines 71-115): Manages one AFP server connection (host:port)
   - One-time global init of the afpfs-ng DSI event loop via `afp_main_quick_startup()` (lazy, first connect)
-  - `connect()`: calls `afp_server_full_connect()` + `afp_getsrvrparms()` to refresh volume list
+  - `obtain()`: the only way to get a session. Reuses the open one for the host and port, replaces one the server ended, and sets the credentials before the login
+  - `connect()`: calls `afp_server_full_connect()`; the login reads the volume list (a second `afp_getsrvrparms()` leaks the first list)
+  - `isConnected()`: asks the library (`afp_server_session_state()`) and compares the server's `connection_id`, so a session the server ended reads as closed and SessionBroker drops it
   - `getVolume(name)`: finds volume in server's array, mounts via `afp_connect_volume()`, caches in `_mounted_volumes` map
   - `getVolumes()`: returns alphabetically sorted list from `_server->volumes[]`; cached after first call
-  - `disconnect()`: `afp_unmount_all_volumes()` → `afp_logout()` → `afp_free_server()`
+  - `disconnect()`: `afp_unmount_all_volumes()` → `afp_logout()` → `afp_server_remove()`; sends nothing when the server already ended the session
   - `keep_alive_interval = 0`: AFP FPZzzzz keepalive handled by afpfs-ng if needed; SessionBroker keep-alive disabled to prevent concurrent socket access
 
 - **`AFPMFile`** (`network/afp.h` lines 122-198): File/directory abstraction
@@ -1482,7 +1484,8 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
   - `open()`: resolves URL, obtains session, mounts volume, calls `ml_open()`, gets size via `ml_getattr()`
   - `read()` / `write()`: `ml_read()` / `ml_write()` with explicit `_position` offset (AFP mid-level API is offset-based, not stateful)
   - `seek()`: updates `_position` locally — no network call needed since ml_read/write take explicit offsets
-  - `close()`: calls `ml_close()`, releases session I/O lock
+  - `close()`: calls `ml_close()` and frees the file handle when that worked (otherwise the library's open list frees it), releases session I/O lock
+  - After the server ended the session the stream reads as closed; open a new one
 
 - **`AFPMFileSystem`** (`network/afp.h` lines 273-293): Factory
   - `handles("afp:")` returns true
@@ -1501,7 +1504,7 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
 
 - **Global init** (once): `init_uams()` → `libafpclient_register()` → `afp_main_quick_startup()` → `afp_wait_for_started_loop()`
 - **Connection**: `afp_default_url()` → fill `afp_connection_request` → `afp_server_full_connect()`
-- **Volume list**: `afp_getsrvrparms()` populates `_server->volumes[]` / `_server->num_volumes`
+- **Volume list**: the login's `afp_getsrvrparms()` populates `_server->volumes[]` / `_server->num_volumes`
 - **Volume mount**: `find_volume_by_name()` → `afp_connect_volume()`
 - **File ops**: `ml_open()`, `ml_read()`, `ml_write()`, `ml_close()`, `ml_readdir()`, `ml_getattr()`, `ml_statfs()`, `ml_mkdir()`, `ml_unlink()`, `ml_rmdir()`, `ml_rename()`
 - **Directory listing**: `ml_readdir()` returns `struct afp_file_info*` linked list (via `->next`); freed with `afp_ml_filebase_free(&base)`
@@ -1532,7 +1535,7 @@ Both afpfs-ng and libnfs define `struct statvfs` for ESP32. Resolved with `#ifnd
 
 ### Context Ownership Model
 
-- **Server**: created in `connect()`, destroyed in `disconnect()` via `afp_free_server()`
+- **Server**: created in `connect()`, destroyed in `disconnect()` via `afp_server_remove()`, or by the library after the server ends the session. Never use `_server` or a volume pointer without `isConnected()` first
 - **Volumes**: mounted on-demand in `getVolume()`, unmounted in `disconnect()` via `afp_unmount_all_volumes()`
 - **Directory listing**: owned by `AFPMFile`, freed in `closeDir()` via `afp_ml_filebase_free()`
 - **File forks**: owned by `AFPMStream`, closed in `close()` via `ml_close()`

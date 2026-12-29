@@ -254,11 +254,32 @@ int server_still_valid(struct afp_server * server)
 	return valid;
 }
 
+/* A later server can get the address of a freed one, so the pointer alone does
+ * not tell them apart. */
+enum afp_session_state afp_server_session_state(struct afp_server * server,
+	unsigned int connection_id)
+{
+	struct afp_server * listed;
+	enum afp_session_state state=AFP_SESSION_ENDED;
+
+	afp_server_list_lock();
+	for (listed=server_base;listed;listed=listed->next)
+		if (listed==server) break;
+	if (listed && (listed->connection_id==connection_id) &&
+		!listed->closed_by_peer)
+		state=(listed->connect_state==SERVER_STATE_CONNECTED) ?
+			AFP_SESSION_OPEN : AFP_SESSION_DROPPED;
+	afp_server_list_unlock();
+	return state;
+}
+
 static void add_server(struct afp_server *newserver)
 {
+	static unsigned int last_connection_id;
 	struct afp_server * s;
 
 	afp_server_list_lock();
+	newserver->connection_id=++last_connection_id;
 	/* A reconnect comes through here with a server that is already listed. */
 	for (s=server_base;s;s=s->next)
 		if (s==newserver) break;
@@ -818,7 +839,12 @@ int afp_server_reconnect(struct afp_server * s, char * mesg,
 
         dsi_opensession(s);
 
-	if(afp_server_login(s,mesg,l,max)) return 1;
+	if(afp_server_login(s,mesg,l,max)) {
+		/* Connected without a login, it must not be shared. */
+		afp_server_closed_by_peer(s);
+		loop_disconnect(s);
+		return 1;
+	}
 
          for (i=0;i<s->num_volumes;i++) {
                 v=&s->volumes[i];

@@ -342,6 +342,24 @@ static void test_dispose_if_unused_keeps_the_one_that_replaced_it()
     TEST_ASSERT_EQUAL(0, b->disconnects);
 }
 
+static void test_remove_takes_it_out_without_disconnecting()
+{
+    Fake a = make(KEY_A);
+    TEST_ASSERT_TRUE(SessionBroker::remove(a));
+    TEST_ASSERT_FALSE(SessionBroker::remove(a));
+    TEST_ASSERT_EQUAL(0, SessionBroker::count());
+    TEST_ASSERT_EQUAL(0, a->disconnects);
+}
+
+static void test_remove_keeps_the_one_that_replaced_it()
+{
+    Fake old = make(KEY_A);
+    SessionBroker::remove(old);
+    Fake replacement = make(KEY_A);
+    TEST_ASSERT_FALSE(SessionBroker::remove(old));
+    TEST_ASSERT_TRUE(inRepo(replacement));
+}
+
 // Another task can stamp the session between this one reading the clock and reading the stamp.
 static void test_idle_time_never_wraps_below_zero()
 {
@@ -379,6 +397,8 @@ int main()
     RUN_TEST(test_dispose_if_unused_keeps_a_held_one);
     RUN_TEST(test_dispose_if_unused_keeps_one_a_drive_is_in);
     RUN_TEST(test_dispose_if_unused_keeps_the_one_that_replaced_it);
+    RUN_TEST(test_remove_takes_it_out_without_disconnecting);
+    RUN_TEST(test_remove_keeps_the_one_that_replaced_it);
     RUN_TEST(test_idle_time_never_wraps_below_zero);
     return UNITY_END();
 }
