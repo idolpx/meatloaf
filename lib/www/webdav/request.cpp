@@ -55,21 +55,24 @@ bool Request::parseRequest() {
 }
 
 std::string Request::getDestination() {
-    std::string destination = getHeader("Destination");
+    return localPath(getHeader("Destination"));
+}
+
+std::string Request::localPath(const std::string &uri) {
     std::string host = getHeader("Host");
 
     // RFC 4918 10.3 allows an absolute path as well as an absolute URI.
-    if (!destination.empty() && destination[0] == '/')
-        return destination;
+    if (!uri.empty() && uri[0] == '/')
+        return uri;
 
-    if (destination.empty() || host.empty())
+    if (uri.empty() || host.empty())
         return "";
 
-    size_t pos = destination.find(host);
+    size_t pos = uri.find(host);
     if (pos == std::string::npos)
         return "";
 
-    return destination.substr(pos + host.length());
+    return uri.substr(pos + host.length());
 }
 
 bool Request::isChunked() {
@@ -207,7 +210,8 @@ void Request::readEnding() {
         return;
     struct timeval brief = {};
     brief.tv_usec = 500000;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &brief, sizeof(brief));
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &brief, sizeof(brief)) != 0)
+        return;
     recvTries = 1;
 
     char line[128];
@@ -217,7 +221,9 @@ void Request::readEnding() {
             unterminated = false;
     }
 
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &usual, sizeof(usual));
+    // A connection stuck with the brief timeout must not be used again.
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &usual, sizeof(usual)) != 0)
+        broken = true;
 }
 
 int Request::readBodyChunked(char *buf, int len) {
