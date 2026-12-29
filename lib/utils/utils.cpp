@@ -1113,6 +1113,29 @@ std::string prependSlash(const std::string& str) {
     return str;
 }
 
+/* Escape a string for inclusion in HTML text or a double-quoted attribute value.
+*/
+std::string util_html_escape(const std::string &s)
+{
+    std::string out;
+    out.reserve(s.length());
+
+    for (char c : s)
+    {
+        switch (c)
+        {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        case '\'': out += "&#39;"; break;
+        default: out += c; break;
+        }
+    }
+
+    return out;
+}
+
 #ifndef ESP_PLATFORM
 // helper function for Debug_print* macros on fujinet-pc
 void util_debug_printf(const char *fmt, ...)
