@@ -50,7 +50,6 @@ public:
 
 private:
     bool start_transfer();      // begin RETR at _pos, if not already running
-    success_is_true wait_for_data(); // error: the transfer ended or stalled
     void stop_transfer();       // end the current RETR, if any
     bool skip_forward(long int target);
     int finish_store();         // end the STOR, 0 if the server confirmed it
