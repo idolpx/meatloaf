@@ -21,8 +21,9 @@ int afp_bridge_start(afp_bridge_log_fn log, afp_bridge_gone_fn gone);
 
 /* The login for this server and user, made if there is not one yet.
  * NULL on failure, with *error a negative errno: -EHOSTUNREACH for a name
- * that does not resolve, the connection error if it could not connect, and
- * -EACCES for a refused login. */
+ * that does not resolve, the connection error if it could not connect,
+ * -EACCES for a refused user or password, and -EPROTONOSUPPORT if the server
+ * has no AFP version or login method in common with us. */
 struct afp_server * afp_bridge_login(const char * host, int port,
 	const char * user, const char * password, int * error);
 

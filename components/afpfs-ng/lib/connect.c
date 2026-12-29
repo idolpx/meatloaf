@@ -59,9 +59,7 @@ static void discard_server(struct afp_server * server)
 struct afp_server * afp_server_full_connect (void * priv, struct afp_connection_request *req)
 {
 	int ret;
-	/* Why this fails, put in errno on the way out: nothing else tells the
-	 * caller a refused login from a server that cannot be reached. */
-	int failure=EACCES;
+	int failure=EIO;
 	struct addrinfo * address;
 	struct afp_server  * s=NULL;
 	struct afp_server  * tmpserver;
@@ -143,7 +141,7 @@ struct afp_server * afp_server_full_connect (void * priv, struct afp_connection_
 			log_for_client(priv,AFPFSD,LOG_ERR,
 				"Could not connect to server error: %s\n",
 				strerror(-ret));
-			failure=(ret<0) ? -ret : EIO;
+			failure=-ret;
 			goto error;
 		}
 
@@ -160,6 +158,7 @@ struct afp_server * afp_server_full_connect (void * priv, struct afp_connection_
 			s,address,(unsigned char *) &versions,uams,
 			req->url.username, req->url.password, 
 			req->url.requested_version, req->uam_mask))==NULL) {
+			failure=errno;
 			goto error;
 		}
 		s->supported_uams=uams;
