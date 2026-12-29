@@ -1469,6 +1469,9 @@ int Server::doMove(Request &req, Response &resp)
         }
     }
 
+    if (folderMovePlantsPrivateKey(source, destination))
+        return 403;
+
     // Same local filesystem: an instant rename, for files and whole folders.
     // The destination is deleted only when the rename says it is in the way:
     // FAT can find the source itself under another spelling of its name.
