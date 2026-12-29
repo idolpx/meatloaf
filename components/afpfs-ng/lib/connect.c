@@ -50,9 +50,10 @@ struct addrinfo * afp_get_address(void * priv, const char * hostname, unsigned i
  * free it. */
 static void discard_server(struct afp_server * server)
 {
-	if (afp_server_remove(server)==0) return;
-	freeaddrinfo(server->address);
-	afp_free_server(&server);
+	struct addrinfo * address=server->address;
+
+	if (afp_server_remove(server)!=0) afp_free_server(&server);
+	freeaddrinfo(address);
 }
 
 struct afp_server * afp_server_full_connect (void * priv, struct afp_connection_request *req)
