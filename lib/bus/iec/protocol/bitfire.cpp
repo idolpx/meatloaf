@@ -113,7 +113,6 @@ static inline void bitfireFeedWatchdog()
 }
 
 
-
 // The original ESP32 has about 1.3KB of IRAM left on the tightest boards. The
 // transmit side (clocked.cpp) needs it more: there the computer samples the
 // lines at a fixed time after its own ATN edge.
