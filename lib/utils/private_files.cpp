@@ -23,7 +23,8 @@
 #include <sys/stat.h>
 #include <vector>
 
-const char *const PRIVATE_KEY_FILES[3] = {"/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey"};
+const char *const PRIVATE_KEY_FILES[4] = {"/.sys/airplay.json", "/.sys/airplay.json.tmp",
+                                          "/.sys/adbkey", "/.sys/adbkey.tmp"};
 
 // The path MFile and the filesystem end up with, always absolute. MFile stops at a "?" or "#"
 // (url); for fopen() they are ordinary characters of a name.

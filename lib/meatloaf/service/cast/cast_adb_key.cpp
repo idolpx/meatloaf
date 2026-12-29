@@ -44,7 +44,6 @@
 #include <mutex>
 
 #define ADB_KEY_DIR "/.sys"
-#define ADB_KEY_PATH "/.sys/adbkey"
 #define ADB_KEY_BITS 2048
 #define ADB_KEY_EXPONENT 65537
 #define ADB_KEY_GEN_STACK 6144
@@ -170,10 +169,7 @@ static bool adbKeySave(mbedtls_pk_context *pk)
     if (ok)
     {
         fsFlash.create_path(ADB_KEY_DIR);
-        FILE *f = fopen(ADB_KEY_PATH, "w");
-        size_t len = strlen((const char *)pem);
-        ok = f && fwrite(pem, 1, len, f) == len;
-        if (f) fclose(f);
+        ok = adbKeyWriteFile(ADB_KEY_PATH, ADB_KEY_TMP, reinterpret_cast<const char *>(pem));
     }
     free(pem);
     return ok;

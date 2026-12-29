@@ -3,6 +3,7 @@
 #include <unity.h>
 #include <string>
 #include "../../../lib/www/webdav/dav_util.h"
+#include "../../../lib/meatloaf/service/cast/cast_adb.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -312,7 +313,8 @@ static void test_lock_release_under_keeps_ancestor()
 static void test_private_key_paths()
 {
     const char *refused[] = {
-        "/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey",
+        "/.sys/airplay.json", "/.sys/airplay.json.tmp", "/.sys/adbkey", "/.sys/adbkey.tmp",
+        ADB_KEY_PATH, ADB_KEY_TMP, "/sd/../.sys/adbkey.tmp", "/.sys/adbkey.tmp/x",
         "//.sys///airplay.json", "/./.sys/./airplay.json", "/sd/../.sys/airplay.json",
         "/.sys/x/../adbkey", "/../.sys/adbkey", "/.www/../.sys/airplay.json",
         "/.sys/airplay.json/", "/.sys/airplay.json/.", "\\.sys\\adbkey", ".sys/adbkey",
