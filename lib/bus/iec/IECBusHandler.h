@@ -729,6 +729,7 @@ class IECBusHandler
   bool skipN0SD0SBytes(uint32_t count);
   bool runN0SD0SLoader(uint16_t address);
   bool n0sWaitDATA(bool state);
+  bool n0sWaitStart();
   bool receiveN0SIfflByte(uint8_t &data);
   bool transmitN0SIfflByte(uint8_t value, bool start = false, bool more = false);
   bool n0sScanFile(uint8_t *sectors, uint8_t *tracks);

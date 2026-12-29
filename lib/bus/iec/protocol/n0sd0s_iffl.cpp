@@ -75,6 +75,13 @@
 
 #define N0S_SETTLE_TIME   2        // us, for a line that was just released
 
+// us, a low that is not a disturbance. The computer keeps DATA low until it is
+// answered, so there is no hurry. A 1541 looks at the line every 8 us and does
+// not see most of them, we would: one taken for the start of a command makes the
+// next number of a file wrong by a bit, and the wrong file is sent
+#define N0S_START_FILTER  20
+#define N0S_BIT_FILTER    1
+
 // us from the edge of DATA. At 13, 21, 29 and 37 the computer read the next
 // pair, at 5, 13, 21 and 29 the one before
 #define N0S_PAIR1_TIME    9
@@ -100,7 +107,7 @@ bool RAMFUNC(IECBusHandler::n0sWaitDATA)(bool state)
 
   while( readPinDATA()!=state )
     {
-      if( !readPinATN() || !isResetPinIdle() ) return false;
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
       if( !haveInterrupts && !timer_less_than(IWDT_FEED_TIME) )
         { interrupts(); noInterrupts(); timer_reset(); }
@@ -108,6 +115,20 @@ bool RAMFUNC(IECBusHandler::n0sWaitDATA)(bool state)
     }
 
   return true;
+}
+
+
+// Wait for the start of a command. False if the computer pulls ATN or was reset
+bool IECBusHandler::n0sWaitStart()
+{
+  while( n0sWaitDATA(LOW) )
+    {
+      timer_reset();
+      while( !readPinDATA() && timer_less_than(N0S_START_FILTER) );
+      if( !readPinDATA() ) return true;
+    }
+
+  return false;
 }
 
 
@@ -128,8 +149,13 @@ bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
         {
           clk = readPinCLK();
           dat = readPinDATA();
-          if( !clk || !dat ) break;
-          if( !readPinATN() || !isResetPinIdle() ) return false;
+          if( clk!=dat )
+            {
+              // look again: the computer keeps the line until the acknowledge
+              delayMicrosecondsISafe(N0S_BIT_FILTER);
+              if( readPinCLK()==clk && readPinDATA()==dat ) break;
+            }
+          if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 #ifdef ESP_PLATFORM
           if( !timer_less_than(IWDT_FEED_TIME) )
             { interrupts(); noInterrupts(); timer_reset(); }
@@ -143,7 +169,7 @@ bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
       // next bit can come 23 us after that
       if( clk ) writePinCLK(LOW); else writePinDATA(LOW);
       while( clk ? !readPinDATA() : !readPinCLK() )
-        if( !readPinATN() || !isResetPinIdle() ) return false;
+        if( !isATNIdleFiltered() || !isResetPinIdle() ) return false;
 
       writePinCLK(HIGH);
       writePinDATA(HIGH);
@@ -173,7 +199,7 @@ bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool
 
   while( readPinDATA()!=start )
     {
-      if( !readPinATN() || !isResetPinIdle() ) { interrupts(); return false; }
+      if( !isATNIdleFiltered() || !isResetPinIdle() ) { interrupts(); return false; }
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         {
@@ -255,8 +281,9 @@ bool IECBusHandler::n0sScanFile(uint8_t *sectors, uint8_t *tracks)
 }
 
 
-// The buffer, from 'pos' to its end
-bool IECBusHandler::n0sSendBuffer(uint8_t pos)
+// The buffer, from 'pos' to its end. In RAM: with a computer that does not wait
+// between the bytes, there is no time to read this from the flash
+bool RAMFUNC(IECBusHandler::n0sSendBuffer)(uint8_t pos)
 {
   for(uint16_t i=pos; i<256; i++)
     if( !transmitN0SIfflByte(m_buffer[i], LOW, i<255) ) return false;
@@ -421,7 +448,7 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
       writePinCLK(HIGH);
       writePinDATA(HIGH);
       delayMicrosecondsISafe(N0S_SETTLE_TIME);
-      if( !n0sWaitDATA(LOW) ) break;
+      if( !n0sWaitStart() ) break;
 
       uint8_t cmd = 0;
       noInterrupts();
@@ -434,6 +461,7 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
       interrupts();
 
       uint8_t file = cmd & 0x7F;
+      Debug_printv("n0sd0s iffl: command %02X, ok %d", cmd, ok);
       if( ok && wholeBlocks )
         {
           bool next = file+1<files;
@@ -449,6 +477,7 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
   writePinCLK(HIGH);
   writePinDATA(HIGH);
   setATNInterruptEnabled(atnInterruptWasEnabled);
+  Debug_printv("n0sd0s iffl: end of the session, ATN %d", readPinATN());
 
   // check whether ATN was asserted while we held the bus
   if( !readPinATN() ) atnRequest();
