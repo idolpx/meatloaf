@@ -35,7 +35,6 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 | AirPlay 1: clear the old photo when a second one fails | The status keeps saying the first photo is showing |
 | AirPlay 1: notice a photo refused during upload | It answers `image send failed`, and an Apple TV whose model is unknown is not switched to AirPlay 2 |
 | Add a line ending in the console's `write` | `write 2 play <url>` does nothing on a `cast://` channel until a `0x0D` is sent too, which is easy to miss |
-| YouTube on Apple TV: buffering reads as playing | While YouTube buffers, the TV reports Playing with rate 0 and the status reads `playing` with a frozen time. Playing with rate 0 should read `buffering` (seen on hardware 2026-12-20) |
 | A name that tells two Meatloaf boards apart | The TV's "Remote App and Devices" list would call both "Meatloaf" |
 | Native tests for the AirPlay 2 playback states | The rules that decide started, ended and stopped are only tested on hardware |
 | Chromecast: protect a reconnect in progress | `ChromecastDriver::acquire()` reconnects without marking the session busy, so the cleanup can drop it and the next command opens a second connection. Put `acquireIO()`/`releaseIO()` around that `connect()` |
