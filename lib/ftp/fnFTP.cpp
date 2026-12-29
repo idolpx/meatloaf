@@ -1237,6 +1237,7 @@ bool fnFTP::open_file(string path, bool stor, unsigned long offset)
         {
             Debug_printf("fnFTP::open_file(%s) - REST %lu refused: %s\r\n",
                          path.c_str(), offset, controlResponse.c_str());
+            data->stop();
             if (_active_mode)
                 _active_server.stop();
             return true;
@@ -1653,9 +1654,10 @@ int fnFTP::read_response_line(char *buf, int buflen)
     {
         if (control->available() == 0)
         {
-            if (--tmout_counter == 0)
+            // No reply can come from a server that hung up
+            if (!control->connected() || --tmout_counter == 0)
             {
-                Debug_printf("fnFTP::read_response_line() - Timeout waiting response\r\n");
+                Debug_printf("fnFTP::read_response_line() - No response\r\n");
                 return -1;
             }
             fnSystem.delay(50);
