@@ -91,6 +91,22 @@ bool folderHoldsPrivateKey(const std::string &path)
     return false;
 }
 
+bool folderMovePlantsPrivateKey(const std::string &from, const std::string &to)
+{
+    struct stat st;
+    for (bool url : {true, false})
+    {
+        std::string dest = resolvedPath(to, url);
+        if (dest != "/")
+            dest += '/';
+        for (const char *key : PRIVATE_KEY_FILES)
+            if (strncmp(key, dest.c_str(), dest.size()) == 0 &&
+                stat((from + "/" + (key + dest.size())).c_str(), &st) == 0)
+                return true;
+    }
+    return false;
+}
+
 FILE *fopenUnlessPrivate(const char *path, const char *mode)
 {
     if (isPrivateKeyPath(path))

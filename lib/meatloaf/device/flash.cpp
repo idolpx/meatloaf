@@ -178,7 +178,8 @@ bool FlashMFile::rename(std::string pathTo) {
     pathTo = basepath + pathToFile() + pathTo;
     Debug_printv("from[%s] to[%s]", fullPath().c_str(), pathTo.c_str());
     // Under another name a private key could be read.
-    if (isPrivateKeyPath(fullPath()) || isPrivateKeyPath(pathTo) || folderHoldsPrivateKey(fullPath()))
+    if (isPrivateKeyPath(fullPath()) || isPrivateKeyPath(pathTo) || folderHoldsPrivateKey(fullPath()) ||
+        folderMovePlantsPrivateKey(fullPath(), pathTo))
         return false;
     int rc = ::rename( fullPath().c_str(), pathTo.c_str() );
     flashSpaceChanged();

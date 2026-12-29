@@ -193,7 +193,7 @@ bool FileSystemLittleFS::rename(const char* pathFrom, const char* pathTo)
 {
     char * spath = _make_fullpath(pathFrom);
     char * dpath = _make_fullpath(pathTo);
-    int i = isPrivateKeyPath(spath) || isPrivateKeyPath(dpath) || folderHoldsPrivateKey(spath) ? -1 : ::rename(spath, dpath);
+    int i = isPrivateKeyPath(spath) || isPrivateKeyPath(dpath) || folderHoldsPrivateKey(spath) || folderMovePlantsPrivateKey(spath, dpath) ? -1 : ::rename(spath, dpath);
 #ifdef DEBUG
     Debug_printv("FileSystemLittleFS::rename returned %d on \"%s\" -> \"%s\" (%s -> %s)\r\n", i, pathFrom, pathTo, spath, dpath);
 #endif
