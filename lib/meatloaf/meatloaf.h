@@ -272,6 +272,15 @@ public:
         return _error;
     }
 
+    // read() answers 0 both at the end of a file and when a transfer breaks off. Whether the
+    // `total` bytes read until then are the whole file. Without a size only error() can tell.
+    bool isWholeFile(uint32_t total) {
+        if (size() == 0 || sizeIsEstimate())
+            return error() == 0;
+
+        return total >= size();
+    }
+
     virtual bool eos()  {
         //Debug_printv("_size[%d] _available[%d] _position[%d]", _size, available(), _position);
         if ( available() > 0 )

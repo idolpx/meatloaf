@@ -316,7 +316,7 @@ auto session = SessionBroker::obtain<TNFSMSession>(host, port);
 - Constructor: `CachedFile(uint32_t size)` (allocates on demand) or `CachedFile(uint8_t* data, uint32_t size)` (takes ownership)
 - `allocate()`: Tries HIMEM first, falls back to heap malloc
 - `read(offset, buf, count)` / `write(offset, buf, count)`: Transparent HIMEM page mapping
-- `loadFromStream(MStream*, fileSize)`: Reads from any MStream into backing store (page-by-page for HIMEM)
+- `loadFromStream(MStream*, fileSize)`: Reads from any MStream into backing store (page-by-page for HIMEM). Returns false, keeping nothing, when the data ends early (`MStream::isWholeFile()`)
 - `loadViaReader(fileSize, reader)`: Generic template — fills backing store via any callable `uint32_t reader(uint8_t* buf, uint32_t n)`; used by `loadFromStream` and by `ArchiveMSession::loadEntryFromArchive`
 - `isAllocated()`, `dirty` flag for tracking modifications
 - Static `s_range` / `s_rangeUsed` shared across all HIMEM users (refcounted)
