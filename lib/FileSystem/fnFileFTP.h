@@ -50,7 +50,6 @@ public:
 
 private:
     bool start_transfer();      // begin RETR at _pos, if not already running
-    success_is_true wait_for_data(); // error: the transfer ended or stalled
     void stop_transfer();       // end the current RETR, if any
     bool skip_forward(long int target);
     int finish_store();         // end the STOR, 0 if the server confirmed it
@@ -61,6 +60,7 @@ private:
     long int _pos;              // where the NEXT read starts
     bool _started;              // a RETR/STOR is in progress at _pos
     bool _writing;              // STOR handle rather than RETR
+    bool _failed = false;       // STOR: some data did not go out
 };
 
 #endif // FN_FILE_FTP_H

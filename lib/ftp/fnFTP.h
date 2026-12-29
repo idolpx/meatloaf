@@ -8,10 +8,12 @@
 
 #include "fnTcpClient.h"
 #include "fnTcpServer.h"
+#include "global_types.h"
 
 using std::string;
 
-#define FTP_TIMEOUT 15000 // This is how long we wait for a reply packet from the server
+#define FTP_TIMEOUT 15000 // This is how long we wait for a reply packet or data from the server
+#define FTP_DATA_POLL_MS 10 // Between looks at an empty data connection: one tick at 100 Hz
 
 // The registered port for implicit FTPS, where the TLS handshake happens the
 // moment the socket is up and the banner arrives already encrypted. Explicit
@@ -29,10 +31,8 @@ using std::string;
  * (fnTcpClient::detach()) and hands it to esp-tls, which owns it from then on.
  *
  * The surface is exactly what fnFTP asks of a control connection, so call
- * sites read the same in both modes. Only the control channel is ever
- * wrapped - data connections stay plaintext (PROT C), which is what a server
- * configured with ProFTPD's "TLSRequired ctrl" wants and what keeps the cost
- * to a single TLS session.
+ * sites read the same in both modes. Data connections are wrapped the same way
+ * once the server has accepted PROT P.
  */
 class fnFtpControl
 {
@@ -66,6 +66,11 @@ public:
     size_t write(const std::string &str);
     size_t write(const uint8_t *buf, size_t len);
     in_addr_t localIP() const;
+
+#ifndef ESP_PLATFORM
+    // Bytes that may wait to be sent
+    void limit_send_queue(int bytes);
+#endif
 
 private:
     /**
@@ -125,9 +130,14 @@ public:
     /**
      * @brief Negotiate AUTH TLS on the first login attempt rather than only
      * after the server refuses to talk in the clear. Set for an ftps:// URL.
-     * Sticky - once the server has demanded TLS it is set anyway.
+     * Sticky - once the server has demanded TLS it is set anyway. Login then
+     * also fails when the server will not protect the data connections.
      */
-    void require_tls(bool required) { _tls_required = _tls_required || required; }
+    void require_tls(bool required)
+    {
+        _tls_requested = _tls_requested || required;
+        _tls_required = _tls_required || required;
+    }
 
     /**
      * Log out of FTP server, closes control connection.
@@ -219,6 +229,13 @@ public:
     int data_available();
 
     /**
+     * @brief wait until received data can be read.
+     * @return success if there is data. If not, the transfer has ended or, with
+     * status() 421, the server sent nothing for FTP_TIMEOUT.
+     */
+    success_is_true wait_for_data();
+
+    /**
      * @brief return if data connected
      * @return TRUE if connected, FALSE if disconnected
      */
@@ -276,6 +293,11 @@ private:
      * rejection names TLS or SSL rather than at one fixed point.
      */
     bool _tls_required = false;
+
+    /**
+     * TRUE when the caller asked for TLS, rather than the server.
+     */
+    bool _tls_requested = false;
 
     /**
      * The data connection. Plaintext unless PROT P was accepted, in which case
@@ -481,6 +503,13 @@ private:
      * implicit whatever the URL called itself.
      */
     bool implicit_tls() const { return control_port == FTPS_IMPLICIT_PORT; }
+
+    /**
+     * @brief Ask the server to protect the data connections (PROT P). Does
+     * nothing on a control connection without TLS.
+     * @return An error when the server refuses and the caller asked for TLS.
+     */
+    error_is_true request_data_tls();
 
     /**
      * @brief Run the TLS handshake on a just-established data connection.

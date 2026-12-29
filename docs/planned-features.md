@@ -45,8 +45,6 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 
 | Improvement | Why |
 |---|---|
-| Write the Fire TV key safely | `/.sys/adbkey` is written in place, so losing power during the write destroys it. `airplay.json` is written to a temporary file and renamed |
-| Keep a damaged pairing file | An `airplay.json` that cannot be parsed, or is over 8 KB, counts as missing, so the next pairing replaces it. A renamed backup would allow recovery |
 | Faster WebDAV folder copies on internal flash | Seen: copying `/.sys` took 51 s |
 | Find a crash when a C64 lists an HTTPS folder | Seen once (2026-12-09, fujiloaf-rev0): `CORRUPT HEAP: Bad tail` right after the lookup of `_.r00` for `LOAD"$:*"` of `https://api.meatloaf.cc/media/`, following a 15 minute transfer |
 

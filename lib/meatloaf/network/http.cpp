@@ -765,7 +765,14 @@ std::shared_ptr<MStream> HTTPMFile::getSourceStream(std::ios_base::openmode mode
             return stream;
         });
 
-    if (keepImage && istream != nullptr && istream->isOpen() && istream->isNetwork()) {
+    // An error, not an empty disk: the image would be listed with no files, and
+    // kept as it is by ImageBroker
+    if (keepImage && (istream == nullptr || !istream->isOpen())) {
+        Debug_printv("cannot open image [%s]", requestUrl.c_str());
+        return nullptr;
+    }
+
+    if (keepImage && istream->isNetwork()) {
         if (loadImage(requestUrl, *istream)) {
             auto image = imageStream(requestUrl);
             if (image != nullptr) {
@@ -1488,6 +1495,33 @@ bool MeatHttpClient::HEAD(std::string dstUrl) {
     return rc;
 }
 
+// Change the file name in url to uppercase. False if it is not a file name with
+// an extension, all in lowercase
+static bool uppercaseFileName(std::string& url)
+{
+    const size_t scheme = url.find("://");
+    const size_t slash = url.rfind('/');
+    if (scheme == std::string::npos || slash == std::string::npos || slash < scheme + 3 ||
+        url.find_first_of("?#") != std::string::npos || url.find('.', slash) == std::string::npos)
+        return false;
+
+    std::string name = url.substr(slash);
+    bool changed = false;
+    for (size_t i = 0; i < name.size(); i++) {
+        if (name[i] == '%') {
+            i += 2;             // %xx
+        } else if (name[i] >= 'A' && name[i] <= 'Z') {
+            return false;       // the case is known
+        } else if (name[i] >= 'a' && name[i] <= 'z') {
+            name[i] -= 'a' - 'A';
+            changed = true;
+        }
+    }
+    if (changed)
+        url.replace(slash, std::string::npos, name);
+    return changed;
+}
+
 bool MeatHttpClient::open(std::string dstUrl, esp_http_client_method_t meth) {
     //Debug_printv("open called, url=%s, method=%d", dstUrl.c_str(), meth);
     url = dstUrl;
@@ -1551,6 +1585,23 @@ bool MeatHttpClient::open(std::string dstUrl, esp_http_client_method_t meth) {
     //Debug_printv("open: calling processRedirectsAndOpen");
     bool result = processRedirectsAndOpen(0);
     //Debug_printv("open: processRedirectsAndOpen returned %d, _is_open=%d", result, _is_open);
+
+    // The listing of a Meatloaf server does not tell the case of the names, and
+    // they are asked in lowercase: on a server where the case matters, a file
+    // named in uppercase is not found. Try that once.
+    if (!result && _error == 404 && (meth == HTTP_METHOD_GET || meth == HTTP_METHOD_HEAD)) {
+        const std::string lower = url;
+        if (uppercaseFileName(url)) {
+            Debug_printv("not found, trying [%s]", url.c_str());
+            _error = 0;     // or the answer is taken as an error
+            init();
+            result = processRedirectsAndOpen(0);
+            if (result)
+                wasRedirected = true;   // the callers have to take the new URL
+            else
+                url = lower;
+        }
+    }
     return result;
 };
 

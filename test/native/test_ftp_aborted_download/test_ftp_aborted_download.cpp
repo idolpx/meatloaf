@@ -15,8 +15,8 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-// FTP downloads that the server breaks off, by answering 426 or by hanging up,
-// and logins that it ends while nobody reads.
+// FTP downloads that the server breaks off, by answering 426, by hanging up or
+// by sending nothing more, and logins that it ends while nobody reads.
 //
 // The FTP client is the real one, talking to a small server on loopback.
 // FileCache is replaced by one that keeps the file in memory.
@@ -87,6 +87,7 @@ FileHandler *FileCache::reopen(fc_handle *fc, const char *)
     return new MemoryFile(cached);
 }
 void FileCache::remove(fc_handle *fc) { delete fc; }
+void FileCache::discard(const char *, const char *) {}
 
 // ---------------------------------------------------------------- the server
 
@@ -95,6 +96,7 @@ enum Failure
     REPLY_426,
     HANG_UP,
     HANG_UP_FOR_GOOD, // and take no REST after that
+    STALL,            // keep both connections open and say nothing
 };
 
 static const size_t FILE_SIZE = 30000;
@@ -171,6 +173,8 @@ static void serve_login(int control, int data_listener, unsigned short data_port
             send_all(control, "150 sending\r\n");
             int data = accept(data_listener, nullptr, nullptr);
             send_all(data, contents.substr(offset, fail ? SENT : std::string::npos));
+            while (fail && failure == STALL && recv(control, &c, 1, 0) == 1)
+                ;
             close(data);
             offset = 0;
             if (fail)
@@ -258,6 +262,7 @@ static void check_without_size(Failure how)
 
 void test_426_without_size() { check_without_size(REPLY_426); }
 void test_hang_up_without_size() { check_without_size(HANG_UP); }
+void test_stall_without_size() { check_without_size(STALL); }
 
 // With a size the file is streamed, and the rest is asked for.
 static void check_resumes(Failure how, int times)
@@ -271,6 +276,7 @@ static void check_resumes(Failure how, int times)
 
 void test_426_with_size_resumes() { check_resumes(REPLY_426, 1); }
 void test_hang_up_with_size_resumes() { check_resumes(HANG_UP, 1); }
+void test_stall_with_size_resumes() { check_resumes(STALL, 1); }
 void test_repeated_hang_ups_with_size_resume() { check_resumes(HANG_UP, 2); }
 
 void test_hang_up_without_resume_ends()
@@ -303,7 +309,7 @@ void test_no_wait_for_a_server_that_hung_up()
     close(listener);
 
     TEST_ASSERT_TRUE(failed);
-    TEST_ASSERT_TRUE(took < std::chrono::seconds(5)); // FTP_TIMEOUT is 15
+    TEST_ASSERT_TRUE(took < std::chrono::seconds(2)); // FTP_TIMEOUT is 3
 }
 
 // A drive reads through FTPMStream, which must tell a broken off file from a
@@ -354,8 +360,10 @@ int main(int, char **)
     UNITY_BEGIN();
     RUN_TEST(test_426_without_size);
     RUN_TEST(test_hang_up_without_size);
+    RUN_TEST(test_stall_without_size);
     RUN_TEST(test_426_with_size_resumes);
     RUN_TEST(test_hang_up_with_size_resumes);
+    RUN_TEST(test_stall_with_size_resumes);
     RUN_TEST(test_repeated_hang_ups_with_size_resume);
     RUN_TEST(test_hang_up_without_resume_ends);
     RUN_TEST(test_no_wait_for_a_server_that_hung_up);

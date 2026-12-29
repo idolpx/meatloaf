@@ -25,7 +25,7 @@
 // reach reads, writes, copies or renames them; only the modules that own them
 // do, with plain fopen(). The console and the C64 may delete them, which is how
 // a key is reset. config.json and the rest of /.sys stay reachable.
-extern const char *const PRIVATE_KEY_FILES[3];
+extern const char *const PRIVATE_KEY_FILES[5];
 
 // True when path names one of them in any spelling MFile would open: give
 // it the percent-DECODED path. Repeated and back slashes, "." and "..", a

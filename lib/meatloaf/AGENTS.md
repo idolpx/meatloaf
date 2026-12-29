@@ -316,7 +316,7 @@ auto session = SessionBroker::obtain<TNFSMSession>(host, port);
 - Constructor: `CachedFile(uint32_t size)` (allocates on demand) or `CachedFile(uint8_t* data, uint32_t size)` (takes ownership)
 - `allocate()`: Tries HIMEM first, falls back to heap malloc
 - `read(offset, buf, count)` / `write(offset, buf, count)`: Transparent HIMEM page mapping
-- `loadFromStream(MStream*, fileSize)`: Reads from any MStream into backing store (page-by-page for HIMEM)
+- `loadFromStream(MStream*, fileSize)`: Reads from any MStream into backing store (page-by-page for HIMEM). Returns false, keeping nothing, when the data ends early (`MStream::isWholeFile()`)
 - `loadViaReader(fileSize, reader)`: Generic template — fills backing store via any callable `uint32_t reader(uint8_t* buf, uint32_t n)`; used by `loadFromStream` and by `ArchiveMSession::loadEntryFromArchive`
 - `isAllocated()`, `dirty` flag for tracking modifications
 - Static `s_range` / `s_rangeUsed` shared across all HIMEM users (refcounted)
@@ -531,7 +531,7 @@ When implementing a new stream:
 - `cast/cast_adb.h/.cpp`, `cast_adb_key.h/.cpp`, `cast_firetv.h/.cpp` - Fire TV over ADB (TCP 5555): pure codec/parsers (natively tested), the RSA key on internal flash (`/.sys/adbkey`, generated once on a background task), and `FireTvMSession` (scheme `adb`) + `FireTvDriver`. Play is `am start` VIEW (YouTube watch URL, or the URL with `-t <type>`, then without it for the Silk browser); controls are `input keyevent`; status is `dumpsys media_session` through `grep`. A pending Allow prompt keeps its connection for 60 s. **A Fire TV resets every unauthorised ADB connection but one**, so another adb client trying to connect blocks Meatloaf.
 - `cast/cast_airplay_proto.h/.cpp`, `cast_airplay.h/.cpp` - AirPlay 1 (Apple TV 2nd/3rd gen, device verification off): pure request/response/plist code (natively tested, with replies captured from an Apple TV 3), and `AirPlayMSession` (scheme `airplay`) + `AirPlayDriver` (`makeAppleTvDriver()`). **One kept-open connection per receiver**: the receiver stops the video when the connection that sent `/play` closes, so the session holds itself from `play` until a status reports idle and polls `/playback-info` every 4 s meanwhile. tvOS Apple TVs use `cast_airplay2*` instead; HomePod pairing is not implemented.
 - `cast/cast_hap_crypto.h/.cpp`, `cast_hap_srp.h/.cpp`, `cast_hap.h/.cpp`, `monocypher/` - AirPlay 2 pairing crypto (pure, natively tested in `test_cast_hap` against RFC vectors and an srptools 1.0.1 transcript): SHA-512/HMAC/HKDF and X25519/Ed25519/ChaCha20-Poly1305 over vendored Monocypher; the SRP-6a client (3072-bit, SHA-512) over mbedTLS bignum; HAP pair-setup M1-M6 (incl. the controller-name TLV), pair-verify and the 1024-byte encrypted-frame cipher.
-- `cast/cast_bplist.h/.cpp` - binary plist encode/decode for the AirPlay 2 messages. `cast/cast_airplay2_proto.h/.cpp` - pure request builders and reply parsers for tvOS queue playback (RTSP `SETUP`, `/command`, event and status parsing). `cast/cast_airplay2_store.h/.cpp` - the pairing store, `/.sys/airplay.json` on internal flash.
+- `cast/cast_bplist.h/.cpp` - binary plist encode/decode for the AirPlay 2 messages. `cast/cast_airplay2_proto.h/.cpp` - pure request builders and reply parsers for tvOS queue playback (RTSP `SETUP`, `/command`, event and status parsing). `cast/cast_airplay2_store.h/.cpp` - the pairing store, `/.sys/airplay.json` on internal flash (a damaged one is kept as `/.sys/airplay.json.bak`).
 - `cast/cast_airplay2.h/.cpp` - tvOS Apple TVs: `AirPlay2MSession` (scheme `airplay2`; control + event connections, heartbeat from `keep_alive()`, held while playing, 60 s PIN connection) and `AppleTvOsDriver`. Gated by `DISABLE_AIRPLAY2`. See the AGENTS.md cast notes for the route and measurements.
 - `cast/cast_opack.h/.cpp` - OPACK encode/decode (the Companion payload format; decoder follows pyatv's reference list and C1-C4 widths, bounded depth/size). `cast/cast_companion_proto.h/.cpp` - Companion frames (ChaCha20-Poly1305 with pyatv's 12-byte LE counter nonce), `_systemInfo`/`_sessionStart`/`_launchApp`/`FetchLaunchableApplications` builders and reply parsing (natively tested in `test_cast_appletv`).
 - `cast/cast_mrp_proto.h/.cpp` - MRP protobuf messages (hand-written, no library) and `MrpModel`/`YouTubeWatch`/`mrpSeekTarget`: now-playing state on the TV's clock, the 300 s picker rule, seek hold. `cast/cast_airplay2_remote.h/.cpp` - `AirPlay2RemoteSession`: the Companion connection (the port is found by mDNS and cached per IP in `cast_airplay2.cpp`, `s_companion_ports`) and the MRP data stream, driven from `AirPlay2MSession`; used only for YouTube and seek. Gated with the rest by `DISABLE_AIRPLAY2`.
@@ -1462,10 +1462,12 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
 
 - **`AFPMSession`** (`network/afp.h` lines 71-115): Manages one AFP server connection (host:port)
   - One-time global init of the afpfs-ng DSI event loop via `afp_main_quick_startup()` (lazy, first connect)
-  - `connect()`: calls `afp_server_full_connect()` + `afp_getsrvrparms()` to refresh volume list
+  - `obtain()`: the only way to get a session. Reuses the open one for the host and port, replaces one the server ended, and sets the credentials before the login
+  - `connect()`: calls `afp_server_full_connect()`; the login reads the volume list (a second `afp_getsrvrparms()` leaks the first list)
+  - `isConnected()`: asks the library (`afp_server_session_state()`) and compares the server's `connection_id`, so a session the server ended reads as closed and SessionBroker drops it
   - `getVolume(name)`: finds volume in server's array, mounts via `afp_connect_volume()`, caches in `_mounted_volumes` map
   - `getVolumes()`: returns alphabetically sorted list from `_server->volumes[]`; cached after first call
-  - `disconnect()`: `afp_unmount_all_volumes()` → `afp_logout()` → `afp_free_server()`
+  - `disconnect()`: `afp_unmount_all_volumes()` → `afp_logout()` → `afp_server_remove()`; sends nothing when the server already ended the session
   - `keep_alive_interval = 0`: AFP FPZzzzz keepalive handled by afpfs-ng if needed; SessionBroker keep-alive disabled to prevent concurrent socket access
 
 - **`AFPMFile`** (`network/afp.h` lines 122-198): File/directory abstraction
@@ -1482,7 +1484,8 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
   - `open()`: resolves URL, obtains session, mounts volume, calls `ml_open()`, gets size via `ml_getattr()`
   - `read()` / `write()`: `ml_read()` / `ml_write()` with explicit `_position` offset (AFP mid-level API is offset-based, not stateful)
   - `seek()`: updates `_position` locally — no network call needed since ml_read/write take explicit offsets
-  - `close()`: calls `ml_close()`, releases session I/O lock
+  - `close()`: calls `ml_close()` and frees the file handle when that worked (otherwise the library's open list frees it), releases session I/O lock
+  - After the server ended the session the stream reads as closed; open a new one
 
 - **`AFPMFileSystem`** (`network/afp.h` lines 273-293): Factory
   - `handles("afp:")` returns true
@@ -1501,7 +1504,7 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
 
 - **Global init** (once): `init_uams()` → `libafpclient_register()` → `afp_main_quick_startup()` → `afp_wait_for_started_loop()`
 - **Connection**: `afp_default_url()` → fill `afp_connection_request` → `afp_server_full_connect()`
-- **Volume list**: `afp_getsrvrparms()` populates `_server->volumes[]` / `_server->num_volumes`
+- **Volume list**: the login's `afp_getsrvrparms()` populates `_server->volumes[]` / `_server->num_volumes`
 - **Volume mount**: `find_volume_by_name()` → `afp_connect_volume()`
 - **File ops**: `ml_open()`, `ml_read()`, `ml_write()`, `ml_close()`, `ml_readdir()`, `ml_getattr()`, `ml_statfs()`, `ml_mkdir()`, `ml_unlink()`, `ml_rmdir()`, `ml_rename()`
 - **Directory listing**: `ml_readdir()` returns `struct afp_file_info*` linked list (via `->next`); freed with `afp_ml_filebase_free(&base)`
@@ -1532,7 +1535,7 @@ Both afpfs-ng and libnfs define `struct statvfs` for ESP32. Resolved with `#ifnd
 
 ### Context Ownership Model
 
-- **Server**: created in `connect()`, destroyed in `disconnect()` via `afp_free_server()`
+- **Server**: created in `connect()`, destroyed in `disconnect()` via `afp_server_remove()`, or by the library after the server ends the session. Never use `_server` or a volume pointer without `isConnected()` first
 - **Volumes**: mounted on-demand in `getVolume()`, unmounted in `disconnect()` via `afp_unmount_all_volumes()`
 - **Directory listing**: owned by `AFPMFile`, freed in `closeDir()` via `afp_ml_filebase_free()`
 - **File forks**: owned by `AFPMStream`, closed in `close()` via `ml_close()`

@@ -431,6 +431,12 @@ int partition(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// Whether a connection broke off before all of the file had arrived
+static bool cut_short(MStream &source, size_t received)
+{
+    return source.isNetwork() && !source.isWholeFile(received);
+}
+
 // Shared by cp and mv. Resolves both sides through MFSOwner, so either end may
 // be inside a disk image or an archive, or a URL. Returns false having already
 // printed the reason. 'verb' only names the caller in messages.
@@ -563,6 +569,14 @@ static bool copy_via_mfile(const char *verb,
         return false;
     }
 
+    if (ok && cut_short(*in, total))
+    {
+        dstFile->remove();
+        Serial.printf("%s: '%s' broke off after %zu bytes, '%s' removed\r\n",
+                      verb, src.c_str(), total, dst.c_str());
+        ok = false;
+    }
+
     // A network write is only confirmed at close - FTP, for one, gets the
     // server's verdict on a STOR only then - so a failure there is a failure.
     if (ok && out->error() != 0)
@@ -686,6 +700,12 @@ static bool copy_entry(const std::string &srcDir, const std::string &dstDir,
         ok = false;
     if (!ok)
         Serial.printf("cp: write failed '%s/%s'\r\n", dstDir.c_str(), name.c_str());
+    else if (cut_short(*in, *total))
+    {
+        df->remove();
+        Serial.printf("cp: '%s/%s' broke off after %zu bytes\r\n", srcDir.c_str(), name.c_str(), *total);
+        ok = false;
+    }
     return ok;
 }
 
@@ -1260,9 +1280,10 @@ int wget(int argc, char **argv)
         free(bytes);
         fclose(file);
 
-        if (total_written == 0)
+        if (total_written == 0 || cut_short(*s, total_written))
         {
-            Serial.printf("\nError: Download failed, removing empty file '%s'\r\n", outfile.c_str());
+            Serial.printf("\nError: Download failed after %zu bytes, removing '%s'\r\n",
+                          total_written, outfile.c_str());
             remove(outfile.c_str());
             if (http_had_tls_error())
                 Serial.printf("TLS: %s\r\n     Retry with 'wget -k' to skip verification.\r\n",

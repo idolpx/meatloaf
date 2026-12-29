@@ -1836,6 +1836,10 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                             m_channels[channel]->setName(f->fullUrl());
                             m_numOpenChannels++;
                             setStatusCode(ST_OK);
+#if defined(IEC_SUPPORT_SECTOROPS) && defined(IEC_IMPL_SOFTLOAD)
+                            if( mode == std::ios_base::in && !new_stream->startBlock(m_lastFileTrack, m_lastFileSector) )
+                                m_lastFileTrack = 0;
+#endif
 
                             // N0SD0S IFFL disks keep every packed file in the
                             // container the intro opened by name. Remember that
@@ -3045,6 +3049,12 @@ iecChannelHandler *iecDrive::dosChannel(uint32_t n) { return n < 16 ? m_channels
 void iecDrive::dosClearReadBuffer(uint8_t channel) { clearReadBuffer(channel); }
 bool iecDrive::dosPositionChannel(uint32_t ch, uint32_t pos, bool within_block) { return positionChannel(ch, pos, within_block); }
 bool iecDrive::dosBlockTransfer(uint8_t ch, uint8_t t, uint8_t s, bool for_write, bool cbm) { return blockTransfer(ch, t, s, for_write, cbm); }
+const uint8_t *iecDrive::dosBlockData(uint8_t ch)
+{
+    if ( ch > 15 || m_channels[ch] == nullptr ) return nullptr;
+    iecChannelHandlerBlock *block = m_channels[ch]->blockChannel();
+    return block ? block->blockData() : nullptr;
+}
 void iecDrive::dosChangePartition(int pnum) { changePartition(pnum); }
 #ifndef DISABLE_TAPE   // MEATLOAF-GATE
 void iecDrive::dosTapeCommand(const std::string &command) { tapeCommand(command); }
@@ -3301,12 +3311,11 @@ bool iecDrive::synchronizeSdMedia()
         m_vdrive = nullptr;
     }
 
+    m_cwd.reset(MFSOwner::File("/", true));
+    selectDos();
 #ifdef IEC_SUPPORT_SECTOROPS
     releaseSectorStream();
 #endif
-
-    m_cwd.reset(MFSOwner::File("/", true));
-    selectDos();
     setStatusCode(ST_OK);
     notify_activity(activitySource(), "path", "/");
     return true;
@@ -3322,11 +3331,6 @@ bool iecDrive::synchronizeSdMedia()
 mediatype_t iecDrive::mount(fnFile *f, const char *filename, uint32_t disksize, mediatype_t disk_type)
 {
     Debug_printv("filename[%s], disksize[%lu] disktype[%d]", filename, disksize, disk_type);
-
-#ifdef IEC_SUPPORT_SECTOROPS
-    // a different medium: drop the cached block stream and announce the change
-    releaseSectorStream();
-#endif
 
     std::string url;
 
@@ -3522,10 +3526,10 @@ std::shared_ptr<MStream> iecDrive::sectorStream()
 }
 
 
-// Called wherever the medium behind this drive can change -- set_cwd(),
-// mount(), unmount(). Dropping the cached block stream and bumping the
-// generation counter are the same event, so they live together: a loader
-// waiting for a disk swap is waiting for exactly this.
+// Called wherever the medium behind this drive has changed -- set_cwd() (and
+// mount() through it), unmount(). Bumping the generation counter is what a
+// loader waiting for a disk swap is waiting for, so the new medium has to be
+// in place by then.
 void iecDrive::releaseSectorStream()
 {
     m_sectorStream = nullptr;
@@ -3561,6 +3565,20 @@ bool iecDrive::epyxReadSector(uint8_t track, uint8_t sector, uint8_t *buffer)
 #endif
 }
 
+
+#ifdef IEC_IMPL_SOFTLOAD
+bool iecDrive::lastFileStart(uint8_t &track, uint8_t &sector)
+{
+    track  = m_lastFileTrack;
+    sector = m_lastFileSector;
+    return track != 0;
+}
+
+bool iecDrive::readDriveRAM(uint16_t address, uint8_t *buffer, uint16_t len)
+{
+    return m_memory.read(address, buffer, len) == len;
+}
+#endif
 
 bool iecDrive::epyxWriteSector(uint8_t track, uint8_t sector, uint8_t *buffer)
 {

@@ -106,7 +106,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 #define IEC_FP_NIPPON       16 // Nippon
 #define IEC_FP_ELOAD1       17 // ELoad version 1
 #define IEC_FP_MMZAK        18 // Maniac Mansion / Zak McKracken
-#define IEC_FP_N0SD0S       19 // N0SD0S file read
+#define IEC_FP_N0SD0S       19 // N0SD0S file read and IFFL
 #define IEC_FP_SAMSJOURNEY  20 // Sam's Journey
 #define IEC_FP_ULTRABOOT    21 // Ultraboot
 #define IEC_FP_KRILL        22 // Krill's loader (r58 through r192)
@@ -115,6 +115,8 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 #define IEC_FP_BITFIRE      25 // Bitfire 0.1 through 1.3
 #define IEC_FP_SPARKLE      26 // Sparkle 1.0 through 3.2
 #define IEC_FP_TRANSWARP    27 // Transwarp
+#define IEC_FP_BKSLOAD      28 // Speedload / 25x Turbo (BKS Odenwald)
+#define IEC_FP_NECIFFL      29 // NEC IFFL V1.1 (loader in the BAM, nothing uploaded)
 
 // A session-owning software loader takes the bus after its M-E and serves the
 // whole transfer itself, so each one is a few KB of flash text. An ESP32 with
@@ -139,7 +141,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 // convenience macro, IEC_SUPPORT_FASTLOAD is defined if any fast-load protocols
 // are enabled
 #if defined(IEC_FP_JIFFY) || defined(IEC_FP_EPYX) || defined(IEC_FP_FC3) || defined(IEC_FP_AR6) || defined(IEC_FP_DOLPHIN) || defined(IEC_FP_SPEEDDOS) || defined(IEC_FP_HYPRALOAD) || \
-    defined(IEC_FP_TURBODISK) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_GIJOE) || defined(IEC_FP_GEOS) || defined(IEC_FP_NIPPON) || defined(IEC_FP_ELOAD1) || defined(IEC_FP_MMZAK) || defined(IEC_FP_N0SD0S) || defined(IEC_FP_SAMSJOURNEY) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_KRILL) || defined(IEC_FP_BOOZE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP)
+    defined(IEC_FP_TURBODISK) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_GIJOE) || defined(IEC_FP_GEOS) || defined(IEC_FP_NIPPON) || defined(IEC_FP_ELOAD1) || defined(IEC_FP_MMZAK) || defined(IEC_FP_N0SD0S) || defined(IEC_FP_SAMSJOURNEY) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_KRILL) || defined(IEC_FP_BOOZE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP) || defined(IEC_FP_BKSLOAD) || defined(IEC_FP_NECIFFL)
 #define IEC_SUPPORT_FASTLOAD
 #endif
 
@@ -147,7 +149,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 // detected from uploaded drive code is enabled. Those loaders need the CRC
 // tracking in driveMemory and the detection tables in fastload.cpp.
 #if defined(IEC_FP_TURBODISK) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_GIJOE) || \
-    defined(IEC_FP_GEOS) || defined(IEC_FP_NIPPON) || defined(IEC_FP_ELOAD1) || defined(IEC_FP_MMZAK) || defined(IEC_FP_N0SD0S) || defined(IEC_FP_SAMSJOURNEY) || defined(IEC_FP_FC3) || defined(IEC_FP_AR6) || defined(IEC_FP_EPYX) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_KRILL) || defined(IEC_FP_BOOZE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP)
+    defined(IEC_FP_GEOS) || defined(IEC_FP_NIPPON) || defined(IEC_FP_ELOAD1) || defined(IEC_FP_MMZAK) || defined(IEC_FP_N0SD0S) || defined(IEC_FP_SAMSJOURNEY) || defined(IEC_FP_FC3) || defined(IEC_FP_AR6) || defined(IEC_FP_EPYX) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_KRILL) || defined(IEC_FP_BOOZE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_TRANSWARP) || defined(IEC_FP_BKSLOAD) || defined(IEC_FP_NECIFFL)
 #define IEC_SUPPORT_SOFTLOAD
 #endif
 
@@ -168,7 +170,7 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 // asks the device for raw track/sector access rather than for a file. The
 // hooks are still called epyxReadSector/epyxWriteSector because Epyx was the
 // first loader to need them, but they are not Epyx-specific.
-#if (defined(IEC_FP_EPYX) && defined(IEC_FP_EPYX_SECTOROPS)) || (defined(IEC_IMPL_SOFTLOAD) && (defined(IEC_FP_NIPPON) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_MMZAK) || defined(IEC_FP_GEOS) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_BOOZE) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_KRILL)))
+#if (defined(IEC_FP_EPYX) && defined(IEC_FP_EPYX_SECTOROPS)) || (defined(IEC_IMPL_SOFTLOAD) && (defined(IEC_FP_NIPPON) || defined(IEC_FP_ULOAD3) || defined(IEC_FP_MMZAK) || defined(IEC_FP_GEOS) || defined(IEC_FP_DREAMLOAD) || defined(IEC_FP_BOOZE) || defined(IEC_FP_ULTRABOOT) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_KRILL) || defined(IEC_FP_BKSLOAD) || defined(IEC_FP_N0SD0S) || defined(IEC_FP_NECIFFL)))
 #define IEC_SUPPORT_SECTOROPS
 #endif
 

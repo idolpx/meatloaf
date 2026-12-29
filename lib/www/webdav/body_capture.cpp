@@ -140,6 +140,12 @@ namespace WebDav
             }
             return r;
         }
+
+        // Session recv override of a connection whose input is over.
+        int ended_recv(httpd_handle_t, int, char *, size_t, int)
+        {
+            return 0;
+        }
     } // namespace
 
     void body_capture_install(httpd_handle_t hd, int sockfd)
@@ -182,6 +188,18 @@ namespace WebDav
         BodyCapture *cap = (BodyCapture *)httpd_sess_get_transport_ctx(req->handle,
                                                                        httpd_req_to_sockfd(req));
         return cap && cap->continue_sent;
+    }
+
+    void body_capture_end_input(httpd_req_t *req)
+    {
+        if (!req)
+            return;
+        httpd_sess_set_recv_override(req->handle, httpd_req_to_sockfd(req), ended_recv);
+        // The server serves the bytes it read ahead before it calls the
+        // override, and one short request fits in them.
+        char drop[32];
+        while (httpd_recv(req, drop, sizeof(drop)) > 0)
+            ;
     }
 
     bool body_capture_get(httpd_req_t *req, const char **body, size_t *body_len)

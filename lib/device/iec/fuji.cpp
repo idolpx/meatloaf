@@ -1283,6 +1283,7 @@ void iecFuji::copy_file(std::string source, std::string destination)
         Debug_printv("size[%lu] name[%s] url[%s] destination[%s]", in_file->size, in_file->name.c_str(), in_stream->url.c_str(), destination.c_str());
 
         // Receive File
+        bool written = true;
         int count = 0;
         uint8_t bytes[255];
         while (true)
@@ -1299,6 +1300,7 @@ void iecFuji::copy_file(std::string source, std::string destination)
             if (bytes_written != bytes_read)
             {
                 Serial.printf("\nError writing '%s'\r", out_file->name.c_str());
+                written = false;
                 break;
             }
 
@@ -1311,6 +1313,14 @@ void iecFuji::copy_file(std::string source, std::string destination)
             count++;
         }
         Serial.printf("\n");
+
+        // Some hosts report only here that the file could not be stored
+        out_stream->close();
+        if (!written || out_stream->error())
+        {
+            set_fuji_iec_status(25, "write error");
+            return;
+        }
     }
 
     set_fuji_iec_status(0, "");

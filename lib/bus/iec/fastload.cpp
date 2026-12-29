@@ -152,6 +152,7 @@ static const IECFastLoadCrcEntry s_crcTable[] =
   { 0x64d9, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // Defender of the Crown stage 2
   { 0xd572, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // Mean Streets
   { 0x8c05, IEC_FLV_N0SD0S_FILEREAD,   IEC_FLRX_NONE,             }, // N0SD0S v1.8 ATN stage 2
+  { 0x0abe, IEC_FLV_N0SD0S_IFFL,       IEC_FLRX_NONE,             }, // V1.4, 1541 code. Not from sd2iec
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   { 0x6af4, IEC_FLV_SAMSJOURNEY,       IEC_FLRX_NONE,             }, // CRC of penultimate M-W
@@ -238,6 +239,9 @@ static const IECFastLoadCrcEntry s_crcTable[] =
   { 0xbfef, IEC_FLV_BITFIRE_12,        IEC_FLRX_BITFIRE_DATA,     },
   { 0xb89a, IEC_FLV_BITFIRE_12,        IEC_FLRX_BITFIRE_DATA,     },
   { 0xc1bc, IEC_FLV_BITFIRE_13,        IEC_FLRX_BITFIRE_IDATA,    },
+#endif
+#ifdef IEC_FP_BKSLOAD
+  { 0xbe9b, IEC_FLV_BKSLOAD,           IEC_FLRX_NONE,             }, // not from sd2iec
 #endif
 
   { 0, IEC_FLV_NONE, IEC_FLRX_NONE } // end marker
@@ -339,6 +343,8 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
   { 0x07a0, IEC_FLV_N0SD0S_FILEREAD,   0 }, // Defender of the Crown stage 2
   { 0x06e8, IEC_FLV_N0SD0S_FILEREAD,   0 }, // Mean Streets
   { 0x06e6, IEC_FLV_N0SD0S_FILEREAD,   0 }, // v1.8 ATN stage 2
+  { 0x075a, IEC_FLV_N0SD0S_IFFL,       0 },
+  { 0x0165, IEC_FLV_N0SD0S_IFFL,       1 }, // send all of the file first
 #endif
 #ifdef IEC_FP_SAMSJOURNEY
   { 0x0400, IEC_FLV_SAMSJOURNEY,       0 },
@@ -432,6 +438,9 @@ static const IECFastLoadHandlerEntry s_handlerTable[] =
   { 0x0700, IEC_FLV_BITFIRE_12PR2,     6 },
   { 0x0700, IEC_FLV_BITFIRE_12,        6 },
   { 0x0600, IEC_FLV_BITFIRE_13,        6 },
+#endif
+#ifdef IEC_FP_BKSLOAD
+  { 0x0736, IEC_FLV_BKSLOAD,           0 },
 #endif
 };
 
@@ -530,6 +539,9 @@ uint8_t iecFastLoadFamily(uint8_t variant)
   IEC_FP_SPARKLE,
   IEC_FP_SPARKLE,
   IEC_FP_TRANSWARP,
+  IEC_FP_BKSLOAD,
+  IEC_FP_N0SD0S,
+  IEC_FP_NECIFFL,
   };
 
   if( variant >= (sizeof(families)/sizeof(families[0])) ) return 0xFF;
@@ -645,7 +657,10 @@ const char *iecFastLoadName(uint8_t variant)
     "sparkle 20",
     "sparkle 21",
     "sparkle 32",
-    "transwarp sleep"
+    "transwarp sleep",
+    "bks speedload",
+    "n0sd0s iffl",
+    "nec iffl"
   };
 
   if( variant >= (sizeof(names)/sizeof(names[0])) ) return names[0];

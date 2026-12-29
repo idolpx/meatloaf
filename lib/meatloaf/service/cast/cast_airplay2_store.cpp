@@ -26,17 +26,21 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sys/stat.h>
 #include "mlConfig.h"
 
 #ifndef TEST_NATIVE
-#include <sys/stat.h>
 #include "../../../../include/debug.h"
 #include "fsFlash.h"
+#else
+#define Debug_printv(format, ...)
 #endif
 
 #define AP2_STORE_DIR "/.sys"
+// These three must be listed in PRIVATE_KEY_FILES.
 #define AP2_STORE_PATH "/.sys/airplay.json"
 #define AP2_STORE_TMP "/.sys/airplay.json.tmp"
+#define AP2_STORE_BAK "/.sys/airplay.json.bak"
 #define AP2_STORE_MAX 8192
 
 static std::string hexOf(const uint8_t *p, size_t n)
@@ -145,18 +149,15 @@ Airplay2Load airplay2StoreOpenFailed(int err)
     return castKeyFileMissing(err) ? Airplay2Load::Missing : Airplay2Load::Retry;
 }
 
-#ifndef TEST_NATIVE
-
-Airplay2Load airplay2StoreLoad(Airplay2Store &out)
+Airplay2Load airplay2StoreReadFile(const char *path, Airplay2Store &out)
 {
     out = Airplay2Store();
-    if (!fsFlash.running()) return Airplay2Load::Retry;
     errno = 0;
-    FILE *f = fopen(AP2_STORE_PATH, "r"); // not fsFlash, which refuses key files (private_files.h)
+    FILE *f = fopen(path, "r"); // not fsFlash, which refuses key files (private_files.h)
     if (!f)
     {
         int err = errno;
-        if (err != ENOENT) Debug_printv("airplay2: cannot open %s errno[%d]", AP2_STORE_PATH, err);
+        if (err != ENOENT) Debug_printv("airplay2: cannot open %s errno[%d]", path, err);
         return airplay2StoreOpenFailed(err);
     }
     struct stat st;
@@ -165,7 +166,6 @@ Airplay2Load airplay2StoreLoad(Airplay2Store &out)
         fclose(f);
         return Airplay2Load::Retry;
     }
-    // a file over AP2_STORE_MAX is cut short, fails to parse and so reads as Missing
     char *buf = (char *)malloc(AP2_STORE_MAX + 1);
     if (!buf)
     {
@@ -183,29 +183,52 @@ Airplay2Load airplay2StoreLoad(Airplay2Store &out)
     }
     std::string text(buf, n);
     free(buf);
-    if (!airplay2StoreParse(text, out))
+    if ((size_t)st.st_size > AP2_STORE_MAX || !airplay2StoreParse(text, out))
     {
-        Debug_printv("airplay2: %s unreadable", AP2_STORE_PATH);
-        return Airplay2Load::Missing;
+        Debug_printv("airplay2: %s unreadable", path);
+        out = Airplay2Store();
+        return Airplay2Load::Damaged;
     }
     return Airplay2Load::Ok;
+}
+
+bool airplay2StoreWriteFile(const char *path, const char *tmp, const char *bak, const Airplay2Store &s)
+{
+    Airplay2Store old;
+    Airplay2Load was = airplay2StoreReadFile(path, old);
+    if (was == Airplay2Load::Retry) return false;
+    std::string text = airplay2StoreDump(s);
+    // Write beside the file and rename over it (littlefs rename replaces atomically), so a power
+    // cut or a full flash leaves the old pairings intact.
+    FILE *f = fopen(tmp, "w");
+    if (!f) return false;
+    bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    ok = fflush(f) == 0 && ok;
+    ok = fclose(f) == 0 && ok;
+    if (ok && was == Airplay2Load::Damaged)
+    {
+        ok = ::rename(path, bak) == 0;
+        Debug_printv("airplay2: %s %s %s", path, ok ? "kept as" : "could not be moved to", bak);
+    }
+    if (ok) ok = ::rename(tmp, path) == 0;
+    if (!ok) ::remove(tmp);
+    return ok;
+}
+
+#ifndef TEST_NATIVE
+
+Airplay2Load airplay2StoreLoad(Airplay2Store &out)
+{
+    out = Airplay2Store();
+    if (!fsFlash.running()) return Airplay2Load::Retry;
+    return airplay2StoreReadFile(AP2_STORE_PATH, out);
 }
 
 bool airplay2StoreSave(const Airplay2Store &s)
 {
     if (!fsFlash.running()) return false;
-    std::string text = airplay2StoreDump(s);
     fsFlash.create_path(AP2_STORE_DIR);
-    // Write beside the file and rename over it (littlefs rename replaces atomically), so a power
-    // cut or a full flash leaves the old pairings intact.
-    FILE *f = fopen(AP2_STORE_TMP, "w");
-    if (!f) return false;
-    bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-    ok = fflush(f) == 0 && ok;
-    ok = fclose(f) == 0 && ok;
-    if (ok) ok = ::rename(AP2_STORE_TMP, AP2_STORE_PATH) == 0;
-    if (!ok) fsFlash.remove(AP2_STORE_TMP);
-    return ok;
+    return airplay2StoreWriteFile(AP2_STORE_PATH, AP2_STORE_TMP, AP2_STORE_BAK, s);
 }
 
 #endif // TEST_NATIVE

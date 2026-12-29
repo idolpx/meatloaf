@@ -2014,6 +2014,20 @@ bool D64MStream::seek(uint32_t offset)
     readContainer( &next_track, 1 );
     readContainer( &next_sector, 1 );
 
+    // readFile() sets _size from the link of the last block, which it will not
+    // read here, so do the same: the file ends inside this block, or goes on
+    // after it.
+    const uint32_t block_start = offset - remaining;
+    if ( next_track == 0 )
+    {
+        const uint32_t end = block_start + ( next_sector > 1 ? next_sector - 1 : 0 );
+        if ( offset > end )
+            return false;
+        _size = end;
+    }
+    else if ( _size < block_start + data_per_block )
+        _size = block_start + data_per_block;
+
     track  = t;
     sector = s;
     sector_offset = (uint8_t) ( 2 + remaining );   // < block_size, fits uint8_t
@@ -2091,14 +2105,23 @@ uint32_t D64MStream::readFile(uint8_t *buf, uint32_t size)
             {
                 return 0;
             }
+            sector_offset = 0;
             //Debug_printv("track[%d] sector[%d] sector_offset[%d]", track, sector, sector_offset);
 
             // The block count in the directory can be wrong: 0 on disks with a
             // decorated listing, where a 1541 loads the files anyway because it
             // only follows the links. Go on while there is a next block, but
-            // never over the size of the image: the links could be a loop.
+            // never past the blocks the disk has: the links could be a loop.
             const uint32_t pos = _position + bytesRead;    // read() adds it later
-            if (_size <= pos && pos < containerStream->size())
+            const uint8_t last_track = getTrackCount();
+            const int32_t last_block = linearBlock(last_track, getSectorCount(last_track) - 1);
+            if (last_block >= 0 && pos > (uint32_t) last_block * (block_size - 2))
+            {
+                next_track = 0;
+                sector_offset = block_size;
+                _size = pos;
+            }
+            else if (_size <= pos)
                 _size = pos + (block_size - 2);
         }
     }
@@ -2149,6 +2172,7 @@ uint32_t D64MStream::writeFile(uint8_t *buf, uint32_t size)
             {
                 return 0;
             }
+            sector_offset = 0;
             //Debug_printv("track[%d] sector[%d] sector_offset[%d]", track, sector, sector_offset);
         }
     }
@@ -2855,6 +2879,15 @@ private:
     uint8_t  new_super_t_ = 0, new_super_s_ = 0;
     bool     grew_ = false;                       // the image was changed by grow()
 };
+
+bool D64MStream::startBlock(uint8_t& track, uint8_t& sector)
+{
+    if (!seekCalled || entry.start_track == 0)
+        return false;
+    track = entry.start_track;
+    sector = entry.start_sector;
+    return true;
+}
 
 uint8_t D64MStream::relRecordLength()
 {

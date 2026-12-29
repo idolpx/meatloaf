@@ -652,7 +652,7 @@ class IECBusHandler
   // Block until the medium behind the current device changes, which is how
   // every multi-disk loader handles "wrong side, please swap". Returns false
   // if the computer gave up (ATN) or the device is being reset instead.
-  bool waitForDiskChange();
+  bool waitForDiskChange(bool atnWaiting = false);
 #endif
 
 #if defined(IEC_FP_BOOZE) && defined(IEC_IMPL_SOFTLOAD)
@@ -728,6 +728,31 @@ class IECBusHandler
   bool openN0SD0SFile(const char *name);
   bool skipN0SD0SBytes(uint32_t count);
   bool runN0SD0SLoader(uint16_t address);
+  bool n0sWaitDATA(bool state);
+  bool receiveN0SIfflByte(uint8_t &data);
+  bool transmitN0SIfflByte(uint8_t value);
+  bool n0sScanFile(uint8_t *sectors, uint8_t *tracks);
+  bool n0sSendBlocks();
+  bool n0sTransferFile(uint8_t track, uint8_t sector, uint8_t offset, bool write);
+  bool runN0SD0SIfflLoader(uint8_t param);
+#endif
+
+#if defined(IEC_FP_NECIFFL) && defined(IEC_IMPL_SOFTLOAD)
+  bool necWaitATN();
+  bool transmitNecIfflByte(uint8_t value);
+  bool necReadTable(uint8_t sector, uint8_t file, uint8_t &first, uint8_t &next);
+  bool necSendFile(uint8_t file);
+  bool necHoldBusy(uint32_t us);
+  bool runNecIfflLoader(uint8_t param);
+#endif
+
+#if defined(IEC_FP_BKSLOAD) && defined(IEC_IMPL_SOFTLOAD)
+  bool bksWaitATN(bool state);
+  bool receiveBksByte(uint8_t &data);
+  bool transmitBksBlock(const uint8_t *gcr);
+  bool bksSendSector();
+  bool bksSendTrack(uint8_t track);
+  bool runBksLoader();
 #endif
 
 #if defined(IEC_FP_GIJOE) && defined(IEC_IMPL_SOFTLOAD)

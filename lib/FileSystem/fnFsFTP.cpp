@@ -5,9 +5,6 @@
 
 #include "../../include/debug.h"
 
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
-
 #include "fnSystem.h"
 #include "fnFileCache.h"
 #include "utils.h"
@@ -211,6 +208,12 @@ FileHandler *FileSystemFTP::filehandler_open(const char *path, const char *mode)
             delete wh;
             return nullptr;
         }
+
+        // The server has emptied the old file, so what was kept of it is out of date
+        FileCache::discard(_url->mRawUrl.c_str(), path);
+#ifndef DISABLE_DIRCACHE
+        _dircache.clear();
+#endif
         return wh;
     }
 
@@ -300,58 +303,34 @@ FileHandler *FileSystemFTP::cache_file(const char *path, const char *mode)
         Debug_printf("FileSystemFTP::cache_file - copy buffer reduced to %u bytes\n", (unsigned)blk_size);
 
     Debug_println("Retrieving file data");
-    while ( !cancel )
+    while (!cancel && _ftp->wait_for_data().is_success())
     {
         available = _ftp->data_available();
-
-        if (available == 0)
+        while (available > 0)
         {
-            // The server can finish while received data is still waiting to be
-            // read, so the transfer is done only when no data is left.
-            if (!_ftp->data_connected()) // done
-                break;
-
-            // No bytes in TCP receive buffer right now, but the data connection
-            // is still open — the server is still sending.  Busy-wait on the
-            // data_connected() check above rather than exiting early.  Without
-            // this, large files that span multiple TCP segments get truncated
-            // when the receive window empties between bursts.
-            vTaskDelay(1);
-            continue;
-        }
-        else if (available > 0)
-        {
-            while (available > 0)
+            // Read FTP data
+            int to_read = available > (int)blk_size ? (int)blk_size : available;
+            if (_ftp->read_file(buf, to_read))
             {
-                // Read FTP data
-                int to_read = available > (int)blk_size ? (int)blk_size : available;
-                if (_ftp->read_file(buf, to_read))
-                {
-                    //Debug_println("FileSystemFTP::cache_file - FTP read failed");
-                    cancel = true;
-                    break;
-                }
-                // Write cache file
-                int written = FileCache::write(fc, buf, to_read);
-                filesize -= written;
-                if (written < to_read)
-                {
-                    //Debug_printf("FileSystemFTP::cache_file - Cache write failed\n");
-                    cancel = true;
-                    break;
-                }
-                // Next chunk
-                available = _ftp->data_available();
-            }
-
-            if (filesize == 0)
+                //Debug_println("FileSystemFTP::cache_file - FTP read failed");
+                cancel = true;
                 break;
+            }
+            // Write cache file
+            int written = FileCache::write(fc, buf, to_read);
+            filesize -= written;
+            if (written < to_read)
+            {
+                //Debug_printf("FileSystemFTP::cache_file - Cache write failed\n");
+                cancel = true;
+                break;
+            }
+            // Next chunk
+            available = _ftp->data_available();
         }
-        else if (available < 0)
-        {
-            //Debug_println("FileSystemFTP::cache_file - something went wrong");
-            cancel = true;
-        }
+
+        if (filesize == 0)
+            break;
     }
 
     // Don't keep part of a file as if it were all of it

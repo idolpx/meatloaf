@@ -86,7 +86,7 @@ public:
         uint32_t write(uint32_t offset, const uint8_t* buf, uint32_t count);
 
         // Load data from any MStream into backing store.
-        // For SD-backed files: fileSize=0 streams until EOF.
+        // fileSize=0 streams until EOF. False, with nothing kept, when the data ends early.
         bool loadFromStream(MStream* stream, uint32_t fileSize = 0);
 
         // Create an SD-backed CachedFile at the given SD path.
@@ -614,6 +614,18 @@ public:
         lock();
         disposeByKey(key);
         unlock();
+    }
+
+    // Take a session out of the repo; the caller disconnects it. False when it is no longer
+    // there, also when another session has its key by now.
+    static bool remove(const std::shared_ptr<MSession>& session)
+    {
+        lock();
+        auto entry = session_repo.find(session->getKey());
+        bool found = entry != session_repo.end() && entry->second == session;
+        if (found) session_repo.erase(entry);
+        unlock();
+        return found;
     }
 
     // Dispose of a session now instead of at the next service() passes, unless somebody else has or

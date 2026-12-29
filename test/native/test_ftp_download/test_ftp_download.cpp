@@ -87,6 +87,7 @@ FileHandler *FileCache::reopen(fc_handle *fc, const char *)
     return new MemoryFile(cached);
 }
 void FileCache::remove(fc_handle *fc) { delete fc; }
+void FileCache::discard(const char *, const char *) {}
 
 // ---------------------------------------------------------------- the server
 
@@ -284,6 +285,20 @@ void test_upload_without_passive_mode()
     TEST_ASSERT_EQUAL_STRING("data", stored.c_str());
 }
 
+void test_listener_on_port_0_gets_a_free_port_each_time()
+{
+    fnTcpServer first, second;
+    TEST_ASSERT_EQUAL(1, first.begin(0));
+    uint16_t first_port = first.port();
+    TEST_ASSERT_NOT_EQUAL(80, first_port); // the constructor's default
+    TEST_ASSERT_EQUAL(1, second.begin(0));
+    second.stop();
+
+    first.stop();
+    TEST_ASSERT_EQUAL(1, second.begin(first_port));
+    TEST_ASSERT_EQUAL(1, first.begin(0));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -294,5 +309,6 @@ int main(int, char **)
     RUN_TEST(test_reply_after_the_data_connection_closed);
     RUN_TEST(test_download_without_passive_mode);
     RUN_TEST(test_upload_without_passive_mode);
+    RUN_TEST(test_listener_on_port_0_gets_a_free_port_each_time);
     return UNITY_END();
 }

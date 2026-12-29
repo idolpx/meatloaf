@@ -147,11 +147,17 @@ namespace WebDav
         bool sendRaw(const char *buf, size_t len)
         {
             sent = true;
+            // After a gap the client would take what follows for something else
+            if (failed)
+                return false;
             while (len > 0)
             {
                 int n = httpd_send(req, buf, len);
                 if (n <= 0)
+                {
+                    failed = true;
                     return false;
+                }
                 buf += n;
                 len -= (size_t)n;
             }
@@ -201,8 +207,13 @@ namespace WebDav
         // must not send a status of its own.
         bool wasSent() const { return sent; }
 
+        // True once a send has failed. Only closing the connection tells the
+        // client that the response is not complete.
+        bool sendFailed() const { return failed; }
+
 private:
         bool sent = false;
+        bool failed = false;
         bool headersSent = false;
         int statusCode = 200;
         void writeHeader(const char *header, const char *value)

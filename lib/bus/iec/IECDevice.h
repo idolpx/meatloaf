@@ -172,6 +172,15 @@ class IECDevice
   // between two readers -- a loader samples it once and waits for a different
   // value.
   virtual uint32_t mediaGeneration() { return 0; }
+
+  // First block of the last file opened for reading in a disk image, that a
+  // 1541 keeps in $18/$19: a loader can open a file by its name and then have
+  // the drive code follow the links by itself. False if there is none.
+  virtual bool lastFileStart(uint8_t &track, uint8_t &sector) { return false; }
+
+  // What the computer wrote with M-W, for a loader that uploads tables too.
+  virtual bool readDriveRAM(uint16_t address, uint8_t *buffer, uint16_t len) { return false; }
+
 #if defined(IEC_FP_KRILL)
   // Krill's drvchkme M-E program flips drive RAM $0300 and reads it back
   // with M-R; emulate that RAM change without running 6502 code.

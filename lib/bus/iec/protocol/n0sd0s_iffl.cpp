@@ -1,0 +1,379 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2020 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+// -----------------------------------------------------------------------------
+//
+// N0SDOS IFFL ("N0SD0S V1.4"): a game with all of its files in one, that asks
+// the drive for one of them by its number. Written from a disassembly of both
+// halves of the loader, 1541 version. sd2iec forks have another, older version
+// of the drive code, that is not compatible with this one.
+//
+// There are two uploads. The scanner (M-E $0581) follows the links of the last
+// file opened, to turn the block number where each file starts into a track and
+// sector. It is not recognized here: it does nothing and the computer goes on.
+// Its tables are still in the drive RAM when the loader starts, so the work is
+// done then:
+//   $0400  block number, low      128 entries each
+//   $0480  block number, high
+//   $0780  offset in the block, without the two bytes of the link
+//
+// Then the loader (M-E $075A) waits for the computer:
+//   - the computer pulls DATA, the drive answers with CLK, both are released
+//   - the computer sends the number of a file, with bit 7 set to write it
+//   - the drive sends the position in its block of the first byte of data, the
+//     size (low, high, as a counter that goes up to 0) and the data
+//   - to write, the drive sends only the first two bytes of data, and the
+//     computer sends all the others
+//
+// A byte from the computer is fully handshaked: bit 7 first, CLK low is a 1 and
+// DATA low is a 0, acknowledged on the other line. A byte to the computer is
+// timed: the drive holds CLK until it is ready, the computer pulls DATA for 8
+// us and reads two bits at a time, CLK first, 14, 22, 30 and 38 us after that
+// edge. Bit 0 is the first, a released line is a 1.
+//
+// The times of the pairs were measured on a PAL C64 with test/hardware/
+// iffltest, which runs the drive code and the receive routine of Sky Shark:
+// with the pairs at 9, 17, 25 and 33 us from the edge, as seen by us, no byte
+// was wrong from 3 us earlier to 3 us later, and none in more than 7 MB with
+// the times as they are. The test moves them for one session: it writes "TIM"
+// and a shift in us (-8 to 8) at $07FC of the drive RAM, after the tables.
+//
+// With M-E $0165 the drive first sends all the blocks of the file, links
+// included, then goes on as above. It is used with a RAM expansion.
+// -----------------------------------------------------------------------------
+
+#include "../IECBusHandlerInternal.h"
+
+#if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+#include "../../../../include/debug.h"
+
+#define N0S_FILES         128
+#define N0S_TABLE_SECTOR  0x0400   // block number, low
+#define N0S_TABLE_TRACK   0x0480   // block number, high
+#define N0S_TABLE_OFFSET  0x0780
+
+#define N0S_SETTLE_TIME   2        // us, for a line that was just released
+
+// us from the edge of DATA. At 13, 21, 29 and 37 the computer read the next
+// pair, at 5, 13, 21 and 29 the one before
+#define N0S_PAIR1_TIME    9
+#define N0S_PAIR2_TIME    17
+#define N0S_PAIR3_TIME    25
+#define N0S_PAIR4_TIME    33
+#define N0S_DONE_TIME     42
+
+#define N0S_SHIFT_ADDR    0x07FC   // "TIM" and a shift, from test/hardware/iffltest
+static int8_t s_n0sShift;
+
+
+// Wait for DATA. False if the computer pulls ATN or was reset
+bool RAMFUNC(IECBusHandler::n0sWaitDATA)(bool state)
+{
+  timer_init();
+  timer_reset();
+  timer_start();
+
+  while( readPinDATA()!=state )
+    {
+      if( !readPinATN() || !isResetPinIdle() ) return false;
+#ifdef ESP_PLATFORM
+      if( !haveInterrupts && !timer_less_than(IWDT_FEED_TIME) )
+        { interrupts(); noInterrupts(); timer_reset(); }
+#endif
+    }
+
+  return true;
+}
+
+
+// Leaves both lines released
+bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
+{
+  uint8_t value = 0;
+
+  timer_init();
+  timer_reset();
+  timer_start();
+
+  for(uint8_t i=0; i<8; i++)
+    {
+      // the line that goes low carries the bit
+      bool clk, dat;
+      while( true )
+        {
+          clk = readPinCLK();
+          dat = readPinDATA();
+          if( !clk || !dat ) break;
+          if( !readPinATN() || !isResetPinIdle() ) return false;
+#ifdef ESP_PLATFORM
+          if( !timer_less_than(IWDT_FEED_TIME) )
+            { interrupts(); noInterrupts(); timer_reset(); }
+#endif
+        }
+
+      value <<= 1;
+      if( !clk ) value |= 1;
+
+      // acknowledge on the other line until the computer releases its own. The
+      // next bit can come 23 us after that
+      if( clk ) writePinCLK(LOW); else writePinDATA(LOW);
+      while( clk ? !readPinDATA() : !readPinCLK() )
+        if( !readPinATN() || !isResetPinIdle() ) return false;
+
+      writePinCLK(HIGH);
+      writePinDATA(HIGH);
+      delayMicrosecondsISafe(N0S_SETTLE_TIME);
+    }
+
+  data = value;
+  return true;
+}
+
+
+// Leaves CLK low, that is busy
+bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value)
+{
+  timer_init();
+  timer_reset();
+  timer_start();
+
+  noInterrupts();
+  writePinDATA(HIGH);
+  writePinCLK(HIGH);
+
+  while( readPinDATA() )
+    {
+      if( !readPinATN() || !isResetPinIdle() ) { interrupts(); return false; }
+#ifdef ESP_PLATFORM
+      if( !timer_less_than(IWDT_FEED_TIME) )
+        {
+          // DATA is low for 8 us only: an interrupt could hide it. Say busy
+          // first, then look if the computer had already seen CLK released: it
+          // can wait for the end of a raster line before it pulls DATA
+          writePinCLK(LOW);
+          timer_reset();
+          bool idle = true;
+          while( idle && timer_less_than(200) ) idle = readPinDATA();
+          if( !idle ) break;
+
+          interrupts();
+          noInterrupts();
+          timer_reset();
+          writePinCLK(HIGH);
+        }
+#endif
+    }
+
+  // each pair in the middle of the time the computer can read it
+  timer_reset();
+  timer_wait_until(N0S_PAIR1_TIME + s_n0sShift);
+  writePinCLK (value & 0x01);
+  writePinDATA(value & 0x02);
+
+  timer_wait_until(N0S_PAIR2_TIME + s_n0sShift);
+  writePinCLK (value & 0x04);
+  writePinDATA(value & 0x08);
+
+  timer_wait_until(N0S_PAIR3_TIME + s_n0sShift);
+  writePinCLK (value & 0x10);
+  writePinDATA(value & 0x20);
+
+  timer_wait_until(N0S_PAIR4_TIME + s_n0sShift);
+  writePinCLK (value & 0x40);
+  writePinDATA(value & 0x80);
+
+  timer_wait_until(N0S_DONE_TIME + s_n0sShift);
+  writePinCLK(LOW);
+  writePinDATA(HIGH);
+  interrupts();
+
+  return true;
+}
+
+
+// Turn the block numbers into tracks and sectors, in place
+bool IECBusHandler::n0sScanFile(uint8_t *sectors, uint8_t *tracks)
+{
+  uint8_t track, sector;
+  if( !m_currentDevice->lastFileStart(track, sector) ) return false;
+
+  uint8_t file = 0;
+  for(uint16_t block=0; track!=0 && file<N0S_FILES; block++)
+    {
+      // more than a file can start in a block. The unused entries are 0
+      while( file<N0S_FILES && block>=(sectors[file] | (tracks[file]<<8)) )
+        {
+          sectors[file] = sector;
+          tracks[file]  = track;
+          file++;
+        }
+
+      // a loop in the links would never end
+      if( block==0xFFFF || !isResetPinIdle() ) return false;
+      if( file<N0S_FILES && !m_currentDevice->epyxReadSector(track, sector, m_buffer) ) return false;
+      track  = m_buffer[0];
+      sector = m_buffer[1];
+    }
+
+  // these do not exist
+  while( file<N0S_FILES ) tracks[file++] = 0;
+
+  return true;
+}
+
+
+// All the blocks of the file, with their links
+bool IECBusHandler::n0sSendBlocks()
+{
+  uint8_t track, sector;
+  if( !m_currentDevice->lastFileStart(track, sector) ) return false;
+
+  while( track!=0 )
+    {
+      if( !m_currentDevice->epyxReadSector(track, sector, m_buffer) ) return false;
+      for(uint16_t i=0; i<256; i++)
+        if( !transmitN0SIfflByte(m_buffer[i]) ) return false;
+      track  = m_buffer[0];
+      sector = m_buffer[1];
+    }
+
+  return true;
+}
+
+
+// Send, or receive, one of the files in the file
+bool IECBusHandler::n0sTransferFile(uint8_t track, uint8_t sector, uint8_t offset, bool write)
+{
+  if( track==0 || !m_currentDevice->epyxReadSector(track, sector, m_buffer) ) return false;
+
+  // the data comes after the size, that can be split between two blocks
+  uint16_t pos = offset + 4;
+  if( pos>255 ) pos = pos - 256 + 2;
+  if( !transmitN0SIfflByte((uint8_t) pos) ) return false;
+
+  pos = offset + 2;
+  uint16_t counter = 0;
+  bool receiving = false, last = false;
+
+  for(uint8_t n=0; !last; )
+    {
+      if( pos>255 )
+        {
+          if( receiving ) m_currentDevice->epyxWriteSector(track, sector, m_buffer);
+          track  = m_buffer[0];
+          sector = m_buffer[1];
+          if( track==0 ) return true;
+          if( !m_currentDevice->epyxReadSector(track, sector, m_buffer) ) return false;
+          pos = 2;
+        }
+
+      if( receiving )
+        {
+          noInterrupts();
+          bool ok = receiveN0SIfflByte(m_buffer[pos]);
+          interrupts();
+          if( !ok ) return false;
+        }
+      else if( !transmitN0SIfflByte(m_buffer[pos]) )
+        return false;
+
+      if( n==0 )      counter = m_buffer[pos];
+      else if( n==1 ) counter |= m_buffer[pos]<<8;
+      else            last = ++counter==0;
+      if( n<4 ) n++;
+
+      pos++;
+
+      if( write && n==4 && !receiving && !last )
+        {
+          receiving = true;
+          writePinCLK(HIGH);
+          writePinDATA(HIGH);
+          delayMicrosecondsISafe(N0S_SETTLE_TIME);
+        }
+    }
+
+  // a read-only image just does not keep it
+  if( receiving ) m_currentDevice->epyxWriteSector(track, sector, m_buffer);
+
+  return true;
+}
+
+
+bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
+{
+  uint8_t sectors[N0S_FILES], tracks[N0S_FILES], offsets[N0S_FILES];
+
+  bool atnInterruptWasEnabled = isATNInterruptEnabled();
+  setATNInterruptEnabled(false);
+
+  // The computer can already be waiting. For the first command it pulls DATA
+  // and CLK low is the answer, so it must not be low before we are ready. For
+  // the blocks of the file instead CLK released means that a byte is ready
+  writePinCLK(param==1 ? LOW : HIGH);
+  writePinDATA(HIGH);
+
+  bool ok = m_currentDevice->readDriveRAM(N0S_TABLE_SECTOR, sectors, N0S_FILES) &&
+            m_currentDevice->readDriveRAM(N0S_TABLE_TRACK,  tracks,  N0S_FILES) &&
+            m_currentDevice->readDriveRAM(N0S_TABLE_OFFSET, offsets, N0S_FILES) &&
+            n0sScanFile(sectors, tracks);
+
+  // times moved by test/hardware/iffltest, for this session only
+  uint8_t tim[4];
+  s_n0sShift = 0;
+  if( ok && m_currentDevice->readDriveRAM(N0S_SHIFT_ADDR, tim, 4) &&
+      tim[0]=='T' && tim[1]=='I' && tim[2]=='M' &&
+      (int8_t) tim[3]>=-8 && (int8_t) tim[3]<=8 )
+    {
+      s_n0sShift = (int8_t) tim[3];
+      Debug_printv("n0sd0s iffl: test, times moved by %d us", s_n0sShift);
+    }
+
+  if( ok && param==1 ) ok = n0sSendBlocks();
+
+  // until the computer pulls ATN to talk to the drive
+  while( ok )
+    {
+      writePinCLK(HIGH);
+      writePinDATA(HIGH);
+      delayMicrosecondsISafe(N0S_SETTLE_TIME);
+      if( !n0sWaitDATA(LOW) ) break;
+
+      uint8_t cmd = 0;
+      noInterrupts();
+      writePinCLK(LOW);
+      ok = n0sWaitDATA(HIGH);
+      writePinCLK(HIGH);
+      delayMicrosecondsISafe(N0S_SETTLE_TIME);
+      ok = ok && receiveN0SIfflByte(cmd);
+      writePinCLK(LOW);      // busy
+      interrupts();
+
+      uint8_t file = cmd & 0x7F;
+      ok = ok && n0sTransferFile(tracks[file], sectors[file], offsets[file], (cmd & 0x80)!=0);
+    }
+
+  writePinCLK(HIGH);
+  writePinDATA(HIGH);
+  setATNInterruptEnabled(atnInterruptWasEnabled);
+
+  // check whether ATN was asserted while we held the bus
+  if( !readPinATN() ) atnRequest();
+
+  return true;
+}
+
+#endif

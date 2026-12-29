@@ -366,6 +366,7 @@ public:
     // selected - the storage reads through this stream's container.
     uint8_t relRecordLength() override;
     std::unique_ptr<RELStorage> relStorage() override;
+    bool startBlock(uint8_t& track, uint8_t& sector) override;
     // Create a new, empty REL entry 'path' (vdrive_rel_open_new): type $84,
     // no blocks yet - the first write grows it. nullptr if the name exists,
     // the record length is not 1-254, the directory is full, or this stream is
@@ -512,7 +513,7 @@ public:
 
     uint8_t next_track = 0;
     uint8_t next_sector = 0;
-    uint8_t sector_offset = 0;
+    uint16_t sector_offset = 0;     // 256 after a whole block
 
 protected:
 

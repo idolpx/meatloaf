@@ -13,6 +13,7 @@
 #include <sys/select.h>
 #include <esp_tls.h>
 #include <esp_crt_bundle.h>
+#include <mbedtls/ssl.h>
 #endif
 
 #include "../../include/debug.h"
@@ -682,6 +683,12 @@ bool fnFtpControl::start_tls(const char *host, uint16_t port)
     // mode) needs it and esp-tls does not offer it.
     _local_ip = _plain.localIP();
 
+    // esp-tls sets no socket timeout on a socket it did not open itself, and
+    // cfg.timeout_ms is only looked at between reads, so without this a server
+    // that says nothing holds the handshake forever.
+    if (_plain.setTimeout(FTP_TIMEOUT / 1000) < 0)
+        Debug_printf("fnFtpControl::start_tls() - could not set the handshake timeout.\r\n");
+
     int sockfd = _plain.detach();
     if (sockfd < 0)
     {
@@ -755,6 +762,14 @@ void fnFtpControl::stop()
 #ifdef ESP_PLATFORM
     if (_tls != nullptr)
     {
+        // esp-tls does not say goodbye by itself, and without that a server
+        // can take the end of an upload for a broken off one.
+        if (_tls_connected)
+        {
+            void *ssl = esp_tls_get_ssl_context(static_cast<esp_tls_t *>(_tls));
+            if (mbedtls_ssl_close_notify(static_cast<mbedtls_ssl_context *>(ssl)) != 0)
+                Debug_printf("fnFtpControl::stop() - could not send the TLS close.\r\n");
+        }
         esp_tls_conn_destroy((esp_tls_t *)_tls); // closes _fd
         _tls = nullptr;
     }
@@ -929,6 +944,13 @@ void fnFtpControl::adopt(const fnTcpClient &client)
     _plain = client;
 }
 
+#ifndef ESP_PLATFORM
+void fnFtpControl::limit_send_queue(int bytes)
+{
+    _plain.setSocketOption(SO_SNDBUF, reinterpret_cast<char *>(&bytes), sizeof(bytes));
+}
+#endif
+
 in_addr_t fnFtpControl::localIP() const
 {
     if (_tls != nullptr)
@@ -998,7 +1020,36 @@ bool fnFTP::start_data_tls()
     if (!_data_protected)
         return false;
     Debug_printf("fnFTP::start_data_tls() - securing data connection.\r\n");
-    return data->start_tls(hostname.c_str(), control_port);
+    if (!data->start_tls(hostname.c_str(), control_port))
+        return false;
+
+    // The server still answers for this transfer. Left unread, that would be
+    // taken for the reply to the next command.
+    data->stop();
+    if (!parse_response())
+        _statusCode = 425; // the server did not notice
+    return true;
+}
+
+error_is_true fnFTP::request_data_tls()
+{
+    if (!control->is_tls())
+        RETURN_SUCCESS_AS_FALSE();
+
+    // RFC 4217: PBSZ must precede PROT, and is always 0 for stream mode.
+    // Protecting the data channel costs a SECOND TLS session for the duration
+    // of each transfer, which a board without PSRAM will likely not have the
+    // internal heap for; there the handshake fails and the transfer reports an
+    // error.
+    PBSZ();
+    parse_response(); // advisory
+    PROT('P');
+    _data_protected = (!parse_response() && is_positive_completion_reply());
+    Debug_printf("Data connections will be %s.\r\n",
+                 _data_protected ? "TLS-protected" : "plaintext");
+
+    // An ftp:// URL never promised TLS, so data may stay in the clear there.
+    RETURN_ERROR_IF(!_data_protected && _tls_requested);
 }
 
 bool fnFTP::do_login(bool use_tls)
@@ -1060,22 +1111,11 @@ bool fnFTP::do_login(bool use_tls)
             return true;
     }
 
-    if (control->is_tls())
+    if (request_data_tls().is_error())
     {
-        // RFC 4217: PBSZ must precede PROT, and is always 0 for stream mode.
-        // Ask for protected data connections. A server that keeps data in the
-        // clear refuses this, and clear is the default when no PROT is in
-        // force, so a refusal needs no follow-up - it just leaves
-        // _data_protected false. Protecting the data channel costs a SECOND
-        // TLS session for the duration of each transfer, which a board without
-        // PSRAM will likely not have the internal heap for; there the
-        // handshake fails and the transfer reports an error.
-        PBSZ();
-        parse_response(); // advisory
-        PROT('P');
-        _data_protected = (!parse_response() && is_positive_completion_reply());
-        Debug_printf("Data connections will be %s.\r\n",
-                     _data_protected ? "TLS-protected" : "plaintext");
+        Debug_printf("Server refuses TLS for data. Response was: %s\r\n", controlResponse.c_str());
+        control->stop();
+        return true;
     }
 
     Debug_printf("Sending USER.\r\n");
@@ -1272,9 +1312,14 @@ bool fnFTP::open_file(string path, bool stor, unsigned long offset)
         if (start_data_tls())
         {
             Debug_printf("fnFTP::open_file(%s, %s) - data channel TLS failed.\r\n", path.c_str(), stor ? "STOR" : "RETR");
-            data->stop();
             return true;
         }
+#ifndef ESP_PLATFORM
+        // A PC queues megabytes, which a slow link cannot send while close()
+        // waits for the server's reply. The boards queue far less.
+        if (stor)
+            data->limit_send_queue(65536);
+#endif
         _stor = stor;
         _expect_control_response = !stor;
         Debug_printf("Server began transfer.\r\n");
@@ -1346,7 +1391,6 @@ bool fnFTP::open_directory(string path, string pattern)
     if (start_data_tls())
     {
         Debug_printf("fnFTP::open_directory(%s%s) - data channel TLS failed.\r\n", path.c_str(), pattern.c_str());
-        data->stop();
         return true;
     }
 
@@ -1562,10 +1606,31 @@ void fnFTP::end_transfer()
         _expect_control_response = false;
         if (parse_response())
             Debug_printf("fnFTP::end_transfer() - timed out waiting for 226.\r\n");
+        // A reply that still comes would pass for the one to the next command
+        if (_statusCode == 421)
+            control->stop();
     }
 
     _stor = false;
     control->flush();
+}
+
+success_is_true fnFTP::wait_for_data()
+{
+    for (int waited = 0; data->available() == 0; waited += FTP_DATA_POLL_MS)
+    {
+        // The end of the transfer can show up together with its last data
+        if (!data_connected() && data->available() == 0)
+            RETURN_ERROR_AS_FALSE();
+        if (waited >= FTP_TIMEOUT)
+        {
+            Debug_printf("fnFTP::wait_for_data() - the server stopped sending\r\n");
+            _statusCode = 421; // service not available
+            RETURN_ERROR_AS_FALSE();
+        }
+        fnSystem.delay(FTP_DATA_POLL_MS);
+    }
+    RETURN_SUCCESS_AS_TRUE();
 }
 
 bool fnFTP::data_connected()

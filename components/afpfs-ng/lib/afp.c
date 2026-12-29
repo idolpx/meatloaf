@@ -242,6 +242,37 @@ void afp_server_loop_clear(void)
 	afp_server_list_unlock();
 }
 
+/* An attention handler has its own thread.  afp_server_remove() waits for it as
+ * well, so the handler must not remove its server. */
+void afp_server_attention_begin(struct afp_server * server)
+{
+	afp_server_list_lock();
+	server->attention_handlers++;
+	afp_server_list_unlock();
+}
+
+void afp_server_attention_end(struct afp_server * server)
+{
+	afp_server_list_lock();
+	server->attention_handlers--;
+	pthread_cond_broadcast(&server_loop_cond);
+	afp_server_list_unlock();
+}
+
+static void wake_requests(struct afp_server * server)
+{
+	struct dsi_request * request;
+
+	pthread_mutex_lock(&server->request_queue_mutex);
+	for (request=server->command_requests;request;request=request->next) {
+		pthread_mutex_lock(&request->waiting_mutex);
+		request->done_waiting=1;
+		pthread_cond_signal(&request->waiting_cond);
+		pthread_mutex_unlock(&request->waiting_mutex);
+	}
+	pthread_mutex_unlock(&server->request_queue_mutex);
+}
+
 int server_still_valid(struct afp_server * server)
 {
 	struct afp_server * s;
@@ -254,11 +285,32 @@ int server_still_valid(struct afp_server * server)
 	return valid;
 }
 
+/* A later server can get the address of a freed one, so the pointer alone does
+ * not tell them apart. */
+enum afp_session_state afp_server_session_state(struct afp_server * server,
+	unsigned int connection_id)
+{
+	struct afp_server * listed;
+	enum afp_session_state state=AFP_SESSION_ENDED;
+
+	afp_server_list_lock();
+	for (listed=server_base;listed;listed=listed->next)
+		if (listed==server) break;
+	if (listed && (listed->connection_id==connection_id) &&
+		!listed->closed_by_peer)
+		state=(listed->connect_state==SERVER_STATE_CONNECTED) ?
+			AFP_SESSION_OPEN : AFP_SESSION_DROPPED;
+	afp_server_list_unlock();
+	return state;
+}
+
 static void add_server(struct afp_server *newserver)
 {
+	static unsigned int last_connection_id;
 	struct afp_server * s;
 
 	afp_server_list_lock();
+	newserver->connection_id=++last_connection_id;
 	/* A reconnect comes through here with a server that is already listed. */
 	for (s=server_base;s;s=s->next)
 		if (s==newserver) break;
@@ -398,53 +450,60 @@ int afp_unmount_volume(struct afp_volume * volume)
 }
 
 
-/* The server ended the session.  This runs on the event-loop thread, which
- * afp_server_remove() waits for and which nothing can reply to, so volumes
- * are dropped without talking to the server and the server itself is left
- * for afp_server_reap_closed(). */
+/* Runs on the event loop, so it must not wait for the server.  The files stay
+ * allocated because their owners may still be using them. */
 void afp_server_closed_by_peer(struct afp_server * server)
 {
 	struct afp_volume * volume;
-	struct afp_file_info * fork, * next;
-	int i;
+	int idx;
 
-	for (i=0;i<server->num_volumes;i++) {
-		volume=&server->volumes[i];
+	for (idx=0;idx<server->num_volumes;idx++) {
+		volume=&server->volumes[idx];
 		if (volume->mounted!=AFP_VOLUME_MOUNTED) continue;
-		volume->mounted=AFP_VOLUME_UNMOUNTING;
-
-		free_entire_did_cache(volume);
-		pthread_mutex_lock(&volume->open_forks_mutex);
-		for (fork=volume->open_forks;fork;fork=next) {
-			next=fork->largelist_next;
-			free(fork);
-		}
-		volume->open_forks=NULL;
-		pthread_mutex_unlock(&volume->open_forks_mutex);
 		volume->dtrefnum=0;
-
+		volume->mounted=AFP_VOLUME_UNMOUNTED;
 		if (libafpclient->unmount_volume)
 			libafpclient->unmount_volume(volume);
-		volume->mounted=AFP_VOLUME_UNMOUNTED;
 	}
+	/* A login still in progress is removed by its caller. */
+	if (server->logged_in) server->closed_by_peer=1;
 	server->logged_in=0;
-	server->closed_by_peer=1;
 }
 
-/* Frees servers whose session the server ended, once nothing is waiting on
- * them.  Must not be called from the event-loop thread. */
+static void free_volume_contents(struct afp_volume * volume)
+{
+	struct afp_file_info * fork, * next;
+
+	free_entire_did_cache(volume);
+	for (fork=volume->open_forks;fork;fork=next) {
+		next=fork->largelist_next;
+		free(fork);
+	}
+	volume->open_forks=NULL;
+}
+
+/* Frees the servers that ended their session.  Not for the event loop:
+ * afp_server_remove() waits for it. */
 void afp_server_reap_closed(void)
 {
-	struct afp_server * s;
+	struct afp_server * server;
+	int idx;
 
 	for (;;) {
 		afp_server_list_lock();
-		for (s=server_base;s;s=s->next)
-			if (s->closed_by_peer && (s->command_requests==NULL))
+		for (server=server_base;server;server=server->next)
+			if (server->closed_by_peer &&
+				(server->connect_state==SERVER_STATE_DISCONNECTED) &&
+				(server->command_requests==NULL))
 				break;
+		/* Claimed, so that no other thread frees it as well. */
+		if (server) server->closed_by_peer=0;
 		afp_server_list_unlock();
-		if (s==NULL) return;
-		if (afp_server_remove(s)!=0) return;
+		if (server==NULL) return;
+
+		for (idx=0;idx<server->num_volumes;idx++)
+			free_volume_contents(&server->volumes[idx]);
+		afp_server_remove(server);
 	}
 }
 
@@ -510,8 +569,10 @@ int afp_server_remove(struct afp_server *s)
 	 * shutdown() is what makes that bounded: the loop may be parked in a
 	 * blocking read() on a server that went quiet, and shutting the socket
 	 * down forces that read() to return so the loop can let go. */
-	while (server_in_loop==s) {
-		if (s->fd>=0) shutdown(s->fd,SHUT_RDWR);
+	s->being_removed=1;
+	while (server_in_loop==s || s->attention_handlers) {
+		if (server_in_loop==s && s->fd>=0) shutdown(s->fd,SHUT_RDWR);
+		wake_requests(s);
 		pthread_cond_wait(&server_loop_cond,&server_list_mutex);
 	}
 
@@ -811,7 +872,12 @@ int afp_server_reconnect(struct afp_server * s, char * mesg,
 
         dsi_opensession(s);
 
-	if(afp_server_login(s,mesg,l,max)) return 1;
+	if(afp_server_login(s,mesg,l,max)) {
+		/* Connected without a login, it must not be shared. */
+		afp_server_closed_by_peer(s);
+		loop_disconnect(s);
+		return 1;
+	}
 
          for (i=0;i<s->num_volumes;i++) {
                 v=&s->volumes[i];
