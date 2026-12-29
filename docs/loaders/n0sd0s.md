@@ -1,13 +1,13 @@
 # N0SD0S (formerly N0SDOS) file loader
 
-**Status:** Work is on branch `fix/n0sdos-loader`, rebased onto `main` at `9ae1ecae` (PR #113). Four commits: `c715f6a2`, `24d99666`, `1d2cdf1f`, `6f11b7e7`. Merged into combined branch `fix/all-protocols` (2026-12-25). Tested with real games through a C64 Ultimate debug stream; the latest CLK-low fix (`6f11b7e7`) was written on 2026-12-24 and has **not** been flashed or retested yet. Full issue history is below so this work can resume later.
+**Status:** Work is on combined branch `fix/all-protocols` (merged from `fix/n0sdos-loader` on 2026-12-25). Four commits: `29342935`, `28f87afe`, `e110bc96`, `fbc97834`. Tested with real games through a C64 Ultimate debug stream; the latest CLK-low fix (`fbc97834`) was written on 2026-12-24 and has **not** been flashed or retested yet. Full issue history is below so this work can resume later.
 
 | | |
 |---|---|
 | **Family** | Software session loader (file request / block stream, F128/N0SD0S) |
 | **Family / variant ids** | `IEC_FP_N0SD0S` = 19 (`lib/bus/iec/IECConfig.h`), `IEC_FLV_N0SD0S_FILEREAD` = 26 (`lib/bus/iec/fastload.h`) |
-| **Source** | `lib/bus/iec/protocol/n0sd0s.cpp` on the branch (renamed from `n0sdos.cpp`; `main` still has the old `n0sdos.cpp`). IFFL helpers in `lib/device/iec/drive.cpp` (`n0sd0sFileOffset()` and container capture on open). Detection rows in `lib/bus/iec/fastload.cpp`. |
-| **Branch** | `fix/n0sdos-loader` (4 commits on top of `main` `9ae1ecae`) |
+| **Source** | `lib/bus/iec/protocol/n0sd0s.cpp` (renamed from `n0sdos.cpp`; `main` still has the old `n0sdos.cpp`). IFFL helpers in `lib/device/iec/drive.cpp` (`n0sd0sFileOffset()` and container capture on open). Detection rows in `lib/bus/iec/fastload.cpp`. |
+| **Branch** | `fix/all-protocols` (merged from `fix/n0sdos-loader`) |
 | **Test media** | `/sd/loaders/n0sd0s/`: at least `gngarcade.d64`, Robocop, Platoon, Defender of the Crown and other N0SD0S titles. Boot image used most: `gngarcade.d64` (Guns'n'Ghosts Arcade). |
 
 ## Detection
@@ -18,7 +18,7 @@
 | CRC | Variant | Comment in table |
 |---|---|---|
 | `0x327d` | `IEC_FLV_N0SD0S_FILEREAD` | CRC up to `0x65f` to avoid junk data |
-| `0x1a42` | `IEC_FLV_N0SD0S_FILEREAD` | N0SD0S F128 v1.8 (added by `c715f6a2`) |
+| `0x1a42` | `IEC_FLV_N0SD0S_FILEREAD` | N0SD0S F128 v1.8 (added by `29342935`) |
 | `0x6171` | `IEC_FLV_N0SD0S_FILEREAD` | N0SD0S v1.9 stage 2 |
 | `0xa371` | `IEC_FLV_N0SD0S_FILEREAD` | N0SD0S v1.3 stage 2 |
 | `0x731b` | `IEC_FLV_N0SD0S_FILEREAD` | N0SD0S v1.6W stage 2 |
@@ -32,7 +32,7 @@
 | `M-E` address | Comment |
 |---|---|
 | `0x041b` | base N0SD0S |
-| `0x06f2` | F128 v1.8 (added by `c715f6a2`) |
+| `0x06f2` | F128 v1.8 (added by `29342935`) |
 | `0x0581` | v1.6W stage 2 (Bruce Lee II) |
 | `0x0759` | v1.9 stage 2 |
 | `0x075a` | v1.3 / Grand Prix Circuit stage 2 |
@@ -55,9 +55,9 @@
   - empty file or exact multiple of 254: header `0x01`.
 - After the last byte of a file the computer stops reading and returns to its own loader. The drive must release the bus and wait for the next request; it must not send an end marker before the computer asks for another byte. `transmitN0SD0SByte(..., detectRequest=true)` implements the handshake: on a new request the computer holds DATA low for about 18 us; a receive start releases DATA after about 8.5 us. Sampling DATA at 9 us distinguishes the two so the request is not mistaken for the next header.
 - File open uses the normal device interface (`openN0SD0SFile()` sends the file name on channel 0 with LISTEN/UNLISTEN); reading uses `talk(0)` + `read(m_buffer, 254)`. Closing is done by the loader itself (`listen(0xE0)` / `unlisten()`) because N0SD0S never sends its own CLOSE.
-- **CLK must stay low during file open/close** (`6f11b7e7`): the C64 starts its next byte as soon as CLK rises, so CLK is only released inside `transmitN0SD0SByte()` after the file operation finishes. Otherwise the start pulse can arrive while the loader is busy and be missed.
+- **CLK must stay low during file open/close** (`fbc97834`): the C64 starts its next byte as soon as CLK rises, so CLK is only released inside `transmitN0SD0SByte()` after the file operation finishes. Otherwise the start pulse can arrive while the loader is busy and be missed.
 
-### IFFL containers (`1d2cdf1f`)
+### IFFL containers (`e110bc96`)
 
 Newer N0SD0S disks do not store `NN.GA` files. The intro opens one IFFL container by name, uploads a table of 24-bit file start offsets to drive RAM, and the same request byte indexes that table:
 
@@ -97,19 +97,19 @@ Defender uses a separate path selected by `address == 0x07A0` in `runN0SD0SLoade
 
 ## Commit history on `fix/n0sdos-loader`
 
-1. **`c715f6a2` — Fix N0SDOS F128 loader block transfer and request handshake** (2026-12-23)
+1. **`29342935` — Fix N0SDOS F128 loader block transfer and request handshake** (2026-12-23)
    - Added the F128 v1.8 CRC `0x1a42` and handler `0x06f2`.
    - Reworked the old loader into the block sender: full and partial blocks, no unsolicited EOF header, bus released after the last partial block.
    - Request bits are decoded only when exactly one line is low (ignores both-low states).
-2. **`24d99666` — Fix N0SDOS loader end-of-file and next-request handshake** (2026-12-23)
+2. **`28f87afe` — Fix N0SDOS loader end-of-file and next-request handshake** (2026-12-23)
    - Added the EOF/next-request handshake (`detectRequest`), including the 9 us DATA check that distinguishes a new request pulse from a receive start.
-3. **`1d2cdf1f` — add support for IFFL files, rename N0SDOS to N0SD0S** (2026-12-24)
+3. **`e110bc96` — add support for IFFL files, rename N0SDOS to N0SD0S** (2026-12-24)
    - Renamed the family to `IEC_FP_N0SD0S` / `IEC_FLV_N0SD0S_FILEREAD` and `n0sdos.cpp` -> `n0sd0s.cpp`.
    - Added the IFFL container path and drive-side `m_n0sd0sContainer` / `n0sd0sFileOffset()` table reader.
    - Added the new CRC and handler rows for the N0SD0S variants (table above), excluding `0x1802` from the CRC.
    - Added the Defender-specific LSB-first receive path, defender sender, sector walk table builder and START GAME chain path.
    - Updated `AGENTS.md`, `README.md` and the fastloader framework spec.
-4. **`6f11b7e7` — Hold N0SD0S CLK low during file open and close** (2026-12-24)
+4. **`fbc97834` — Hold N0SD0S CLK low during file open and close** (2026-12-24)
    - Holds CLK low while opening/closing files and releases it only inside `transmitN0SD0SByte()` just before waiting for the start pulse. **Not yet flashed or hardware-tested.**
 
 ## Hardware test history and issue analysis (save for resume)
@@ -124,12 +124,12 @@ Test environment: board at `192.168.1.102` (HTTP + TCP console port 23), C64 Ult
   - Cause: `00` #2 was never requested; the old polling overlapped the 0D handshake. **This was not an I-flag lockup.**
 - **`NOSTAGE_trace_b4.bin`** — `06/00` corrupted inside the `$57D2` finalizer (`A9` -> `85` at `$57D8`, `85 3A`/`85 00`), stock KERNAL IRQ `$FF48`, `D01A=F6`, CPU waiting at `$3AB4`. Showed the old path was not staging the loader correctly.
 - **`CHAINFAIL_trace_b1.bin`** — poll-free, no-fire first screen stayed healthy for 80 s: 13-17k writes/s, `$0700` changed `0 -> 80`, IRQ# low about 93k/s. Confirms the first screen and its handshake are healthy when polling is removed.
-- **`fail_trace_b1.bin` (on `.08` firmware)** — first screen OK; after fire, `request[0D]` in 0.3 s, all 2909 bytes sent (`avail[0] pos[2909]`), loader ran 7.0-8.31 s then returned to the first screen, no `00` #2; RAM `$3C9C` still `2C B9 42 30`. `fail_ram_b2.bin` showed the same with `$0700` frozen `0x97`, `D01A=F1`. This is the failure that led to the partial-block/EOF handling changes in `c715f6a2` and `24d99666`.
+- **`fail_trace_b1.bin` (on `.08` firmware)** — first screen OK; after fire, `request[0D]` in 0.3 s, all 2909 bytes sent (`avail[0] pos[2909]`), loader ran 7.0-8.31 s then returned to the first screen, no `00` #2; RAM `$3C9C` still `2C B9 42 30`. `fail_ram_b2.bin` showed the same with `$0700` frozen `0x97`, `D01A=F1`. This is the failure that led to the partial-block/EOF handling changes in `29342935` and `28f87afe`.
 - **`FALSE_FREEZE_trace_b5.bin`** — the capture script declared a freeze while the loader was still running; not a genuine freeze. Do not use as freeze evidence.
 - **`BADSTAGE_trace_b5.bin`, `CORRUPT_b2_*`** — earlier captures from the stale-stage/corruption phase; kept for reference in `/tmp/n0sdos-test/`.
 - **Defender artifacts** (`defender-start-decode.txt`, `defender-polarity.txt`, `defender-startgame.decode.txt`, `defender-trainer*.txt`, `defender-reload.decode.txt`, `defender-end-edges.txt`): edge traces and decodes used to work out the Defender LSB-first request, the both-lines-released lead-in, the 8 us phase spacing, and the START GAME table chain now implemented in `n0sd0s.cpp`.
 - **Robocop/Platoon artifacts** (`robocop-screens.txt`, `robocop-after-run.txt`, `robocop-drive-ram.txt`, `robocop-rom-screens.txt`, `platoon-screens.txt`, `platoon-after-run.txt`): captures from the IFFL work. The table-driven IFFL stream and the "keep sending past the next table entry" rule came from these runs.
-- **Current state of the latest fix:** `6f11b7e7` (CLK low during open/close) was committed but not built/flashed/retested. With `main` at PR #113 (`9ae1ecae`), the IRAM budget for the board changed (PR added Spindle/Bitfire IRAM work and template changes); verify free IRAM and boot (`tlsf_add_pool`) when flashing. Any new capture must be poll-free (`gng_nopoll.py`) to be meaningful.
+- **Current state of the latest fix:** `fbc97834` (CLK low during open/close) was committed but not flashed/retested. With `main` at PR #113 (`9ae1ecae`), the IRAM budget for the board changed (PR added Spindle/Bitfire IRAM work and template changes); verify free IRAM and boot (`tlsf_add_pool`) when flashing. Any new capture must be poll-free (`gng_nopoll.py`) to be meaningful.
 
 ## Known issues / open items
 

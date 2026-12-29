@@ -34,9 +34,9 @@
 // 38 and 48 us after the handshake. Both numbers come from the assembly's
 // delay_cycles counts at 8 MHz, where one delay_cycles unit of 8 is 1 us.
 //
-// A byte is inverted on the wire in both directions, and the two directions
-// disagree about which level means one: we send bit 1 as a released line, and
-// read bit 1 as an asserted one. That asymmetry is in the original and is not
+// The two directions do not encode bits the same way: we send value bit 1 as a
+// released line (sd2iec's eload.txt: low for 0, high for 1), while the received
+// byte is inverted after sampling. That asymmetry is in the original and is not
 // a transcription slip -- the computer's port inverts on its side.
 // -----------------------------------------------------------------------------
 
