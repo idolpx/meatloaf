@@ -1495,33 +1495,6 @@ bool MeatHttpClient::HEAD(std::string dstUrl) {
     return rc;
 }
 
-// Change the file name in url to uppercase. False if it is not a file name with
-// an extension, all in lowercase
-static bool uppercaseFileName(std::string& url)
-{
-    const size_t scheme = url.find("://");
-    const size_t slash = url.rfind('/');
-    if (scheme == std::string::npos || slash == std::string::npos || slash < scheme + 3 ||
-        url.find_first_of("?#") != std::string::npos || url.find('.', slash) == std::string::npos)
-        return false;
-
-    std::string name = url.substr(slash);
-    bool changed = false;
-    for (size_t i = 0; i < name.size(); i++) {
-        if (name[i] == '%') {
-            i += 2;             // %xx
-        } else if (name[i] >= 'A' && name[i] <= 'Z') {
-            return false;       // the case is known
-        } else if (name[i] >= 'a' && name[i] <= 'z') {
-            name[i] -= 'a' - 'A';
-            changed = true;
-        }
-    }
-    if (changed)
-        url.replace(slash, std::string::npos, name);
-    return changed;
-}
-
 bool MeatHttpClient::open(std::string dstUrl, esp_http_client_method_t meth) {
     //Debug_printv("open called, url=%s, method=%d", dstUrl.c_str(), meth);
     url = dstUrl;
@@ -1591,7 +1564,20 @@ bool MeatHttpClient::open(std::string dstUrl, esp_http_client_method_t meth) {
     // named in uppercase is not found. Try that once.
     if (!result && _error == 404 && (meth == HTTP_METHOD_GET || meth == HTTP_METHOD_HEAD)) {
         const std::string lower = url;
-        if (uppercaseFileName(url)) {
+        const size_t scheme = url.find("://");
+        const size_t slash = url.rfind('/');
+        const bool isFile = scheme != std::string::npos && slash > scheme + 2 &&
+                            url.find_first_of("?#") == std::string::npos &&
+                            url.find('.', slash) != std::string::npos;
+
+        std::string name = isFile ? url.substr(slash) : "";
+        // Without the %xx escapes, whose hex digits can be uppercase
+        const std::string plain = mstr::urlDecode(name, false);
+        mstr::toUpper(name);
+
+        // A name with an uppercase letter has its case already
+        if (isFile && plain == mstr::toLowerCopy(plain) && lower.compare(slash, std::string::npos, name) != 0) {
+            url.replace(slash, std::string::npos, name);
             Debug_printv("not found, trying [%s]", url.c_str());
             _error = 0;     // or the answer is taken as an error
             init();
