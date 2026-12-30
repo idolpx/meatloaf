@@ -95,10 +95,10 @@ void DisplayLEDs::activity(void)
 
 void DisplayLEDs::progress(uint8_t percent)
 {
+    if (percent >= 100 && (m_progress < 100 || m_activity))
+        idle();     // or what it showed last goes on rotating
     m_activity = false;
     m_progress = percent;
-    if (percent >= 100)
-        speed = 1000;
 }
 
 void DisplayLEDs::status(uint8_t code)
