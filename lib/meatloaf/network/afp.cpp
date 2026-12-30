@@ -285,11 +285,8 @@ struct afp_volume* AFPMSession::getVolume(const std::string& volume_name)
     }
 
     // Turn OFF per-read byte-range locking. ll_read() takes a lock, reads, then
-    // unlocks around EVERY read, and a failed unlock is reported as -EIO even
-    // when the read itself succeeded -- which is how a 5-byte read at a mid-file
-    // offset failed repeatedly while the same file's earlier reads were fine.
-    // The locks buy nothing here: Meatloaf is a single reader of these volumes,
-    // and dropping them also removes two DSI round trips per read.
+    // unlocks around EVERY read. The locks buy nothing here: Meatloaf is a single
+    // reader of these volumes, and dropping them removes two DSI round trips per read.
     vol->extra_flags |= VOLUME_EXTRA_FLAGS_NO_LOCKING;
 
     _mounted_volumes[volume_name] = vol;
