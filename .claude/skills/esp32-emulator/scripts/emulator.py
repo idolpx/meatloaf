@@ -40,7 +40,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[4]
 WORK = REPO / ".emulator"
 TREE = WORK / "tree"
-QEMU = WORK / "qemu/bin/qemu-system-xtensa"
+QEMU = WORK / ("qemu/bin/qemu-system-xtensa" + (".exe" if os.name == "nt" else ""))
 FLASH = WORK / "flash.bin"
 CARD = WORK / "sd.img"
 LOG = WORK / "serial.log"
@@ -74,6 +74,8 @@ QEMU_BUILDS = {
                       "ae8170fe46bcdfa54a7c0d7afcdb7a066711991be680f72ff7bbc6c4ae3ad88f"),
     "Darwin arm64": ("aarch64-apple-darwin",
                      "bb8c15810565d3df1665dc34962430885e11bc95575b228fb44698146be1e9d6"),
+    "Windows AMD64": ("x86_64-w64-mingw32",
+                      "3c483d77f5350a568df1faf4d8dbc82c95d6bc2b826d0d4be910485e0a68ca2a"),
 }
 
 # QEMU has no Wi-Fi. This starts its wired network chip instead and reports the
@@ -153,7 +155,7 @@ def replace_once(name, text, old, new):
     return text.replace(old, new)
 
 
-def setup(_args):
+def get_qemu():
     key = f"{platform.system()} {platform.machine()}"
     if key not in QEMU_BUILDS:
         sys.exit(f"No QEMU build known for {key}")
@@ -175,6 +177,10 @@ def setup(_args):
     if result.returncode:
         sys.exit(f"{result.stderr}QEMU does not start: install the library named above")
     print(result.stdout.splitlines()[0])
+
+
+def setup(_args):
+    get_qemu()
     if not CARD.exists():
         make_card()
     if not find_pio():
