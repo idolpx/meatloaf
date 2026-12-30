@@ -22,15 +22,21 @@ part of `IECBusHandler.cpp`.
 2. One interface for every protocol, so switching is one operation. **[decided]**
 3. A header for each protocol, with its functions declared there. **[decided]**
 4. Standard IEC serial in its own protocol file, as the default protocol. **[decided]**
-5. CBM Fast Serial: fast bytes over SRQ first, then the `U0` burst file load. **[decided]**
+5. CBM Fast Serial: fast bytes over SRQ first, then the `U0` burst commands. **[decided]**
+6. All burst commands: fastload, sector read and write, disk queries, format and the utility
+   commands. **[decided]**
+
+**Secondary goal, if possible [decided]:** load protocols from files on SD or flash, so that a
+protocol can be added without a firmware build. The other goals do not wait for it, but the region
+and the interface are designed so that it stays possible.
 
 ## Non-goals
 
-- Burst sector read, write, format, query and the other burst commands. They answer 74, as today.
-  **[decided]**
+- Foreign MFM disks (IBM or Osborne formats, for example). Meatloaf has no image format that holds
+  one, so a burst command for one answers with a format error. **[proposed]**
+- Using burst commands in `iec dump`, `iec write` and `iec copy`. **[proposed]**
 - Changing how loaders are detected (upload CRCs, signature matcher, JiffyDOS under ATN).
 - Rewriting or retuning existing timed code.
-- Loading protocols from SD or flash files, or adding protocols without a firmware build.
 - New loaders. WiC64 and the userport are unaffected.
 
 ## Anti-goals
@@ -118,6 +124,8 @@ region's size, the builder may split it, or keep that protocol out of the overla
 ### The region
 
 - Its size is the largest image, worked out by the build.
+- It starts at the same address in every build for the original ESP32, so that a protocol file built
+  once can run on any of them. **[proposed]** The proof step has to show that this is possible.
 - Each image is stored in flash and copied as aligned 32-bit words.
 - The build fails if an image does not fit the region, if an image calls or reads another image, or
   if resident code calls into the region other than through the interface below.
@@ -238,13 +246,62 @@ command channel switch it for a drive, like `EJ+` for JiffyDOS. It lasts as long
 does. A build that cannot do it (no SRQ pin in
 the pin map, or no pulse counter) answers 31.
 
-### Fast Serial: burst load
+### Fast Serial: burst commands
 
-Second step, after fast bytes work.
+Second step, after fast bytes work. Every command is `U0` followed by a byte whose low five bits
+choose it, and whose high bits are flags. `S` is the side and `N` the drive, always 0.
+
+| Command | Low bits | By burst |
+|---|---|---|
+| Read sectors | `S 0 0 0 N` | per sector: a status byte, then the data |
+| Write sectors | `S 0 0 1 N` | takes the data, then sends a status byte |
+| Inquire disk | `S 0 1 0 N` | a status byte |
+| Format | `x 0 1 1 N` | nothing |
+| Sector interleave | `0 1 0 0 N` | the interleave, when asked to return it |
+| Query disk format | `S 1 0 1 N` | status, sector count, track, lowest and highest sector, interleave, optional sector table |
+| Inquire status | `0 1 1 0 N` | the current status, when asked to return it |
+| Dump track cache (1581, CMD FD) | `1 1 1 0 1` | nothing |
+| Utility (`U0>`) | `1 1 1 1 0` | nothing, except for memory read |
+| Fastload | `1 1 1 1 1` | the file, see below |
+
+Two sources give these: the 1571's own ROM source, which numbers its commands 1 to 10, and CMD's
+burst reference for the CMD FD. The 1571's command 8 ("backup disk") is an unimplemented placeholder
+there, so it answers 74 here too. The flag bits of read, write, format and query differ between the
+drives. The builder takes them from the ROM source and the drive manuals.
+
+**Which drive Meatloaf acts as [proposed]** follows the mounted image, because sector sizes and
+numbering differ:
+
+- D64 and D71: a 1571, with 256-byte sectors.
+- D81: a 1581, with 512-byte physical sectors, or 256-byte logical blocks when the logical flag is
+  set.
+- CMD FD images: a CMD FD, with its partition rules.
+- No image (a folder or a network path), or another image type: fastload, inquire status and the
+  utility commands work. Commands that need sectors answer "no drive present" in the burst status.
+
+**Rules [proposed]:**
+
+- Read and write use the same sector access as `U1` and `U2`, so write protection, read-only media
+  and bad sector numbers behave the same, reported as burst status codes. Reading several sectors
+  follows the interleave the program set.
+- Inquire disk logs the image in. After the image is changed, the next read or write answers "disk
+  change" until it is logged in again.
+- Format goes through the existing `N0:` code. It keeps the image's type and size, and MFM or a
+  geometry the image cannot hold answers with a format error. Without a directory ("physical
+  format"), the sectors are filled and no directory is written.
+- Utility commands: device number, fast serial on and off, side and mode select, retries, sector
+  interleave, ROM test, verify and memory read. A setting with no meaning in an emulated drive
+  (retries, verify, cache timing) is accepted and does nothing. Turning fast serial off this way lasts
+  until RESET and never turns it on when `ES-` is set.
+- Dump track cache writes out anything not yet saved, then answers OK.
+- Commands that transfer by burst are accepted only when Fast Serial is on and the computer has
+  announced it. The others use the ordinary command channel and always work. A burst command that is
+  refused answers 74, as now.
+
+#### Fastload
 
 The command is `U0`, a byte whose low five bits are `$1F`, then the file name. Bit 7 allows files
-that are not programs. It works for any file Meatloaf can open, not only disk images. It is accepted
-only when Fast Serial is on and the computer has announced it. Otherwise it answers 74, as now.
+that are not programs. It works for any file Meatloaf can open, not only disk images.
 
 | Sent | Meaning |
 |---|---|
@@ -260,14 +317,19 @@ a C128's own LOAD turns out to need it.
 Each byte is sent with the Fast Serial byte format, and the computer asks for the next one by
 changing the level of CLK. ATN or RESET ends the transfer.
 
-**To confirm before writing the device side:** the exact CLK handshake, the timing after the command,
-and the one-block length. The sources describe the format but not all of the handshake. The real 1571
+The 1571 ROM source confirms that the drive waits for CLK to change before each byte, and that on a
+burst write the drive changes its own CLK line to ask for each byte.
+
+**To confirm before writing the device side:** the exact start levels, the timing after the command,
+the direction change for a burst write, and the one-block length. The sources describe the format but not all of the handshake. The real 1571
 and 1581 answer it: the host test below loads a file from them, and the capture shows what they do.
 
 ### Fast Serial: host test
 
 **[proposed]**, and easy to leave out. `iec fast <id> <file>` reads a file from a drive with fast
-bytes, then with burst load, and compares both with a standard read. It is a test command.
+bytes, then with burst load, and compares both with a standard read. `iec fast <id>` reads one track
+with the burst sector read and compares it with `U1`. `iec fast <id> write` does the same for a burst
+write, on a scratch disk and only after asking. They are test commands.
 `iec dump`, `iec write` and `iec copy` do not use Fast Serial.
 
 - Against the 1571 and 1581 it proves the host side and settles the burst handshake.
@@ -276,6 +338,46 @@ bytes, then with burst load, and compares both with a standard read. It is a tes
   comparing captures, not by a live transfer.
 
 Neither replaces a C128. The default changes only after a run on one.
+
+### Loading protocols from files
+
+A secondary goal. All of this section is **[proposed]**.
+
+**It is possible on the original ESP32, with limits.** The swap region already is executable memory
+that code is copied into, so a protocol file is one more image that comes from a file.
+
+- **A protocol file** holds a header (a magic number, the interface version, the chip, sizes and a
+  checksum), the code, its data, and the detection rows (upload CRCs and `M-E` addresses) that choose
+  it. It is a separate small build, from a template in the repository.
+- **Loading.** Files in `/.sys/protocols/` on flash and `/sd/.sys/protocols/` are read into PSRAM at
+  boot and on `iec protocol load`. Reading a file at detection would be too slow. On detection the
+  image is copied from PSRAM into the region like any other. Boards without PSRAM do not load files.
+- **Everything must fit in the region.** Built-in loaders keep their untimed session code in flash. A
+  file cannot, because the ESP32 runs code only from IRAM and mapped flash. A small protocol fits. A
+  large one, such as Krill, probably does not, and is refused with a message.
+- **What the code may call.** Only a numbered table of resident functions and data: waits, delays, the
+  pin registers and masks of this board, and the device's open, read, write and sector functions.
+  Numbers are never reused. A file for another interface version is refused.
+- **Precedence.** A built-in protocol wins over a file that claims the same detection row, unless the
+  file's name is given in the settings.
+
+**ESP32-S3 and C3 boards cannot do this as they are built today**, because their executable memory is
+locked. It would mean turning off memory protection on those boards and reserving a region there too.
+That is a separate decision, left out of this work.
+
+**Safety.** A protocol file is native code with full control of the board, and Meatloaf's web server
+takes uploads without a password. So:
+
+- Loading is off by default and is turned on with `iec protocol enable` on the console. The setting
+  is kept in NVS, not in `config.json`, which can be changed over the network.
+- The web server and WebDAV may not write to the two protocol folders.
+- The checksum finds damage, not malice. The documentation says to load only files you trust.
+- The name of a protocol file that is running is noted. If the board restarts while it runs, that
+  file is not loaded again until it is enabled by hand.
+
+**Proof first.** One small loader that is already built in, such as Nippon, is built as a file and
+must behave the same. If the region cannot have a fixed address, or the file does not fit, this goal
+is reported as not possible and dropped, and nothing else changes.
 
 ## Order of work
 
@@ -286,7 +388,9 @@ Each step leaves the firmware working and can be merged on its own.
 3. The remaining protocols moved into images, a group at a time.
 4. The host test for Fast Serial, against the 1571 and 1581.
 5. Fast Serial bytes, device side.
-6. Burst load, device side.
+6. Burst fastload, device side.
+7. The other burst commands, device side.
+8. Protocol files, starting with their proof.
 
 ## Testing
 
@@ -298,8 +402,9 @@ Each step leaves the firmware working and can be merged on its own.
 - **Emulator:** boot, and load every image in turn, checking the region against flash. It cannot
   check bus timing.
 - **Native tests:** choice of protocol for each detection result, the return to standard after every
-  kind of session end, and the burst block format, including empty, one-block and exact-multiple
-  files.
+  kind of session end, the burst block format, including empty, one-block and exact-multiple files,
+  parsing of every burst command, and the header checks of protocol files (wrong version, chip, size
+  and checksum).
 - **On a board:** standard and JiffyDOS loads and saves, switching between the two, RESET during a
   loader session, and `iec dump` and `iec write` compared by checksum with earlier results. Loaders
   that were verified on hardware before are run again after they move. Loaders that never were stay
@@ -324,7 +429,7 @@ Each step leaves the firmware working and can be merged on its own.
 
 `AGENTS.md` (IRAM notes), `docs/loaders/README.md`, `docs/loaders/cbm-fast-serial.md`,
 `docs/iec-host.md` (the test command), and the README's claim that Fast Serial works today, which is
-wrong until step 6.
+wrong until step 6. A new page describes how to build a protocol file.
 
 ## Sources
 
@@ -332,3 +437,6 @@ wrong until step 6.
 - <https://github.com/mist64/cbmbus_doc> ("6 Fast Serial")
 - <https://a1bert.kapsi.fi/Dev/burst/FD-bcis.txt> (burst commands and status bytes)
 - <https://www.commodore-128.org/index.php?msg=3260> (fastload command from the C128's side)
+- <https://www.devili.iki.fi/Computers/Commodore/C1571/firmware/fastutl.html> (1571 ROM source, the
+  burst commands and their byte handshake)
+- 1570/1571 and 1581 User's Guides, burst command chapters (not yet read in full; needed for step 7)
