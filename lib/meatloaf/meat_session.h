@@ -336,6 +336,27 @@ protected:
     std::atomic<uint32_t> holders{0};
 };
 
+// Holds a session for one slow request, so the broker does not disconnect it
+// half way. The idle time starts over when the request ends.
+class SessionHold
+{
+public:
+    explicit SessionHold(MSession &session) : _session(session)
+    {
+        _session.hold();
+    }
+    ~SessionHold()
+    {
+        _session.updateActivity();
+        _session.unhold();
+    }
+    SessionHold(const SessionHold &) = delete;
+    SessionHold &operator=(const SessionHold &) = delete;
+
+private:
+    MSession &_session;
+};
+
 
 /********************************************************
  * Session Broker

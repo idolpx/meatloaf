@@ -138,6 +138,10 @@ public:
             return it->second;
         }
         
+        // A mount can take longer than the broker's grace period: 5 s for v3
+        // to time out when mountd is unreachable, and then the v4 mount.
+        SessionHold hold(*this);
+
         // Create a new context for this export.
         //
         // Mount with libnfs's own version negotiation (nfs_mount() tries v3 and
