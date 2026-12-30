@@ -12,7 +12,6 @@
 
 #include "../../include/debug.h"
 #include "../../hardware/led.h"
-#include "display.h"
 
 #include "utils.h"
 
@@ -825,9 +824,7 @@ void iecNetwork::set_status(bool is_binary)
     iecStatus.msg = "active status channel set";
     iecStatus.channel = active_status_channel;
 
-#ifdef ENABLE_DISPLAY
-    LEDS.status( iecStatus.error );
-#endif
+    m_display->status(iecStatus.error);
 }
 
 void iecNetwork::set_prefix()
@@ -1169,9 +1166,7 @@ uint8_t iecNetwork::read(uint8_t channel, uint8_t *buffer, uint8_t bufferSize, b
 
 void iecNetwork::execute(const char *cmd)
 {
-#ifdef ENABLE_DISPLAY
-    LEDS.activity = true;
-#endif
+    m_display->activity();
 
     Debug_printv("iecNetwork::execute(#%d, \"%s\")", m_devnr, cmd);
 

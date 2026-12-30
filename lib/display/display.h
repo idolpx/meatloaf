@@ -18,7 +18,33 @@
 #ifndef DISPLAY_H
 #define DISPLAY_H
 
-#include "led_strip.h"
-#include "lcd.h"
+#include <stdint.h>
+
+// What a board shows of its state. This one shows nothing, for boards without a display.
+class Display
+{
+public:
+    virtual ~Display() = default;
+
+    virtual void start() {}
+
+    // devices.led_strip in mlConfig; persistConfig() leaves mlConfig.save() to the caller
+    virtual void persistConfig() {}
+    virtual bool reloadConfig() { return false; }
+
+    virtual void idle() {}
+    virtual void activity() {}                // until idle(), progress() or status()
+    virtual void progress(uint8_t percent) {} // 100 ends it
+    virtual void status(uint8_t code) {}
+    virtual void send() {}
+    virtual void receive() {}
+
+    virtual void set_speed(uint16_t frame_ms) {} // until the next change of state
+    virtual void set_count(uint8_t count) {}
+    virtual void set_pixel(uint16_t index, uint8_t red, uint8_t green, uint8_t blue) {}
+    virtual void set_brightness(uint8_t value) {}
+    virtual void set_pixel_brightness(uint16_t index, uint8_t value) {}
+    virtual void set_all_pixel_brightness(uint8_t value) {}
+};
 
 #endif // DISPLAY_H

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../ConsoleCommand.h"
+#include "../ConsoleCommandD.h"
+
+class Display;
 
 namespace ESP32Console::Commands
 {
@@ -35,7 +37,7 @@ namespace ESP32Console::Commands
 
     const ConsoleCommand getAuthCommand();
 
-    const ConsoleCommand getWgetCommand();
+    const ConsoleCommandD getWgetCommand(Display &display);
 
     const ConsoleCommand getUpdateCommand();
 

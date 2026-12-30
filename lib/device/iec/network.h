@@ -8,6 +8,7 @@
 #include <string>
 
 #include "bus.h"
+#include "display.h"
 #include "fnjson.h"
 #include "network_data.h"
 #include "peoples_url_parser.h"
@@ -81,6 +82,8 @@ public:
      */
     virtual ~iecNetwork();
 
+    void setDisplay(Display *display) { m_display = display; }
+
     std::unordered_map<uint8_t, NetworkData> network_data_map;
 
 protected:
@@ -94,6 +97,9 @@ protected:
     virtual void reset() override;
 
 private:
+    Display m_noDisplay;
+    Display *m_display = &m_noDisplay;
+
     /**
      * @brief flag to indicate if the status result should be binary or string
      */

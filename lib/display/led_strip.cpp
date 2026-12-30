@@ -41,8 +41,6 @@
 //#include "WS2812FX/WS2812FX.h"
 
 
-DisplayLEDs LEDS;
-
 CRGB *ws28xx_pixels;
 static int n_of_leds;
 
@@ -78,6 +76,40 @@ static inline uint8_t scale_channel(uint8_t value, uint8_t brightness)
     return static_cast<uint8_t>((static_cast<uint16_t>(value) * brightness + 127) / 255);
 }
 
+// The state changes here at once, not on the display task's next pass, so that
+// an activity() right after an idle() or a status() is not lost.
+void DisplayLEDs::idle(void)
+{
+    m_activity = false;
+    m_progress = 100;
+    speed = 1000;
+    direction = 0;
+    mode = MODE_CLEAR;
+}
+
+void DisplayLEDs::activity(void)
+{
+    speed = 100;
+    m_activity = true;
+}
+
+void DisplayLEDs::progress(uint8_t percent)
+{
+    m_activity = false;
+    m_progress = percent;
+    if (percent >= 100)
+        speed = 1000;
+}
+
+void DisplayLEDs::status(uint8_t code)
+{
+    m_activity = false;
+    if (m_progress >= 100)
+        speed = 1000;   // blink() and show_progress() set their own
+    m_statusCode = code;
+    mode = MODE_STATUS;
+}
+
 void DisplayLEDs::service()
 {
     int pending = m_pending_count;
@@ -90,7 +122,6 @@ void DisplayLEDs::service()
     switch(mode)
     {
         case MODE_CLEAR:
-            activity = false; progress = 100; speed = 1000; direction = 0;
             mode = MODE_IDLE;
             meatloaf();
             break;
@@ -101,7 +132,6 @@ void DisplayLEDs::service()
             rotate();
             break;
         case MODE_STATUS:
-            activity = false;
             switch( m_statusCode )
             {
                 case ST_DISPLAY_OFF    :
@@ -124,10 +154,10 @@ void DisplayLEDs::service()
             mode = MODE_IDLE;
             break;
     }
-    if ( progress < 100 ) {
+    if ( m_progress < 100 ) {
         show_progress();
     }
-    else if ( activity ) {
+    else if ( m_activity ) {
         show_activity();
     }
     update();
@@ -338,13 +368,12 @@ void DisplayLEDs::show_progress()
     static bool led_state_off = false;
 
     speed = 25;
-    activity = false;
 
     // Set all leds to black
     fill_all((CRGB){.r=0, .g=0, .b=0});
 
     // Number of leds to light up
-    uint8_t pct = progress;
+    uint8_t pct = m_progress;
     if (pct > 99) {
         pct = 99;
     }

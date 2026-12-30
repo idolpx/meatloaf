@@ -45,7 +45,6 @@
 #include "fnSystem.h"
 #include "led.h"
 #include "utils.h"
-#include "display.h"
 #include "time_converter.h"
 
 #include "meat_media.h"
@@ -312,10 +311,8 @@ iecChannelHandlerFile::~iecChannelHandlerFile()
     cps = m_byteCount / (seconds-tseconds);
     Debug_printv("Transport (network/sd) took %0.3f seconds, pure IEC transfers @ %0.2f B/s", tseconds, cps);
 
-#ifdef ENABLE_DISPLAY
-    LEDS.idle();
+    m_drive->getDisplay()->idle();
     //Debug_printv("Stop Activity");
-#endif
 
   //delete m_stream;
 }
@@ -413,20 +410,17 @@ uint8_t iecChannelHandlerFile::readBufferData()
         // if (m_stream->size() == 0)
         //     return ST_FILE_NOT_FOUND;
 
-#ifdef ENABLE_DISPLAY
         if ( m_stream->size() > 0)
         {
             // send progress percentage
             uint8_t percent = (static_cast<uint64_t>(m_stream->position()) * 100) / m_stream->size();
-            LEDS.progress = percent;
+            m_drive->getDisplay()->progress(percent);
         }
         else
         {
             // we don't know the size of the stream, so just show activity without progress
-            LEDS.speed = 100;
-            LEDS.activity = true;
+            m_drive->getDisplay()->activity();
         }
-#endif
         fnLedManager.toggle(eLed::LED_BUS);
 
         // try to fill buffer
@@ -880,12 +874,6 @@ iecChannelHandlerDir::iecChannelHandlerDir(iecDrive *drive, MFile *dir) : iecCha
         m_headers.push_back("DIR NETWORK");
 #endif
     }
-
-#ifdef ENABLE_DISPLAY
-    Debug_printv("Start Activity");
-    LEDS.speed = 100;
-    LEDS.activity = true;
-#endif
 }
 
 
@@ -912,10 +900,8 @@ iecChannelHandlerDir::~iecChannelHandlerDir()
 {
     delete m_dir;
 
-#ifdef ENABLE_DISPLAY
-    LEDS.idle();
+    m_drive->getDisplay()->idle();
     Debug_printv("Stop Activity");
-#endif
 }
 
 
@@ -946,6 +932,7 @@ uint8_t iecChannelHandlerDir::writeBufferData()
 
 uint8_t iecChannelHandlerDir::readBufferData()
 {
+    m_drive->getDisplay()->activity();
     fnLedManager.toggle(eLed::LED_BUS);
 
     if( m_headerLine==1 )
@@ -1415,9 +1402,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
     applyResetCwd();
     ensureDos();
 
-#ifdef ENABLE_DISPLAY
-    LEDS.activity = true;
-#endif
+    m_display->activity();
     fnLedManager.toggle(eLed::LED_BUS);
 
 //#ifdef USE_VDRIVE
@@ -1766,6 +1751,8 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
                         {
                             Debug_printv("Created VDrive for URL %s. Loading directory.", full_path.c_str());
                             delete f;
+                            // no status follows here to end the activity
+                            m_display->idle();
                             return m_vdrive->openFile(channel, "$");
                         }
 
@@ -2128,10 +2115,6 @@ void iecDrive::close(uint8_t channel)
         Debug_memory();
 #endif
     }
-
-#ifdef ENABLE_DISPLAY
-    LEDS.activity = false;
-#endif
 }
 
 
@@ -2397,9 +2380,7 @@ void iecDrive::executeData(const uint8_t *data, uint8_t dataLen)
     synchronizeSdMedia();
 #endif
 
-#ifdef ENABLE_DISPLAY
-    LEDS.activity = true;
-#endif
+    m_display->activity();
 
     // create regular string from the data we were passed
     std::string command = std::string((const char *) data, dataLen);
@@ -2506,9 +2487,7 @@ void iecDrive::setStatusCode(uint8_t code, uint8_t trk, uint8_t sec)
     // clear current status buffer to force a call to getStatus()
     clearStatus();
 
-#ifdef ENABLE_DISPLAY
-    LEDS.status( code );
-#endif
+    m_display->status(code);
 
     char statusMsg[64];
     getStatus(statusMsg, sizeof(statusMsg));
@@ -2694,9 +2673,7 @@ uint8_t iecDrive::getStatusData(char *buffer, uint8_t bufferSize, bool *eoi)
     m_statusTrk  = 0;
     m_statusSec  = 0;
     
-    #ifdef ENABLE_DISPLAY
-    LEDS.status( ST_OK );
-    #endif
+    m_display->status(ST_OK);
 
     Debug_printv("status: %s", getCStringLog(std::string(buffer, res)));
     return res;
@@ -2813,10 +2790,8 @@ void iecDrive::reset()
     ImageBroker::clear();
     SessionBroker::clear();
 
-#ifdef ENABLE_DISPLAY
-    LEDS.idle();
+    m_display->idle();
     Debug_printv("Stop Activity");
-#endif
 
     Debug_memory();
 }

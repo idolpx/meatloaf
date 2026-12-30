@@ -26,6 +26,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
+#include "display.h"
+
 #include "../../include/global_defines.h"
 #include "../../include/pinmap.h"
 #include "../../include/debug.h"
@@ -64,7 +66,7 @@ typedef enum {
 
 //static QueueHandle_t display_evt_queue = NULL;
     
-class DisplayLEDs
+class DisplayLEDs : public Display
 {
 
 
@@ -72,6 +74,8 @@ private:
 
     //BaseType_t m_task_handle;
     uint8_t m_statusCode = 0;
+    uint8_t m_progress = 100;
+    bool m_activity = false;
     // Guards the pixel buffers against a concurrent resize(); the RMT
     // transport is synchronous so it needs no bus lock of its own.
     SemaphoreHandle_t strip_mutex = nullptr;
@@ -105,39 +109,41 @@ public:
 
     Mode mode = MODE_IDLE;
     uint16_t speed = 300;
-    uint8_t progress = 100;
-    bool activity = false;
     uint8_t direction = 1;  // 0 = left (SEND), 1 = right (RECEIVE)
     uint8_t brightness = 100;
     uint8_t segment = 0;    // Segment 0 is the first 5 LEDs
 
     DisplayLEDs();
 
-    void start(void);
+    void start(void) override;
     void service();
     esp_err_t update();
 
     // Persist current live settings (enabled/count/brightness) into
     // mlConfig's devices.led_strip section; caller invokes mlConfig.save().
-    void persistConfig();
+    void persistConfig() override;
     // Apply devices.led_strip settings from mlConfig to the live strip.
     // Returns true if a led_strip section was found and applied.
-    bool reloadConfig();
+    bool reloadConfig() override;
 
-    void idle(void) { mode = MODE_CLEAR; };
-    void send(void) { mode = MODE_SEND; direction = 0; };
-    void receive(void) { mode = MODE_RECEIVE; direction = 1; };
-    void status(uint8_t code) { mode = MODE_STATUS; m_statusCode = code; };
+    void idle(void) override;
+    void activity(void) override;
+    void progress(uint8_t percent) override;
+    void status(uint8_t code) override;
+    void send(void) override { mode = MODE_SEND; direction = 0; };
+    void receive(void) override { mode = MODE_RECEIVE; direction = 1; };
+
+    void set_speed(uint16_t frame_ms) override { speed = frame_ms; }
 
     // Applied by the display task on its next pass
-    void set_count(uint8_t count) { m_pending_count = count; }
+    void set_count(uint8_t count) override { m_pending_count = count; }
 
     void set_pixel(uint16_t index, CRGB color);
-    void set_pixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b);
+    void set_pixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b) override;
     void set_pixels(uint16_t index, CRGB *colors, uint16_t count);
-    void set_brightness(uint8_t value);
-    void set_pixel_brightness(uint16_t index, uint8_t value);
-    void set_all_pixel_brightness(uint8_t value);
+    void set_brightness(uint8_t value) override;
+    void set_pixel_brightness(uint16_t index, uint8_t value) override;
+    void set_all_pixel_brightness(uint8_t value) override;
 
     // Returns segment index
     uint8_t add_segment(uint8_t index, uint8_t length) { 
@@ -147,7 +153,5 @@ public:
     void clear_segments() { segments.clear(); }
     void set_segment(uint16_t index, CRGB color);
 };
-
-extern DisplayLEDs LEDS;
 
 #endif // LED_STRIP_H

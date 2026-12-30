@@ -21,10 +21,6 @@
 #include "drive.h"
 #include "fuji.h"
 
-#ifdef ENABLE_DISPLAY
-#include "led_strip.h"
-#include "ps2.h"
-#endif
 #include "ps2.h"
 
 class iecMeatloaf : public iecDrive, public iecFuji
@@ -42,6 +38,15 @@ public:
 #else
     bool use_vdrive = false;
 #endif
+
+    // Call it before setup(), which hands the display on to the network device
+    void setDisplay(Display *display) {
+        iecDrive::setDisplay(display);
+        _display = display;
+        _bootDisk.setDisplay(display);
+        for (int i = 0; i < MAX_DISK_DEVICES; i++)
+            get_disks(i)->disk_dev.setDisplay(display);
+    }
 
     void setup(systemBus *bus) override {
         iecFuji::setup(bus);
@@ -135,9 +140,7 @@ public:
         for (int i = 0; i < MAX_DISK_DEVICES; i++)
             deferred |= get_disks(i)->disk_dev.reloadConfig();
         deferred |= reloadConfig();
-#ifdef ENABLE_DISPLAY
-        LEDS.reloadConfig();
-#endif
+        _display->reloadConfig();
         // No #ifdef: the stub class on boards without PIN_KB_CLK has the
         // same signature and does nothing.
         ps2Keyboard.reloadConfig();

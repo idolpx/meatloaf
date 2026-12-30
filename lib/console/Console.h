@@ -18,6 +18,7 @@
 #define CONSOLE_UART        UART_NUM_0
 #define MAX_READ_WAIT_TICKS 200
 
+class Display;
 class MSession;
 
 namespace ESP32Console
@@ -150,14 +151,14 @@ namespace ESP32Console
 
         void registerSystemCommands();
 
-        void registerDisplayCommands();
+        void registerDisplayCommands(Display &display);
         void registerPS2Commands();
 
         void registerIECCommands();
 
         void registerNetworkCommands();
 
-        void registerVFSCommands();
+        void registerVFSCommands(Display &display);
 
         void registerGPIOCommands();
 

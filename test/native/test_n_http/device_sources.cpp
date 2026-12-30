@@ -36,12 +36,6 @@ public:
 };
 #define NETWORK_PROTOCOL_FACTORY_H
 
-static struct
-{
-    bool activity;
-    void status(uint8_t) {}
-} LEDS;
 #define LED_H
-#define DISPLAY_H
 
 #include "../../../lib/device/iec/network.cpp"
