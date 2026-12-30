@@ -228,7 +228,10 @@ static TaskHandle_t s_dav_worker = nullptr;
 // shut down so it ends at once. Guarded by s_dav_mu.
 static bool s_dav_stopping = false;
 static bool s_dav_busy = false;
+static bool s_dav_ending = false;   // busy, but the transfer itself is over
 static int s_dav_current_fd = -1;
+static std::string s_dav_path;      // the file the busy worker moves
+static bool s_dav_writes = false;   // to that file
 
 static void dav_worker(void *)
 {
@@ -258,6 +261,7 @@ static void dav_worker(void *)
 
         xSemaphoreTake(s_dav_mu, portMAX_DELAY);
         s_dav_current_fd = -1;
+        s_dav_ending = true;
         xSemaphoreGive(s_dav_mu);
         // The handler asked for the connection to close (a body left unread,
         // or a failed transfer). End its input before complete(): the response
@@ -277,7 +281,22 @@ static void dav_worker(void *)
 
         xSemaphoreTake(s_dav_mu, portMAX_DELAY);
         s_dav_busy = false;
+        s_dav_ending = false;
         xSemaphoreGive(s_dav_mu);
+    }
+}
+
+// flag is one of the worker's, guarded by s_dav_mu
+static void dav_wait_while(const bool &flag)
+{
+    for (;;)
+    {
+        xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+        bool isSet = flag;
+        xSemaphoreGive(s_dav_mu);
+        if (!isSet)
+            return;
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
@@ -295,6 +314,9 @@ static bool dav_offload(httpd_req_t *req, bool get)
         if (!s_dav_jobs || !s_dav_mu)
             return false;
     }
+    // The worker gives a connection back just before it is idle again, so the
+    // client's next transfer can get here first.
+    dav_wait_while(s_dav_ending);
     xSemaphoreTake(s_dav_mu, portMAX_DELAY);
     bool ok = !s_dav_stopping;
     bool created = false;
@@ -337,6 +359,8 @@ static bool dav_offload(httpd_req_t *req, bool get)
         // Busy from now on, not from when the worker dequeues it: in between
         // the queue is empty and a second job would be queued behind this one.
         s_dav_busy = true;
+        s_dav_path = s_dav_server->uriToPath(req->uri);
+        s_dav_writes = !get;
         xQueueSend(s_dav_jobs, &job, 0);   // cannot fail: queue empty, checked under s_dav_mu
     }
     else if (created)
@@ -412,8 +436,28 @@ static bool get_is_big(httpd_req_t *req)
     return !path.empty() && stat(path.c_str(), &st) == 0 && (size_t)st.st_size > DAV_ASYNC_MIN;
 }
 
+// FatFs is built without file locking (CONFIG_FATFS_FS_LOCK=0), so nothing else
+// keeps this task from deleting or rewriting the file the worker has open.
+static void wait_for_file_in_use(httpd_req_t *httpd_req)
+{
+    if (!s_dav_mu)
+        return;
+    xSemaphoreTake(s_dav_mu, portMAX_DELAY);
+    bool busy = s_dav_busy;
+    std::string inUse = s_dav_path;
+    bool beingWritten = s_dav_writes;
+    xSemaphoreGive(s_dav_mu);
+
+    WebDav::Request req(httpd_req);
+    if (!busy || !s_dav_server->interferes(req, httpd_req->method, inUse, beingWritten))
+        return;
+    // Only this task hands the worker its transfers, so no other one starts meanwhile
+    dav_wait_while(s_dav_busy);
+}
+
 esp_err_t webdav_get(httpd_req_t *httpd_req)
 {
+    wait_for_file_in_use(httpd_req);
     if (get_is_big(httpd_req) && dav_offload(httpd_req, true))
         return ESP_OK;
     return serve_get(httpd_req);
@@ -421,6 +465,7 @@ esp_err_t webdav_get(httpd_req_t *httpd_req)
 
 esp_err_t webdav_handler(httpd_req_t *httpd_req)
 {
+    wait_for_file_in_use(httpd_req);
     if (httpd_req->method == HTTP_PUT && put_is_big(httpd_req) && dav_offload(httpd_req, false))
         return ESP_OK;
     return serve_dav(httpd_req);
