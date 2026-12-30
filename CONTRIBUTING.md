@@ -178,6 +178,8 @@ a file clearly has its own style, follow the file.
   instead of nesting the rest inside an `if`.
 - Add a new format, protocol or device as its own class that overrides the shared one. Don't copy an
   implementation, and don't add a special case to the shared code.
+- Don't add global state or a new singleton. Keep state in the object that owns it, such as the device,
+  the bus or the web server.
 - Don't test for a board (`PINMAP_...`) inside a function. Define what the board can do in its pin map,
   and test for that, as `PIN_TFT_MOSI` does for the display.
 
