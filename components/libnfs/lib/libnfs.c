@@ -1615,7 +1615,9 @@ _nfs_pread_async(struct nfs_context *nfs, struct nfsfh *nfsfh,
         if (rw_data == NULL) {
                 return -ENOMEM;
         }
-        rw_data->update_pos = 0;
+        /* MEATLOAF: was 0, which left the file position in place after an
+         * nfs_read() of readmax or more. nfs_pread() passes 0 itself. */
+        rw_data->update_pos = update_pos;
         rw_data->nfsfh = nfsfh;
         rw_data->buf = buf;
         rw_data->count = count;
