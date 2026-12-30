@@ -1254,6 +1254,8 @@ void IECBusHandler::begin()
   // allow ATN to pull DATA low in hardware
   writePinCTRL(LOW);
 
+  m_region.begin();
+
   // if the ATN pin is capable of interrupts then use interrupts to detect 
   // ATN requests, otherwise we'll poll the ATN pin in function microTask().
   attachATNInterrupt();
@@ -2565,6 +2567,18 @@ bool IECBusHandler::atnHostReady()
 }
 
 
+// Get the timed code for the current device's protocol into the shared region.
+// Called right before the device is asked for data, which may take milliseconds:
+// the computer waits, the interrupt answers ATN, and task() checks P_ATN again
+// before it moves a byte.
+void IECBusHandler::loadTransferImage()
+{
+  const uint8_t flags = m_currentDevice->m_flFlags;
+  m_region.load(iecTransferImage((flags & (S_JIFFY_DETECTED|S_JIFFY_BLOCK))!=0,
+                                 (flags & (S_DOLPHIN_DETECTED|S_SPEEDDOS_DETECTED))!=0));
+}
+
+
 void IECBusHandler::task()
 {
   if( m_hostMode )
@@ -2587,6 +2601,7 @@ void IECBusHandler::task()
       m_flags = 0;
       m_atnStuck = false;
       m_atnHighSince = 0;
+      m_region.load(IECImage::Standard);
 
       // release CLK and DATA, allow ATN to pull DATA low in hardware
       writePinCLK(HIGH);
@@ -2712,6 +2727,7 @@ void IECBusHandler::task()
       // check if we can write (also gives devices a chance to
       // execute time-consuming tasks while bus master waits for ready-for-data)
       m_inTask = false;
+      loadTransferImage();
       int8_t numData = m_currentDevice->canWrite();
       m_inTask = true;
 
@@ -2788,6 +2804,7 @@ void IECBusHandler::task()
       {
         // JiffyDOS block transfer mode
         m_inTask = false;
+        loadTransferImage();
         uint8_t numData = m_currentDevice->read(m_buffer, m_bufferSize);
         m_inTask = true;
 
@@ -2826,6 +2843,7 @@ void IECBusHandler::task()
         // and waits for DATA high with no timeout while we wait for CLK high.
         if( m_atnInterrupt!=NOT_AN_INTERRUPT && !readPinATN() && !(m_flags & P_ATN) ) { noInterrupts(); atnRequest(); interrupts(); }
 
+        loadTransferImage();
         m_dbgStage = 6;
         int8_t numData = m_currentDevice->canRead();
         m_dbgStage = 0;
