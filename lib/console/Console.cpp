@@ -325,10 +325,10 @@ namespace ESP32Console
         registerCommand(getConfigCommand());
     }
 
-    void Console::registerDisplayCommands()
+    void Console::registerDisplayCommands(Display &display)
     {
 #ifdef ENABLE_DISPLAY
-        registerCommand(getLEDCommand());
+        registerCommand(getLEDCommand(display));
         registerCommand(getShowCommand());
 #endif
     }
@@ -364,7 +364,7 @@ namespace ESP32Console
 #endif
     }
 
-    void Console::registerVFSCommands()
+    void Console::registerVFSCommands(Display &display)
     {
         registerCommand(getDFCommand());
         registerCommand(getCatCommand());
@@ -382,7 +382,7 @@ namespace ESP32Console
         registerCommand(getEditCommand());
         registerCommand(getMountCommand());
         registerCommand(getAuthCommand());
-        registerCommand(getWgetCommand());
+        registerCommand(getWgetCommand(display));
         registerCommand(getUpdateCommand());
         registerCommand(getEnableCommand());
         registerCommand(getDisableCommand());

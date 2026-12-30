@@ -20,12 +20,13 @@
 #ifdef ENABLE_DISPLAY
 
 #include "display.h"
+#include "lcd.h"
 #include "string_utils.h"
 #include "meatloaf.h"
 #include "mlConfig.h"
 #include "../Helpers/PWDHelpers.h"
 
-static int led(int argc, char **argv)
+static int led(Display &display, int argc, char **argv)
 {
     if (argc < 2) {
         Serial.printf("led {idle|send|receive|activity|count {0-255}|progress {0-100}|status {1-255}|speed {0-255}|pixel {index} {r} {g} {b}|brightness {*|index} {0-255}}\r\n");
@@ -34,19 +35,19 @@ static int led(int argc, char **argv)
 
     if (mstr::startsWith(argv[1], "idle"))
     {
-        LEDS.idle();
+        display.idle();
     }
     else if (mstr::startsWith(argv[1], "send"))
     {
-        LEDS.send();
+        display.send();
     }
     else if (mstr::startsWith(argv[1], "receive"))
     {
-        LEDS.receive();
+        display.receive();
     }
     else if (mstr::startsWith(argv[1], "activity"))
     {
-        LEDS.activity = !LEDS.activity;
+        display.activity();
     }
     else if (mstr::startsWith(argv[1], "count"))
     {
@@ -58,8 +59,8 @@ static int led(int argc, char **argv)
                 Serial.printf("led count {0-255}\r\n");
                 return EXIT_FAILURE;
             }
-            LEDS.set_count(static_cast<uint8_t>(count));
-            LEDS.persistConfig();
+            display.set_count(static_cast<uint8_t>(count));
+            display.persistConfig();
             mlConfig.save();
         }
         else
@@ -71,47 +72,47 @@ static int led(int argc, char **argv)
     else if (mstr::startsWith(argv[1], "progress"))
     {
         if (argc == 3)
-            LEDS.progress = atoi(argv[2]);
+            display.progress(atoi(argv[2]));
         else
-            LEDS.idle();
+            display.idle();
     }
     else if (mstr::startsWith(argv[1], "status"))
     {
         if (argc == 3)
-            LEDS.status(atoi(argv[2]));
+            display.status(atoi(argv[2]));
         else
-            LEDS.idle();
+            display.idle();
     }
     else if (mstr::startsWith(argv[1], "speed"))
     {
         if (argc == 3)
-            LEDS.speed = atoi(argv[2]);
+            display.set_speed(atoi(argv[2]));
         else
-            LEDS.idle();
+            display.idle();
     }
     else if (mstr::startsWith(argv[1], "pixel"))
     {
         if (argc == 6)
-            LEDS.set_pixel(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
+            display.set_pixel(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
         else
-            LEDS.idle();
+            display.idle();
     }
     else if (mstr::startsWith(argv[1], "brightness"))
     {
         if (argc == 3)
         {
             uint8_t brightness = static_cast<uint8_t>(atoi(argv[2]));
-            LEDS.set_brightness(brightness);
-            LEDS.persistConfig();
+            display.set_brightness(brightness);
+            display.persistConfig();
             mlConfig.save();
         }
         else if (argc == 4)
         {
             uint8_t brightness = static_cast<uint8_t>(atoi(argv[3]));
             if (strcmp(argv[2], "*") == 0)
-                LEDS.set_all_pixel_brightness(brightness);
+                display.set_all_pixel_brightness(brightness);
             else
-                LEDS.set_pixel_brightness(static_cast<uint16_t>(atoi(argv[2])), brightness);
+                display.set_pixel_brightness(static_cast<uint16_t>(atoi(argv[2])), brightness);
         }
         else
         {
@@ -153,9 +154,11 @@ static int show(int argc, char **argv)
 
 namespace ESP32Console::Commands
 {
-    const ConsoleCommand getLEDCommand()
+    const ConsoleCommandD getLEDCommand(Display &display)
     {
-        return ConsoleCommand("led", &led, "Change LED display settings");
+        return ConsoleCommandD(
+            "led", [&display](int argc, char **argv) { return led(display, argc, argv); },
+            "Change LED display settings");
     }
 
     const ConsoleCommand getShowCommand()

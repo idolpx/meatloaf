@@ -27,7 +27,6 @@
 #include "clock.h"
 #include "utils.h"
 #include "status_error_codes.h"
-#include "display.h"
 
 #define ADDITIONAL_DETAILS_BYTES 10
 #define FF_DIR 0x01
@@ -132,7 +131,9 @@ void iecFuji::setup(systemBus *bus)
     }
 
     // 16-19 Network Devices
-    if (bus->attachDevice(new iecNetwork(BUS_DEVICEID_NETWORK)))     // 16-19 Network Devices
+    iecNetwork *network = new iecNetwork(BUS_DEVICEID_NETWORK);
+    network->setDisplay(_display);
+    if (bus->attachDevice(network))
         Debug_printf("Attached network device #%d\r\n", BUS_DEVICEID_NETWORK);
 
 #ifndef MIN_CONFIG
@@ -176,9 +177,7 @@ void logResponse(const void* data, size_t length)
 
 void iecFuji::process_cmd()
 {
-#ifdef ENABLE_DISPLAY
-    LEDS.activity = true;
-#endif
+    _display->activity();
     Debug_printv("command: %s", dataToHexString((uint8_t *) payload.data(), payload.size()).c_str());
 
     responseV.clear();
@@ -1307,9 +1306,7 @@ void iecFuji::copy_file(std::string source, std::string destination)
             // Show percentage complete in stdout
             uint32_t total = in_stream->size();
             uint8_t percent = (total > 0) ? (static_cast<uint64_t>(in_stream->position()) * 100) / total : 0;
-#ifdef ENABLE_DISPLAY
-            LEDS.progress = percent;
-#endif
+            _display->progress(percent);
             Serial.printf("Downloading '%s' %d%% [%lu]\r", in_file->name.c_str(), percent, in_stream->position());
             count++;
         }

@@ -1181,7 +1181,7 @@ int auth(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
-int wget(int argc, char **argv)
+static int wget(Display &display, int argc, char **argv)
 {
     bool insecure = false;
     const char *url_arg = nullptr;
@@ -1271,9 +1271,7 @@ int wget(int argc, char **argv)
 
             // Show percentage complete in stdout
             uint8_t percent = (f->size > 0) ? (static_cast<uint64_t>(s->position()) * 100) / f->size : 0;
-#ifdef ENABLE_DISPLAY
-            LEDS.progress = percent;
-#endif
+            display.progress(percent);
             Serial.printf("Downloading '%s' %d%% [%lu]\r", outname.c_str(), percent, s->position());
             count++;
         }
@@ -1299,9 +1297,7 @@ int wget(int argc, char **argv)
     if (insecure)
         http_set_insecure(false);
 
-#ifdef ENABLE_DISPLAY
-    LEDS.idle();
-#endif
+    display.idle();
 
     return EXIT_SUCCESS;
 }
@@ -2804,9 +2800,11 @@ namespace ESP32Console::Commands
         return ConsoleCommand("auth", &auth, "Set username and password for current path");
     }
 
-    const ConsoleCommand getWgetCommand()
+    const ConsoleCommandD getWgetCommand(Display &display)
     {
-        return ConsoleCommand("wget", &wget, "Download url to file (-k skips TLS cert verification)");
+        return ConsoleCommandD(
+            "wget", [&display](int argc, char **argv) { return wget(display, argc, argv); },
+            "Download url to file (-k skips TLS cert verification)");
     }
 
     const ConsoleCommand getUpdateCommand()

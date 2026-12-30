@@ -110,6 +110,9 @@ friend class iecMeatloaf;
 protected:
     systemBus *_bus;
 
+    Display _noDisplay;
+    Display *_display = &_noDisplay;
+
     fujiHost _fnHosts[MAX_HOSTS];
 
     fujiDisk _fnDisks[MAX_DISK_DEVICES];
@@ -391,9 +394,7 @@ protected:
         iecStatus.connected = connected;
         iecStatus.channel = channel;
 
-#ifdef ENABLE_DISPLAY
-  LEDS.status( error );
-#endif
+        _display->status(error);
     }
 
     // TODO: does this need to translate the message to PETSCII?

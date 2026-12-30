@@ -41,6 +41,7 @@
 #include "../meatloaf/wrapper/directory_stream.h"
 #include "../meatloaf/media/file/rel.h"
 #include "utils.h"
+#include "display.h"
 
 //#ifdef USE_VDRIVE
 #include "../vdrive/VDriveClass.h"
@@ -284,6 +285,9 @@ public:
   uint8_t getNumOpenChannels();
   std::string getCWD() { return m_cwd->url; }
 
+  void     setDisplay(Display *display) { m_display = display; }
+  Display *getDisplay() const { return m_display; }
+
   // Console "use" support: point this drive at a directory the console has
   // already resolved and validated, so set_cwd() can skip its own (network-
   // expensive) verification pass.
@@ -512,6 +516,9 @@ protected:
 #ifdef MEATLOAF_CARD_DETECT_HOTPLUG
   uint32_t  m_sdMediaGeneration = 0;
 #endif
+
+  Display  m_noDisplay;
+  Display *m_display = &m_noDisplay;
 
   driveMemory m_memory;
   std::string m_n0sd0sContainer;

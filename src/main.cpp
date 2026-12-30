@@ -53,7 +53,12 @@
 #endif
 
 #ifdef ENABLE_DISPLAY
+#include "../lib/display/led_strip.h"
+#include "lcd.h"
+static DisplayLEDs display;
+#else
 #include "display.h"
+static Display display;
 #endif
 
 #ifdef ENABLE_BLUETOOTH
@@ -198,11 +203,11 @@ void main_setup()
     // REPL (e.g. before WiFi/SD/IEC init finishes) and ensures the full
     // command set is available from the first prompt.
     console.registerSystemCommands();
-    console.registerDisplayCommands();
+    console.registerDisplayCommands(display);
     console.registerPS2Commands();
     console.registerIECCommands();
     console.registerNetworkCommands();
-    console.registerVFSCommands();
+    console.registerVFSCommands(display);
     console.registerGPIOCommands();
     console.registerXFERCommands();
 #else
@@ -322,6 +327,7 @@ void main_setup()
 
     //log_heap_checkpoint("after IEC/GPIB bus setup");
 
+    Meatloaf.setDisplay(&display);
     Meatloaf.setup(&SYSTEM_BUS);
     //log_heap_checkpoint("after Meatloaf/drive devices setup");
     // {
@@ -360,7 +366,7 @@ void main_setup()
 #endif
 
 #ifdef ENABLE_DISPLAY
-    LEDS.start();
+    display.start();
     LCD.show_image( (char *)WWW_ROOT "/assets/logo.160x80.jpg" );
     //log_heap_checkpoint("after display/LEDs start");
 #endif

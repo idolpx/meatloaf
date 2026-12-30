@@ -17,12 +17,12 @@
 
 #pragma once
 
-#include "../ConsoleCommand.h"
+#include "../ConsoleCommandD.h"
+
+class Display;
 
 namespace ESP32Console::Commands
 {
-#ifdef ENABLE_DISPLAY
-    const ConsoleCommand getLEDCommand();
+    const ConsoleCommandD getLEDCommand(Display &display);
     const ConsoleCommand getShowCommand();
-#endif
 }
