@@ -90,6 +90,7 @@ void DisplayLEDs::idle(void)
 void DisplayLEDs::activity(void)
 {
     speed = 100;
+    m_progress = 100;
     m_activity = true;
 }
 
