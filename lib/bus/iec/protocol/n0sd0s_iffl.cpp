@@ -75,6 +75,10 @@
 #define N0S_PAIR4_TIME    33
 #define N0S_DONE_TIME     42
 
+// us, for a byte that starts when DATA is released: the line goes up slower than
+// it goes down, so the edge is seen later
+#define N0S_RELEASE_SHIFT (-1)
+
 #define N0S_SHIFT_ADDR    0x07FC   // "TIM" and a shift, from test/hardware/iffltest
 static int8_t s_n0sShift;
 
@@ -143,9 +147,12 @@ bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
 }
 
 
-// Leaves CLK low, that is busy
-bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value)
+// Leaves CLK low, that is busy. The computer starts the byte when it brings DATA
+// to 'start': LOW for this loader, HIGH for SNAPLOAD (n0sd0s_snapload.cpp)
+bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start)
 {
+  int8_t shift = start==LOW ? s_n0sShift : N0S_RELEASE_SHIFT;
+
   timer_init();
   timer_reset();
   timer_start();
@@ -154,19 +161,19 @@ bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value)
   writePinDATA(HIGH);
   writePinCLK(HIGH);
 
-  while( readPinDATA() )
+  while( readPinDATA()!=start )
     {
       if( !readPinATN() || !isResetPinIdle() ) { interrupts(); return false; }
 #ifdef ESP_PLATFORM
       if( !timer_less_than(IWDT_FEED_TIME) )
         {
-          // DATA is low for 8 us only: an interrupt could hide it. Say busy
+          // DATA changes for 8 us only: an interrupt could hide it. Say busy
           // first, then look if the computer had already seen CLK released: it
-          // can wait for the end of a raster line before it pulls DATA
+          // can wait for the end of a raster line before it moves DATA
           writePinCLK(LOW);
           timer_reset();
           bool idle = true;
-          while( idle && timer_less_than(200) ) idle = readPinDATA();
+          while( idle && timer_less_than(200) ) idle = readPinDATA()!=start;
           if( !idle ) break;
 
           interrupts();
@@ -179,23 +186,23 @@ bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value)
 
   // each pair in the middle of the time the computer can read it
   timer_reset();
-  timer_wait_until(N0S_PAIR1_TIME + s_n0sShift);
+  timer_wait_until(N0S_PAIR1_TIME + shift);
   writePinCLK (value & 0x01);
   writePinDATA(value & 0x02);
 
-  timer_wait_until(N0S_PAIR2_TIME + s_n0sShift);
+  timer_wait_until(N0S_PAIR2_TIME + shift);
   writePinCLK (value & 0x04);
   writePinDATA(value & 0x08);
 
-  timer_wait_until(N0S_PAIR3_TIME + s_n0sShift);
+  timer_wait_until(N0S_PAIR3_TIME + shift);
   writePinCLK (value & 0x10);
   writePinDATA(value & 0x20);
 
-  timer_wait_until(N0S_PAIR4_TIME + s_n0sShift);
+  timer_wait_until(N0S_PAIR4_TIME + shift);
   writePinCLK (value & 0x40);
   writePinDATA(value & 0x80);
 
-  timer_wait_until(N0S_DONE_TIME + s_n0sShift);
+  timer_wait_until(N0S_DONE_TIME + shift);
   writePinCLK(LOW);
   writePinDATA(HIGH);
   interrupts();
