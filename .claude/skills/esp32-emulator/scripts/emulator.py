@@ -46,6 +46,18 @@ CARD = WORK / "sd.img"
 LOG = WORK / "serial.log"
 KEYS = WORK / "serial.in"
 PID = WORK / "qemu.pid"
+BUILT = WORK / "board"
+
+# Board: chip, flash size in MB, address of the bootloader
+BOARDS = {
+    "fujiloaf-rev0": ("esp32", 16, 0x1000),
+    "lolin-d32-pro": ("esp32", 16, 0x1000),
+    "esp32-s3-devkitc-1": ("esp32s3", 8, 0x0),
+}
+PSRAM = {
+    "esp32": ["-m", "4M"],
+    "esp32s3": ["-m", "8M", "-global", "driver=ssi_psram,property=is_octal,value=true"],
+}
 
 WEB_PORT = 18080
 CONSOLE_PORT = 18230
@@ -115,7 +127,7 @@ EDITS = [
     ("lib/hardware/fnWiFi.cpp", "int WiFiManager::start()\n{", NETWORK),
     ("lib/hardware/fnWiFi.cpp", "\n// Attempts to connect using information in Config (if any)",
      "#endif\nreturn 0;\n}\n\n// Attempts to connect using information in Config (if any)"),
-    # QEMU has the ESP32's SD/MMC controller, not a card on the SPI bus.
+    # QEMU has the chip's SD/MMC controller, not a card on the SPI bus.
     ("lib/FileSystem/fnFsSD.cpp", "#include <driver/sdmmc_host.h>",
      "#include <driver/sdmmc_host.h>\n#define SDMMC_HOST_WIDTH 1"),
     # QEMU does not switch HIMEM banks: every bank reads back the last one written.
@@ -200,7 +212,7 @@ def sync_tree(env):
     config = re.sub(r"^;?(environment|flash_size) *=.*\n", "", config, flags=re.M)
     edited["platformio.ini"] = replace_once(
         "platformio.ini.sample", config, "[meatloaf]\n",
-        f"[meatloaf]\nenvironment = {env}\nflash_size = 16m\n")
+        f"[meatloaf]\nenvironment = {env}\nflash_size = {BOARDS[env][1]}m\n")
     board = f"sdkconfig.{env}"
     edited[board] = replace_once(board, (REPO / board).read_text(),
                                  "# CONFIG_ETH_USE_OPENETH is not set",
@@ -210,6 +222,11 @@ def sync_tree(env):
     # QEMU's flash chip returns wrong data in QIO mode
     edited[board] = edited[board].replace("CONFIG_ESPTOOLPY_FLASHMODE_QIO=y",
                                           "CONFIG_ESPTOOLPY_FLASHMODE_DIO=y")
+    # The S3's console is its USB port, which only a USB host can read
+    if "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" in edited[board]:
+        edited[board] = edited[board].replace("CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y\n", "")
+        edited[board] = re.sub(r"# (CONFIG_(ESP_)?CONSOLE_UART)_CUSTOM is not set",
+                               r"\1_CUSTOM=y\n\1_BAUDRATE=2000000", edited[board])
 
     names |= set(edited)
     manifest = WORK / "files.txt"
@@ -256,15 +273,17 @@ def build(args):
         if line.startswith(("unable to open '/", "Error for adding content")):
             print(f"Flash files left out: {line}")
 
+    _chip, flash_size, bootloader = BOARDS[args.env]
     output = TREE / ".pio/build" / args.env
     storage = re.search(r"^storage,[^,]*,[^,]*, *(\w+)",
-                        (TREE / "boards/partitions.16m.csv").read_text(), re.M)
-    image = bytearray(b"\xff" * (16 * 1024 * 1024))
-    for offset, name in ((0x1000, "bootloader.bin"), (0x8000, "partitions.bin"),
+                        (TREE / f"boards/partitions.{flash_size}m.csv").read_text(), re.M)
+    image = bytearray(b"\xff" * (flash_size * 1024 * 1024))
+    for offset, name in ((bootloader, "bootloader.bin"), (0x8000, "partitions.bin"),
                          (0x10000, "firmware.bin"), (int(storage[1], 0), "littlefs.bin")):
         data = (output / name).read_bytes()
         image[offset:offset + len(data)] = data
     FLASH.write_bytes(image)
+    BUILT.write_text(args.env)
     print(f"Wrote {FLASH}")
 
 
@@ -280,9 +299,10 @@ def running():
 def start(args):
     if running():
         sys.exit("Already running: use stop first")
-    for path in (QEMU, FLASH, CARD):
+    for path in (QEMU, FLASH, BUILT, CARD):
         if not path.exists():
             sys.exit(f"{path} is missing: run setup and build first")
+    chip = BOARDS[BUILT.read_text()][0]
     if not KEYS.exists():
         os.mkfifo(KEYS)
     # QEMU inherits this, so the pipe always has a writer and never reads as closed
@@ -291,11 +311,11 @@ def start(args):
                f"hostfwd=tcp:127.0.0.1:{CONSOLE_PORT}-:23")
     subprocess.run(
         [QEMU, "-display", "none", "-daemonize", "-no-reboot", "-pidfile", PID,
-         "-machine", "esp32", "-m", "4M",
+         "-machine", chip, *PSRAM[chip],
          "-drive", f"file={FLASH},if=mtd,format=raw",
          "-drive", f"file={CARD},if=sd,format=raw",
          "-nic", f"user,model=open_eth,{forward}",
-         "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
+         "-global", f"driver=timer.{chip}.timg,property=wdt_disable,value=true",
          "-chardev", f"file,id=uart,path={LOG},input-path={KEYS}",
          "-serial", "chardev:uart"], check=True, pass_fds=(keys,))
     os.close(keys)
@@ -365,7 +385,7 @@ def main():
     commands.add_parser("setup", help="download QEMU, make the SD card").set_defaults(run=setup)
     build_parser = commands.add_parser("build", help="build the working tree for the emulator")
     build_parser.add_argument("--env", default="fujiloaf-rev0",
-                              choices=("fujiloaf-rev0", "lolin-d32-pro"))
+                              choices=BOARDS)
     build_parser.set_defaults(run=build)
     start_parser = commands.add_parser("start", help="boot and wait for READY.")
     start_parser.add_argument("--wait", type=int, default=180, help="seconds")
