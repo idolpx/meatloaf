@@ -15,14 +15,27 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-#ifndef AFP_STATUS_H
-#define AFP_STATUS_H
+#include "AFPPath.h"
 
-#include <stdint.h>
+AFPPath afp_split_path(const std::string &url_path)
+{
+    AFPPath out;
 
-#include "status_error_codes.h"
+    size_t start = url_path.find_first_not_of('/');
+    if (start == std::string::npos)
+        return out;
 
-// 0 or a negative errno from lib/afp, as the status an N: device reports.
-nDevStatus_t afp_errno_to_status(int error);
+    size_t slash = url_path.find('/', start);
+    if (slash == std::string::npos)
+    {
+        out.volume = url_path.substr(start);
+        out.path = "/";
+        return out;
+    }
 
-#endif /* AFP_STATUS_H */
+    out.volume = url_path.substr(start, slash - start);
+    out.path = url_path.substr(slash);
+    while (out.path.size() > 1 && out.path.back() == '/')
+        out.path.pop_back();
+    return out;
+}

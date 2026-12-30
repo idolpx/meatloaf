@@ -25,13 +25,13 @@
 
 #include "global_types.h"
 
-#include "afpSession.h"
+#include "AFPSession.h"
 
 struct afp_file_info;
 
 // Paths here are relative to the session's volume and start with '/'.
 
-enum class AfpOpenMode
+enum class AFPOpenMode
 {
     Read,   // must exist
     Write,  // created if missing, truncated if not
@@ -39,7 +39,7 @@ enum class AfpOpenMode
     Update  // must exist; read and write in place
 };
 
-struct AfpDirEntry
+struct AFPDirEntry
 {
     std::string name;
     bool is_dir = false;
@@ -48,16 +48,16 @@ struct AfpDirEntry
 
 // One open file on a session's volume, with its own position.  The session
 // must outlive it, and closing or reopening the session ends the file.
-class AfpFile
+class AFPFile
 {
 public:
-    explicit AfpFile(AfpSession &session) : _session(session) {}
-    ~AfpFile();
+    explicit AFPFile(AFPSession &session) : _session(session) {}
+    ~AFPFile();
 
-    AfpFile(const AfpFile &) = delete;
-    AfpFile &operator=(const AfpFile &) = delete;
+    AFPFile(const AFPFile &) = delete;
+    AFPFile &operator=(const AFPFile &) = delete;
 
-    success_is_true open(const std::string &path, AfpOpenMode mode);
+    success_is_true open(const std::string &path, AFPOpenMode mode);
     success_is_true close();
 
     // Bytes transferred, or a negative errno.  A read may return fewer bytes
@@ -77,7 +77,7 @@ private:
     // The volume, as long as the attachment the file was opened on still stands.
     struct afp_volume *volume() const;
 
-    AfpSession &_session;
+    AFPSession &_session;
     unsigned _attachment = 0;
     struct afp_file_info *_file = nullptr;
     std::string _path;
@@ -87,11 +87,11 @@ private:
 };
 
 // Each returns 0 or a negative errno; -ENOTCONN when the session has no volume.
-int afp_stat(AfpSession &session, const std::string &path, AfpDirEntry &out);
-int afp_list(AfpSession &session, const std::string &path, std::vector<AfpDirEntry> &out);
-int afp_remove(AfpSession &session, const std::string &path);
-int afp_rename(AfpSession &session, const std::string &from, const std::string &to);
-int afp_mkdir(AfpSession &session, const std::string &path);
-int afp_rmdir(AfpSession &session, const std::string &path);
+int afp_stat(AFPSession &session, const std::string &path, AFPDirEntry &out);
+int afp_list(AFPSession &session, const std::string &path, std::vector<AFPDirEntry> &out);
+int afp_remove(AFPSession &session, const std::string &path);
+int afp_rename(AFPSession &session, const std::string &old_path, const std::string &new_path);
+int afp_mkdir(AFPSession &session, const std::string &path);
+int afp_rmdir(AFPSession &session, const std::string &path);
 
 #endif /* AFP_FILE_H */

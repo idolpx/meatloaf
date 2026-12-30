@@ -27,17 +27,14 @@ struct afp_volume;
 
 // One user's hold on one AFP volume.  Logins and attachments are shared
 // between sessions and last until the final holder closes.
-//
-// open() and close() take one process-wide lock for their whole duration, so
-// a slow login makes every other session's open and close wait.
-class AfpSession
+class AFPSession
 {
 public:
-    AfpSession() = default;
-    ~AfpSession();
+    AFPSession() = default;
+    ~AFPSession();
 
-    AfpSession(const AfpSession &) = delete;
-    AfpSession &operator=(const AfpSession &) = delete;
+    AFPSession(const AFPSession &) = delete;
+    AFPSession &operator=(const AFPSession &) = delete;
 
     // port 0 is the default.  An empty volume lists the names and attaches nothing.
     success_is_true open(const std::string &host, int port, const std::string &user,
