@@ -21,6 +21,7 @@
 #include "meatloaf.h"
 
 #include "../../../include/debug.h"
+#include "../../../include/global_types.h"
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -177,6 +178,23 @@ bool SMBMFile::mkDir()
     return (rc == 0);
 }
 
+// Samba answers success to removing a folder that is not empty, and keeps it.
+static success_is_true removeFolder(struct smb2_context *smb, const std::string &folder)
+{
+    if (smb2_rmdir(smb, folder.c_str()) != 0)
+    {
+        RETURN_ERROR_AS_FALSE();
+    }
+
+    struct smb2_stat_64 info;
+    if (smb2_stat(smb, folder.c_str(), &info) == 0)
+    {
+        Debug_printv("folder is still there, not empty? [%s]", folder.c_str());
+        RETURN_ERROR_AS_FALSE();
+    }
+    RETURN_SUCCESS_AS_TRUE();
+}
+
 bool SMBMFile::rmDir()
 {
     auto smb = getSMB();
@@ -184,8 +202,7 @@ bool SMBMFile::rmDir()
         return false;
     }
 
-    int rc = smb2_rmdir(smb, std::string(basepath + share_path).c_str());
-    return (rc == 0);
+    return removeFolder(smb, basepath + share_path).is_success();
 }
 
 bool SMBMFile::exists()
@@ -212,7 +229,7 @@ bool SMBMFile::remove() {
 
     // Check if it's a directory or file
     if (isDirectory()) {
-        return smb2_rmdir(smb, std::string(basepath + share_path).c_str()) == 0;
+        return removeFolder(smb, basepath + share_path).is_success();
     } else {
         return smb2_unlink(smb, std::string(basepath + share_path).c_str()) == 0;
     }
