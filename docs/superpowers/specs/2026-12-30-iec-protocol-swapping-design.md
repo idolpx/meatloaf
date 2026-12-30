@@ -25,6 +25,8 @@ part of `IECBusHandler.cpp`.
 5. CBM Fast Serial: fast bytes over SRQ first, then the `U0` burst commands. **[decided]**
 6. All burst commands: fastload, sector read and write, disk queries, format and the utility
    commands. **[decided]**
+7. `iec dump`, `iec write` and `iec copy` use burst commands when the physical drive supports them.
+   **[decided]**
 
 **Secondary goal, if possible [decided]:** load protocols from files on SD or flash, so that a
 protocol can be added without a firmware build. The other goals do not wait for it, but the region
@@ -34,7 +36,6 @@ and the interface are designed so that it stays possible.
 
 - Foreign MFM disks (IBM or Osborne formats, for example). Meatloaf has no image format that holds
   one, so a burst command for one answers with a format error. **[proposed]**
-- Using burst commands in `iec dump`, `iec write` and `iec copy`. **[proposed]**
 - Changing how loaders are detected (upload CRCs, signature matcher, JiffyDOS under ATN).
 - Rewriting or retuning existing timed code.
 - New loaders. WiC64 and the userport are unaffected.
@@ -341,11 +342,11 @@ them, and the capture shows what they do.
 
 ### Fast Serial: host test
 
-**[proposed]**, and easy to leave out. `iec fast <id> <file>` reads a file from a drive with fast
+**[proposed]** `iec fast <id> <file>` reads a file from a drive with fast
 bytes, then with burst load, and compares both with a standard read. `iec fast <id>` reads one track
 with the burst sector read and compares it with `U1`. `iec fast <id> write` does the same for a burst
-write, on a scratch disk and only after asking. They are test commands.
-`iec dump`, `iec write` and `iec copy` do not use Fast Serial.
+write, on a scratch disk and only after asking. They are test commands, and they come before the disk
+commands below use any of it.
 
 - Against the 1571 and 1581 it proves the host side and settles the burst handshake.
 - Against a second Meatloaf board it then exercises the device side. **This depends on a second
@@ -353,6 +354,40 @@ write, on a scratch disk and only after asking. They are test commands.
   comparing captures, not by a live transfer.
 
 Neither replaces a C128. The default changes only after a run on one.
+
+### Burst in `iec dump`, `iec write` and `iec copy`
+
+That these commands use burst is **[decided]**. How is **[proposed]**.
+
+They already move blocks through an interface made for this (`IECBlockMover`), so burst is a second
+mover beside the standard one. The commands, image formats and checks stay as they are.
+
+- **When it is used.** Automatically, if the drive is a 1571 or a 1581, the board has an
+  SRQ line, and the drive proves it: it announces that it is fast, and one block read by burst equals
+  the same block read with `U1`. Otherwise the standard mover is used, with JiffyDOS bytes if the
+  drive has them. A 1541 always takes that path. The command prints which one it uses.
+- **Copy** chooses for each drive separately, so a 1541 to 1571 copy can read by the standard way and
+  write by burst.
+- **Switch.** `iec burst disable` and `iec burst enable`, like `iec jiffy`.
+- **Whole tracks.** The mover asks for several sectors of a track at once, because one command per
+  block would lose much of the gain. The commands still see single blocks.
+- **Read errors.** A sector the drive reports as bad is read again with `U1`, so the error number and
+  the error information in the image are the same as today.
+- **Timing.** On a read the drive makes the clock, about 7 us per bit, so a stall in Meatloaf can lose
+  a bit. Late bytes are detected on the host's own clock, as for JiffyDOS, and the sectors are read
+  again. On a write Meatloaf makes the clock, so a stall only slows it down.
+- **Writes.** The command goes with standard bytes. If any of it was late or not acknowledged, no data
+  is sent and the command is ended. The host test has to show that the drive then writes nothing. If
+  it does write, `iec write` and the target of `iec copy` keep the standard mover.
+- **If burst fails part way**, the rest of the transfer continues with the standard mover, starting
+  with the block or track that failed.
+- **Progress on SRQ** is not sent during a burst transfer. Both use the same line, and the drive would
+  take the pulses as data bits. The console still shows progress. A computer that is running the
+  progress receiver may show stray characters.
+
+The speed gain is measured, not promised: the time the drive needs to read and write the disk stays.
+The existing times in `docs/iec-host.md` are the baseline, and every result is compared by checksum.
+A CMD drive has not been available for testing, so burst stays off for those until one is tested.
 
 ### Loading protocols from files
 
@@ -408,10 +443,11 @@ Each step leaves the firmware working and can be merged on its own.
 2. The interface, the per-protocol headers, and standard serial in its own file.
 3. The remaining protocols moved into images, a group at a time.
 4. The host test for Fast Serial, against the 1571 and 1581.
-5. Fast Serial bytes, device side.
-6. Burst fastload, device side.
-7. The other burst commands, device side.
-8. Protocol files, starting with their proof.
+5. Burst in `iec dump`, `iec write` and `iec copy`, reads first, then writes.
+6. Fast Serial bytes, device side.
+7. Burst fastload, device side.
+8. The other burst commands, device side.
+9. Protocol files, starting with their proof.
 
 ## Testing
 
@@ -449,8 +485,8 @@ Each step leaves the firmware working and can be merged on its own.
 ## Documents to update
 
 `AGENTS.md` (IRAM notes), `docs/loaders/README.md`, `docs/loaders/cbm-fast-serial.md`,
-`docs/iec-host.md` (the test command), and the README's claim that Fast Serial works today, which is
-wrong until step 6. A new page describes how to build a protocol file.
+`docs/iec-host.md` (the test command and the burst mover), and the README's claim that Fast Serial works today, which is
+wrong until step 7. A new page describes how to build a protocol file.
 
 ## Sources
 
@@ -460,4 +496,4 @@ wrong until step 6. A new page describes how to build a protocol file.
 - <https://www.commodore-128.org/index.php?msg=3260> (fastload command from the C128's side)
 - <https://www.devili.iki.fi/Computers/Commodore/C1571/firmware/fastutl.html> (1571 ROM source, the
   burst commands and their byte handshake)
-- 1570/1571 and 1581 User's Guides, burst command chapters (not yet read in full; needed for step 7)
+- 1570/1571 and 1581 User's Guides, burst command chapters (not yet read in full; needed for steps 4, 5 and 8)
