@@ -53,3 +53,6 @@ graphify-out/
 
 # IEC logic-analyzer captures (raw, large)
 .captures/
+
+# ESP32 emulator work directory
+.emulator/
