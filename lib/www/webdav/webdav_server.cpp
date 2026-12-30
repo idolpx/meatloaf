@@ -50,6 +50,8 @@ using namespace WebDav;
 // runs. Measured on fujiloaf-rev0 (4 MB, SDSPI): 8 KB = PUT 281-304 KB/s,
 // GET 197 KB/s; 4 KB = PUT 233-257, GET 169-182; 16 KB = same as 8 KB.
 static const int DAV_IO_BUF = 8192;
+// Used when the large one does not fit beside a background transfer's stack.
+static const int DAV_IO_BUF_SMALL = 4096;
 // Keep this much internal DMA-capable DRAM free when choosing the internal
 // chunk. If the chunk is in PSRAM, SDSPI still needs a 512-byte bounce block
 // per sector plus SPI DMA alignment buffers, and lwIP needs small internal
@@ -59,23 +61,29 @@ static const size_t DAV_INTERNAL_RESERVE = 2048;
 static const size_t DAV_DMA_MIN_FREE = 3072;
 static const size_t DAV_DMA_MIN_LARGEST = 2048;
 
-static uint8_t *dav_alloc_chunk(int chunkSize)
+// chunkSize returns the size of the buffer.
+static uint8_t *dav_alloc_chunk(int &chunkSize)
 {
     const uint32_t dmaCaps = MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
     uint8_t *chunk = nullptr;
-    if (heap_caps_get_largest_free_block(dmaCaps) >= (size_t)chunkSize + DAV_INTERNAL_RESERVE)
-        chunk = (uint8_t *)heap_caps_malloc(chunkSize, dmaCaps);
-    if (!chunk)
+    for (int size : {DAV_IO_BUF, DAV_IO_BUF_SMALL})
     {
-        // A PSRAM chunk needs the SD bounce block, SPI DMA private buffers and
-        // lwIP state to fit in DMA-capable internal RAM. Refuse rather than
-        // risk a failed SD read/write or a driver allocation crash.
-        if (heap_caps_get_free_size(dmaCaps) < DAV_DMA_MIN_FREE ||
-            heap_caps_get_largest_free_block(dmaCaps) < DAV_DMA_MIN_LARGEST)
-            return nullptr;
-        chunk = (uint8_t *)malloc(chunkSize);
+        chunkSize = size;
+        if (heap_caps_get_largest_free_block(dmaCaps) >= size + DAV_INTERNAL_RESERVE)
+            chunk = static_cast<uint8_t *>(heap_caps_malloc(size, dmaCaps));
+        if (chunk)
+            return chunk;
     }
-    return chunk;
+
+    // A PSRAM chunk needs the SD bounce block, SPI DMA private buffers and
+    // lwIP state to fit in DMA-capable internal RAM. Refuse rather than
+    // risk a failed SD read/write or a driver allocation crash.
+    if (heap_caps_get_free_size(dmaCaps) < DAV_DMA_MIN_FREE ||
+        heap_caps_get_largest_free_block(dmaCaps) < DAV_DMA_MIN_LARGEST)
+        return nullptr;
+    Debug_printv("internal memory is short, using a slower PSRAM buffer");
+    chunkSize = DAV_IO_BUF;
+    return static_cast<uint8_t *>(malloc(chunkSize));
 }
 
 // Lock timeouts run on the monotonic clock: wall time jumps when SNTP syncs.
@@ -1070,7 +1078,7 @@ int Server::doGet(Request &req, Response &resp)
     // Internal DMA-capable RAM, like doPut, when it leaves DMA headroom for the
     // SD driver; otherwise PSRAM (the SD driver reads one bounced sector at a
     // time, which is slower but keeps the small DMA buffers available).
-    const int chunkSize = DAV_IO_BUF;
+    int chunkSize = 0;
     uint8_t *chunk = dav_alloc_chunk(chunkSize);
     if (!chunk) {
         stream->close();
@@ -1786,8 +1794,8 @@ int Server::doPut(Request &req, Response &resp)
     // buffer as a separate single-block write. Measured on fujiloaf-rev0
     // (SDSPI, 4 MB PUT): 38.6 s inside write() from PSRAM, 11-12 s from DMA
     // RAM (see DAV_IO_BUF for the sizes measured). PSRAM is the fallback when
-    // the internal chunk would leave too little DMA headroom.
-    const int chunkSize = DAV_IO_BUF;
+    // even the small internal chunk would leave too little DMA headroom.
+    int chunkSize = 0;
     uint8_t *chunk = dav_alloc_chunk(chunkSize);
     if (!chunk) {
         stream->close();
