@@ -479,8 +479,8 @@ void DisplayLEDs::start(void)
     }
     idle();
 
-    // Start DISPLAY task
-    if ( xTaskCreatePinnedToCore(display_task, "display_rgb", 8192, this, 4, NULL, 0) != pdTRUE)
+    // Start DISPLAY task, above the console commands (5) or a busy one stops the animation
+    if ( xTaskCreatePinnedToCore(display_task, "display_rgb", 8192, this, 6, NULL, 0) != pdTRUE)
     {
         Debug_printv("Could not start DISPLAY task!");
     }
