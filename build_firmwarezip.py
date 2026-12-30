@@ -111,8 +111,8 @@ def makezip(source, target, env):
         version_desc = env.GetProjectOption("custom_firmware_description", "").strip()
         if not version_desc:
             version_desc = subprocess.getoutput(
-                "git log -1 --pretty=%B | tr '\n' ' '"
-            ).strip()
+                "git log -1 --pretty=%B"
+            ).replace("\n", " ").strip()
         if not version_desc:
             version_desc = version['FN_VERSION_FULL']
 
