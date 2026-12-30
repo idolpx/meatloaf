@@ -2886,12 +2886,13 @@ ml_read_mac:
 ml_read_mac_cmd:
     lda ml_wifi_mac,y
     beq ml_read_mac_cmd_done
+    jsr ml_ascii_petscii
     jsr $ffd2
     iny
     bne ml_read_mac_cmd
 ml_read_mac_cmd_done:
-    lda #13
-    jsr $ffd2
+    // UNLISTEN ends the command. A trailing CR stays on the payload, and
+    // device 30 then treats "WIFI:MAC" as an unknown WIFI word.
     jsr $ffcc
     ldx #15
     jsr $ffc6
@@ -3112,8 +3113,9 @@ ml_dev30_write:
     iny
     bne ml_dev30_write
 ml_dev30_wrote:
-    lda #13
-    jsr $ffd2
+    // UNLISTEN ends the command. Device 30 matches WIFI only when the
+    // payload is exactly "WIFI" or "WIFI:...", so a trailing CR makes the
+    // status query fall through to DOS and the menu stays locked.
     jsr $ffcc
     ldx #15
     jsr $ffc6
@@ -3166,24 +3168,23 @@ ml_petscii_ascii_rts:
 
 // X? on device 30 answers 09,<PRODUCT_ID firmware>,00,00.
 // The text between the first two commas is Meatloaf's version string.
+// A failed read leaves the version already stored, so a later command
+// cannot wipe a string that boot already read.
 ml_read_version:
-    lda #0
-    sta ml_version
     lda #<ml_xquery
     ldy #>ml_xquery
     jsr ml_dev30_cmd
     bcs ml_read_version_rts
-    ldx #0
-ml_read_version_comma:
-    lda ml_wifi_reply,x
-    beq ml_read_version_rts
+    lda ml_wifi_reply
+    cmp #'0'
+    bne ml_read_version_rts
+    lda ml_wifi_reply+1
+    cmp #'9'
+    bne ml_read_version_rts
+    lda ml_wifi_reply+2
     cmp #','
-    beq ml_read_version_text
-    inx
-    bne ml_read_version_comma
-    rts
-ml_read_version_text:
-    inx
+    bne ml_read_version_rts
+    ldx #3
     ldy #0
 ml_read_version_copy:
     lda ml_wifi_reply,x

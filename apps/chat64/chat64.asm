@@ -2060,17 +2060,19 @@ rts
     sta $02                                       // so put #3 in address $02 and jump to split buffer    
     jsr !splitRXbuffer-                           // SPLITBUFFER NOW CONTAINS THE SWVERSION
                                                   // The swversion is multiple characters so we need a loop
+    lda #151                                      // same grey as the Version label; the draw routine
+    sta SWVERSION                                 // otherwise uses the line number as the colour
     ldx #0                                        // to copy the text to the SWVERSION variable   
 !read:                                            // start of the loop
     lda SPLITBUFFER,x                             // load a character from the splitbuffer
-    sta SWVERSION,x                               // store it in the SWVERSION variable
+    sta SWVERSION+1,x                             // store it after the colour byte
     cmp #128                                      // see if the character was byte 128
     beq !+                                        // if so, jump out of the loop
     inx                                           // increase x for the next character
     cpx #31                                       // Meatloaf's version string can contain spaces
     bne !read-                                    // and must stay on the bottom line
 !:  lda #128                                      //
-    sta SWVERSION,x                               // finish the SWVERSION variable with byte 128
+    sta SWVERSION+1,x                             // finish the SWVERSION variable with byte 128
 !exit:                                            // 
     rts                                           // and return to caller
                                                   // 
@@ -3154,7 +3156,7 @@ factoryreset:                 .text "RESET!"; .byte 128
 doupdate:                     .text "UPDATE!"; .byte 128  
 NEWSW:                        .fill 10,32 ; .byte 128         
 NEWROM:                       .fill 10,32 ; .byte 128         
-SWVERSION:                    .fill 32,32 ; .byte 128            
+SWVERSION:                    .byte 151 ; .fill 31,32 ; .byte 128            
 SERVERNAME:                   .fill 40,32 ; .byte 128        
 VOICE:                        .byte 1             // Use this voice of the sid chip (we alternate between 1 and 2)      
 UPDATECHECK:                  .byte 1             //                                                  
