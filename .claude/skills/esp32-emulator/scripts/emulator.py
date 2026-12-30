@@ -30,6 +30,7 @@ import platform
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tarfile
@@ -181,46 +182,63 @@ def get_qemu():
 
 def setup(_args):
     get_qemu()
-    if not CARD.exists():
-        make_card()
+    make_card()
     if not find_pio():
         print("PlatformIO not found: install it, or set PIO to its path")
 
 
 def make_card():
-    mkfs = shutil.which("mkfs.fat", path=os.environ["PATH"] + ":/usr/sbin:/sbin:/opt/homebrew/sbin")
-    if not mkfs:
-        sys.exit("mkfs.fat not found: install dosfstools")
-    with open(CARD, "wb") as card:
-        card.truncate(256 * 1024 * 1024)
+    """Make an empty FAT32 card of 256 MB, unless there is one."""
+    if CARD.exists():
+        return
+    sectors = 256 * 1024 * 1024 // 512
+    reserved = 32
     # One sector per cluster: a card this small with larger ones is not FAT32
-    subprocess.run([mkfs, "-F", "32", "-s", "1", "-n", "MEATLOAF", CARD], check=True,
-                   stdout=subprocess.DEVNULL)
+    fat_size = -(-(sectors - reserved + 2) // 130)
+    free = sectors - reserved - 2 * fat_size - 1
+    label = b"MEATLOAF   "
+    boot = (b"\xeb\x58\x90MEATLOAF"
+            + struct.pack("<HBHBHHBHHHIIIHHIHH12xBBBI", 512, 1, reserved, 2, 0, 0, 0xF8, 0, 63, 255,
+                          0, sectors, fat_size, 0, 0, 2, 1, 6, 0x80, 0, 0x29, 0x4D4C4F41)
+            + label + b"FAT32   ").ljust(510, b"\0") + b"\x55\xaa"
+    info = (b"RRaA".ljust(484, b"\0") + b"rrAa" + struct.pack("<II", free, 3)).ljust(510, b"\0")
+    info += b"\x55\xaa"
+    root = reserved + 2 * fat_size
+    with open(CARD, "wb") as card:
+        card.truncate(sectors * 512)
+        for sector, data in ((0, boot + info), (6, boot + info),
+                             (reserved, struct.pack("<III", 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF)),
+                             (reserved + fat_size,
+                              struct.pack("<III", 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF)),
+                             (root, label + b"\x08")):
+            card.seek(sector * 512)
+            card.write(data)
 
 
 def find_pio():
     return (os.environ.get("PIO") or shutil.which("pio")
-            or shutil.which("pio", path=str(Path.home() / ".platformio/penv/bin")))
+            or shutil.which("pio", path=str(Path.home() / ".platformio/penv"
+                                            / ("Scripts" if os.name == "nt" else "bin"))))
 
 
 def sync_tree(env):
     """Copy the working tree with the emulator edits; touch only changed files."""
     listed = subprocess.run(["git", "-C", REPO, "ls-files", "-coz", "--exclude-standard"],
-                            check=True, capture_output=True, text=True).stdout.split("\0")
+                            check=True, capture_output=True, encoding="utf-8").stdout.split("\0")
     names = {name for name in listed if name and (REPO / name).is_file()
              and not name.startswith(".claude/")}
     edited = {}
     for name, old, new in EDITS:
-        text = edited.get(name) or (REPO / name).read_text()
+        text = edited.get(name) or (REPO / name).read_text(encoding="utf-8")
         edited[name] = replace_once(name, text, old, new)
 
-    config = (REPO / "platformio.ini.sample").read_text()
+    config = (REPO / "platformio.ini.sample").read_text(encoding="utf-8")
     config = re.sub(r"^;?(environment|flash_size) *=.*\n", "", config, flags=re.M)
     edited["platformio.ini"] = replace_once(
         "platformio.ini.sample", config, "[meatloaf]\n",
         f"[meatloaf]\nenvironment = {env}\nflash_size = {BOARDS[env][1]}m\n")
     board = f"sdkconfig.{env}"
-    edited[board] = replace_once(board, (REPO / board).read_text(),
+    edited[board] = replace_once(board, (REPO / board).read_text(encoding="utf-8"),
                                  "# CONFIG_ETH_USE_OPENETH is not set",
                                  "CONFIG_ETH_USE_OPENETH=y\n"
                                  "CONFIG_ETH_OPENETH_DMA_RX_BUFFER_NUM=4\n"
@@ -236,13 +254,13 @@ def sync_tree(env):
 
     names |= set(edited)
     manifest = WORK / "files.txt"
-    before = set(manifest.read_text().split("\n")) if manifest.exists() else set()
+    before = set(manifest.read_text(encoding="utf-8").split("\n")) if manifest.exists() else set()
     for name in before - names:
         (TREE / name).unlink(missing_ok=True)
     changed = before ^ names
     for name in names:
         source = REPO / name
-        data = edited[name].encode() if name in edited else source.read_bytes()
+        data = edited[name].encode("utf-8") if name in edited else source.read_bytes()
         target = TREE / name
         # The build rewrites the sdkconfig, so compare with what was put there last
         given = WORK / "given" / name if name == board else target
@@ -256,27 +274,29 @@ def sync_tree(env):
     if any(name.endswith((".c", ".cpp", ".S", "CMakeLists.txt")) for name in changed):
         # The list of sources and the component settings are cached here
         (TREE / ".pio/build" / env / "CMakeCache.txt").unlink(missing_ok=True)
-    manifest.write_text("\n".join(names))
+    manifest.write_text("\n".join(names), encoding="utf-8")
 
 
-def build(args):
+def build(env):
     pio = find_pio()
     if not pio:
         sys.exit("PlatformIO not found: install it, or set PIO to its path")
     WORK.mkdir(exist_ok=True)
-    sync_tree(args.env)
+    sync_tree(env)
     log = WORK / "build.log"
-    print(f"Building {args.env}, log in {log}")
+    print(f"Building {env}, log in {log}", flush=True)
     with open(log, "w") as out:
         for target in ([], ["-t", "buildfs"]):
-            command = [pio, "run", "-d", TREE, "-e", args.env, *target]
-            if subprocess.run(command, stdout=out, stderr=subprocess.STDOUT).returncode:
-                errors = [line for line in log.read_text(errors="replace").splitlines()
+            command = [pio, "run", "-d", TREE, "-e", env, *target]
+            if subprocess.run(command, stdout=out, stderr=subprocess.STDOUT,
+                              env={**os.environ, "PYTHONIOENCODING": "utf-8"}).returncode:
+                output = log.read_text(encoding="utf-8", errors="replace")
+                errors = [line for line in output.splitlines()
                           if re.search(r"error:|CMake Error|overflowed|undefined ref", line)]
                 sys.exit("Build failed\n" + "\n".join(errors[:20]))
 
-    _chip, flash_size, bootloader = BOARDS[args.env]
-    output = TREE / ".pio/build" / args.env
+    _chip, flash_size, bootloader = BOARDS[env]
+    output = TREE / ".pio/build" / env
     storage = re.search(r"^storage,[^,]*,[^,]*, *(\w+)",
                         (TREE / f"boards/partitions.{flash_size}m.csv").read_text(), re.M)
     image = bytearray(b"\xff" * (flash_size * 1024 * 1024))
@@ -285,7 +305,7 @@ def build(args):
         data = (output / name).read_bytes()
         image[offset:offset + len(data)] = data
     FLASH.write_bytes(image)
-    BUILT.write_text(args.env)
+    BUILT.write_text(env)
     print(f"Wrote {FLASH}")
 
 
@@ -298,28 +318,31 @@ def running():
         return None
 
 
-def start(args):
-    if running():
-        sys.exit("Already running: use stop first")
+def qemu_command():
+    """Return the command that boots the last build, with the network and the SD card."""
     for path in (QEMU, FLASH, BUILT, CARD):
         if not path.exists():
             sys.exit(f"{path} is missing: run setup and build first")
     chip = BOARDS[BUILT.read_text()][0]
+    return [QEMU, "-display", "none", "-no-reboot", "-machine", chip, *PSRAM[chip],
+            "-drive", f"file={FLASH},if=mtd,format=raw",
+            "-drive", f"file={CARD},if=sd,format=raw",
+            "-nic", (f"user,model=open_eth,hostfwd=tcp:127.0.0.1:{WEB_PORT}-:80,"
+                     f"hostfwd=tcp:127.0.0.1:{CONSOLE_PORT}-:23"),
+            "-global", f"driver=timer.{chip}.timg,property=wdt_disable,value=true"]
+
+
+def start(args):
+    if running():
+        sys.exit("Already running: use stop first")
+    command = qemu_command()
     if not KEYS.exists():
         os.mkfifo(KEYS)
     # QEMU inherits this, so the pipe always has a writer and never reads as closed
     keys = os.open(KEYS, os.O_RDWR)
-    forward = (f"hostfwd=tcp:127.0.0.1:{WEB_PORT}-:80,"
-               f"hostfwd=tcp:127.0.0.1:{CONSOLE_PORT}-:23")
-    subprocess.run(
-        [QEMU, "-display", "none", "-daemonize", "-no-reboot", "-pidfile", PID,
-         "-machine", chip, *PSRAM[chip],
-         "-drive", f"file={FLASH},if=mtd,format=raw",
-         "-drive", f"file={CARD},if=sd,format=raw",
-         "-nic", f"user,model=open_eth,{forward}",
-         "-global", f"driver=timer.{chip}.timg,property=wdt_disable,value=true",
-         "-chardev", f"file,id=uart,path={LOG},input-path={KEYS}",
-         "-serial", "chardev:uart"], check=True, pass_fds=(keys,))
+    subprocess.run([*command, "-daemonize", "-pidfile", PID,
+                    "-chardev", f"file,id=uart,path={LOG},input-path={KEYS}",
+                    "-serial", "chardev:uart"], check=True, pass_fds=(keys,))
     os.close(keys)
     deadline = time.time() + args.wait
     while time.time() < deadline:
@@ -388,7 +411,7 @@ def main():
     build_parser = commands.add_parser("build", help="build the working tree for the emulator")
     build_parser.add_argument("--env", default="fujiloaf-rev0",
                               choices=BOARDS)
-    build_parser.set_defaults(run=build)
+    build_parser.set_defaults(run=lambda args: build(args.env))
     start_parser = commands.add_parser("start", help="boot and wait for READY.")
     start_parser.add_argument("--wait", type=int, default=180, help="seconds")
     start_parser.set_defaults(run=start)
