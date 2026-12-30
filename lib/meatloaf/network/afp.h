@@ -72,8 +72,9 @@ bool parseAFPPath(const std::string& path, std::string& volume_name, std::string
 
 class AFPMSession : public MSession {
 public:
-    AFPMSession(std::string host, uint16_t port = AFP_DEFAULT_PORT)
-        : MSession("afp://" + host + ":" + std::to_string(port), host, port)
+    AFPMSession(std::string host, uint16_t port, const std::string& user,
+                const std::string& password)
+        : MSession(sessionKey(host, port, user), host, port), _user(user), _password(password)
     {
         keep_alive_interval = 0;
         Debug_printv("AFPMSession created for %s:%d", host.c_str(), port);
@@ -85,17 +86,13 @@ public:
 
     static std::string getScheme() { return "afp"; }
 
-    void setCredentials(const std::string& user, const std::string& password) {
-        _user = user;
-        _password = password;
-    }
-
     bool connect() override;
     void disconnect() override;
     bool keep_alive() override;
     bool isConnected() const override;
 
-    // Returns the open session for this server, or logs in to a new one. Null when that fails.
+    // Returns this user's open session, or logs in to a new one. Null when that fails, or when the
+    // password is not the open session's.
     static std::shared_ptr<AFPMSession> obtain(const std::string& host, const std::string& port,
                                                const std::string& user,
                                                const std::string& password);
@@ -109,6 +106,8 @@ public:
     const std::vector<std::string>& getVolumes();
 
 private:
+    // Names the user but not the password, because SessionBroker logs its keys.
+    static std::string sessionKey(const std::string& host, uint16_t port, const std::string& user);
     void enumerateVolumes();
 
     std::string _user;
