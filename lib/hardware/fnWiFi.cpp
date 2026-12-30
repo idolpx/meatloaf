@@ -803,7 +803,7 @@ void WiFiManager::set_hostname(const char *hostname)
 void WiFiManager::handle_station_stop()
 {
     _connected = false;
-    fnLedManager.set(eLed::LED_WIFI, false);
+    fnLedManager.updateNetworkLed();
 #ifndef MIN_CONFIG
     httpServer.updateNetworkState();
 #endif
@@ -863,7 +863,7 @@ void WiFiManager::_wifi_event_handler(void *arg, esp_event_base_t event_base,
             Debug_println("IP_EVENT_STA_GOT_IP");
             Debug_printf("Obtained IP address: %s\r\n", fnSystem.Net.get_ip4_address_str().c_str());
             pFnWiFi->_connected = true;
-            fnLedManager.set(eLed::LED_WIFI, true);
+            fnLedManager.updateNetworkLed();
             fnSystem.Net.start_sntp_client();
 
 #ifndef MIN_CONFIG

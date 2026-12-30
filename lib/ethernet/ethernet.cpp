@@ -1,5 +1,6 @@
 #ifdef ENABLE_ETHERNET
 #include "ethernet.h"
+#include "led.h"
 #include "web_server.h"
 
 #include <cstdlib>
@@ -218,6 +219,7 @@ void W5500Ethernet::stop()
         eth_handler = nullptr;
     }
     _connected = false;
+    fnLedManager.updateNetworkLed();
 #ifndef MIN_CONFIG
     httpServer.updateNetworkState();
 #endif
@@ -272,11 +274,13 @@ void W5500Ethernet::eth_event_handler(void *ctx, esp_event_base_t event_base, in
             case ETHERNET_EVENT_CONNECTED:
                 ESP_LOGI(TAG, "Ethernet link up");
                 _connected = true;
+                fnLedManager.updateNetworkLed();
                 break;
                 
             case ETHERNET_EVENT_DISCONNECTED:
                 ESP_LOGW(TAG, "Ethernet link down");
                 _connected = false;
+                fnLedManager.updateNetworkLed();
 #ifndef MIN_CONFIG
                 httpServer.updateNetworkState();
 #endif
@@ -289,6 +293,7 @@ void W5500Ethernet::eth_event_handler(void *ctx, esp_event_base_t event_base, in
             case ETHERNET_EVENT_STOP:
                 ESP_LOGI(TAG, "Ethernet stopped");
                 _connected = false;
+                fnLedManager.updateNetworkLed();
 #ifndef MIN_CONFIG
                 httpServer.updateNetworkState();
 #endif
