@@ -118,19 +118,24 @@ as it is.
 
 The groups come from the calls in today's code: these files share timed routines, and no other
 protocol file calls another's. The dispatcher `runFastLoader()` calls every loader. It is flash code
-that happens to sit in `turbodisk.cpp`, and it moves to the core. **[proposed]**: if one image is much larger than the rest and sets the
-region's size, the builder may split it, or keep that protocol out of the overlay.
+that happens to sit in `turbodisk.cpp`, and it moves to the core. **[proposed]** If one image is much
+larger than the rest and sets the region's size, the builder may split it, or keep that protocol out
+of the overlay.
 
 ### The region
 
 - Its size is the largest image, worked out by the build.
 - It starts at the same address in every build for the original ESP32, so that a protocol file built
-  once can run on any of them. **[proposed]** The proof step has to show that this is possible.
+  once can run on any of them. A minimum size is published with it, and the build fails below that
+  size. **[proposed]** The proof step has to show that this is possible, and what it costs in IRAM.
+- A small block of data RAM is reserved with it in the same way, for the data of protocol files,
+  because IRAM takes only aligned 32-bit accesses. It exists only in builds that can load protocol
+  files. **[proposed]**
 - Each image is stored in flash and copied as aligned 32-bit words.
 - The build fails if an image does not fit the region, if an image calls or reads another image, or
   if resident code calls into the region other than through the interface below.
-- On the ESP32-S3 and C3, all the images are linked permanently in IRAM and the copy does nothing. The same goes for the S2 and P4 boards.
-  They use the same interface. **[proposed]** Which of the two a build uses follows from the chip's
+- On the ESP32-S3 and C3, and on the S2 and P4 boards, all the images are linked permanently in IRAM
+  and the copy does nothing. They use the same interface. **[proposed]** Which of the two a build uses follows from the chip's
   linker setup, not from board macros in protocol code.
 
 ### The protocol interface
@@ -171,9 +176,10 @@ image is already loaded. **[decided]**
    holds the bus in a state in which the computer must wait. It never happens inside timed code.
 3. JiffyDOS, detected under ATN, is loaded before Meatloaf lets the computer continue after ATN. If
    the next ATN sequence does not use JiffyDOS, standard serial is loaded at the same point.
-4. A loader is loaded before its session begins. There are two ways in, and both must do it:
+4. A loader is loaded before its session begins. There are two ways in today, and both must do it:
    `startFastLoader()` for loaders found by CRC, and `fastLoadRequest()` for those found by signature
    (Epyx, AR6, FC3, Hypra-Load, SpeedDOS) or by the DolphinDOS `XQ` and `XZ` commands.
+   Burst commands add a third: the drive's command handler starts a burst session for its own device.
 5. Host mode runs on another task, and on core 0 or 1. Today `enterHostMode()` only sets a flag that
    `task()` reads on entry, so a pass already under way is not waited for. With a shared region that
    would overwrite running code. The bus task must therefore confirm that it has left the region
@@ -207,8 +213,11 @@ rather than switch to approach B.
 All of this section is **[proposed]**, apart from the scope and "off by default".
 
 **Detection.** A C128 clocks 8 pulses on SRQ before it asserts ATN. The ESP32's pulse counter counts
-them in hardware, with no interrupt. At ATN the count is read and cleared, and exactly 8 means that
-the computer can do fast serial. The capability is forgotten on UNTALK, UNLISTEN, RESET or an error.
+them in hardware, with no interrupt. The bus task reads the counter while it waits and notes when it
+last changed. At ATN, a count of 8 or a multiple of 8 whose last pulse is recent means that the
+computer can do fast serial. (A fast byte sent just before ATN adds 8 more.) The capability is
+forgotten on UNTALK, UNLISTEN, RESET or an error. A burst command runs only after the UNLISTEN that
+ends it, so the capability is kept with that command until it has finished.
 The counter unit must not be the one the parallel port uses. A chip without a pulse counter (C3)
 does not offer Fast Serial.
 
@@ -220,7 +229,7 @@ does not offer Fast Serial.
 - A real 1571 answers SRQ traffic with 8 pulses of its own just after ATN is released. The count is
   cleared at the end of each ATN session as well, not only at the start.
 - A C64's cassette read line shares SRQ. Tape signals can produce any count, so a wrong match is
-  possible but unlikely. Pulses more than 1 ms before ATN are ignored. That limit is an estimate, to
+  possible but unlikely. Pulses more than about 1 ms before ATN are ignored. That limit is an estimate, to
   be checked against the C128's ROM code.
 
 **Byte format.** Data on DATA, clock on SRQ, highest bit first, sampled on the rising edge of SRQ. A
@@ -243,8 +252,8 @@ standard byte routines it needs instead of calling the standard image.
 
 **Turning it on.** Off by default until it has run on a C128. **[decided]** `ES+` and `ES-` on the
 command channel switch it for a drive, like `EJ+` for JiffyDOS. It lasts as long as the `EJ` setting
-does. A build that cannot do it (no SRQ pin in
-the pin map, or no pulse counter) answers 31.
+does. A build that cannot do it answers 31: no SRQ pin in the pin map, an SRQ pin used for something
+else (the parallel port on lolin-d32-pro shares GPIO 26), or no pulse counter.
 
 ### Fast Serial: burst commands
 
@@ -261,7 +270,7 @@ choose it, and whose high bits are flags. `S` is the side and `N` the drive, alw
 | Query disk format | `S 1 0 1 N` | status, sector count, track, lowest and highest sector, interleave, optional sector table |
 | Inquire status | `0 1 1 0 N` | the current status, when asked to return it |
 | Dump track cache (1581, CMD FD) | `1 1 1 0 1` | nothing |
-| Utility (`U0>`) | `1 1 1 1 0` | nothing, except for memory read |
+| Utility (`U0>`) | `1 1 1 1 0` | nothing, except for memory read and write |
 | Fastload | `1 1 1 1 1` | the file, see below |
 
 Two sources give these: the 1571's own ROM source, which numbers its commands 1 to 10, and CMD's
@@ -281,16 +290,21 @@ numbering differ:
 
 **Rules [proposed]:**
 
-- Read and write use the same sector access as `U1` and `U2`, so write protection, read-only media
-  and bad sector numbers behave the same, reported as burst status codes. Reading several sectors
-  follows the interleave the program set.
+- Read and write use the block functions the fast loaders use (`epyxReadSector()` and
+  `epyxWriteSector()`), not `U1` and `U2`, which need an open `#` channel. Those functions only say
+  yes or no today. They have to report why, so that write protection, a bad sector number and a read
+  error get their own burst status codes. Reading several sectors follows the interleave the program
+  set.
+- With VDrive on, `U0` is handled before VICE's DOS sees it, as `GEOS` is. The block functions work in
+  both modes.
 - Inquire disk logs the image in. After the image is changed, the next read or write answers "disk
   change" until it is logged in again.
 - Format goes through the existing `N0:` code. It keeps the image's type and size, and MFM or a
   geometry the image cannot hold answers with a format error. Without a directory ("physical
   format"), the sectors are filled and no directory is written.
 - Utility commands: device number, fast serial on and off, side and mode select, retries, sector
-  interleave, ROM test, verify and memory read. A setting with no meaning in an emulated drive
+  interleave, ROM test, verify, and memory read and write on the emulated drive's memory. Memory
+  write (`U0>MW`) is a 1581 command as far as known, and the manual has to confirm it. A setting with no meaning in an emulated drive
   (retries, verify, cache timing) is accepted and does nothing. Turning fast serial off this way lasts
   until RESET and never turns it on when `ES-` is set.
 - Dump track cache writes out anything not yet saved, then answers OK.
@@ -321,8 +335,9 @@ The 1571 ROM source confirms that the drive waits for CLK to change before each 
 burst write the drive changes its own CLK line to ask for each byte.
 
 **To confirm before writing the device side:** the exact start levels, the timing after the command,
-the direction change for a burst write, and the one-block length. The sources describe the format but not all of the handshake. The real 1571
-and 1581 answer it: the host test below loads a file from them, and the capture shows what they do.
+the direction change for a burst write, and the one-block length. The sources describe the format but
+not all of the handshake. The real 1571 and 1581 answer it: the host test below loads a file from
+them, and the capture shows what they do.
 
 ### Fast Serial: host test
 
@@ -352,7 +367,9 @@ that code is copied into, so a protocol file is one more image that comes from a
 - **Loading.** Files in `/.sys/protocols/` on flash and `/sd/.sys/protocols/` are read into PSRAM at
   boot and on `iec protocol load`. Reading a file at detection would be too slow. On detection the
   image is copied from PSRAM into the region like any other. Boards without PSRAM do not load files.
-- **Everything must fit in the region.** Built-in loaders keep their untimed session code in flash. A
+- **Its data** goes in the reserved data block. The file is linked for the two fixed addresses, and its
+  header says how much of each it needs. A file that needs more is refused.
+- **All its code must fit in the region.** Built-in loaders keep their untimed session code in flash. A
   file cannot, because the ESP32 runs code only from IRAM and mapped flash. A small protocol fits. A
   large one, such as Krill, probably does not, and is refused with a message.
 - **What the code may call.** Only a numbered table of resident functions and data: waits, delays, the
@@ -368,9 +385,13 @@ That is a separate decision, left out of this work.
 **Safety.** A protocol file is native code with full control of the board, and Meatloaf's web server
 takes uploads without a password. So:
 
-- Loading is off by default and is turned on with `iec protocol enable` on the console. The setting
-  is kept in NVS, not in `config.json`, which can be changed over the network.
-- The web server and WebDAV may not write to the two protocol folders.
+- Loading is off by default and is turned on with `iec protocol enable`, which works only on the
+  serial console. The network console and the web server's command socket have no password either, so
+  they are refused. The setting is kept in NVS, not in `config.json`, which can be changed over the
+  network.
+- Nothing that comes over the network may write to the two protocol folders: not the web server, not
+  WebDAV, and not a command from the network console. The C64 may not either. Files get there from the
+  serial console, by moving the SD card to a PC, or with the flash filesystem image.
 - The checksum finds damage, not malice. The documentation says to load only files you trust.
 - The name of a protocol file that is running is noted. If the board restarts while it runs, that
   file is not loaded again until it is enabled by hand.
