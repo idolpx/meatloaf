@@ -6,9 +6,9 @@ description: Use when Meatloaf firmware has to be run or tested and no ESP32 boa
 # Running Meatloaf in the ESP32 emulator
 
 Builds the firmware from the working tree, uncommitted changes included, and boots it in
-Espressif's QEMU with a 16 MB flash, PSRAM and a 256 MB SD card. The build happens in a copy
-under `.emulator/`, with a few edits only the emulator needs; the working tree is never
-changed.
+Espressif's QEMU with flash, PSRAM and a 256 MB SD card, as an ESP32 or an ESP32-S3. The build
+happens in a copy under `.emulator/`, with a few edits only the emulator needs; the working
+tree is never changed.
 
 An emulator run is not a board run. Say "tested in the emulator", never "hardware-verified".
 
@@ -56,10 +56,18 @@ $E stop
 | Command | Does |
 |---|---|
 | `setup` | Downloads QEMU (checksum checked) and makes the SD card image |
-| `build [--env lolin-d32-pro]` | Builds firmware and file system. Default `fujiloaf-rev0` |
+| `build [--env BOARD]` | Builds firmware and file system for one of the boards below |
 | `start [--wait 180]` | Boots, returns when the console, web server and TCP console are up |
 | `send "CMD" [--wait 2]` | Types a console command, prints the answer up to the next prompt |
 | `status`, `stop` | Is it running; switch it off |
+
+| Board | Chip | Flash | PSRAM |
+|---|---|---|---|
+| `fujiloaf-rev0` (default), `lolin-d32-pro` | ESP32 | 16 MB | 4 MB |
+| `esp32-s3-devkitc-1` | ESP32-S3 | 8 MB | 8 MB |
+
+Pick the S3 for code that depends on the chip. Its USB console is moved to the serial port, so the
+USB port itself is not tested, and code for an ESP32 only (HIMEM) is not in its firmware.
 
 - Web and WebDAV: `http://127.0.0.1:18080/` (add `--noproxy 127.0.0.1` to `curl` behind a
   proxy)
@@ -114,7 +122,8 @@ installed:
     -e .emulator/tree/.pio/build/fujiloaf-rev0/firmware.elf 0x400d1234 0x400d5678
 ```
 
-Run it before the next build, which replaces the ELF file.
+On the S3 it is `xtensa-esp32s3-elf-addr2line`, and the board's folder in the path. Run it before
+the next build, which replaces the ELF file.
 
 ## Common mistakes
 
