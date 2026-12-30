@@ -125,6 +125,33 @@ void IECHost::exitHostMode()
 }
 
 // ---------------------------------------------------------------------------
+// regionTest: only in host mode is nobody else using the region
+// ---------------------------------------------------------------------------
+
+bool IECHost::regionTest(uint32_t count, uint32_t &bad)
+{
+    static const IECImage images[] = { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host };
+    IECRegion &region = m_bus.m_region;
+    bad = 0;
+
+    // Host mode starts with the host image and ends with the standard one, so a
+    // round starts with Standard and every load in it copies.
+    while (count > 0)
+    {
+        if (!enterHostMode()) return false;
+        for (uint32_t i = 0; i < 100 && count > 0; i++, count--)
+        {
+            IECImage image = images[i % 3];
+            region.load(image);
+            if (!region.verify(image)) bad++;
+        }
+        exitHostMode();
+        vTaskDelay(1);      // let the bus task and the network run
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // atnTest — assert ATN, hold it, and read the lines back.
 //
 // Does not wait for a device to acknowledge: the point is to see whether the

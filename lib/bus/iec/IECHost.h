@@ -297,6 +297,11 @@ public:
     // The last transaction did not start: a transfer with the computer kept the bus.
     bool refused() const { return m_refused; }
 
+    // Load the standard, JiffyDOS and host code into the shared region in turn,
+    // count times in all, and compare each copy with the one in flash. bad counts
+    // the copies that differ. Returns false when the bus stayed busy.
+    bool regionTest(uint32_t count, uint32_t &bad);
+
     // Why the last host-mode operation failed, and the line levels (bit 0 =
     // ATN low, bit 1 = CLK low, bit 2 = DATA low) read at that moment.
     // Both come from IECBusHandler, which records them where the byte
