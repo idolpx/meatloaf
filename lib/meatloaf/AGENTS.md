@@ -1460,9 +1460,9 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
 
 ### Components
 
-- **`AFPMSession`** (`network/afp.h` lines 71-115): Manages one AFP server connection (host:port)
+- **`AFPMSession`** (`network/afp.h` lines 71-115): Manages one login to an AFP server (host:port and user)
   - One-time global init of the afpfs-ng DSI event loop via `afp_main_quick_startup()` (lazy, first connect)
-  - `obtain()`: the only way to get a session. Reuses the open one for the host and port, replaces one the server ended, and sets the credentials before the login
+  - `obtain()`: the only way to get a session. Reuses the open one for the same host, port and user, and replaces one the server ended. A password other than the open session's is refused, both here and in `connect()`: afpfs-ng finds an open login by server and user alone
   - `connect()`: calls `afp_server_full_connect()`; the login reads the volume list (a second `afp_getsrvrparms()` leaks the first list)
   - `isConnected()`: asks the library (`afp_server_session_state()`) and compares the server's `connection_id`, so a session the server ended reads as closed and SessionBroker drops it
   - `getVolume(name)`: finds volume in server's array, mounts via `afp_connect_volume()`, caches in `_mounted_volumes` map

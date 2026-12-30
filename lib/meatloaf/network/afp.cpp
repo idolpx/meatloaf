@@ -140,6 +140,14 @@ bool AFPMSession::connect()
         return false;
     }
 
+    // The library finds an open login by server and user alone. It belongs to another session, so
+    // leave it open.
+    if (strcmp(_server->password, req.url.password) != 0) {
+        Debug_printv("AFP: wrong password for the open login to %s:%d", host.c_str(), (int)port);
+        _server = nullptr;
+        return false;
+    }
+
     _connection_id = _server->connection_id;
 
     connected = true;
@@ -215,25 +223,34 @@ bool AFPMSession::isConnected() const
            afp_server_session_state(_server, _connection_id) == AFP_SESSION_OPEN;
 }
 
+std::string AFPMSession::sessionKey(const std::string& host, uint16_t port,
+                                    const std::string& user)
+{
+    return "afp://" + (user.empty() ? "" : user + "@") + host + ":" + std::to_string(port);
+}
+
 std::shared_ptr<AFPMSession> AFPMSession::obtain(const std::string& host,
                                                  const std::string& port,
                                                  const std::string& user,
                                                  const std::string& password)
 {
     uint16_t afp_port = port.empty() ? AFP_DEFAULT_PORT : std::stoi(port);
-    std::string key = "afp://" + host + ":" + std::to_string(afp_port);
+    std::string key = sessionKey(host, afp_port, user);
 
     auto session = SessionBroker::find<AFPMSession>(key);
     if (session)
     {
-        if (session->isConnected()) return session;
+        if (session->isConnected())
+        {
+            if (session->_password == password) return session;
+            Debug_printv("AFP: wrong password for the open session %s", key.c_str());
+            return nullptr;
+        }
         // The broker may be disposing of it at the same time.
         if (SessionBroker::remove(session)) session->disconnect();
     }
 
-    // Credentials must be set before connect(), which logs in with them.
-    session = std::make_shared<AFPMSession>(host, afp_port);
-    if (!user.empty() || !password.empty()) session->setCredentials(user, password);
+    session = std::make_shared<AFPMSession>(host, afp_port, user, password);
     if (!session->connect())
     {
         Debug_printv("Failed to obtain AFP session for %s:%d", host.c_str(), afp_port);
