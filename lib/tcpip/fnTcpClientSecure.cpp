@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <fcntl.h>
 #include <netinet/tcp.h>
 
 #include <esp_crt_bundle.h>
@@ -62,8 +61,7 @@ bool fnTcpClientSecure::connect(const std::string &host, uint16_t port, uint32_t
 
     // The handshake had to block. From here on nothing may, not even a record
     // that has only partly arrived.
-    int flags = fcntl(_sockfd, F_GETFL, 0);
-    if (flags < 0 || fcntl(_sockfd, F_SETFL, flags | O_NONBLOCK) < 0)
+    if (!compat_socket_set_nonblocking(_sockfd))
     {
         Debug_printf("fnTcpClientSecure: cannot make the socket non-blocking\r\n");
         stop();
