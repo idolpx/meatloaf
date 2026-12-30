@@ -294,7 +294,7 @@ bool RAMFUNC(IECBusHandler::waitPinDATA)(bool state, uint16_t timeout)
   // In host mode we drive ATN ourselves, so DATA LOW is an answer from a
   // device, not a level left by another device. The wait above already saw
   // the level, so there is nothing more to check.
-  if( m_hostMode ) return true;
+  if( m_gate.hostActive() ) return true;
 
   // DATA LOW can only be properly detected if ATN went HIGH->LOW
   // (m_flags&ATN)==0 and readPinATN()==0)
@@ -1083,7 +1083,6 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
   m_inTask     = false;
   m_atnStuck   = false;
   m_atnHighSince = 0;
-  m_hostMode   = false;
   m_atnInterruptEnabled = false;
   m_lastError  = 0;
   m_lastLevels = 0;
@@ -2581,9 +2580,23 @@ void IECBusHandler::loadTransferImage()
 
 void IECBusHandler::task()
 {
-  if( m_hostMode )
-    return;
+  // While host mode waits for the bus or drives it, the lines and the shared code
+  // region are not ours.
+  if( !m_gate.enterBus() ) return;
+  busPass();
+  m_gate.leaveBus();
 
+  // call "task" function for attached devices
+  if( m_enabled )
+    for(uint8_t i=0; i<m_numDevices; i++)
+      m_devices[i]->task();
+}
+
+
+// One look at the bus: RESET, ATN, then what the current device has to do.
+// Runs between enterBus() and leaveBus(), so host mode cannot start under it.
+void IECBusHandler::busPass()
+{
   // ------------------ check for activity on RESET pin -------------------
   // Checked even while disabled (after end()/sleep): a RESET-line transition
   // returns the bus to its default enabled state, the same way a real drive
@@ -2916,10 +2929,6 @@ void IECBusHandler::task()
   // if ATN is low and we don't have P_ATN then we missed the falling edge,
   // make sure to process it before we leave
   if( m_atnInterrupt!=NOT_AN_INTERRUPT && !m_atnStuck && !readPinATN() && !(m_flags & P_ATN) ) { noInterrupts(); atnRequest(); interrupts(); }
-
-  // call "task" function for attached devices
-  for(uint8_t i=0; i<m_numDevices; i++)
-    m_devices[i]->task(); 
 }
 
 

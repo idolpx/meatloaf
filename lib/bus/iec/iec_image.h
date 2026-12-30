@@ -38,4 +38,34 @@ constexpr bool iecImageStored(const uint32_t *slot)
   return slot[0] != 0x1ECCA5E5 && slot[0] != 0;
 }
 
+// Keeps the bus task and host mode from using the region at the same time. Each side
+// says that it wants in before it looks at the other one, and the order of the two is
+// kept (sequentially consistent), so at least one of them sees the other. The bus task
+// never waits: while the host waits or runs, it stays out.
+//
+// The compiler's atomics and not std::atomic: debug builds call the member functions
+// of std::atomic, in flash, and timed code asks hostActive().
+class IECRegionGate
+{
+ public:
+  // Bus task: false means stay out for this pass
+  inline __attribute__((always_inline)) bool enterBus()
+  {
+    __atomic_store_n(&m_bus, true, __ATOMIC_SEQ_CST);
+    if( !hostActive() ) return true;
+    leaveBus();
+    return false;
+  }
+  inline __attribute__((always_inline)) void leaveBus() { __atomic_store_n(&m_bus, false, __ATOMIC_SEQ_CST); }
+
+  // Host: ask, then wait for busIsOut() before using the region
+  void requestHost() { __atomic_store_n(&m_host, true, __ATOMIC_SEQ_CST); }
+  bool busIsOut() const { return !__atomic_load_n(&m_bus, __ATOMIC_SEQ_CST); }
+  void releaseHost() { __atomic_store_n(&m_host, false, __ATOMIC_SEQ_CST); }
+  inline __attribute__((always_inline)) bool hostActive() const { return __atomic_load_n(&m_host, __ATOMIC_SEQ_CST); }
+
+ private:
+  bool m_bus = false, m_host = false;
+};
+
 #endif

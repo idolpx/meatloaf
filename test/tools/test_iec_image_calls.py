@@ -62,7 +62,7 @@ class ImageCalls(unittest.TestCase):
             if path == "lib/bus/iec/IECHost.cpp":
                 continue
             if path == "lib/bus/iec/IECBusHandler.cpp":
-                allowed.append(body_of(text, text.index("IECBusHandler::task()")))
+                allowed.append(body_of(text, text.index("IECBusHandler::busPass()")))
             for m in MENTION.finditer(text):
                 if not any(first <= m.start() < last for first, last in allowed):
                     elsewhere.append(f"{path}:{text.count(chr(10), 0, m.start()) + 1} {m[0]}")

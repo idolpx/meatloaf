@@ -243,11 +243,17 @@ static int iecScan(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    if (found == 0 && truncated)
+    {
+        Serial.printf("No scan: %s.\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
+
     // Forget what an earlier scan found in this range; record what this one finds.
     for (uint8_t devnr = first; devnr <= last && devnr <= 30; devnr++)
         forgetPhysical(devnr);
 
-    if (found == 0 && !truncated)
+    if (found == 0)
     {
         Serial.printf("No physical IEC devices discovered.\r\n");
         Serial.printf("Last host error: %s. Lines then: ATN%s CLK%s DATA%s\r\n",
@@ -344,6 +350,11 @@ static int iecAtnTest(int argc, char **argv)
 
     IECHost host(IEC);
     IECLineLevels levels = host.atnTest(ms);
+    if (host.refused())
+    {
+        Serial.printf("No test: %s.\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
 
     Serial.printf("Held ATN for %u ms. Lines as read back:\r\n", (unsigned) ms);
     Serial.printf("  ATN  %s\r\n", levels.atn ? "low" : "high");
