@@ -23,16 +23,23 @@
 #include <esp_http_server.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <memory>
 #include <string>
 
 #define http_SEND_BUFF_SIZE 512
 #define http_RECV_BUFF_SIZE 512
+
+namespace WebDav
+{
+    class Server;
+}
 
 class HttpServer
 {
 private:
     struct serverstate {
         httpd_handle_t hServer;
+        std::unique_ptr<WebDav::Server> webDav;
     } state;
 
     static void custom_global_ctx_free(void *ctx);

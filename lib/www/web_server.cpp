@@ -293,8 +293,9 @@ httpd_handle_t HttpServer::start_server(serverstate &state)
         ws_register(state.hServer);
         proxy_register(state.hServer);
         //webdav_register(state.hServer, "/dav", "/");
-        webdav_register(state.hServer);
+        state.webDav = webdav_register(state.hServer);
 
+        uri_get.user_ctx = state.webDav.get();   // for webdav_get()
         httpd_register_uri_handler(state.hServer, &uri_get);
         httpd_register_uri_handler(state.hServer, &uri_post);
 
@@ -845,7 +846,7 @@ void HttpServer::stop()
 
     if (state.hServer != nullptr)
     {
-        webdav_shutdown();   // the worker must be done before httpd_stop() frees its sessions
+        state.webDav->transfers.stop();   // before httpd_stop() frees the sessions
         Debug_print("Stopping web service...");
         if (httpd_stop(state.hServer) == ESP_OK)
         {
@@ -856,6 +857,7 @@ void HttpServer::stop()
             Debug_println("error!");
         }
         state.hServer = nullptr;
+        state.webDav.reset();
         s_server = nullptr;
     }
 }

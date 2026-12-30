@@ -18,15 +18,20 @@
 #pragma once
 #ifndef MIN_CONFIG
 
+#include "webdav_server.h"
+
 #include <esp_http_server.h>
+#include <memory>
 
 esp_err_t webdav_handler(httpd_req_t *req);
 // GET of a file as raw bytes (no templates, no .gz substitution), with
 // Content-Length and Range. get_handler dispatches here for WebDAV clients
-// and for files outside the web root.
+// and for files outside the web root. Its handler needs the WebDav::Server as user_ctx.
 esp_err_t webdav_get(httpd_req_t *req);
-// End big transfers on the worker; call before httpd_stop().
-void webdav_shutdown();
-void webdav_register(httpd_handle_t server, const char *root_uri = "/", const char *root_path = "/");
+// The result serves the requests, so it must outlive the web server. Call its
+// transfers.stop() before httpd_stop(), which does not wait for background transfers.
+std::unique_ptr<WebDav::Server> webdav_register(httpd_handle_t server,
+                                                const char *root_uri = "/",
+                                                const char *root_path = "/");
 
 #endif // MIN_CONFIG

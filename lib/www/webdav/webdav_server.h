@@ -21,6 +21,7 @@
 #include "response.h"
 #include "meatloaf.h"
 #include "dav_util.h"
+#include "transfer_worker.h"
 #include <initializer_list>
 #include <mutex>
 
@@ -56,6 +57,8 @@ public:
         // True when this request must not run while another one uses the file at inUse
         bool interferes(Request &req, int method, const std::string &inUse, bool beingWritten);
 
+        TransferWorker transfers;
+
 private:
         std::string rootURI, rootPath;
 
@@ -69,7 +72,7 @@ private:
         std::string etagFor(const std::string &path);
         std::string xmlBuf;
         LockTable locks;
-        std::recursive_mutex lockMu;   // locks is used from the httpd task and the webdav_io worker
+        std::recursive_mutex lockMu;   // the httpd and the webdav_io task both use locks
         void sendMultiStatusResponse(Response &resp, MultiStatusResponse &msr);
 };
 
