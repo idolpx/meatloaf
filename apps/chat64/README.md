@@ -68,6 +68,10 @@ left unchanged.
 The Version line shows Meatloaf's version string. The client asks device 30
 for `X?`, which answers `09,MEATLOAF CBM <firmware>,00,00`, and displays the
 text between the first two commas. There is no cartridge ROM or ESP version.
+Device 30 commands are sent without a trailing carriage return. Meatloaf
+matches `WIFI` only when the command is exactly `WIFI` or starts with
+`WIFI:`, and a carriage return makes that match fail. The version string is
+drawn in the same grey as the `Version` label.
 
 Settings are stored on Meatloaf as sequential file `chat64cfg`.
 
