@@ -1606,10 +1606,31 @@ void fnFTP::end_transfer()
         _expect_control_response = false;
         if (parse_response())
             Debug_printf("fnFTP::end_transfer() - timed out waiting for 226.\r\n");
+        // A reply that still comes would pass for the one to the next command
+        if (_statusCode == 421)
+            control->stop();
     }
 
     _stor = false;
     control->flush();
+}
+
+success_is_true fnFTP::wait_for_data()
+{
+    for (int waited = 0; data->available() == 0; waited += FTP_DATA_POLL_MS)
+    {
+        // The end of the transfer can show up together with its last data
+        if (!data_connected() && data->available() == 0)
+            RETURN_ERROR_AS_FALSE();
+        if (waited >= FTP_TIMEOUT)
+        {
+            Debug_printf("fnFTP::wait_for_data() - the server stopped sending\r\n");
+            _statusCode = 421; // service not available
+            RETURN_ERROR_AS_FALSE();
+        }
+        fnSystem.delay(FTP_DATA_POLL_MS);
+    }
+    RETURN_SUCCESS_AS_TRUE();
 }
 
 bool fnFTP::data_connected()

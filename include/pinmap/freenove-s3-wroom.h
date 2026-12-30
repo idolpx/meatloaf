@@ -1,10 +1,10 @@
-#ifndef PINMAP_FREENOVE_ESP32S3_H
-#define PINMAP_FREENOVE_ESP32S3_H
+#ifndef PINMAP_FREENOVE_S3_H
+#define PINMAP_FREENOVE_S3_H
 
 // https://github.com/Freenove/Freenove_ESP32_S3_WROOM_Board
 // https://www.espressif.com/sites/default/files/documentation/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf
 
-#ifdef PINMAP_FREENOVE_ESP32S3
+#ifdef PINMAP_FREENOVE_S3
 
 // ESP32-S3-WROOM-1-N16R8
 #define FLASH_SIZE              16
@@ -109,5 +109,5 @@
 #define PIN_MODEM_ENABLE        GPIO_NUM_17 // High = Modem enabled
 #define PIN_MODEM_UP9600        GPIO_NUM_18 // High = UP9600 enabled
 
-#endif // PINMAP_FREENOVE_ESP32S3
-#endif // PINMAP_FREENOVE_ESP32S3_H
+#endif // PINMAP_FREENOVE_S3
+#endif // PINMAP_FREENOVE_S3_H

@@ -134,7 +134,8 @@ bool AFPMSession::connect()
 
     _server = afp_server_full_connect(nullptr, &req);
     if (!_server) {
-        Debug_printv("AFP: failed to connect to %s:%d", host.c_str(), (int)port);
+        Debug_printv("AFP: failed to connect to %s:%d, %s", host.c_str(), (int)port,
+                     strerror(errno));
         connected = false;
         return false;
     }

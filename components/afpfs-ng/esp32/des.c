@@ -430,30 +430,30 @@ static void desfunc(u32 *block, const u32 *keys)
 }
 
 
-void afp_des_key_setup(const u8 *key, u32 *ek, u32 *dk)
+void afp_des_key_setup(const u8 *key, u32 *enc_keys, u32 *dec_keys)
 {
-	deskey(key, 0, ek);
-	deskey(key, 1, dk);
+	deskey(key, 0, enc_keys);
+	deskey(key, 1, dec_keys);
 }
 
 
-void afp_des_encrypt_block(const u8 *plain, const u32 *ek, u8 *crypt)
+void afp_des_encrypt_block(const u8 *plain, const u32 *enc_keys, u8 *crypt)
 {
 	u32 work[2];
 	work[0] = GET_BE32(plain);
 	work[1] = GET_BE32(plain + 4);
-	desfunc(work, ek);
+	desfunc(work, enc_keys);
 	PUT_BE32(crypt, work[0]);
 	PUT_BE32(crypt + 4, work[1]);
 }
 
 
-void afp_des_decrypt_block(const u8 *crypt, const u32 *dk, u8 *plain)
+void afp_des_decrypt_block(const u8 *crypt, const u32 *dec_keys, u8 *plain)
 {
 	u32 work[2];
 	work[0] = GET_BE32(crypt);
 	work[1] = GET_BE32(crypt + 4);
-	desfunc(work, dk);
+	desfunc(work, dec_keys);
 	PUT_BE32(plain, work[0]);
 	PUT_BE32(plain + 4, work[1]);
 }

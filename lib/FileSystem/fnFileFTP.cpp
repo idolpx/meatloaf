@@ -13,9 +13,6 @@
 // runs on boards where the largest free block during a transfer is under 2 KB.
 #define FTP_STREAM_CHUNK 512
 
-// Wait between looks at an empty data connection: one tick at 100 Hz
-#define FTP_STREAM_POLL_MS 10
-
 // A backwards seek, or a forward seek past this many bytes, restarts the
 // transfer with REST instead of reading and discarding. Restarting costs a
 // control round trip plus a new data connection; discarding costs the transfer
@@ -115,20 +112,6 @@ void FileHandlerFTP::stop_transfer()
         _ftp->end_transfer();
 }
 
-success_is_true FileHandlerFTP::wait_for_data()
-{
-    for (int waited = 0; waited < FTP_TIMEOUT; waited += FTP_STREAM_POLL_MS)
-    {
-        if (_ftp->data_available() > 0)
-            RETURN_SUCCESS_AS_TRUE();
-        // The end of the transfer can show up together with its last data
-        if (!_ftp->data_connected())
-            RETURN_SUCCESS_IF(_ftp->data_available() > 0);
-        fnSystem.delay(FTP_STREAM_POLL_MS);
-    }
-    RETURN_ERROR_AS_FALSE();
-}
-
 // Read and discard up to target. Used for a short forward seek, where that is
 // cheaper than a new data connection.
 bool FileHandlerFTP::skip_forward(long int target)
@@ -172,7 +155,7 @@ size_t FileHandlerFTP::read(void *ptr, size_t size, size_t n)
     {
         // The server closes the data connection at end of file, so an empty
         // socket is not necessarily the end - wait while it is still open.
-        if (wait_for_data().is_error())
+        if (_ftp->wait_for_data().is_error())
         {
             // A transfer can be cut off while the file sits idle: resume it once
             if (_size < 0 || resumed)
