@@ -95,10 +95,10 @@ void DisplayLEDs::activity(void)
 
 void DisplayLEDs::progress(uint8_t percent)
 {
+    if (percent >= 100 && (m_progress < 100 || m_activity))
+        idle();     // or what it showed last goes on rotating
     m_activity = false;
     m_progress = percent;
-    if (percent >= 100)
-        speed = 1000;
 }
 
 void DisplayLEDs::status(uint8_t code)
@@ -479,8 +479,8 @@ void DisplayLEDs::start(void)
     }
     idle();
 
-    // Start DISPLAY task
-    if ( xTaskCreatePinnedToCore(display_task, "display_rgb", 8192, this, 4, NULL, 0) != pdTRUE)
+    // Start DISPLAY task, above the console commands (5) or a busy one stops the animation
+    if ( xTaskCreatePinnedToCore(display_task, "display_rgb", 8192, this, 6, NULL, 0) != pdTRUE)
     {
         Debug_printv("Could not start DISPLAY task!");
     }
