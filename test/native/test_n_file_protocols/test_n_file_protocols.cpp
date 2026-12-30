@@ -45,6 +45,7 @@
 #include "n_device.h"
 #include "utils.h"
 
+#include "../../../lib/FileSystem/fnFsSMB.h"
 #include "../../../lib/network-protocol/FTP.h"
 #include "../../../lib/network-protocol/SMB.h"
 #include "../../../lib/network-protocol/TNFS.h"
@@ -237,6 +238,11 @@ int smb2_pwrite(struct smb2_context *, struct smb2fh *, const uint8_t *buf, uint
 {
     return srv_write(smb_path, offset, buf, count) == NONE ? (int)count : smb_errno();
 }
+// Only fnFileSMB.cpp uses these, and nothing here opens a file through it
+int64_t smb2_lseek(struct smb2_context *, struct smb2fh *, int64_t, int, uint64_t *) { return -ENOSYS; }
+int smb2_read(struct smb2_context *, struct smb2fh *, uint8_t *, uint32_t) { return -ENOSYS; }
+int smb2_write(struct smb2_context *, struct smb2fh *, const uint8_t *, uint32_t) { return -ENOSYS; }
+int smb2_fsync(struct smb2_context *, struct smb2fh *) { return -ENOSYS; }
 struct smb2dir *smb2_opendir(struct smb2_context *, const char *path)
 {
     return done(dirs.count(path) ? NONE : NOT_FOUND) == NONE ? (struct smb2dir *)&smb_dummy : nullptr;
@@ -246,11 +252,22 @@ void smb2_closedir(struct smb2_context *, struct smb2dir *) {}
 int smb2_stat(struct smb2_context *, const char *path, struct smb2_stat_64 *st)
 {
     if (done(exists(path) ? NONE : NOT_FOUND) == NONE)
-        st->smb2_size = files[path].size();
+    {
+        st->smb2_type = dirs.count(path) ? SMB2_TYPE_DIRECTORY : SMB2_TYPE_FILE;
+        st->smb2_size = dirs.count(path) ? 0 : files[path].size();
+    }
     return smb_errno();
 }
 int smb2_unlink(struct smb2_context *, const char *path) { srv_remove(path); return smb_errno(); }
-int smb2_rmdir(struct smb2_context *, const char *path) { srv_rmdir(path); return smb_errno(); }
+// As Samba: success for a folder that is not empty, which stays
+int smb2_rmdir(struct smb2_context *, const char *path)
+{
+    auto in = files.lower_bound(std::string(path) + "/");
+    if (in != files.end() && in->first.rfind(std::string(path) + "/", 0) == 0)
+        return 0;
+    srv_rmdir(path);
+    return smb_errno();
+}
 int smb2_mkdir(struct smb2_context *, const char *path) { srv_mkdir(path); return smb_errno(); }
 int smb2_rename(struct smb2_context *, const char *from, const char *to) { srv_rename(from, to); return smb_errno(); }
 }
@@ -484,6 +501,33 @@ void test_smb_del()
     TEST_ASSERT_TRUE(called("remove dir/a.prg"));
     TEST_ASSERT_EQUAL(0, files.size());
     TEST_ASSERT_EQUAL(0, sessions);
+}
+
+void test_smb_rmdir_of_a_folder_that_is_not_empty()
+{
+    dirs = {"empty", "full"};
+    files["full/a.prg"] = "x";
+
+    Channel<NetworkProtocolSMB> empty("smb://srv/share/empty");
+    TEST_ASSERT_FALSE(empty.command(RMDIR));
+
+    Channel<NetworkProtocolSMB> full("smb://srv/share/full");
+    TEST_ASSERT_TRUE(full.command(RMDIR));
+    TEST_ASSERT_EQUAL(NDEV_STATUS::GENERAL, full.error());
+    TEST_ASSERT_EQUAL(0, sessions);
+}
+
+void test_smb_filesystem_remove_of_a_folder_that_is_not_empty()
+{
+    dirs = {"empty", "full"};
+    files["full/a.prg"] = "x";
+    FileSystemSMB fs;
+    TEST_ASSERT_TRUE(fs.start("smb://srv/share"));
+
+    TEST_ASSERT_TRUE(fs.remove("empty"));
+    TEST_ASSERT_FALSE(fs.remove("full"));
+    TEST_ASSERT_TRUE(fs.remove("full/a.prg"));
+    TEST_ASSERT_TRUE(fs.remove("full"));
 }
 
 void test_smb_command_errors()
@@ -999,6 +1043,8 @@ int main(int, char **)
     UNITY_BEGIN();
     RUN_TEST(test_smb_rename);
     RUN_TEST(test_smb_del);
+    RUN_TEST(test_smb_rmdir_of_a_folder_that_is_not_empty);
+    RUN_TEST(test_smb_filesystem_remove_of_a_folder_that_is_not_empty);
     RUN_TEST(test_smb_command_errors);
     RUN_TEST(test_smb_command_on_the_share_itself);
     RUN_TEST(test_smb_command_when_the_mount_fails);

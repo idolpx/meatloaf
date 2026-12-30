@@ -42,3 +42,9 @@ extern "C" {
 #include "../../../lib/network-protocol/SMB.cpp"
 #include "../../../lib/network-protocol/FTP.cpp"
 #include "../../../lib/network-protocol/TNFS.cpp"
+
+#include "../../../lib/FileSystem/fnFS.cpp"
+#include "../../../lib/FileSystem/fnDirCache.cpp"
+#include "../../../lib/FileSystem/fnFile.cpp"
+#include "../../../lib/FileSystem/fnFileSMB.cpp"
+#include "../../../lib/FileSystem/fnFsSMB.cpp"
