@@ -349,9 +349,9 @@ write, on a scratch disk and only after asking. They are test commands, and they
 commands below use any of it.
 
 - Against the 1571 and 1581 it proves the host side and settles the burst handshake.
-- Against a second Meatloaf board it then exercises the device side. **This depends on a second
-  board.** Without one, the device side is checked by native tests of the burst format and by
-  comparing captures, not by a live transfer.
+- Against a second Meatloaf board, which is available, it then exercises the device side with live
+  transfers: every burst command, and a disk dumped from one board by the other. The host side has to
+  pass on the real drives first, or two boards could agree on the same mistake.
 
 Neither replaces a C128. The default changes only after a run on one.
 
@@ -466,6 +466,8 @@ Each step leaves the firmware working and can be merged on its own.
   loader session, and `iec dump` and `iec write` compared by checksum with earlier results. Loaders
   that were verified on hardware before are run again after they move. Loaders that never were stay
   marked as unverified.
+- **Between two boards:** Fast Serial bytes and every burst command, with one board as host and the
+  other as drive.
 
 ## Success
 
