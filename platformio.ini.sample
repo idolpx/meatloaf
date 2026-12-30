@@ -110,6 +110,10 @@ platform = espressif32 @ 6.13.0
 ;platform = espressif32 @ 7.0.1
 framework = espidf
 board_build.filesystem = littlefs
+platform_packages =
+    ; PlatformIO's own mklittlefs leaves out names over 32 characters and the rest of
+    ; their folder, and still reports success.
+    tasmota/tool-mklittlefs@4.0.0
 test_filter = embedded/*
 extra_scripts =
     pre:build_data.py
@@ -559,8 +563,6 @@ build_unflags =
     -D DEBUG_SPEED=${env.monitor_speed}
     -D ENABLE_MODEM
     -D PARALLEL_BUS
-platform_packages =
-    tasmota/tool-mklittlefs@4.0.0
 extra_scripts =
     ${esp32_base.extra_scripts}
     pre:build_version.py
@@ -587,7 +589,6 @@ custom_firmware_description = MeatLoaf Carrier Board ClausS V1.1 (N8R8) - no loc
 custom_hardware_id = clauss-v1_1-n8r8
 monitor_speed = ${esp32_s3_carrier_clauss_v1_1.monitor_speed}
 build_unflags = ${esp32_s3_carrier_clauss_v1_1.build_unflags}
-platform_packages = ${esp32_s3_carrier_clauss_v1_1.platform_packages}
 extra_scripts = ${esp32_s3_carrier_clauss_v1_1.extra_scripts}
 build_flags =
     ${esp32_s3_carrier_clauss_v1_1.build_flags}
@@ -601,7 +602,6 @@ custom_firmware_description = MeatLoaf Carrier Board ClausS V1.1 (N16R8)
 custom_hardware_id = clauss-v1_1-n16r8
 monitor_speed = ${esp32_s3_carrier_clauss_v1_1.monitor_speed}
 build_unflags = ${esp32_s3_carrier_clauss_v1_1.build_unflags}
-platform_packages = ${esp32_s3_carrier_clauss_v1_1.platform_packages}
 extra_scripts = ${esp32_s3_carrier_clauss_v1_1.extra_scripts}
 build_flags =
     ${esp32_s3_carrier_clauss_v1_1.build_flags}
@@ -616,7 +616,6 @@ custom_hardware_id = clauss-v1_1-n32r16v
 custom_data_flash_size = 16m
 monitor_speed = ${esp32_s3_carrier_clauss_v1_1.monitor_speed}
 build_unflags = ${esp32_s3_carrier_clauss_v1_1.build_unflags}
-platform_packages = ${esp32_s3_carrier_clauss_v1_1.platform_packages}
 extra_scripts = ${esp32_s3_carrier_clauss_v1_1.extra_scripts}
 build_flags =
     ${esp32_s3_carrier_clauss_v1_1.build_flags}
