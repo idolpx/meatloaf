@@ -352,6 +352,8 @@ build_flags =
     ; test_file_chunks: the public headers fnFileSMB.h and fnFileNFS.h include
     -I components/libsmb2/include
     -I components/libnfs/include
+    ; test_nfs_session, test_smb_remove: fnFS.h, which nfs.h and smb.h include by name
+    -I lib/FileSystem
     ; test_qrcode: qrmanager.h, which codec/qr.h includes by name
     -I lib/qrcode
     ; test_tnfs_wait: lib/TNFSlib and the socket classes it includes by name

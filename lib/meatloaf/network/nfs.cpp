@@ -43,6 +43,7 @@ static constexpr int MOUNT_EXPORT_TIMEOUT_MS = 5000;
 
 const std::vector<std::string>& NFSMSession::getExports() {
     if (!_exports_enumerated) {
+        SessionHold hold(*this); // as slow as a mount, see getExportContext()
         enumerateExports();
     }
     return _exports_list;
@@ -596,6 +597,9 @@ bool NFSMStream::open(std::ios_base::openmode mode) {
         _error = EACCES;
         return false;
     }
+
+    // Until acquireIO() below marks the session as busy
+    SessionHold hold(*_session);
 
     // Parse path to get export and file path
     std::string export_path, file_path;
