@@ -180,8 +180,19 @@ a file clearly has its own style, follow the file.
   implementation, and don't add a special case to the shared code.
 - Don't add global state or a new singleton. Keep state in the object that owns it, such as the device,
   the bus or the web server.
-- Don't test for a board (`PINMAP_...`) inside a function. Define what the board can do in its pin map,
-  and test for that, as `PIN_TFT_MOSI` does for the display.
+- Don't branch on the platform or the board. Under `lib/`, don't add an `#if` on a platform macro
+  (`BUILD_...`), a board macro (`PINMAP_...`) or a feature that only some boards turn on, such as
+  `ENABLE_DISPLAY`. If your change touches one that is already there, remove it. Put the difference in a
+  subclass that overrides a virtual function, with a base class whose functions do nothing for the
+  boards without the feature, and let `src/main.cpp` choose which one to use. Under `lib/`, such an
+  `#if` only belongs:
+  - in the headers that choose the bus and its devices: `lib/bus/bus.h`, `lib/media/media.h` and the
+    ones directly in `lib/device/`, such as `device.h` and `disk.h`
+  - around a whole file that is only for one platform or feature
+  - where a feature is registered: the file systems in `lib/meatloaf/meatloaf.cpp` and the commands in
+    `lib/console/Console.cpp`
+- When boards differ in their hardware, define what the board can do in its pin map in
+  `include/pinmap/`, and test for that in one place, as `lib/display/lcd.h` does with `PIN_TFT_MOSI`.
 
 **Comments**
 
