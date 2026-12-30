@@ -51,7 +51,7 @@
 
 **Files:**
 - Create: `tools/iec_image_store.py`
-- Test: `test/build/test_iec_image_store.py`
+- Test: `test/tools/test_iec_image_store.py`
 
 **Interfaces:**
 - Produces: `store_images(elf: bytearray, sections: list[str], symbol: str, slot: int) -> list[tuple[str, int, int]]`. Changes `elf` in place and returns `(section, address, size)` for each. Raises `ValueError` with the section's name in the message.
@@ -81,10 +81,10 @@ def test_refuses_bad_input(self):
 
 Also `test_missing_symbol` (message contains `iec_image_store`), and `test_section_must_be_whole_words` (a 10-byte image raises "not a multiple of 4"), and `test_first_word_must_not_look_empty` (an image whose first word is 0 or `PLACEHOLDER` raises "first word", because Task 3 takes such a slot for unfilled).
 
-- [ ] **Step 2: Run** `python3 -m unittest discover -s test/build -v`. Expected: FAIL, `No module named iec_image_store` (add `tools/` to `sys.path` in the test).
+- [ ] **Step 2: Run** `python3 -m unittest discover -s test/tools -v`. Expected: FAIL, `No module named iec_image_store` (add `tools/` to `sys.path` in the test).
 - [ ] **Step 3: Implement `store_images` and the command line.** Check everything before changing a byte. A section that is already NOBITS, or a slot whose first word is not `PLACEHOLDER`, is "already stored".
 - [ ] **Step 4: Run the same command.** Expected: PASS.
-- [ ] **Step 5: Commit** `git add tools/iec_image_store.py test/build && git commit -m "Add the post-link step that stores IEC images in flash"`
+- [ ] **Step 5: Commit** `git add tools/iec_image_store.py test/tools && git commit -m "Add the post-link step that stores IEC images in flash"`
 
 ---
 
@@ -95,7 +95,7 @@ Also `test_missing_symbol` (message contains `iec_image_store`), and `test_secti
 - Modify: `lib/bus/iec/IECBusHandlerInternal.h` (after `RAMFUNC`, :263-276)
 - Modify: `lib/bus/iec/IECBusHandler.cpp` (:611, :684, :870, :1827, :1891), `lib/bus/iec/protocol/jiffydos.cpp` (:86, :194, :324, :483, :679)
 - Modify: `platformio.ini.sample` (`[esp32_base]` `extra_scripts`, after `pre:os_optimize.py`)
-- Test: `test/build/test_iec_image_calls.py`
+- Test: `test/tools/test_iec_image_calls.py`
 
 **Interfaces:**
 - Consumes: `store_images` from Task 1.
