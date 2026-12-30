@@ -251,6 +251,10 @@ def build(args):
                 errors = [line for line in log.read_text(errors="replace").splitlines()
                           if re.search(r"error:|CMake Error|overflowed|undefined ref", line)]
                 sys.exit("Build failed\n" + "\n".join(errors[:20]))
+    # The file system tool reports success when it leaves files out
+    for line in log.read_text(errors="replace").splitlines():
+        if line.startswith(("unable to open '/", "Error for adding content")):
+            print(f"Flash files left out: {line}")
 
     output = TREE / ".pio/build" / args.env
     storage = re.search(r"^storage,[^,]*,[^,]*, *(\w+)",
