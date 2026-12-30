@@ -1305,7 +1305,8 @@ void iecFuji::copy_file(std::string source, std::string destination)
             }
 
             // Show percentage complete in stdout
-            uint8_t percent = (in_stream->position() * 100) / in_stream->size();
+            uint32_t total = in_stream->size();
+            uint8_t percent = (total > 0) ? (static_cast<uint64_t>(in_stream->position()) * 100) / total : 0;
 #ifdef ENABLE_DISPLAY
             LEDS.progress = percent;
 #endif
