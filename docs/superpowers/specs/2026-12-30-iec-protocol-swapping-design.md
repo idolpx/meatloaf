@@ -8,9 +8,8 @@ calls made while writing this design and can be corrected on review.
 ## Why
 
 On the original ESP32 (WROVER and WROOM boards) executable internal RAM (IRAM) is 131,072 bytes, and
-the last recorded lolin-d32-pro build had 152 bytes left. Every IEC protocol keeps its timed code in
-IRAM permanently, about 100 functions in 33 files, although only one protocol can be active at a
-time. A new protocol does not fit, and an ESP-IDF update can break the build.
+the last recorded lolin-d32-pro build had 152 bytes left. About 100 timed protocol functions, across
+33 files, stay in IRAM permanently, although only one protocol can be active at a time. A new protocol does not fit, and an ESP-IDF update can break the build.
 
 The code also has no common shape for a protocol: `IECBusHandler` declares every protocol's methods,
 `task()` and `handleFastLoadProtocols()` choose between them with `if` chains, and standard serial is
@@ -86,7 +85,9 @@ Always resident:
 - `receiveIECByteATN()`, where JiffyDOS is detected
 - line waits, delays and idle filters: `waitTimeout`, `waitPinDATA`, `waitPinCLK`,
   `delayMicrosecondsISafe`, `isResetPinIdle`, `isATNIdleFiltered`
-- the parallel port's interrupt handler
+- the parallel port routines in `parallel.cpp` **[proposed]**. `receiveIECByteATN()` calls them in
+  the middle of the second ATN byte to detect SpeedDOS and DolphinDOS, and there is no time to load
+  an image there. Only builds with a parallel port pay for this, and they already do today.
 - the function that copies an image
 
 The swap region holds exactly one image:
@@ -101,11 +102,17 @@ The swap region holds exactly one image:
 | uload3 | `uload3.cpp`, `eload1.cpp` |
 | clocked | `clocked.cpp`, Booze, Bitfire, Spindle 2 and 3, Sparkle, Krill |
 | n0sd0s | `n0sd0s.cpp`, `n0sd0s_iffl.cpp`, `n0sd0s_snapload.cpp` |
-| parallel | `parallel.cpp` (except its interrupt handler), DolphinDOS, SpeedDOS |
+| dolphindos | the DolphinDOS byte routine |
 | one each | Epyx, FC3, FC3 old freezer, AR6, Hypra-Load, Turbodisk, DreamLoad, GI Joe, Nippon, MMZak, Nostalgia, NEC IFFL, BKSLoad, Sam's Journey, Transwarp, Ultraboot |
 
+Only code that is in IRAM today moves into an image. **[proposed]** Code that runs from flash today,
+such as all of SpeedDOS and the session loops of Booze and Spindle, stays in flash, because moving it
+would change its timing. A protocol with no IRAM code of its own has no image, and the region is left
+as it is.
+
 The groups come from the calls in today's code: these files share timed routines, and no other
-protocol file calls another's. **[proposed]**: if one image is much larger than the rest and sets the
+protocol file calls another's. The dispatcher `runFastLoader()` calls every loader. It is flash code
+that happens to sit in `turbodisk.cpp`, and it moves to the core. **[proposed]**: if one image is much larger than the rest and sets the
 region's size, the builder may split it, or keep that protocol out of the overlay.
 
 ### The region
@@ -114,7 +121,7 @@ region's size, the builder may split it, or keep that protocol out of the overla
 - Each image is stored in flash and copied as aligned 32-bit words.
 - The build fails if an image does not fit the region, if an image calls or reads another image, or
   if resident code calls into the region other than through the interface below.
-- On the ESP32-S3 and C3 all the images are linked permanently in IRAM and the copy does nothing.
+- On the ESP32-S3 and C3, all the images are linked permanently in IRAM and the copy does nothing. The same goes for the S2 and P4 boards.
   They use the same interface. **[proposed]** Which of the two a build uses follows from the chip's
   linker setup, not from board macros in protocol code.
 
@@ -150,27 +157,38 @@ image is already loaded. **[decided]**
 
 1. Standard serial is current at boot, after RESET, and when a loader session ends, including a
    session that ends in an error.
-2. A switch happens only between bytes, on the bus task, while Meatloaf holds the bus in a state in
-   which the computer must wait. It never happens inside timed code.
+   When ATN cancels a session, as `atnRequest()` does today by clearing flags, standard serial is
+   restored without running the loader's teardown, so that behaviour does not change.
+2. A switch happens only between bytes, on the bus task (or on the host task, see 5), while Meatloaf
+   holds the bus in a state in which the computer must wait. It never happens inside timed code.
 3. JiffyDOS, detected under ATN, is loaded before Meatloaf lets the computer continue after ATN. If
    the next ATN sequence does not use JiffyDOS, standard serial is loaded at the same point.
-4. An uploaded loader is loaded before `startFastLoader()` lets the session begin.
-5. Host mode loads its image after it takes the bus, and standard serial is loaded before the bus is
-   given back.
+4. A loader is loaded before its session begins. There are two ways in, and both must do it:
+   `startFastLoader()` for loaders found by CRC, and `fastLoadRequest()` for those found by signature
+   (Epyx, AR6, FC3, Hypra-Load, SpeedDOS) or by the DolphinDOS `XQ` and `XZ` commands.
+5. Host mode runs on another task, and on core 0 or 1. Today `enterHostMode()` only sets a flag that
+   `task()` reads on entry, so a pass already under way is not waited for. With a shared region that
+   would overwrite running code. The bus task must therefore confirm that it has left the region
+   before the host image is copied, and stay out until standard serial is loaded again. **[proposed]**
+   This handover is part of the proof step, since it shapes the switch operation.
 6. The ATN interrupt may fire during a copy. It uses resident code only, so it is safe, but nothing
    may enter the region until the copy is complete.
 
-If a loader's image cannot be made current, `startFastLoader()` returns false, as it does for an
-unimplemented loader, and the computer falls back to standard serial.
+A copy cannot fail at run time: the build has already checked that every image fits.
 
 ### First step: a proof
 
 Before any other protocol moves, build the region with standard and JiffyDOS only, on an original
-ESP32, and measure the copy time and the time available between detection and the first byte. The
-limits are the bus's own: `handleATNSequence()` already holds CLK low for 80 us before the first byte
-of a turn-around, and a listener must answer ATN within 1 ms.
+ESP32, and measure the copy time.
 
-**Fallback [decided]:** if the copy does not fit in that time with margin, standard and JiffyDOS stay
+Answering ATN within 1 ms is not affected, because that code is resident. What the copy delays is the
+first data byte, while Meatloaf holds CLK (as talker) or DATA (as listener) and the computer waits.
+`handleATNSequence()` holds CLK for 80 us there today.
+
+**Pass mark [proposed]:** over 10,000 switches with Wi-Fi traffic running, the slowest copy takes at
+most 500 us, no transfer fails, and a standard and a JiffyDOS load each take at most 1% longer.
+
+**Fallback [decided]:** if it misses the mark, standard and JiffyDOS stay
 resident together and only the other protocols swap.
 
 If the overlay itself cannot be built reliably with PlatformIO's ESP-IDF builder, stop and report,
@@ -181,9 +199,21 @@ rather than switch to approach B.
 All of this section is **[proposed]**, apart from the scope and "off by default".
 
 **Detection.** A C128 clocks 8 pulses on SRQ before it asserts ATN. The ESP32's pulse counter counts
-them in hardware, with no interrupt. At ATN the count is read and cleared: 8 or more means that the
-computer can do fast serial. The capability is forgotten on UNTALK, UNLISTEN, RESET or an error. A
-C64 never sends the pulses and sees no change.
+them in hardware, with no interrupt. At ATN the count is read and cleared, and exactly 8 means that
+the computer can do fast serial. The capability is forgotten on UNTALK, UNLISTEN, RESET or an error.
+The counter unit must not be the one the parallel port uses. A chip without a pulse counter (C3)
+does not offer Fast Serial.
+
+**False announcements.** Other things pulse SRQ, and answering a C64 with fast bytes would hang it:
+
+- Meatloaf itself: progress pulses, `iec send` and the network device's `sendSRQ()`. The count is
+  cleared after each of them. While Fast Serial is current, progress pulses are skipped, `iec send`
+  is refused, and the network device's pulse waits until the session ends.
+- A real 1571 answers SRQ traffic with 8 pulses of its own just after ATN is released. The count is
+  cleared at the end of each ATN session as well, not only at the start.
+- A C64's cassette read line shares SRQ. Tape signals can produce any count, so a wrong match is
+  possible but unlikely. Pulses more than 1 ms before ATN are ignored. That limit is an estimate, to
+  be checked against the C128's ROM code.
 
 **Byte format.** Data on DATA, clock on SRQ, highest bit first, sampled on the rising edge of SRQ. A
 C128 sends a bit in 10 us and a 1571 in about 7 us. Meatloaf sends at the 1571's rate and accepts
@@ -203,11 +233,10 @@ standard byte routines it needs instead of calling the standard image.
 
 **JiffyDOS wins** if a computer offers both.
 
-**SRQ progress pulses** pause while Fast Serial is current.
-
 **Turning it on.** Off by default until it has run on a C128. **[decided]** `ES+` and `ES-` on the
 command channel switch it for a drive, like `EJ+` for JiffyDOS. It lasts as long as the `EJ` setting
-does. A board with no SRQ pin in its pin map answers 31.
+does. A build that cannot do it (no SRQ pin in
+the pin map, or no pulse counter) answers 31.
 
 ### Fast Serial: burst load
 
