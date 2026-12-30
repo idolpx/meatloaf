@@ -25,6 +25,7 @@
 #include "../../components/led_strip/include/led_strip.h"
 #include "led_strip_rmt.h"
 
+#include <algorithm>
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include <freertos/queue.h>
@@ -60,7 +61,8 @@ static void display_task(void *args)
     DisplayLEDs *d = (DisplayLEDs *)args;
     while (1) {
         d->service();
-        vTaskDelay(d->speed / portTICK_PERIOD_MS);
+        // A delay of 0 ticks would starve the tasks below this one
+        vTaskDelay(std::max<TickType_t>(d->speed / portTICK_PERIOD_MS, 1));
     }
 }
 
@@ -78,9 +80,11 @@ static inline uint8_t scale_channel(uint8_t value, uint8_t brightness)
 
 void DisplayLEDs::service()
 {
-    if (m_pending_count >= 0) {
-        resize(m_pending_count);
-        m_pending_count = -1;
+    int pending = m_pending_count;
+    if (pending >= 0) {
+        resize(pending);
+        // A count set during the resize stays pending
+        m_pending_count.compare_exchange_strong(pending, -1);
     }
 
     switch(mode)
@@ -205,12 +209,13 @@ bool DisplayLEDs::resize(int num_of_leds)
     }
 
     // The RMT device is sized by max_leds, so a count change means rebuilding
-    // it.  Do that BEFORE swapping the pixel buffer: if it fails we still hold
-    // a consistent strip at the old size.
+    // it.  Do that BEFORE swapping the pixel buffer: if it fails the old size
+    // still matches the pixels, so go back to it.
     esp_err_t rerr = strip_device_create(led_pin, num_of_leds, led_model_cfg);
     if (rerr != ESP_OK) {
         free(new_pixels);
         Debug_printv("led resize: rmt rebuild failed: %s", esp_err_to_name(rerr));
+        strip_device_create(led_pin, n_of_leds, led_model_cfg);
         return false;
     }
 
@@ -228,8 +233,16 @@ bool DisplayLEDs::resize(int num_of_leds)
     return true;
 }
 
-void DisplayLEDs::set_pixel(uint16_t index, CRGB color) { ws28xx_pixels[index] = color; };
-void DisplayLEDs::set_pixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b) { ws28xx_pixels[index] = (CRGB){.r=r, .g=g, .b=b}; };
+void DisplayLEDs::set_pixel(uint16_t index, CRGB color)
+{
+    if (index < n_of_leds)
+        ws28xx_pixels[index] = color;
+}
+
+void DisplayLEDs::set_pixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b)
+{
+    set_pixel(index, (CRGB){.r=r, .g=g, .b=b});
+}
 
 void DisplayLEDs::set_pixels(uint16_t index, CRGB *colors, uint16_t count)
 {
@@ -458,7 +471,8 @@ void DisplayLEDs::persistConfig()
     auto &entry = json_object_at(json_object_at(mlConfig.data(), "devices"), "led_strip");
     if (!entry.contains("enabled"))
         entry["enabled"] = 1;
-    entry["count"] = (m_pending_count >= 0) ? m_pending_count : n_of_leds;
+    int pending = m_pending_count;
+    entry["count"] = (pending >= 0) ? pending : n_of_leds;
     entry["brightness"] = brightness;
 }
 

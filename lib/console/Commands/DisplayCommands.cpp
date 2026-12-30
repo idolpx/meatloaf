@@ -28,7 +28,7 @@
 static int led(int argc, char **argv)
 {
     if (argc < 2) {
-        Serial.printf("led {idle|send|receive|activity|count {0-255}|progress {0-100}|status {1-255}|speed {0-255}|brightness {*|index} {0-255}}\r\n");
+        Serial.printf("led {idle|send|receive|activity|count {0-255}|progress {0-100}|status {1-255}|speed {0-255}|pixel {index} {r} {g} {b}|brightness {*|index} {0-255}}\r\n");
         return EXIT_FAILURE;
     }
 
@@ -91,21 +91,10 @@ static int led(int argc, char **argv)
     }
     else if (mstr::startsWith(argv[1], "pixel"))
     {
-        int i = -1;
-        if (mstr::isNumeric(argv[2]))
-            i = atoi(argv[2]);
-
-        // if (argc == 6)
-        //     uint16_t index = atoi(argv[2]);
-        //     uint8_t r = atoi(argv[3]);
-        //     uint8_t g = atoi(argv[4]);
-        //     uint8_t b = atoi(argv[5]);
-        //     if (i == -1) // all
-        //         LEDS.fill_all((CRGB){.r=r, .g=g, .b=b});
-        //     else
-        //         LEDS.set_pixel(index, r, g, b);
-        // else
-        //     LEDS.idle();
+        if (argc == 6)
+            LEDS.set_pixel(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
+        else
+            LEDS.idle();
     }
     else if (mstr::startsWith(argv[1], "brightness"))
     {

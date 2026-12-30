@@ -417,7 +417,7 @@ uint8_t iecChannelHandlerFile::readBufferData()
         if ( m_stream->size() > 0)
         {
             // send progress percentage
-            uint8_t percent = (m_stream->position() * 100) / m_stream->size();
+            uint8_t percent = (static_cast<uint64_t>(m_stream->position()) * 100) / m_stream->size();
             LEDS.progress = percent;
         }
         else

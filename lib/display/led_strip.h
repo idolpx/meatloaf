@@ -19,6 +19,7 @@
 #define LED_STRIP_H
 
 #include "driver/gpio.h"
+#include <atomic>
 #include <stdio.h>
 #include <string.h>
 #include <vector>
@@ -74,7 +75,7 @@ private:
     // Guards the pixel buffers against a concurrent resize(); the RMT
     // transport is synchronous so it needs no bus lock of its own.
     SemaphoreHandle_t strip_mutex = nullptr;
-    volatile int m_pending_count = -1;
+    std::atomic<int> m_pending_count = -1;
     esp_err_t init(int pin, led_strip_model_t model, int num_of_leds);
     bool resize(int num_of_leds);
 
@@ -106,7 +107,7 @@ public:
     uint16_t speed = 300;
     uint8_t progress = 100;
     bool activity = false;
-    uint8_t direction = 1;  // 0 = left (RECEIVE), 1 = right (SEND)
+    uint8_t direction = 1;  // 0 = left (SEND), 1 = right (RECEIVE)
     uint8_t brightness = 100;
     uint8_t segment = 0;    // Segment 0 is the first 5 LEDs
 
