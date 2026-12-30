@@ -93,6 +93,24 @@ The console runs at **2,000,000 baud**. A CP2102-based board tops out at 1 Mbps 
 
 ---
 
+## Trying a build without a board
+
+`emulate.py` starts compiled firmware in Espressif's ESP32 emulator, which it downloads the first
+time. The filesystem image has to be built too (`pio run -t buildfs`).
+
+```bash
+python emulate.py                      # the last build of the environment in platformio.ini
+python emulate.py -e lolin-d32-pro     # the last build of another environment
+python emulate.py firmware/meatloaf.lolin-d32-pro.20261230.10.zip
+```
+
+The terminal becomes the board's serial console; Ctrl-A then X quits. There is no Wi-Fi, web server,
+SD card or C64 bus in there, and ESP32-S3 boards with a USB console (such as `esp32-s3-devkitc-1`)
+cannot be used this way. `.claude/skills/esp32-emulator` makes a special build that does have a
+network and an SD card.
+
+---
+
 ## Feature gates
 
 Meatloaf has more features than a plain ESP32 can hold. The binding constraint is the flash-text
