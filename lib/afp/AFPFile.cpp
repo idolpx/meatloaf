@@ -1,41 +1,52 @@
-#include "afpFile.h"
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2026 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
+#include "AFPFile.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <climits>
 
-#include "afpBridge.h"
+#include "AFPBridge.h"
 
 namespace
 {
-int bridge_mode(AfpOpenMode mode)
+int bridge_mode(AFPOpenMode mode)
 {
     switch (mode)
     {
-    case AfpOpenMode::Write:
+    case AFPOpenMode::Write:
         return AFP_BRIDGE_WRITE;
-    case AfpOpenMode::Append:
+    case AFPOpenMode::Append:
         return AFP_BRIDGE_APPEND;
-    case AfpOpenMode::Update:
+    case AFPOpenMode::Update:
         return AFP_BRIDGE_UPDATE;
-    case AfpOpenMode::Read:
+    case AFPOpenMode::Read:
     default:
         return AFP_BRIDGE_READ;
     }
 }
 
-std::string leaf(const std::string &path)
-{
-    return path.substr(path.find_last_of('/') + 1);
-}
+std::string leaf(const std::string &path) { return path.substr(path.find_last_of('/') + 1); }
 } // namespace
 
-AfpFile::~AfpFile()
-{
-    close();
-}
+AFPFile::~AFPFile() { close(); }
 
-struct afp_volume *AfpFile::volume() const
+struct afp_volume *AFPFile::volume() const
 {
     // The library frees every open handle when it unmounts, so a later
     // attachment of the same volume is not this file's.
@@ -44,7 +55,7 @@ struct afp_volume *AfpFile::volume() const
     return _session.volume();
 }
 
-success_is_true AfpFile::open(const std::string &path, AfpOpenMode mode)
+success_is_true AFPFile::open(const std::string &path, AFPOpenMode mode)
 {
     close();
     _error = 0;
@@ -83,12 +94,12 @@ success_is_true AfpFile::open(const std::string &path, AfpOpenMode mode)
     _path = path;
     _attachment = _session.attachment();
     _size = size;
-    if (mode == AfpOpenMode::Append)
+    if (mode == AFPOpenMode::Append)
         _offset = _size;
     RETURN_SUCCESS_AS_TRUE();
 }
 
-success_is_true AfpFile::close()
+success_is_true AFPFile::close()
 {
     if (_file == nullptr)
         RETURN_SUCCESS_AS_TRUE();
@@ -101,7 +112,7 @@ success_is_true AfpFile::close()
     RETURN_SUCCESS_IF(_error == 0);
 }
 
-int AfpFile::read(void *buf, size_t len)
+int AFPFile::read(void *buf, size_t len)
 {
     if (_file == nullptr)
         return -EBADF;
@@ -112,13 +123,14 @@ int AfpFile::read(void *buf, size_t len)
         return 0;
     len = std::min<size_t>(len, INT_MAX);
 
-    int n = afp_bridge_read(vol, _path.c_str(), _file, buf, static_cast<unsigned int>(len), _offset);
-    if (n > 0)
-        _offset += static_cast<uint64_t>(n);
-    return n;
+    int count = afp_bridge_read(vol, _path.c_str(), _file, buf, static_cast<unsigned int>(len),
+                                _offset);
+    if (count > 0)
+        _offset += static_cast<uint64_t>(count);
+    return count;
 }
 
-int AfpFile::write(const void *buf, size_t len)
+int AFPFile::write(const void *buf, size_t len)
 {
     if (_file == nullptr)
         return -EBADF;
@@ -129,16 +141,17 @@ int AfpFile::write(const void *buf, size_t len)
         return 0;
     len = std::min<size_t>(len, INT_MAX);
 
-    int n = afp_bridge_write(vol, _path.c_str(), _file, buf, static_cast<unsigned int>(len), _offset);
-    if (n > 0)
+    int count = afp_bridge_write(vol, _path.c_str(), _file, buf,
+                                 static_cast<unsigned int>(len), _offset);
+    if (count > 0)
     {
-        _offset += static_cast<uint64_t>(n);
+        _offset += static_cast<uint64_t>(count);
         _size = std::max(_size, _offset);
     }
-    return n;
+    return count;
 }
 
-int afp_stat(AfpSession &session, const std::string &path, AfpDirEntry &out)
+int afp_stat(AFPSession &session, const std::string &path, AFPDirEntry &out)
 {
     struct afp_volume *volume = session.volume();
     if (volume == nullptr)
@@ -155,7 +168,7 @@ int afp_stat(AfpSession &session, const std::string &path, AfpDirEntry &out)
     return 0;
 }
 
-int afp_list(AfpSession &session, const std::string &path, std::vector<AfpDirEntry> &out)
+int afp_list(AFPSession &session, const std::string &path, std::vector<AFPDirEntry> &out)
 {
     out.clear();
     struct afp_volume *volume = session.volume();
@@ -167,37 +180,38 @@ int afp_list(AfpSession &session, const std::string &path, std::vector<AfpDirEnt
     if (ret != 0)
         return ret;
 
-    for (const struct afp_file_info *e = entries; e != nullptr; e = afp_bridge_entry_next(e))
+    for (const struct afp_file_info *node = entries; node != nullptr;
+         node = afp_bridge_entry_next(node))
     {
-        AfpDirEntry entry;
-        entry.name = afp_bridge_entry_name(e);
-        entry.is_dir = afp_bridge_entry_is_dir(e) != 0;
-        entry.size = afp_bridge_entry_size(e);
+        AFPDirEntry entry;
+        entry.name = afp_bridge_entry_name(node);
+        entry.is_dir = afp_bridge_entry_is_dir(node) != 0;
+        entry.size = afp_bridge_entry_size(node);
         out.push_back(std::move(entry));
     }
     afp_bridge_list_free(entries);
     return 0;
 }
 
-int afp_remove(AfpSession &session, const std::string &path)
+int afp_remove(AFPSession &session, const std::string &path)
 {
     struct afp_volume *volume = session.volume();
     return volume ? afp_bridge_remove(volume, path.c_str()) : -ENOTCONN;
 }
 
-int afp_rename(AfpSession &session, const std::string &from, const std::string &to)
+int afp_rename(AFPSession &session, const std::string &old_path, const std::string &new_path)
 {
     struct afp_volume *volume = session.volume();
-    return volume ? afp_bridge_rename(volume, from.c_str(), to.c_str()) : -ENOTCONN;
+    return volume ? afp_bridge_rename(volume, old_path.c_str(), new_path.c_str()) : -ENOTCONN;
 }
 
-int afp_mkdir(AfpSession &session, const std::string &path)
+int afp_mkdir(AFPSession &session, const std::string &path)
 {
     struct afp_volume *volume = session.volume();
     return volume ? afp_bridge_mkdir(volume, path.c_str()) : -ENOTCONN;
 }
 
-int afp_rmdir(AfpSession &session, const std::string &path)
+int afp_rmdir(AFPSession &session, const std::string &path)
 {
     struct afp_volume *volume = session.volume();
     return volume ? afp_bridge_rmdir(volume, path.c_str()) : -ENOTCONN;

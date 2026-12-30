@@ -1,3 +1,20 @@
+// Meatloaf - A Commodore 64/128 multi-device emulator
+// https://github.com/idolpx/meatloaf
+// Copyright(C) 2026 James Johnston
+//
+// Meatloaf is free software : you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Meatloaf is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
+
 #ifndef AFP_SESSION_H
 #define AFP_SESSION_H
 
@@ -10,17 +27,14 @@ struct afp_volume;
 
 // One user's hold on one AFP volume.  Logins and attachments are shared
 // between sessions and last until the final holder closes.
-//
-// open() and close() take one process-wide lock for their whole duration, so
-// a slow login makes every other session's open and close wait.
-class AfpSession
+class AFPSession
 {
 public:
-    AfpSession() = default;
-    ~AfpSession();
+    AFPSession() = default;
+    ~AFPSession();
 
-    AfpSession(const AfpSession &) = delete;
-    AfpSession &operator=(const AfpSession &) = delete;
+    AFPSession(const AFPSession &) = delete;
+    AFPSession &operator=(const AFPSession &) = delete;
 
     // port 0 is the default.  An empty volume lists the names and attaches nothing.
     success_is_true open(const std::string &host, int port, const std::string &user,
