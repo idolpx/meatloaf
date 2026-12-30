@@ -134,8 +134,6 @@ the next build, which replaces the ELF file.
   already installed`, `BUTTON_A: LONG PRESS`, `BUTTON_C: LONG PRESS`.
 - **Taking slowness for a hang.** Files on flash read at under 1 KB/s here, so a web page takes
   about 15 seconds. Put test files on `/sd` and give `curl` a long time limit.
-- **Ignoring `Flash files left out` from `build`.** The file system tool skips the rest of a folder
-  at the first name over 32 characters, so those files are missing on flash.
 - **Using `wifi` console commands.** The Wi-Fi driver is not started, so they can crash.
 - **`The firmware changed; update EDITS in emulator.py`.** A file the emulator edits was
   changed in the repo. Fix that entry of `EDITS` at the top of `scripts/emulator.py`; do not
