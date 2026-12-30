@@ -51,7 +51,7 @@ These would make the work a failure even if it runs:
 ## Constraints
 
 - **Test hardware.** No C128 is available. A real 1571 and 1581 are, for the host side of Fast
-  Serial. Whether a second Meatloaf board is available is not known.
+  Serial. A second Meatloaf board is available, for the device side.
 - **IRAM writes on the original ESP32** must be aligned 32-bit words. The code's literals must be
   copied with it, and the instruction stream synchronised after the copy.
 - **ESP32-S3 and C3 boards** lock executable memory (`MEMPROT_FEATURE` and its lock are on in all 20
