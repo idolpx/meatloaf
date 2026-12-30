@@ -18,6 +18,7 @@ class LedManager
 public:
     LedManager();
     void setup();
+    void updateNetworkLed();
     void set(eLed led, bool one=true);
     void toggle(eLed led);
     void blink(eLed led, int count=1);

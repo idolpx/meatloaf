@@ -5,6 +5,10 @@
 
 #include "fnSystem.h"
 #include "fnLedStrip.h"
+#include "fnWiFi.h"
+#ifdef ENABLE_ETHERNET
+#include "ethernet.h"
+#endif
 
 #ifdef ESP_PLATFORM
 #include "esp_timer.h"
@@ -184,6 +188,15 @@ void LedManager::set(eLed led, bool on)
     mLedState[led] = on;
     applyState(led, on);
 #endif // ESP_PLATFORM
+}
+
+void LedManager::updateNetworkLed()
+{
+    bool connected = fnWiFi.connected();
+#ifdef ENABLE_ETHERNET
+    connected = connected || ethernet.connected();
+#endif
+    set(eLed::LED_WIFI, connected);
 }
 
 void LedManager::toggle(eLed led)
