@@ -861,6 +861,36 @@ int Server::sendPropResponse(Response &resp, std::string path, int recurse, MFil
     return 0;
 }
 
+bool Server::interferes(Request &req, int method, const std::string &inUse, bool beingWritten)
+{
+    auto touches = [&](const std::string &uri) {
+        std::string path = uri.empty() ? "" : uriToPath(uri);
+        return !path.empty() && pathsOverlap(path, inUse);
+    };
+
+    switch (method)
+    {
+    case HTTP_GET:
+        return beingWritten && touches(req.getPath());
+    case HTTP_COPY:
+        return (beingWritten && touches(req.getPath())) || touches(req.getDestination());
+    case HTTP_MOVE:
+        return touches(req.getPath()) || touches(req.getDestination());
+    case HTTP_DELETE:
+    case HTTP_MKCOL:
+    case HTTP_PUT:
+        return touches(req.getPath());
+    case HTTP_LOCK:
+    {
+        // This only creates a missing file. Clients refresh the lock on a file they are sending.
+        struct stat info;
+        return touches(req.getPath()) && stat(inUse.c_str(), &info) != 0;
+    }
+    default:
+        return false;
+    }
+}
+
 // http entry points
 int Server::doCopy(Request &req, Response &resp)
 {
