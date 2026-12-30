@@ -608,7 +608,7 @@ void IECBusHandler::endATNSequenceHost()
 // ATN release (see receiveIECByteHost()).
 #define IEC_HOST_FIRST_BYTE_US 700
 
-bool RAMFUNC(IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
+bool IEC_IMAGE_CODE(host, IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
 {
   writePinDATA(false);          // receiver ready
   writePinCLK(true);            // give CLK back, before ATN goes high
@@ -681,7 +681,7 @@ bool RAMFUNC(IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
 // released DATA may have been read as EOI (see transmitIECByteHost()).
 #define IEC_HOST_STD_LATE_US 150
 
-bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool detectJiffy)
+bool IEC_IMAGE_CODE(host, IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool detectJiffy)
 {
   // step 1: a receiver may hold DATA up to 1ms after the previous byte, and a
   // 1541 that has just been told to TALK takes longer than that to release it.
@@ -867,7 +867,7 @@ bool RAMFUNC(IECBusHandler::transmitIECByteHost)(uint8_t data, bool eoi, bool de
 //      and we pull DATA for 60us to acknowledge it
 //   4. 8 bits LSB first: a bit is valid while CLK is released
 //   5. pull DATA = "busy, data accepted"
-bool RAMFUNC(IECBusHandler::receiveIECByteHost)(uint8_t &data, bool &eoi)
+bool IEC_IMAGE_CODE(host, IECBusHandler::receiveIECByteHost)(uint8_t &data, bool &eoi)
 {
   eoi = false;
 
@@ -1824,7 +1824,7 @@ bool RAMFUNC(IECBusHandler::receiveIECByteATN)(uint8_t &data, uint8_t bytenum)
 }
 
 
-bool RAMFUNC(IECBusHandler::receiveIECByte)(bool canWriteOk)
+bool IEC_IMAGE_CODE(std, IECBusHandler::receiveIECByte)(bool canWriteOk)
 {
   // NOTE: we only get here if sender has already signaled ready-to-send
   // by releasing CLK
@@ -1888,7 +1888,7 @@ bool RAMFUNC(IECBusHandler::receiveIECByte)(bool canWriteOk)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitIECByte)(uint8_t numData)
+bool IEC_IMAGE_CODE(std, IECBusHandler::transmitIECByte)(uint8_t numData)
 {
   // check whether ready-to-receive was already signaled by the 
   // receiver before we signaled ready-to-send. The 1541 ROM 

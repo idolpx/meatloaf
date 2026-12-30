@@ -83,7 +83,7 @@
 
 // ------------------------------------  JiffyDos support routines  ------------------------------------  
 
-bool RAMFUNC(IECBusHandler::receiveJiffyByte)(bool canWriteOk)
+bool IEC_IMAGE_CODE(jiffy, IECBusHandler::receiveJiffyByte)(bool canWriteOk)
 {
   uint8_t data = 0;
   JDEBUG1();
@@ -191,7 +191,7 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByte)(bool canWriteOk)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitJiffyByte)(uint8_t numData)
+bool IEC_IMAGE_CODE(jiffy, IECBusHandler::transmitJiffyByte)(uint8_t numData)
 {
   uint8_t data = numData>0 ? m_currentDevice->peek() : 0;
 
@@ -321,7 +321,7 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByte)(uint8_t numData)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitJiffyBlock)(uint8_t *buffer, uint8_t numBytes)
+bool IEC_IMAGE_CODE(jiffy, IECBusHandler::transmitJiffyBlock)(uint8_t *buffer, uint8_t numBytes)
 {
   JDEBUG1();
   timer_init();
@@ -480,7 +480,7 @@ enum : uint8_t
   JS_LATE_US   = 2,    // a write later than its time + this counts the byte as late
 };
 
-bool RAMFUNC(IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
+bool IEC_IMAGE_CODE(host, IECBusHandler::transmitJiffyByteHost)(uint8_t data, bool eoi)
 {
   timer_init();
 
@@ -676,7 +676,7 @@ void iecJiffyTraceDump()
 //   - the bit pairs come without confirmation, two bits per step, bits 0+1 on
 //     CLK+DATA first (same document),
 //   - after the last pair CLK set means EOI, then the host pulls DATA.
-bool RAMFUNC(IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
+bool IEC_IMAGE_CODE(host, IECBusHandler::receiveJiffyByteHost)(uint8_t &data, bool &eoi)
 {
   eoi = false;
   data = 0;

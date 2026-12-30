@@ -261,6 +261,10 @@ IEC_GLOBAL unsigned long timer_start_us;
 #define digitalReadFastExt(pin, reg, bit)     (*(reg) & (bit))
 #define digitalWriteFastExt(pin, reg, bit, v) { if( v ) *(reg)|=(bit); else (*reg)&=~(bit); }
 #define RAMFUNC(name) IRAM_ATTR name
+// Timed code that is copied into the shared IRAM region when it is needed (iec_region.h).
+// ESP-IDF's own linker script puts .iram1.* in IRAM, so a build without
+// iec_overlay.ld keeps this code resident.
+#define IEC_IMAGE_CODE(image, name) __attribute__((section(".iram1.iec_img_" #image), noinline)) name
 #else
 #warning "No fast digital I/O macros defined for this platform - code will likely run too slow"
 #define pinModeFastExt(pin, reg, bit, dir)    pinMode(pin, dir)
@@ -273,6 +277,9 @@ IEC_GLOBAL unsigned long timer_start_us;
 // RAMFUNC() macro gets defined above, for other platforms we define it (empty) here
 #ifndef RAMFUNC
 #define RAMFUNC(name) name
+#endif
+#ifndef IEC_IMAGE_CODE
+#define IEC_IMAGE_CODE(image, name) RAMFUNC(name)
 #endif
 
 // delayMicroseconds on some platforms does not work if called when interrupts are disabled

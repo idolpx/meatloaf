@@ -124,6 +124,8 @@ extra_scripts =
     pre:patch_framework.py
     ; Compiles the selected first-party sources with -Os via one forced include.
     pre:os_optimize.py
+    ; Lets the timed code of the IEC protocols share one part of IRAM.
+    post:iec_overlay.py
 ;    post:build_firmwarezip.py
 
 [env]
