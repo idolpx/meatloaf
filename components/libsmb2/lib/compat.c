@@ -257,6 +257,8 @@ ssize_t writev(int fd, const struct iovec *vector, int count)
 #endif
 
 #ifdef NEED_READV
+#define READV_MAX_BYTES 32768
+
 ssize_t readv (int fd, const struct iovec *vector, int count)
 {
         /* Find the total number of bytes to be read.  */
@@ -271,9 +273,16 @@ ssize_t readv (int fd, const struct iovec *vector, int count)
                 bytes += vector[i].iov_len;
         }
 
+        /* MEATLOAF: BUFFER was as big as the whole read, so a 2.5 MB read
+         * needed 2.5 MB more memory and failed. Callers take a short read. */
+        if (bytes > READV_MAX_BYTES)
+                bytes = READV_MAX_BYTES;
+
         char *buffer = (char *)malloc(bytes);
-        if (buffer == NULL)
+        if (buffer == NULL) {
+                errno = ENOMEM;
                 return -1;
+        }
 
         /* Read the data.  */
         ssize_t bytes_read = read(fd, buffer, bytes);
