@@ -46,7 +46,7 @@
 
 using namespace WebDav;
 
-// GET/PUT body buffer: internal DMA-capable RAM, alive only while a transfer
+// GET, PUT and COPY buffer: internal DMA-capable RAM, alive only while a transfer
 // runs. Measured on fujiloaf-rev0 (4 MB, SDSPI): 8 KB = PUT 281-304 KB/s,
 // GET 197 KB/s; 4 KB = PUT 233-257, GET 169-182; 16 KB = same as 8 KB.
 static const int DAV_IO_BUF = 8192;
@@ -331,32 +331,32 @@ static int mfile_copy_recursive(const std::string &source, const std::string &de
         if (!srcStream || !srcStream->isOpen())
             return -ENOENT;
 
+        // Before the destination is opened, so that a refusal leaves no empty file.
+        int chunkSize = 0;
+        std::unique_ptr<uint8_t, decltype(&free)> chunk(dav_alloc_chunk(chunkSize), free);
+        if (!chunk) {
+            srcStream->close();
+            return -ENOSPC;
+        }
+
         auto dstStream = dstFile->getSourceStream(std::ios_base::out);
         if (!dstStream || !dstStream->isOpen()) {
             srcStream->close();
             return -EIO;
         }
 
-        const int chunkSize = 8192;
-        uint8_t *chunk = (uint8_t *)malloc(chunkSize);
-        if (!chunk) {
-            srcStream->close();
-            dstStream->close();
-            return -ENOSPC;
-        }
         int ret = 0;
         uint32_t copied = 0;
         for (;;) {
-            uint32_t r = srcStream->read(chunk, chunkSize);
+            uint32_t r = srcStream->read(chunk.get(), chunkSize);
             if (r == 0)
                 break;
-            if (dstStream->write(chunk, r) != r) {
+            if (dstStream->write(chunk.get(), r) != r) {
                 ret = -ENOSPC;
                 break;
             }
             copied += r;
         }
-        free(chunk);
         // A move deletes the source after this, so an incomplete copy must not
         // pass for a whole one. A network stream may not know its size.
         if (ret == 0 && srcFile->scheme.empty() && copied < srcStream->size())
