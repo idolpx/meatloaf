@@ -278,6 +278,15 @@ void iecFuji::process_basic_commands()
 {
     // required for iec_appkey in BASIC
     payloadRaw = payload;
+
+    // A command sent with PRINT# ends with a CR, which the DOS strips too.
+    // Without this, "WIFI<CR>" is not the WIFI command, and the last
+    // argument (a passphrase, say) keeps the CR.
+    while (!payload.empty() && payload.back() == '\r')
+    {
+        payload.pop_back();
+    }
+
     payload = mstr::toUTF8(payload);
     pt = util_tokenize(payload, ',');
 
