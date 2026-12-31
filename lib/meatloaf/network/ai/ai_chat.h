@@ -45,7 +45,7 @@ public:
     void feed(const std::string &bytes);
     bool next(std::string &text);              // visible text, possibly empty; false = need more bytes
     bool done() const { return _done; }        // [DONE] seen
-    std::string error() const { return _error; } // error.message inside the stream, else ""
+    std::string error() const { return _error; } // the server's message inside the stream, else ""
 
 private:
     std::deque<std::string> _lines; // complete lines not yet parsed
@@ -54,6 +54,7 @@ private:
 };
 
 std::string aiPlainReply(const std::string &json);  // choices[0].message.content, else ""
+std::string aiErrorMessage(const std::string &json); // the server's message as one line, else ""
 
 // The one line answer for a failed question. status: HTTP status, or
 // 0 no connection, -1 timed out, -2 no key.

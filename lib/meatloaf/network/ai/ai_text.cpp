@@ -27,15 +27,15 @@
 static const char *replacement(uint32_t c)
 {
     if (c == '\n') return "\r";
-    if (c == '\t' || c == 0xA0 || c == 0x202F) return " ";
+    if (c == '\t' || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F) return " ";
     if (c < ' ' || c == 0x7F) return ""; // would act on the C64's screen
     if (c == 0x201C || c == 0x201D || c == 0x201E || c == 0xAB || c == 0xBB) return "\"";
     if (c == 0x2018 || c == 0x2019 || c == 0x201A) return "'";
     if ((c >= 0x2010 && c <= 0x2015) || c == 0x2212) return "-";
     if (c == 0x2026) return "...";
     if (c == 0x2022) return "*";
-    // zero width: spaces, joiners, variation selectors, byte order mark
-    if ((c >= 0x200B && c <= 0x200F) || c == 0x2060 || (c >= 0xFE00 && c <= 0xFE0F) ||
+    // not visible: soft hyphen, zero width space, joiners, variation selectors, byte order mark
+    if (c == 0xAD || (c >= 0x200B && c <= 0x200F) || c == 0x2060 || (c >= 0xFE00 && c <= 0xFE0F) ||
         c == 0xFEFF || (c >= 0xE0000 && c <= 0xE01EF))
         return "";
     // toPETSCII2() reads 3 bytes at most, and takes U+E0xx for PETSCII control codes.
@@ -64,7 +64,7 @@ std::string AITextOut::feed(const std::string &utf8)
         {
             _cr = false;
             text += '\r';
-            if (c == '\n')
+            if (c == '\n' && size == 1)
                 instead = "";
         }
         if (c == '\r' && size == 1)

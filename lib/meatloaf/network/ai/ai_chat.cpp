@@ -53,6 +53,18 @@ static std::string content(const psram_json &root, const char *key)
     return json_str(member(choices.at(0), key), "content");
 }
 
+// error.message, or error itself when it is a string: one line that fits
+// in ERROR_MAX behind a "?". "" when there is none.
+static std::string errorMessage(const psram_json &root)
+{
+    const psram_json &error = member(root, "error");
+    std::string message = error.is_string() ? error.get<std::string>() : json_str(error, "message");
+    for (char &c : message)
+        if ((unsigned char)c < ' ' || c == 0x7f)
+            c = ' ';
+    return cut(message, ERROR_MAX - 1);
+}
+
 AIConversation::AIConversation(std::string model, std::string system)
     : _model(model), _system(system), _default_system(system) {}
 
@@ -74,7 +86,7 @@ std::string AIConversation::request(const std::string &question) const
     }
     message("user", question);
 
-    psram_json root = {{"model", _model}, {"messages", messages}, {"stream", true}};
+    psram_json root = {{"model", _model}, {"messages", std::move(messages)}, {"stream", true}};
     return root.dump(-1, ' ', false, psram_json::error_handler_t::replace);
 }
 
@@ -140,7 +152,7 @@ bool AIEvents::next(std::string &text)
         if (root.is_discarded())
             continue;
         if (_error.empty())
-            _error = json_str(member(root, "error"), "message");
+            _error = errorMessage(root);
         text = content(root, "delta");
         return true;
     }
@@ -150,6 +162,11 @@ bool AIEvents::next(std::string &text)
 std::string aiPlainReply(const std::string &json)
 {
     return content(psram_json::parse(json, nullptr, false), "message");
+}
+
+std::string aiErrorMessage(const std::string &json)
+{
+    return errorMessage(psram_json::parse(json, nullptr, false));
 }
 
 std::string aiErrorText(int status, const std::string &body, const std::string &provider)
@@ -164,13 +181,8 @@ std::string aiErrorText(int status, const std::string &body, const std::string &
     case 429: return "?no credit or too many requests";
     }
 
-    std::string message = json_str(member(psram_json::parse(body, nullptr, false), "error"), "message");
-    if (message.empty())
-        return "?server error " + std::to_string(status);
-    for (char &c : message)
-        if ((unsigned char)c < ' ' || c == 0x7f)
-            c = ' ';
-    return cut("?" + message, ERROR_MAX);
+    std::string message = aiErrorMessage(body);
+    return message.empty() ? "?server error " + std::to_string(status) : "?" + message;
 }
 
 #endif

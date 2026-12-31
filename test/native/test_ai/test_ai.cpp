@@ -306,6 +306,17 @@ static void test_events_error(void)
     TEST_ASSERT_EQUAL_STRING("overloaded", events.error().c_str());
 }
 
+static void test_events_error_one_line(void)
+{
+    AIEvents lines, text;
+    lines.feed("data: {\"error\":{\"message\":\"a\\r\\nb" + std::string(300, 'x') + "\"}}\n");
+    drain(lines);
+    TEST_ASSERT_EQUAL_STRING(("a  b" + std::string(195, 'x')).c_str(), lines.error().c_str());
+    text.feed("data: {\"error\":\"out of\\nmemory\"}\n");
+    drain(text);
+    TEST_ASSERT_EQUAL_STRING("out of memory", text.error().c_str());
+}
+
 static void test_events_long_line(void)
 {
     const std::string huge = "data: {\"choices\":[{\"delta\":{\"content\":\"" + std::string(70000, 'x') + "\"}}]}\n";
@@ -347,6 +358,7 @@ static void test_error_text(void)
     TEST_ASSERT_EQUAL_STRING("?no credit or too many requests", errorText(429, "").c_str());
     TEST_ASSERT_EQUAL_STRING("?model not found", errorText(404, errorBody("model not found")).c_str());
     TEST_ASSERT_EQUAL_STRING("?a  b c", errorText(400, errorBody("a\\r\\nb\\tc")).c_str());
+    TEST_ASSERT_EQUAL_STRING("?model 'x' not found", errorText(404, "{\"error\":\"model 'x' not found\"}").c_str());
     TEST_ASSERT_EQUAL_STRING("?server error 500", errorText(500, "<html>").c_str());
     TEST_ASSERT_EQUAL_STRING("?server error 500", errorText(500, "{\"error\":5}").c_str());
     TEST_ASSERT_EQUAL_STRING("?cannot connect", errorText(0, "").c_str());
@@ -385,6 +397,8 @@ static void test_text(void)
     checkText("so...", "so\xe2\x80\xa6");
     checkText("* a", "\xe2\x80\xa2 a");
     checkText("a b c", "a\xc2\xa0" "b\tc");
+    checkText("a b c d", "a\xe2\x80\x80" "b\xe2\x80\x89" "c\xe2\x80\x8a" "d");
+    checkText("softhyphen", "soft\xc2\xad" "hyphen");
     checkText("caf? ? ?", "caf\xc3\xa9 \xf0\x9f\x98\x80 \xe6\x97\xa5");
     checkText("ab", "a\xe2\x80\x8d\xef\xb8\x8f\xe2\x80\x8b\xef\xbb\xbf" "b");
 }
@@ -423,6 +437,7 @@ static void test_text_broken(void)
     checkText("\r?", "\r\xf0\x9f");
     checkText("?a", "\xe2\x80" "a");
     checkText("??", "\x80\xff");
+    checkText("\r?x", "\r\xe0\x8a" "x"); // its bits so far are those of a line feed
 
     // finish() leaves nothing behind for the next answer.
     AITextOut out;
@@ -463,6 +478,7 @@ int main(int, char **)
     RUN_TEST(test_events);
     RUN_TEST(test_events_without_text);
     RUN_TEST(test_events_error);
+    RUN_TEST(test_events_error_one_line);
     RUN_TEST(test_events_long_line);
     RUN_TEST(test_plain_reply);
     RUN_TEST(test_error_text);
