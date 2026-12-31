@@ -27,7 +27,7 @@
 #ifdef IEC_IMPL_SOFTLOAD
 #define STORE_WORDS 10240
 #else
-#define STORE_WORDS 4608
+#define STORE_WORDS 5632
 #endif
 
 extern "C" {
