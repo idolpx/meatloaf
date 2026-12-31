@@ -15,6 +15,7 @@
 #include "Commands/SystemCommands.h"
 #include "Commands/IECCommands.h"
 #include "Commands/NetworkCommands.h"
+#include "Commands/AICommands.h"
 #include "Commands/VFSCommands.h"
 #include "Commands/GPIOCommands.h"
 #include "Commands/XFERCommands.h"
@@ -38,6 +39,9 @@
 #include "mlConfig.h"
 #include "Esp.h"
 #include "console_baud.h"
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+#include "../meatloaf/network/ai/ai_provider.h"
+#endif
 
 #ifdef ENABLE_MODEM
 #include <memory>
@@ -362,6 +366,9 @@ namespace ESP32Console
 #ifndef MIN_CONFIG
         registerCommand(getWsCommand());
 #endif
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+        registerCommand(getAICommand());
+#endif
     }
 
     void Console::registerVFSCommands(Display &display)
@@ -499,7 +506,11 @@ namespace ESP32Console
                 continue;
 
             out += c;
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+            fputc(aiHideKey(out).back(), stdout); // the key of "ai key" is not echoed
+#else
             fputc(c, stdout);
+#endif
             fflush(stdout);
         }
 
@@ -1150,7 +1161,11 @@ namespace ESP32Console
 
         if (!command_str.empty())
         {
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+            lprint(aiHideKey(command_str));
+#else
             lprint(command_str);
+#endif
             lprint("\n");
 
             std::string interpolated_line = interpolateLine(command_str.c_str());

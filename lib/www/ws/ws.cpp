@@ -24,6 +24,9 @@
 #include "../../../include/debug.h"
 
 #include "ws_command.h"
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+#include "../../meatloaf/network/ai/ai_provider.h"
+#endif
 
 #include <esp_heap_caps.h>
 #include <cstdlib>
@@ -96,6 +99,9 @@ esp_err_t ws_handler(httpd_req_t *req)
         executor.dispatch(buf, ws_pkt.len);
 
         std::string msg = std::string((char *)ws_pkt.payload);
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+        msg = aiHideKey(msg); // the echo goes to every client
+#endif
         ws_send_all(msg.c_str(), msg.length());
     }
 
