@@ -15,6 +15,7 @@
 #include "Commands/SystemCommands.h"
 #include "Commands/IECCommands.h"
 #include "Commands/NetworkCommands.h"
+#include "Commands/AICommands.h"
 #include "Commands/VFSCommands.h"
 #include "Commands/GPIOCommands.h"
 #include "Commands/XFERCommands.h"
@@ -38,6 +39,9 @@
 #include "mlConfig.h"
 #include "Esp.h"
 #include "console_baud.h"
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+#include "../meatloaf/network/ai/ai_provider.h"
+#endif
 
 #ifdef ENABLE_MODEM
 #include <memory>
@@ -362,6 +366,9 @@ namespace ESP32Console
 #ifndef MIN_CONFIG
         registerCommand(getWsCommand());
 #endif
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+        registerCommand(getAICommand());
+#endif
     }
 
     void Console::registerVFSCommands(Display &display)
@@ -499,8 +506,30 @@ namespace ESP32Console
                 continue;
 
             out += c;
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+            fputc(aiHideKey(out).back(), stdout); // the key of "ai key" is not echoed
+#else
             fputc(c, stdout);
+#endif
             fflush(stdout);
+        }
+
+        // Too long: run neither the start of the line nor the rest of it.
+        if (out.length() + 1 >= max_cmdline_len_)
+        {
+            bool cut = false;
+            char c;
+            do
+            {
+                if (read(fd, &c, 1) != 1)
+                    return false;
+                cut = cut || c != '\n';
+            } while (c != '\n');
+            if (cut)
+            {
+                fputs("\nLine too long, not run.", stdout);
+                out.clear();
+            }
         }
 
         // One '\n': the console's TX line-ending translation expands it to CRLF.
@@ -758,6 +787,13 @@ namespace ESP32Console
 
     esp_err_t Console::runCommand(const char *line, int *ret, Origin origin)
     {
+        // esp_console_run() would cut the line and run what is left of it.
+        if (strlen(line) >= max_cmdline_len_)
+        {
+            ::printf("Line too long, not run.\r\n");
+            return ESP_ERR_INVALID_ARG;
+        }
+
         // Create the executor, or grow it, for what this command is about to
         // touch. Most commands need only EXEC_STACK_SMALL; a deep allocation
         // that fails leaves the small executor running, so the console stays
@@ -1150,7 +1186,11 @@ namespace ESP32Console
 
         if (!command_str.empty())
         {
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+            lprint(aiHideKey(command_str));
+#else
             lprint(command_str);
+#endif
             lprint("\n");
 
             std::string interpolated_line = interpolateLine(command_str.c_str());
@@ -1170,7 +1210,7 @@ namespace ESP32Console
                 printf("Unrecognized command\n");
             else if (err == ESP_OK && ret != ESP_OK)
                 printf("Command returned non-zero error code: 0x%x (%s)\n", ret, esp_err_to_name(ret));
-            else if (err != ESP_OK)
+            else if (err != ESP_OK && err != ESP_ERR_INVALID_ARG)
                 printf("Internal error: %s\n", esp_err_to_name(err));
         }
 

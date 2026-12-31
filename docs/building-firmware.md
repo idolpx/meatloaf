@@ -139,6 +139,7 @@ measured on `fujiloaf-rev0`; all ten together free **1,067,152 bytes**.
 | `DISABLE_RETROPIXELS` | 75,494 | the `retropixels:` image encoder |
 | `DISABLE_ISCSI` | 52,633 | libiscsi — `iscsi://` |
 | `DISABLE_AFP` | 48,810 | afpfs-ng — `afp://` |
+| `DISABLE_AI` | 32,908 | `ai://` and the `ai` command (measured on `lolin-d32-pro`) |
 | `DISABLE_ARCHIVE_7Z` | 15,779 | libarchive's `.7z` reader |
 | `DISABLE_ARCHIVE_XAR` | 12,071 | libarchive's `.xar` reader |
 

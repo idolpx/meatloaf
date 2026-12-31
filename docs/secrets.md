@@ -10,6 +10,7 @@ They are never written to the SD card.
 | Fire TV key | `adbkey` | `/.sys/adbkey` |
 | Roku developer passwords, by serial number | `roku.json` | `/.sys/config.json` |
 | SSH private keys and `known_hosts` | `ssh/` | `/.sys/ssh/` |
+| Keys for `AI://`, by server address | `ai.json` | not in older firmware |
 
 After an update, your secrets move there by themselves on the first boot. You do not have to enter
 the Wi-Fi password or pair a TV again.
@@ -34,7 +35,7 @@ The files are not encrypted. Someone who has the board and a USB cable can read 
 
 Uploading a filesystem image or erasing the flash deletes all secrets. The SD card does not bring
 the Wi-Fi password back, because it no longer holds it: enter it again, pair the TVs again and copy
-your SSH keys again.
+your SSH keys and AI keys again.
 
 ## Resetting a secret
 
@@ -48,6 +49,8 @@ the copy it has in memory.
 | All Apple TV pairings | `rm /.sys/secrets/airplay.json` | The next `play` on each TV shows a new PIN. |
 | The Fire TV key | `rm /.sys/secrets/adbkey` | Meatloaf makes a new key, and every Fire TV asks **Allow debugging?** again. |
 | All Roku passwords | `rm /.sys/secrets/roku.json` | Meatloaf tries `meatloaf` again. Send `install <password>` if yours is different. |
+| One AI key | `ai key <name>` | The key is gone. No reboot is needed. See [ai.md](ai.md). |
+| All AI keys | `rm /.sys/secrets/ai.json` | Enter each key again. |
 | An SSH key | `rm /.sys/secrets/ssh/id_rsa` | Drop in a new one, see below. Its old `id_rsa.pub` is removed when the new key arrives. |
 | The known SSH servers | `rm /.sys/secrets/ssh/known_hosts` | Drop in a new file if you want one, see below. |
 

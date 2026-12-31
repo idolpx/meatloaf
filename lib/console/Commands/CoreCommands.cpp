@@ -12,6 +12,9 @@
 #include "Esp.h"
 #include "tcpsvr.h"
 #include "../console_baud.h"
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+#include "../../meatloaf/network/ai/ai_provider.h"
+#endif
 #include <cstdio>
 // strtol and EXIT_SUCCESS/EXIT_FAILURE. They reach this file transitively
 // today; naming the header is what stops an unrelated include change from
@@ -91,12 +94,27 @@ static int run_script(const char *path)
     while (fgets(line, sizeof(line), f))
     {
         line_num++;
+        // Too long for one command: run neither the start of the line nor the rest of it.
+        bool cut = false;
+        if (strlen(line) == sizeof(line) - 1 && line[sizeof(line) - 2] != '\n')
+            for (int c = fgetc(f); c != EOF && c != '\n'; c = fgetc(f))
+                cut = cut || c != '\r'; // of a CRLF
         std::string cmd = line;
         mstr::trim(cmd);
         if (cmd.empty() || cmd[0] == '#')
             continue;
 
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+        Serial.printf("%s\r\n", aiHideKey(cmd).c_str());
+#else
         Serial.printf("%s\r\n", cmd.c_str());
+#endif
+        if (cut)
+        {
+            Serial.printf("Line %d: too long, not run\r\n", line_num);
+            overall_ret = EXIT_FAILURE;
+            continue;
+        }
 
         int ret = 0;
         esp_err_t err = esp_console_run(cmd.c_str(), &ret);

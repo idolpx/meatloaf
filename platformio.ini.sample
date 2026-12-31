@@ -230,6 +230,7 @@ build_flags =
     ; they include the gated library AND the caller code that goes with it.
     ; The ten below free 1,067,152 bytes if all are set.
     ;
+    ;-D DISABLE_AI              ; Disables AI:// and the 'ai' command
     ;-D DISABLE_CAST            ; Disables cast:// support
     ;-D DISABLE_AIRPLAY2        ; Drops cast:// AirPlay 2 (tvOS Apple TV pairing
     ;                             and queue playback, Monocypher); those TVs then

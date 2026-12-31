@@ -165,7 +165,8 @@ lib/meatloaf/
 │   ├── tnfs.h/cpp        # TNFS (Trivial Network File System)
 │   ├── webdav.h/cpp      # WebDAV
 │   ├── tcp.h             # Raw TCP sockets
-│   └── ws.h              # WebSockets
+│   ├── ws.h              # WebSockets
+│   └── ai.h/cpp, ai/     # AI:// conversations with an OpenAI-compatible server
 ├── device/                # Local storage filesystems
 │   ├── flash.h/cpp       # Internal flash (LittleFS/SPIFFS)
 │   └── sd.h/cpp          # SD card (FAT32)
@@ -555,6 +556,14 @@ When implementing a new stream:
 **Adding a device type**: (1) add the value to `CastType` and its tag to `castTypeTag()`; (2) write `cast_<type>.cpp` (whole file in the same gate) implementing `CastDriver` and defining `make<Type>Driver(const CastDevice&)`; declare the factory in `cast_drivers.h` and add the case to the factory dispatch in `cast.cpp`; (3) teach discovery to recognise it (an mDNS service in `cast.cpp`, or an SSDP search target and a classification in `cast_ssdp.cpp`); (4) put every parser and builder you can in a pure header/`.cpp` with no `esp_*`/`fnSystem.h`/`device/iec` includes so `test/native/test_cast` can cover it, and add the new files to that suite's include/source list; (5) if the driver keeps a connection, subclass `MSession`, spell the key exactly as `SessionBroker::obtain()` does, take a mutex around every socket use including `keep_alive()`/`disconnect()`, and `hold()` the session while a stream is open; (6) delete the CMake cache (`.pio/build/<env>/CMakeCache.txt`) after adding sources and check `.flash.text` against the 3,342,304-byte window on `fujiloaf-rev0`.
 
 **Native tests**: `pio test -e native -f native/test_cast` (parser, line buffer, status format, local-URL rules, stream alternation with a fake driver, SSDP parse, Roku XML, CastV2 framing against a protoc-generated fixture, Chromecast JSON). Not covered natively: discovery sockets, both drivers' network paths, TLS, the broker interaction.
+
+## AI conversations (`ai://`)
+
+- `network/ai/ai_provider.*` (settings from `config.json`, key origin, hiding keys on the console), `ai_chat.*` (history, request JSON, event stream), `ai_text.*` (UTF-8 to PETSCII across pieces) and `ai_stream.*` (`AIMStream` over the `AITransport` interface) have no ESP-IDF dependency. Native suite: `pio test -e native -f native/test_ai`.
+- `network/ai.*` - `AIMSession : MSession, AITransport` over `esp_http_client_open/write/fetch_headers/read`, never `perform()`: that follows redirects and answers 401 challenges. One session per OPEN (`ai://<name>#<n>`), held while it is open; the server connection is kept between questions and made again once if it failed before any reply header. `test/native/test_ai/host/fake_ai_server.py` stands in for a server.
+- **A question goes out at the first `read()` after it.** A read returns what has arrived, and the next one 0 to end the 512-byte fill; a fill that STARTS with 0 is the end of the answer. After a read that filled the caller's buffer no 0 is owed, since it would start the next fill.
+- `AITransport::start()` leaves nothing running when it returns 0 or less; `read()` must wait inside for up to its timeout, or the stream spins.
+- User help: `docs/ai.md`. Gate: `DISABLE_AI`.
 
 ## Recent Changes (November 24, 2026)
 
