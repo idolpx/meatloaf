@@ -17,17 +17,21 @@
 
 #include "secrets_move.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <vector>
 
-// A file that cannot be looked at is not missing, so nothing is moved over it.
-static bool missing(const std::string &path)
+// Error: it could not be looked at, so it is not known to be missing.
+enum class Found { Yes, No, Error };
+
+static Found look(const std::string &path, struct stat &st)
 {
-    struct stat st;
-    return stat(path.c_str(), &st) != 0 && errno == ENOENT;
+    if (stat(path.c_str(), &st) == 0)
+        return Found::Yes;
+    return errno == ENOENT ? Found::No : Found::Error;
 }
 
 static bool moveFile(const std::string &from, const std::string &to)
@@ -39,13 +43,52 @@ static bool moveFile(const std::string &from, const std::string &to)
 // new one wins and all the old ones stay.
 static bool moveStore(const std::string &from, const std::string &to, const std::vector<std::string> &names)
 {
-    if (!missing(from + names[0]) && !missing(to + names[0]))
-        return true;
     bool ok = true;
     for (const auto &name : names)
-        if (!missing(from + name) && missing(to + name))
+    {
+        struct stat st;
+        const Found old = look(from + name, st), now = look(to + name, st);
+        const bool first = name == names[0];
+        if (old == Found::Error || now == Found::Error)
+        {
+            if (first)
+                return false;
+            ok = false;
+        }
+        else if (old == Found::Yes && now == Found::No)
             ok = moveFile(from + name, to + name) && ok;
+        else if (old == Found::Yes && first)
+        {
+            printf("%s%s is not used, a newer one is in %s\r\n", from.c_str(), name.c_str(), to.c_str());
+            return true;
+        }
+    }
     return ok;
+}
+
+static bool moveSshFile(const std::string &from, const std::string &to, const std::string &name)
+{
+    const std::string src = from + name, dst = to + name;
+    struct stat st;
+    if (look(src, st) != Found::Yes)
+        return false;
+    // an empty file is what a power cut during an upload leaves
+    if (!S_ISREG(st.st_mode) || st.st_size == 0)
+        return true;
+
+    const Found now = look(dst, st);
+    if (now == Found::Error)
+        return false;
+    if (now == Found::Yes)
+    {
+        if (name == "known_hosts")
+            return ::remove(src.c_str()) == 0;
+        // libssh offers <key>.pub first and makes a missing one again. The old one
+        // goes before the new key comes, so a power cut cannot leave the two together.
+        if (::remove((dst + ".pub").c_str()) != 0 && errno != ENOENT)
+            return false;
+    }
+    return moveFile(src, dst);
 }
 
 // A key replaces one of the same name; known_hosts does not.
@@ -55,23 +98,20 @@ static bool moveSsh(const std::string &from, const std::string &to)
     if (!d)
         return errno == ENOENT;
     std::vector<std::string> names;
+    errno = 0;
     while (struct dirent *e = readdir(d))
-        names.push_back(e->d_name);
+    {
+        if (e->d_name[0] != '.') // also ._id_rsa and .DS_Store
+            names.push_back(e->d_name);
+        errno = 0;
+    }
+    bool ok = errno == 0;
     closedir(d);
 
-    bool ok = true;
+    // <key> before <key>.pub: moving a key removes the .pub beside it
+    std::sort(names.begin(), names.end());
     for (const auto &name : names)
-    {
-        const std::string src = from + name, dst = to + name;
-        struct stat st;
-        // an empty file is what a power cut during an upload leaves
-        if (stat(src.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size == 0)
-            continue;
-        if (name == "known_hosts" && !missing(dst))
-            ok = stat(dst.c_str(), &st) == 0 && ::remove(src.c_str()) == 0 && ok;
-        else
-            ok = moveFile(src, dst) && ok;
-    }
+        ok = moveSshFile(from, to, name) && ok;
     return ok;
 }
 

@@ -20,8 +20,13 @@
 
 static SecretsStore store(DIR_ "/sub"); // neither folder exists at first
 
+extern bool readdirFails; // engine_sources.cpp
+extern int movesLeft;
+
 void setUp(void)
 {
+    readdirFails = false;
+    movesLeft = -1;
     remove(FILE_);
     rmdir(TMP_);
     remove(TMP_);
@@ -261,6 +266,115 @@ static void test_dropped_ssh_key_replaces(void)
     TEST_ASSERT_FALSE(sysHas("ssh/known_hosts"));
 }
 
+// libssh offers <key>.pub first, so an old one must not outlive its key.
+static void test_replaced_ssh_key_drops_old_pub(void)
+{
+    sysPut("secrets/ssh/id_rsa", "old");
+    sysPut("secrets/ssh/id_rsa.pub", "old pub");
+    sysPut("secrets/ssh/id_ecdsa.pub", "lone pub");
+    sysPut("ssh/id_rsa", "dropped");
+    sysPut("ssh/id_ecdsa", "new key"); // replaces nothing
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/ssh/id_rsa", "dropped");
+    TEST_ASSERT_FALSE(sysHas("secrets/ssh/id_rsa.pub"));
+    sysCheck("secrets/ssh/id_ecdsa", "new key");
+    sysCheck("secrets/ssh/id_ecdsa.pub", "lone pub");
+}
+
+static void test_dropped_ssh_key_and_pub(void)
+{
+    sysPut("secrets/ssh/id_rsa", "old");
+    sysPut("secrets/ssh/id_rsa.pub", "old pub");
+    sysPut("ssh/id_rsa", "dropped");
+    sysPut("ssh/id_rsa.pub", "dropped pub");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/ssh/id_rsa", "dropped");
+    sysCheck("secrets/ssh/id_rsa.pub", "dropped pub");
+}
+
+static void test_dropped_pub_alone(void)
+{
+    sysPut("secrets/ssh/id_rsa", "key");
+    sysPut("secrets/ssh/id_rsa.pub", "old pub");
+    sysPut("ssh/id_rsa.pub", "dropped pub");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/ssh/id_rsa", "key");
+    sysCheck("secrets/ssh/id_rsa.pub", "dropped pub");
+}
+
+// Power lost after every step, with and without a dropped .pub.
+static void test_replaced_ssh_key_power_cut(void)
+{
+    for (bool pub : {false, true})
+        for (int steps = 0; steps < 4; steps++)
+        {
+            setUp();
+            sysPut("secrets/ssh/id_rsa", "old");
+            sysPut("secrets/ssh/id_rsa.pub", "old pub");
+            sysPut("ssh/id_rsa", "dropped");
+            if (pub) sysPut("ssh/id_rsa.pub", "dropped pub");
+            movesLeft = steps;
+            TEST_ASSERT_EQUAL(steps >= (pub ? 3 : 2), secretsMoveFiles(SYS_));
+            if (sysHas("ssh/id_rsa")) sysCheck("secrets/ssh/id_rsa", "old");
+            else if (sysHas("secrets/ssh/id_rsa.pub")) sysCheck("secrets/ssh/id_rsa.pub", "dropped pub");
+            movesLeft = -1;
+            TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+            sysCheck("secrets/ssh/id_rsa", "dropped");
+            if (pub) sysCheck("secrets/ssh/id_rsa.pub", "dropped pub");
+            else TEST_ASSERT_FALSE(sysHas("secrets/ssh/id_rsa.pub"));
+        }
+}
+
+static void test_dot_files_stay(void)
+{
+    sysPut("ssh/._id_rsa", "finder");
+    sysPut("ssh/.DS_Store", "finder");
+    sysPut("ssh/id_rsa", "key");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/ssh/id_rsa", "key");
+    sysCheck("ssh/._id_rsa", "finder");
+    sysCheck("ssh/.DS_Store", "finder");
+    TEST_ASSERT_FALSE(sysHas("secrets/ssh/._id_rsa"));
+    TEST_ASSERT_FALSE(sysHas("secrets/ssh/.DS_Store"));
+}
+
+// A link to itself cannot be looked at (ELOOP).
+static void loopAt(const std::string &name)
+{
+    std::filesystem::path p = SYS_ "/" + name;
+    std::filesystem::create_directories(p.parent_path());
+    TEST_ASSERT_EQUAL_INT(0, symlink(p.filename().c_str(), p.c_str()));
+}
+
+static void test_unreadable_is_a_failure(void)
+{
+    const char *const both[][2] = {{"adbkey", "secrets/adbkey"},
+                                   {"adbkey.tmp", "secrets/adbkey.tmp"},
+                                   {"ssh/id_rsa", "secrets/ssh/id_rsa"},
+                                   {"ssh/known_hosts", "secrets/ssh/known_hosts"}};
+    for (const auto &m : both)
+    {
+        setUp();
+        sysPut(m[0], "old");
+        loopAt(m[1]);
+        TEST_ASSERT_FALSE_MESSAGE(secretsMoveFiles(SYS_), m[1]);
+        sysCheck(m[0], "old");
+
+        setUp();
+        loopAt(m[0]);
+        TEST_ASSERT_FALSE_MESSAGE(secretsMoveFiles(SYS_), m[0]);
+        TEST_ASSERT_FALSE_MESSAGE(sysHas(m[1]), m[1]);
+    }
+}
+
+static void test_failed_listing_is_a_failure(void)
+{
+    sysPut("ssh/id_rsa", "key");
+    readdirFails = true;
+    TEST_ASSERT_FALSE(secretsMoveFiles(SYS_));
+    sysCheck("ssh/id_rsa", "key");
+}
+
 // What a power cut during an upload leaves on LittleFS.
 static void test_empty_ssh_key_does_not_replace(void)
 {
@@ -326,6 +440,13 @@ int main(int, char **)
     RUN_TEST(test_existing_key_file_wins);
     RUN_TEST(test_existing_leftover_stays);
     RUN_TEST(test_dropped_ssh_key_replaces);
+    RUN_TEST(test_replaced_ssh_key_drops_old_pub);
+    RUN_TEST(test_dropped_ssh_key_and_pub);
+    RUN_TEST(test_dropped_pub_alone);
+    RUN_TEST(test_replaced_ssh_key_power_cut);
+    RUN_TEST(test_dot_files_stay);
+    RUN_TEST(test_unreadable_is_a_failure);
+    RUN_TEST(test_failed_listing_is_a_failure);
     RUN_TEST(test_empty_ssh_key_does_not_replace);
     RUN_TEST(test_move_resumes);
     RUN_TEST(test_nothing_to_move);
