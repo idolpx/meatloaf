@@ -158,6 +158,49 @@ void test_catch_all_rows(void) {
     }
 }
 
+// Loaders from protocol files: 0xF32B is one that the firmware has too (Nostalgia,
+// $0500), 0x1234 is in no table.
+static const IECProtocolRow fileRows[3] = {
+    { 0xf32b, 0x0500, 0, 1 }, { 0xf32b, 0x0600, 0, 0 }, { 0x1234, 0x0300, 0, 1 } };
+
+static void upload(uint16_t crc) {
+    uint8_t up[2];
+    TEST_ASSERT_TRUE(bytesForCrc(crc, up));
+    d.memWrite(0x0500, up, 2);
+}
+static void exec(uint16_t address) { uint8_t p = 0; bool m = false; d.memExec(address, &p, &m); }
+
+void test_file_rows(void) {
+    IECFastLoadDetect::setFileRows(fileRows, 3);
+    TEST_ASSERT_EQUAL(-1, d.fileRow(0x0500));
+
+    upload(0xf32b);
+    exec(0x0500);
+    TEST_ASSERT_EQUAL(0, d.fileRow(0x0500));
+    TEST_ASSERT_EQUAL(-1, d.fileRow(0x0600));       // not in use
+    exec(0x0500);
+    TEST_ASSERT_EQUAL(0, d.fileRow(0x0500));        // started again without an upload
+
+    upload(0x1234);                                 // the next upload is another loader
+    TEST_ASSERT_EQUAL(-1, d.fileRow(0x0500));
+    TEST_ASSERT_EQUAL(2, d.fileRow(0x0300));
+    const uint8_t more = 0;
+    d.memWrite(0x0502, &more, 1);                   // recognized before its last block
+    exec(0x0300);
+    TEST_ASSERT_EQUAL(2, d.fileRow(0x0300));
+
+    d.memWrite(0x0500, &more, 1);                   // something unknown
+    exec(0x0300);
+    TEST_ASSERT_EQUAL(-1, d.fileRow(0x0300));
+
+    upload(0x1234);
+    d.reset();
+    TEST_ASSERT_EQUAL(-1, d.fileRow(0x0300));
+    upload(0x1234);
+    IECFastLoadDetect::setFileRows(nullptr, 0);
+    TEST_ASSERT_EQUAL(-1, d.fileRow(0x0300));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_unarmed_exec_matches_nothing);
@@ -172,5 +215,6 @@ int main(int, char **) {
     RUN_TEST(test_exclusive_bus_loaders);
     RUN_TEST(test_non_exclusive_bus_loaders);
     RUN_TEST(test_catch_all_rows);
+    RUN_TEST(test_file_rows);
     return UNITY_END();
 }

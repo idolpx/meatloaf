@@ -452,7 +452,23 @@ A CMD drive has not been available for testing, so burst stays off for those unt
 
 ### Loading protocols from files
 
-A secondary goal. All of this section is **[proposed]**.
+A secondary goal. All of this section is **[proposed]**, unless marked otherwise.
+
+**State (2026-12-31): the first loader runs from a file.** It is Nostalgia, from
+`tools/iec_protocols/nostalgia.cpp`. `docs/loaders/protocol-files.md` describes what was built, and where
+it differs from the text here:
+
+- Nothing is searched for in fixed folders. A file is added by its path with `iec protocol add {file}`,
+  on the serial console only, and may lie anywhere on flash or SD.
+- Instead of keeping the network from writing to two folders, the SHA-256 of an added file is kept in
+  NVS. A file that was changed since is refused. Without an added file nothing is ever loaded, so
+  there is no separate switch to turn it on.
+- An added file comes before the loader in the firmware for the same upload. If it cannot be used,
+  the one in the firmware runs.
+- A file is code only: no data block, no constants outside its functions. The interface is one struct
+  that later versions of the firmware may only add to, not a numbered table.
+- A file cannot ask for the bus alone yet, as loaders that use ATN as their clock on a bus with
+  several drives need.
 
 **It is possible on the original ESP32 and the S3, with limits.** The swap region already is
 executable memory that code is copied into, so a protocol file is one more image that comes from a
@@ -521,9 +537,10 @@ takes uploads without a password. So:
 - The name of a protocol file that is running is noted. If the board restarts while it runs, that
   file is not loaded again until it is enabled by hand.
 
-**Proof first.** One small loader that is already built in, such as Nippon, is built as a file and
-must behave the same, on both chips. If the region cannot have a fixed address, or the file does not
-fit, this goal is reported as not possible and dropped, and nothing else changes.
+**Proof first.** One small loader that is already built in is built as a file and must behave the
+same, on both chips. Nostalgia is that loader, because it keeps the computer waiting before every
+byte. Its transfer with a real computer has not been tried yet, neither from the file nor from the
+firmware's image.
 
 ## Order of work
 

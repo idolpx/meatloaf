@@ -52,6 +52,11 @@ class IECRegion
   const char *loadFile(IECImage image, const char *path);
   static const char *saveFile(IECImage image, const char *path);
 
+  // Code that is not one of the images. current() is None after it, so the next
+  // load() copies.
+  void loadCode(const uint32_t *code, uint32_t words);
+  static uint32_t address();          // where the region is, 0 in a build without it
+
   const IECRegionStats &stats() const { return m_stats; }
   void resetStats() { m_stats = {}; }
 

@@ -18,6 +18,7 @@
 
 #include "IECFileDevice.h"
 #include "IECBusHandler.h"
+#include "iec_protocol_files.h"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -854,6 +855,9 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
   uint16_t flAddress = 0;
   uint16_t flCrc     = 0;
   uint8_t  flDisabled = IEC_FLV_NONE;
+#ifdef IEC_PROTOCOL_FILES
+  int      fileRow = -1;
+#endif
 
   if( m_writeBufferLen>=6 && strncmp_P(cmd, PSTR("M-W"), 3)==0 )
     {
@@ -898,6 +902,15 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
         if( flVariant!=IEC_FLV_NONE && !isFastLoaderEnabled(iecFastLoadFamily(flVariant)) )
           { flDisabled = flVariant; flVariant = IEC_FLV_NONE; flMatched = false; }
 
+#ifdef IEC_PROTOCOL_FILES
+        // A protocol file comes before the loader in the firmware. As below, the
+        // computer may look at the lines at once. It has one line held already
+        // when the file turns out to be missing or changed.
+        fileRow = m_handler!=NULL && flDisabled==IEC_FLV_NONE ? m_fastload.fileRow(address) : -1;
+        const IECProtocolFiles::Entry *file = fileRow>=0 ? IECProtocolFiles::entryOfRow(fileRow) : NULL;
+        if( file ) m_handler->holdLines(file->header.hold);
+#endif
+
 #if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
         // its computer is about to look at DATA: before anything else, even the
         // log, say that the drive is busy
@@ -916,6 +929,11 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
           if( uaddr!=0 ) runLoaderAt(uaddr, false);
         }
     }
+
+#ifdef IEC_PROTOCOL_FILES
+  if( fileRow>=0 && runProtocolFile(fileRow, flVariant==IEC_FLV_NOSTALGIA) )
+    { m_uploadCtr = 0; return true; }
+#endif
 #endif
 
   // --------------------------- EPYX FastLoad ----------------------------
@@ -1172,6 +1190,23 @@ bool IECFileDevice::isFastLoaderRequest(const char *cmd)
   m_uploadCtr = 0;
   return false;
 }
+
+
+#ifdef IEC_PROTOCOL_FILES
+// False if the file cannot be used: the loader in the firmware is next, if there is
+// one. "keepHeld": that one needs the lines held, too.
+bool __attribute__((noinline)) IECFileDevice::runProtocolFile(int row, bool keepHeld)
+{
+  const IECProtocolFiles::Entry *file = IECProtocolFiles::entryOfRow(row);
+  if( !file ) return false;
+
+  const char *problem = m_handler->runProtocolFile(this, row, file->header.rows[row % IEC_PROTOCOL_ROWS].param,
+                                                   m_writeBuffer, m_writeBufferLen);
+  if( problem && !keepHeld ) m_handler->releaseLines();
+  printf("IEC protocol file %s: %s\n", file->path, problem ? problem : "has run");
+  return problem==NULL;
+}
+#endif
 
 
 __attribute__((noinline)) bool IECFileDevice::claimFastLoader(uint8_t family, uint8_t protocol, uint8_t channel)

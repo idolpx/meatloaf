@@ -23,6 +23,7 @@
 #define IEC_BUSHANDLER_DEFINE_GLOBALS
 #include "IECBusHandlerInternal.h"
 #include "IECSrqTx.h"
+#include "iec_protocol_files.h"
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -1192,6 +1193,9 @@ void IECBusHandler::attachATNInterrupt()
 
 void IECBusHandler::begin()
 {
+#ifdef IEC_PROTOCOL_FILES
+  IECProtocolFiles::begin();
+#endif
   JDEBUGI();
   timer_init();
 

@@ -174,6 +174,12 @@ static_assert(PIN_IEC_SRQ_IN != PIN_IEC_SRQ_OUT,
 #define IEC_SUPPORT_SECTOROPS
 #endif
 
+// convenience macro, IEC_PROTOCOL_FILES is defined if fast loaders can also come
+// from files (iec_protocol_files.h)
+#if defined(ESP_PLATFORM) && defined(IEC_IMPL_SOFTLOAD) && defined(IEC_SUPPORT_SECTOROPS)
+#define IEC_PROTOCOL_FILES
+#endif
+
 // Drive types an image can represent, as reported by IECDevice::imageType().
 // A loader that walks the disk itself often refuses anything but a 1541.
 #define IEC_IMG_1541 0
