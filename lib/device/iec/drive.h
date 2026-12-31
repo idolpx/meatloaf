@@ -486,7 +486,7 @@ protected:
   void     dosChangePartition(int pnum) override;
   void     dosTapeCommand(const std::string &command) override;
   driveMemory &dosMemory() override;
-  void     dosEnableFastLoader(uint8_t family, bool enable) override;
+  bool     dosEnableFastLoader(uint8_t family, bool enable) override;
   bool     dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx) override;
   void     dosReset() override;
   uint8_t  dosDeviceNumber() override;

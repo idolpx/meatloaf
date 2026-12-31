@@ -170,7 +170,7 @@ class IECBusHandler
   // IEC_ATN_FILTER_US (25 us). The check is non-blocking. Same out-of-line /
   // inline split as isResetPinIdle(); split-line boards read the raw pin.
   bool isATNIdleFiltered();
-  void sendSRQ();
+  void sendSRQ();       // during a Fast Serial transfer: once it is over
   // Send one byte to the computer as SRQ pulses (IECSrqTx.h). Blocks for
   // 2-4 ms; false when the board has no SRQ output or the byte could not be
   // sent on time.
@@ -248,7 +248,7 @@ class IECBusHandler
 
   // The SRQ byte sender (IECSrqTx.h) drives SRQ through writePinSRQ().
   friend class IECSrqTx;
-  // The pins for Fast Serial (protocol/fastserial.cpp)
+  // The pins for Fast Serial (protocol/fastserial_pins.h)
   friend struct IECFastPins;
 
  protected:
@@ -335,6 +335,18 @@ class IECBusHandler
   bool receiveBurstHost(FastBlock &block);
   bool sendBurstHost(FastBlock &block, uint8_t &status);
 
+
+  // Fast Serial as a drive (protocol/fastserial_device.cpp), for a C128
+  bool startFastSerial();
+  void watchFastSerial();
+  void checkFastSerial();
+  bool receiveFastByte(bool canWriteOk);
+  bool transmitFastByte(uint8_t numData);
+  bool m_hostFast = false;             // the computer announced itself, until UNTALK, UNLISTEN or an error
+  bool m_fastAnswer = false;           // LISTEN: our own announcement is still to be sent
+  volatile bool m_srqWaiting = false;  // sendSRQ() during a Fast Serial transfer
+  // our own pulses on SRQ are not an announcement
+  volatile bool m_srqSending = false, m_srqSent = false;
 
   // Why the last host-mode transaction failed, and the line levels at that
   // moment (bit 0 = ATN low, bit 1 = CLK low, bit 2 = DATA low).

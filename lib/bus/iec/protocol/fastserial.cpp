@@ -19,45 +19,9 @@
 // of its own in the shared region (iec_region.h), so it takes no IRAM of its own
 // while it is smaller than the others. IECHostFast.cpp loads it and calls it.
 
-#include "../IECBusHandlerInternal.h"
-#include "fastserial.h"
+#include "fastserial_pins.h"
 
 using fastserial::Result;
-
-struct IECFastPins
-{
-  IECBusHandler &bus;
-
-  FS_INLINE bool clk()  { return bus.readPinCLK(); }
-  FS_INLINE bool data() { return bus.readPinDATA(); }
-  FS_INLINE bool srq()  { return bus.readPinSRQ(); }
-  FS_INLINE void setClk(bool v)  { bus.writePinCLK(v); }
-  FS_INLINE void setData(bool v) { bus.writePinDATA(v); }
-
-  // writePinSRQ() takes far longer than a bit
-  FS_INLINE void setSrq(bool v)
-  {
-#if !defined(IEC_USE_SRQ_LINE_DRIVER)
-    // open collector; writePinSRQ(true) has set the output to low before
-    pinModeFastExt(bus.m_pinSRQ, bus.m_regSRQmode, bus.m_bitSRQout, v ? INPUT : OUTPUT);
-#elif defined(IEC_USE_INVERTED_LINE_DRIVERS)
-    digitalWriteFastExt(bus.m_pinSRQout, bus.m_regSRQwrite, bus.m_bitSRQout, !v);
-#else
-    digitalWriteFastExt(bus.m_pinSRQout, bus.m_regSRQwrite, bus.m_bitSRQout, v);
-#endif
-  }
-
-#ifdef ESP_PLATFORM
-  FS_INLINE uint32_t now() { return esp_cpu_get_cycle_count(); }
-  FS_INLINE uint32_t ticksPerUs() { return timer_cycles_per_us_div2 * 2; }
-#else
-  FS_INLINE uint32_t now() { return micros(); }
-  FS_INLINE uint32_t ticksPerUs() { return 1; }
-#endif
-
-  FS_INLINE void breathe() { interrupts(); noInterrupts(); }
-};
-
 
 bool IEC_IMAGE_CODE(fast, IECBusHandler::sendFastRequestHost)()
 {

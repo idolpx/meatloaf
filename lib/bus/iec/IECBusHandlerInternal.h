@@ -316,7 +316,8 @@ void RAMFUNC(delayMicrosecondsISafe)(uint16_t t);
 #define S_DOLPHIN_BURST_ENABLED  0x08  // DolphinDos burst mode is enabled
 #define S_SPEEDDOS_DETECTED      0x10  // Detected SpeedDos request from host
 #define S_TURBODISK_FIRST        0x20  // Turbodisk transfer is still on its first block
-// m_flFlags is a uint32_t and bits 0x01-0x20 are taken. A loader that needs
+#define S_FAST_SERIAL            0x40  // The host announced Fast Serial (C128)
+// m_flFlags is a uint32_t and bits 0x01-0x40 are taken. A loader that needs
 // per-transfer state of its own takes the next free bit and adds it here --
 // there is no other record of what is in use, and reusing one silently breaks
 // whichever loader owned it.

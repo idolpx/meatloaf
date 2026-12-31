@@ -3050,7 +3050,7 @@ bool iecDrive::n0sd0sFileOffset(uint8_t file, uint32_t &offset)
     offset = ((uint32_t)hi<<16) | ((uint32_t)lo<<8) | sec;
     return file==0 || offset>0;
 }
-void iecDrive::dosEnableFastLoader(uint8_t family, bool enable) { enableFastLoader(family, enable); }
+bool iecDrive::dosEnableFastLoader(uint8_t family, bool enable) { return enableFastLoader(family, enable); }
 bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
 {
     bool armed = armResidentFastLoader(variant, rxtx);

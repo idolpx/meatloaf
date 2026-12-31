@@ -29,6 +29,7 @@
   X(JiffyDOS,     jiffy,     "jiffydos")        \
   X(Host,         host,      "host")            \
   X(Fast,         fast,      "fast")            \
+  X(FastDevice,   fastdev,   "fast serial")     \
   X(DolphinDOS,   dolphin,   "dolphindos")      \
   X(Epyx,         epyx,      "epyx")            \
   X(FC3,          fc3,       "fc3")             \
@@ -67,9 +68,10 @@ inline const char *iecImageName(IECImage image)
 
 // Which image a transfer with the computer needs. SpeedDOS code is resident:
 // None means leave the region as it is.
-constexpr IECImage iecTransferImage(bool jiffy, bool dolphin, bool speeddos)
+constexpr IECImage iecTransferImage(bool jiffy, bool fast, bool dolphin, bool speeddos)
 {
   return jiffy    ? IECImage::JiffyDOS
+       : fast     ? IECImage::FastDevice
        : dolphin  ? IECImage::DolphinDOS
        : speeddos ? IECImage::None
                   : IECImage::Standard;

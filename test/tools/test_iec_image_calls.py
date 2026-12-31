@@ -12,6 +12,7 @@ IMAGES = {
              "transmitJiffyByteHost", "receiveJiffyByteHost"),
     "fast": ("sendFastRequestHost", "countFastAnswerHost", "receiveFastBytesHost",
              "receiveBurstHost", "sendBurstHost"),
+    "fastdev": ("receiveFastByte", "transmitFastByte"),
     "dolphin": ("transmitDolphinByte",),
 }
 IMAGE_OF = {name: image for image, names in IMAGES.items() for name in names}
@@ -130,7 +131,7 @@ class LoaderSessions(unittest.TestCase):
     # They load by the loader or protocol in use, see loaderImage() and iecTransferImage()
     LOAD_BY_ID = {
         "handleFastLoadProtocols": ("epyx", "fc3", "ar6", "hypraload", "turbodisk"),
-        "busPass": ("std", "jiffy", "dolphin"),
+        "busPass": ("std", "jiffy", "fastdev", "dolphin"),
         # Loaded under the same ok that the call needs, or by burstBegin()
         "readFileFast": ("fast",),
         "burstLoad": ("fast",),

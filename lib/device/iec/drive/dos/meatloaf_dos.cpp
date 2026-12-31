@@ -141,13 +141,17 @@ bool CbmDos::cmdUtf8Mode(const std::string& command)
 }
 
 // EJ+/- JiffyDOS, EE+/- Epyx, EA+/- Action Replay 6, EF+/- Final Cartridge 3,
-// ED+/- DolphinDOS: enable or disable a fast loader. A family this build does
-// not include is not a Meatloaf command (falls through).
+// ED+/- DolphinDOS, ES+/- Fast Serial: enable or disable a fast loader. A family this
+// build does not include is not a Meatloaf command (falls through), nor is ES+ on a
+// board without the pins for it.
 bool CbmDos::cmdFastLoaderSwitch(const std::string& command)
 {
     bool enable = command[2] == '+';
     switch ( command[1] )
     {
+#ifdef IEC_FP_FAST_SERIAL
+        case 'S': return m_host.dosEnableFastLoader(IEC_FP_FAST_SERIAL, enable) == enable;
+#endif
 #ifdef IEC_FP_JIFFY
         case 'J': m_host.dosEnableFastLoader(IEC_FP_JIFFY, enable);   return true;
 #endif

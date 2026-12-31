@@ -11,20 +11,22 @@ void tearDown() {}
 
 void test_image_for_transfer()
 {
-    // jiffy, dolphin, speeddos: in the order in which task() tests them
-    TEST_ASSERT_TRUE(iecTransferImage(false, false, false) == IECImage::Standard);
-    TEST_ASSERT_TRUE(iecTransferImage(true,  false, false) == IECImage::JiffyDOS);
-    TEST_ASSERT_TRUE(iecTransferImage(false, true,  false) == IECImage::DolphinDOS);
-    TEST_ASSERT_TRUE(iecTransferImage(false, false, true)  == IECImage::None);
-    TEST_ASSERT_TRUE(iecTransferImage(true,  true,  true)  == IECImage::JiffyDOS);
-    TEST_ASSERT_TRUE(iecTransferImage(false, true,  true)  == IECImage::DolphinDOS);
+    // jiffy, fast, dolphin, speeddos: in the order in which task() tests them
+    TEST_ASSERT_TRUE(iecTransferImage(false, false, false, false) == IECImage::Standard);
+    TEST_ASSERT_TRUE(iecTransferImage(true,  false, false, false) == IECImage::JiffyDOS);
+    TEST_ASSERT_TRUE(iecTransferImage(false, true,  false, false) == IECImage::FastDevice);
+    TEST_ASSERT_TRUE(iecTransferImage(false, true,  true,  true)  == IECImage::FastDevice);
+    TEST_ASSERT_TRUE(iecTransferImage(false, false, true,  false) == IECImage::DolphinDOS);
+    TEST_ASSERT_TRUE(iecTransferImage(false, false, false, true)  == IECImage::None);
+    TEST_ASSERT_TRUE(iecTransferImage(true,  true,  true,  true)  == IECImage::JiffyDOS);
+    TEST_ASSERT_TRUE(iecTransferImage(false, false, true,  true)  == IECImage::DolphinDOS);
 }
 
 // Going back to standard after a loader must not undo what a plain transfer loaded
 void test_transfer_images_are_not_loader_images()
 {
     for (IECImage image : { IECImage::None, IECImage::Standard, IECImage::JiffyDOS, IECImage::Host,
-                            IECImage::Fast, IECImage::DolphinDOS })
+                            IECImage::Fast, IECImage::FastDevice, IECImage::DolphinDOS })
         TEST_ASSERT_FALSE(iecIsLoaderImage(image));
     TEST_ASSERT_TRUE(iecIsLoaderImage(IECImage::Epyx));
     TEST_ASSERT_TRUE(iecIsLoaderImage((IECImage) IEC_IMAGE_COUNT));
