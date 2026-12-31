@@ -444,6 +444,22 @@ void test_write_error_status(void)
     TEST_ASSERT_EQUAL_UINT8(25, writeErrorStatus(0));
 }
 
+void test_command_for_log(void)
+{
+    // A word longer than a DOS command may come with a password: only the word.
+    TEST_ASSERT_EQUAL_STRING("SETSSID:...", commandForLog("SETSSID:HOME,PW").c_str());
+    TEST_ASSERT_EQUAL_STRING("setssid,...", commandForLog("setssid,home,pw").c_str());
+    TEST_ASSERT_EQUAL_STRING("WIFI:...", commandForLog("WIFI:CONNECT,HOME,PW").c_str());
+    TEST_ASSERT_EQUAL_STRING("\xD7\xC9\xC6\xC9:...", commandForLog("\xD7\xC9\xC6\xC9:CONNECT,HOME,PW").c_str());
+    TEST_ASSERT_EQUAL_STRING("auth:...", commandForLog("auth:me,pw").c_str());
+    TEST_ASSERT_EQUAL_STRING("SETSID:...", commandForLog("SETSID:HOME,PW").c_str()); // mistyped
+
+    // DOS commands stay whole.
+    const char *whole[] = {"S0:FILE,B", "CD:GAMES", "U1:2,0,18,1", "B-P:2,5", "CD//OS/", "WIFI", "I", ""};
+    for (const char *s : whole)
+        TEST_ASSERT_EQUAL_STRING(s, commandForLog(s).c_str());
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -468,5 +484,6 @@ int main(int, char **)
     RUN_TEST(test_extension_mode_parse);
     RUN_TEST(test_utf8_command_parse);
     RUN_TEST(test_write_error_status);
+    RUN_TEST(test_command_for_log);
     return UNITY_END();
 }

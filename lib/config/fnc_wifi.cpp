@@ -17,9 +17,9 @@ void fnConfig::store_wifi_ssid(const char *ssid_octets, int num_octets)
 
     Debug_println("new SSID provided");
 
+    _wifi.ssid = ssid;
     _dirty = true;
     _wifi_unsaved = true;
-    _wifi.ssid = ssid;
 }
 
 /* Replaces stored passphrase with up to num_octets bytes, but stops if '\0' is reached
@@ -37,9 +37,9 @@ void fnConfig::store_wifi_passphrase(const char *passphrase_octets, int num_octe
     if (_wifi.passphrase == passphrase)
         return;
 
+    _wifi.passphrase = passphrase;
     _dirty = true;
     _wifi_unsaved = true;
-    _wifi.passphrase = passphrase;
 }
 
 /* Stores whether Wifi is enabled or not */

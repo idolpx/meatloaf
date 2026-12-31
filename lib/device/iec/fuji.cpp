@@ -1,6 +1,7 @@
 #if defined(BUILD_IEC)
 
 #include "fuji.h"
+#include "drive/dos/open_spec.h"
 #include "../../../include/cbm_defines.h"
 
 #include <driver/ledc.h>
@@ -178,7 +179,8 @@ void logResponse(const void* data, size_t length)
 void iecFuji::process_cmd()
 {
     _display->activity();
-    Debug_printv("command: %s", dataToHexString((uint8_t *) payload.data(), payload.size()).c_str());
+    // Commands, their data and raw answers may hold the Wi-Fi password: never log them whole
+    Debug_printv("command: %u bytes", (unsigned) payload.size());
 
     responseV.clear();
     response.clear();
@@ -204,19 +206,19 @@ void iecFuji::process_cmd()
         process_immediate_raw_cmds();
         } else if (payload.size() > 0) {
         // "IEC: [EF] (E0 CLOSE  15 CHANNEL)" happens with an UNLISTEN, which has no command, so we can skip it to save trying BASIC commands
-        Debug_printv("BASIC command: %s", payload.c_str());
+        Debug_printv("BASIC command: %s", commandForLog(payload).c_str());
         process_basic_commands();
         }
     } else {
         // we're in the middle of some data, let's continue
         // Debug_printf("IN CMD, processing data\r\n");
-        Debug_printv("RAW data: %s", dataToHexString((uint8_t *) payload.data(), payload.size()).c_str());
+        Debug_printv("RAW data for cmd x%02x: %u bytes", current_fuji_cmd, (unsigned) payload.size());
         process_raw_cmd_data();
     }
 
     if (!responseV.empty() && is_raw_command) {
         // only send raw back for a raw command, thus code can set "response", but we won't send it back as that's BASIC response
-        Debug_printv("RAW response: %s", dataToHexString(responseV.data(), responseV.size()).c_str());
+        Debug_printv("RAW response: %u bytes", (unsigned) responseV.size());
     }
     else if(!response.empty() && !is_raw_command) {
         // only send string response back for basic command
@@ -280,7 +282,7 @@ void iecFuji::process_basic_commands()
     payload = mstr::toUTF8(payload);
     pt = util_tokenize(payload, ',');
 
-    Debug_printv("payload[%s]", payload.c_str());
+    Debug_printv("payload[%s]", commandForLog(payload).c_str());
     basic_handled = true;
     // WIFI first and as a whole word: "wifi:scan" would otherwise go to
     // "scan" below. The old wifienable, wifistatus... are other words.
@@ -912,8 +914,6 @@ void iecFuji::net_set_ssid_basic(bool store)
         // Find SSID by CRC8 Number
         pt[0] = fnWiFi.get_network_name_by_crc8(std::stoi(pt[0]));
     }
-
-    // Debug_printv("pt1[%s] pt2[%s]", pt[1].c_str(), pt[2].c_str());
 
     // URL Decode SSID/PASSWORD. This will convert any %xx values to their equivalent char for the xx code. e.g. "%20" is a space
     // It does NOT replace '+' with a space as that's frankly just insane.

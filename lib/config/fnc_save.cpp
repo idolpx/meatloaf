@@ -25,12 +25,20 @@ void fnConfig::save()
         Debug_println("fnConfig::save not dirty, not saving");
         return;
     }
+    // Cleared first, set again on failure: another task may change something while this one saves
+    _dirty = false;
 
     // Passwords go to the secrets store. config.ini holds them only when that fails.
     // Only when the networks changed: a config.ini that was missing or empty lists none,
     // and saving some other setting then must not empty the store.
-    bool stored = !_wifi_unsaved || wifiSecretsPut(secrets(), _wifi_secrets(), _wifi_keep_unknown);
-    _wifi_unsaved = !stored;
+    bool stored = true;
+    if (_wifi_unsaved)
+    {
+        _wifi_unsaved = false;
+        stored = wifiSecretsPut(secrets(), _wifi_secrets(), _wifi_keep_unknown);
+        if (!stored)
+            _wifi_unsaved = true;
+    }
 
     // We're going to write a stringstream so that we have only one write to file at the end
     std::stringstream ss;
@@ -230,6 +238,7 @@ void fnConfig::save()
         {
             // Not to SD either: without a password there, the next boot would not try again
             Debug_println("Failed to take the passwords out of the config on FLASH");
+            _dirty = true;
             return;
         }
         _wifi_clean_flash = false;
@@ -241,6 +250,7 @@ void fnConfig::save()
         if ( !(fout = fsFlash.file_open(CONFIG_FILENAME, "w")))
         {
             Debug_println("Failed to Open config on FLASH");
+            _dirty = true;
             return;
         }
     }
@@ -250,6 +260,7 @@ void fnConfig::save()
         if ( !(fout = fnSDFAT.file_open(CONFIG_FILENAME, "w")))
         {
             Debug_println("Failed to Open config on SD");
+            _dirty = true;
             return;
         }
     }
@@ -260,6 +271,7 @@ void fnConfig::save()
     if (fout == nullptr)
     {
         Debug_printf("Failed to open config file\r\n");
+        _dirty = true;
         return;
     }
 #endif
@@ -267,8 +279,6 @@ void fnConfig::save()
     (void)z; // Get around unused var
     Debug_printf("fnConfig::save wrote %u bytes\r\n", (unsigned)z);
     fclose(fout);
-    
-    _dirty = false;
 
 #ifdef ESP_PLATFORM
     // Copy to SD if possible, only when wrote FLASH first 

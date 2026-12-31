@@ -2386,7 +2386,7 @@ void iecDrive::executeData(const uint8_t *data, uint8_t dataLen)
     std::string command = std::string((const char *) data, dataLen);
     if( command.length()>0 && command.back()==0x0d ) command = command.substr(0, command.length()-1);
 
-    Debug_printv("iecDrive::execute(#%d, \"%s\", %d)", m_devnr, getCStringLog(command), dataLen);
+    Debug_printv("iecDrive::execute(#%d, \"%s\", %d)", m_devnr, getCStringLog(commandForLog(command)), dataLen);
 
     // set status code to OK, failing commands below will set it to the appropriate error code
     IECFileDevice::clearStatus();

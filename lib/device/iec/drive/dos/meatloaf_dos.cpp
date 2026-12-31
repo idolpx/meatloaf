@@ -284,7 +284,7 @@ void CbmDos::cmdMeatloafExtended(std::string& command)
             auto creds = util_tokenize(pt[1], ',');
             if( creds.size() == 2 )
             {
-                Debug_printv("Setting authorization for url[%s] user[%s] pass[%s]", m_host.dosCwd()->url.c_str(), creds[0].c_str(), creds[1].c_str());
+                Debug_printv("Setting authorization for host[%s] user[%s]", m_host.dosCwd()->host.c_str(), creds[0].c_str());
                 m_host.dosCwd()->user = creds[0];
                 m_host.dosCwd()->password = creds[1];
                 m_host.dosCwd()->rebuildUrl();

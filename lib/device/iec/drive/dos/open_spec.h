@@ -122,4 +122,9 @@ bool isUtf8Command(const std::string& command);
 // space" becomes 72 DISK FULL and anything else 25 WRITE ERROR.
 uint8_t writeErrorStatus(int error);
 
+// A command as a log may show it. DOS commands have at most three characters
+// before the first ':' or ','. After a longer word ("SETSSID:", "WIFI:",
+// "auth:", or one of them mistyped) there may be a password: only the word is kept.
+std::string commandForLog(const std::string& command);
+
 #endif

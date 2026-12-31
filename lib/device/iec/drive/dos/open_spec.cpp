@@ -425,3 +425,11 @@ uint8_t writeErrorStatus(int error)
         return (uint8_t)error;
     return error == ENOSPC ? 72 : 25;   // ST_DISK_FULL, ST_WRITE_VERIFY
 }
+
+std::string commandForLog(const std::string& command)
+{
+    size_t end = command.find_first_of(":,");
+    if ( end == std::string::npos || end <= 3 )
+        return command;
+    return command.substr(0, end + 1) + "...";
+}
