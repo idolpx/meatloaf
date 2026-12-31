@@ -1,9 +1,10 @@
-// AI:// provider settings.
+// AI:// pure parts: providers, conversation, event stream, text.
 #include <unity.h>
 
 #include <string>
 #include <vector>
 
+#include "../../../lib/meatloaf/network/ai/ai_chat.h"
 #include "../../../lib/meatloaf/network/ai/ai_provider.h"
 
 #define URL "https://api.openai.com/v1/chat/completions"
@@ -113,6 +114,210 @@ static void test_hide_key(void)
         TEST_ASSERT_EQUAL_STRING(line, aiHideKey(line).c_str());
 }
 
+// The messages of a request, as "role:content|..."
+static std::string messages(const std::string &body)
+{
+    psram_json root = parse(body.c_str());
+    TEST_ASSERT_TRUE(root.is_object());
+    std::string out;
+    for (const psram_json &m : root["messages"])
+        out += json_str(m, "role") + ":" + json_str(m, "content") + "|";
+    return out;
+}
+
+static void test_request(void)
+{
+    AIConversation chat("m1", "sys");
+    chat.add("q1", "a1");
+    chat.add("q2", "a2");
+    psram_json root = parse(chat.request("q3").c_str());
+    TEST_ASSERT_EQUAL_UINT(3, root.size());
+    TEST_ASSERT_EQUAL_STRING("m1", json_str(root, "model").c_str());
+    TEST_ASSERT_TRUE(root["stream"].is_boolean() && root["stream"].get<bool>());
+    TEST_ASSERT_EQUAL_STRING("system:sys|user:q1|assistant:a1|user:q2|assistant:a2|user:q3|",
+                             messages(chat.request("q3")).c_str());
+
+    chat.setModel("m2");
+    chat.setSystem("other");
+    TEST_ASSERT_EQUAL_STRING("m2", json_str(parse(chat.request("x").c_str()), "model").c_str());
+    TEST_ASSERT_EQUAL_STRING_LEN("system:other|", messages(chat.request("x")).c_str(), 13);
+    chat.setSystem("");
+    chat.clear();
+    TEST_ASSERT_EQUAL_STRING("system:sys|user:x|", messages(chat.request("x")).c_str());
+}
+
+static void test_request_odd_bytes(void)
+{
+    AIConversation chat("m", "s");
+    TEST_ASSERT_EQUAL_STRING("system:s|user:\"\\\t\xc3\xa9\xef\xbf\xbd|",
+                             messages(chat.request("\"\\\t\xc3\xa9\xff")).c_str());
+}
+
+static void test_history_limit(void)
+{
+    AIConversation chat("m", "s");
+    const std::string a(5000, 'a');
+    for (const char *q : {"q1", "q2", "q3"})
+        chat.add(q, a);
+    TEST_ASSERT_EQUAL_STRING(("system:s|user:q1|assistant:" + a + "|user:q2|assistant:" + a +
+                              "|user:q3|assistant:" + a + "|user:x|").c_str(),
+                             messages(chat.request("x")).c_str());
+    chat.add("q4", a);
+    TEST_ASSERT_EQUAL_STRING(("system:s|user:q2|assistant:" + a + "|user:q3|assistant:" + a +
+                              "|user:q4|assistant:" + a + "|user:x|").c_str(),
+                             messages(chat.request("x")).c_str());
+}
+
+static void test_long_answer(void)
+{
+    AIConversation chat("m", "s");
+    chat.add("q", std::string(20000, 'a'));
+    TEST_ASSERT_EQUAL_STRING(("system:s|user:q|assistant:" + std::string(8192, 'a') + "|user:x|").c_str(),
+                             messages(chat.request("x")).c_str());
+
+    // A two byte character across the limit goes as a whole.
+    chat.clear();
+    chat.add("q", std::string(8191, 'a') + "\xc3\xa9 more");
+    TEST_ASSERT_EQUAL_STRING(("system:s|user:q|assistant:" + std::string(8191, 'a') + "|user:x|").c_str(),
+                             messages(chat.request("x")).c_str());
+}
+
+#define EVENT(delta) "data: {\"choices\":[{\"index\":0,\"delta\":" delta ",\"finish_reason\":null}]}\n\n"
+
+static const char *const STREAM =
+    EVENT("{\"role\":\"assistant\",\"content\":\"\"}")
+    ": keep-alive\n\n"
+    EVENT("{\"reasoning_content\":\"hmm\"}")
+    EVENT("{\"content\":\"Hi \"}")
+    EVENT("{\"content\":\"\\u00e9 \\ud83d\\ude00\"}")
+    "data: {\"choices\":[{\"delta\":{\"content\":\n\n" // damaged
+    "data:{\"choices\":[{\"delta\":{\"content\":\"\xc3\xbc!\"}}]}\n\n"
+    "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+    "data: [DONE]\n\n";
+static const char *const TEXT = "Hi \xc3\xa9 \xf0\x9f\x98\x80\xc3\xbc!";
+
+static std::string drain(AIEvents &events)
+{
+    std::string all, text;
+    while (events.next(text))
+        all += text;
+    return all;
+}
+
+static void test_events(void)
+{
+    std::string lf = STREAM, crlf;
+    for (char c : lf)
+        crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+
+    for (const std::string &stream : {lf, crlf})
+    {
+        for (size_t cut = 0; cut <= stream.size(); cut++)
+        {
+            AIEvents events;
+            events.feed(stream.substr(0, cut));
+            std::string all = drain(events);
+            events.feed(stream.substr(cut));
+            all += drain(events);
+            TEST_ASSERT_EQUAL_STRING(TEXT, all.c_str());
+            TEST_ASSERT_TRUE(events.done());
+            TEST_ASSERT_EQUAL_STRING("", events.error().c_str());
+        }
+
+        AIEvents events;
+        std::string all;
+        for (char c : stream)
+        {
+            events.feed(std::string(1, c));
+            all += drain(events);
+        }
+        TEST_ASSERT_EQUAL_STRING(TEXT, all.c_str());
+        TEST_ASSERT_TRUE(events.done());
+    }
+}
+
+static void test_events_without_text(void)
+{
+    AIEvents events;
+    std::string text = "old";
+    TEST_ASSERT_FALSE(events.next(text));
+    events.feed(EVENT("{\"reasoning_content\":\"hmm\"}"));
+    TEST_ASSERT_TRUE(events.next(text));
+    TEST_ASSERT_EQUAL_STRING("", text.c_str());
+    TEST_ASSERT_FALSE(events.next(text));
+    TEST_ASSERT_FALSE(events.done());
+    events.feed("data: 5\ndata: []\ndata: {\"choices\":[]}\ndata: {\"choices\":[5]}\n"
+                "data: {\"choices\":{\"delta\":1}}\n");
+    TEST_ASSERT_EQUAL_STRING("", drain(events).c_str());
+}
+
+static void test_events_error(void)
+{
+    AIEvents events;
+    events.feed("data: {\"error\":{\"message\":\"overloaded\"}}\n\n");
+    drain(events);
+    TEST_ASSERT_EQUAL_STRING("overloaded", events.error().c_str());
+    events.feed(EVENT("{\"content\":\"x\"}") "data: {\"error\":{\"message\":\"later\"}}\ndata: [DONE]\n");
+    drain(events);
+    TEST_ASSERT_EQUAL_STRING("overloaded", events.error().c_str());
+}
+
+static void test_events_long_line(void)
+{
+    const std::string huge = "data: {\"choices\":[{\"delta\":{\"content\":\"" + std::string(70000, 'x') + "\"}}]}\n";
+    AIEvents events;
+    events.feed(huge);
+    TEST_ASSERT_EQUAL_STRING("", drain(events).c_str());
+    for (size_t i = 0; i < huge.size(); i += 1000)
+    {
+        events.feed(huge.substr(i, 1000));
+        TEST_ASSERT_EQUAL_STRING("", drain(events).c_str());
+    }
+    events.feed(EVENT("{\"content\":\"ok\"}"));
+    TEST_ASSERT_EQUAL_STRING("ok", drain(events).c_str());
+}
+
+static void test_plain_reply(void)
+{
+    TEST_ASSERT_EQUAL_STRING("Hi", aiPlainReply("{\"choices\":[{\"message\":{\"role\":\"assistant\","
+                                                "\"content\":\"Hi\"}}]}").c_str());
+    for (const char *bad : {"", "nonsense", "5", "{}", "{\"choices\":[]}", "{\"choices\":[{\"message\":3}]}",
+                            "{\"choices\":[{\"message\":{\"content\":null}}]}"})
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("", aiPlainReply(bad).c_str(), bad);
+}
+
+static std::string errorText(int status, const std::string &body)
+{
+    return aiErrorText(status, body, "openai");
+}
+
+static std::string errorBody(const std::string &message)
+{
+    return "{\"error\":{\"message\":\"" + message + "\"}}";
+}
+
+static void test_error_text(void)
+{
+    TEST_ASSERT_EQUAL_STRING("?key refused", errorText(401, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("?key refused", errorText(403, errorBody("no")).c_str());
+    TEST_ASSERT_EQUAL_STRING("?no credit or too many requests", errorText(429, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("?model not found", errorText(404, errorBody("model not found")).c_str());
+    TEST_ASSERT_EQUAL_STRING("?a  b c", errorText(400, errorBody("a\\r\\nb\\tc")).c_str());
+    TEST_ASSERT_EQUAL_STRING("?server error 500", errorText(500, "<html>").c_str());
+    TEST_ASSERT_EQUAL_STRING("?server error 500", errorText(500, "{\"error\":5}").c_str());
+    TEST_ASSERT_EQUAL_STRING("?cannot connect", errorText(0, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("?no answer", errorText(-1, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("?no key for openai", errorText(-2, "").c_str());
+
+    TEST_ASSERT_EQUAL_STRING(("?" + std::string(199, 'x')).c_str(),
+                             errorText(400, errorBody(std::string(300, 'x'))).c_str());
+    // A character that does not fit in the 200 bytes goes as a whole.
+    TEST_ASSERT_EQUAL_STRING(("?" + std::string(198, 'x')).c_str(),
+                             errorText(400, errorBody(std::string(198, 'x') + "\xc3\xa9")).c_str());
+    TEST_ASSERT_EQUAL_STRING(("?" + std::string(197, 'x') + "\xc3\xa9").c_str(),
+                             errorText(400, errorBody(std::string(197, 'x') + "\xc3\xa9zz")).c_str());
+}
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -126,5 +331,15 @@ int main(int, char **)
     RUN_TEST(test_name_from_url);
     RUN_TEST(test_valid_name);
     RUN_TEST(test_hide_key);
+    RUN_TEST(test_request);
+    RUN_TEST(test_request_odd_bytes);
+    RUN_TEST(test_history_limit);
+    RUN_TEST(test_long_answer);
+    RUN_TEST(test_events);
+    RUN_TEST(test_events_without_text);
+    RUN_TEST(test_events_error);
+    RUN_TEST(test_events_long_line);
+    RUN_TEST(test_plain_reply);
+    RUN_TEST(test_error_text);
     return UNITY_END();
 }
