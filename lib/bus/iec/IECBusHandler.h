@@ -117,6 +117,16 @@ class IECBusHandler
   // say that the drive is busy, before runFastLoader is called
   void holdDATA();
 #endif
+
+#ifdef IEC_PROTOCOL_FILES
+  // The same for the lines that a protocol file wants held, IEC_PROTOCOL_HOLD_*
+  void holdLines(uint32_t hold);
+  void releaseLines();
+
+  // A whole session with the code of a file, "row" is from
+  // IECFastLoadDetect::fileRow(). NULL when it has run, or why it could not.
+  const char *runProtocolFile(IECDevice *dev, int row, uint16_t param, const uint8_t *cmd, uint8_t cmdLen);
+#endif
 #endif
 
 #ifdef IEC_FP_DOLPHIN
@@ -752,6 +762,11 @@ class IECBusHandler
   bool nosWaitATNLow();
   bool transmitNostalgiaByte(uint8_t value);
   bool runNostalgiaLoader();
+#ifdef IEC_PROTOCOL_FILES
+  static bool protocolResetIdle(void *bus);
+  static bool protocolLastFile(void *bus, uint8_t *track, uint8_t *sector);
+  static bool protocolReadSector(void *bus, uint8_t track, uint8_t sector, uint8_t *data);
+#endif
 #endif
 
 #if defined(IEC_FP_NECIFFL) && defined(IEC_IMPL_SOFTLOAD)

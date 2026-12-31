@@ -18,6 +18,7 @@
 #include "IECCommands.h"
 
 #include "../../bus/iec/IECHost.h"
+#include "../../bus/iec/iec_protocol_files.h"
 #include "../../bus/iec/iec.h"
 #include "../Console.h"
 #include "../Helpers/PWDHelpers.h"
@@ -538,6 +539,51 @@ static int iecRegionFileBody(int argc, char **argv)
     Serial.printf("region: %lu files in %s, %lu loads, %lu bad: %s\r\n", (unsigned long)files,
                   argv[3], (unsigned long)loads, (unsigned long)bad, bad ? "FAIL" : "pass");
     return bad ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
+// iec protocol [add {file}|remove {name}]: the fast loaders that come from files
+static int iecProtocol(int argc, char **argv)
+{
+#ifdef IEC_PROTOCOL_FILES
+    if (argc >= 4 && (strcmp(argv[2], "add") == 0 || strcmp(argv[2], "remove") == 0))
+    {
+        const bool add = argv[2][0] == 'a';
+        // Such a file is machine code that will run here: whoever only reaches the
+        // board over the network must not be able to choose it
+        if (add && console.execOrigin() != ESP32Console::Console::ORIGIN_SERIAL)
+        {
+            Serial.printf("Protocol files can only be added on the serial console.\r\n");
+            return EXIT_FAILURE;
+        }
+        const char *problem = add ? IECProtocolFiles::add(argv[3]) : IECProtocolFiles::remove(argv[3]);
+        if (problem)
+        {
+            Serial.printf("%s: %s\r\n", argv[3], problem);
+            return EXIT_FAILURE;
+        }
+    }
+    else if (argc != 2)
+    {
+        Serial.printf("Usage: iec protocol [add {file}|remove {name}]\r\n");
+        return EXIT_FAILURE;
+    }
+
+    bool any = false;
+    for (uint8_t i = 0; i < IECProtocolFiles::MAX; i++)
+    {
+        const IECProtocolFiles::Entry *e = IECProtocolFiles::entry(i);
+        if (!e) continue;
+        any = true;
+        const char *problem = e->crashed ? "the firmware crashed while it ran, add it again to use it"
+            : iecProtocolProblem(e->header, IECRegion::address(), IEC_IMAGE_MAX_WORDS);
+        Serial.printf("%-15s %s%s%s\r\n", e->header.name, e->path, problem ? ": " : "", problem ? problem : "");
+    }
+    if (!any) Serial.printf("No protocol files, all fast loaders are from the firmware.\r\n");
+    return EXIT_SUCCESS;
+#else
+    Serial.printf("This build cannot use protocol files.\r\n");
+    return EXIT_FAILURE;
+#endif
 }
 
 // The bus task copies on core 1. On core 0 Wi-Fi interrupts a copy for up to
@@ -1131,6 +1177,10 @@ static int iec(int argc, char **argv)
     {
         return iecRegionTest(argc, argv);
     }
+    else if (strcmp(argv[1], "protocol") == 0)
+    {
+        return iecProtocol(argc, argv);
+    }
     else if (strcmp(argv[1], "progress") == 0)
     {
         if (argc >= 3)
@@ -1172,7 +1222,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|send {text|0xXX}|progress [on|off]|reset]\r\n");
+    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|protocol [add {file}|remove {name}]|send {text|0xXX}|progress [on|off]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -1727,7 +1777,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|send {text|0xXX}|progress [on|off]|reset]");
+            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|protocol [add {file}|remove {name}]|send {text|0xXX}|progress [on|off]|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {
