@@ -69,6 +69,7 @@ Sources:
 
 ## Not implemented
 
-- the device side, for a C128 (needs one to test with)
+- the device side, for a C128 (needs one to test with); the README already lists CBM Fast Serial
+  as available on every board, which is not true until this exists
 - burst in `iec dump`, `iec write` and `iec copy`
 - the other burst commands (format, inquire, query)
