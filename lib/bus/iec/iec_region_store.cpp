@@ -25,7 +25,7 @@
 #define NOT_STORED 0x1ECCA5E5
 
 #ifdef IEC_IMPL_SOFTLOAD
-#define STORE_WORDS 9216
+#define STORE_WORDS 10240
 #else
 #define STORE_WORDS 4608
 #endif
