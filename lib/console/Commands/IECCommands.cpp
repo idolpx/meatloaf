@@ -26,6 +26,7 @@
 #include "../../config-ml/mlConfig.h"
 #include "../console_cancel.h"
 #include "IECDiskCommands.h"
+#include "IECFastCommands.h"
 #include "../dos_encode.h"
 #include "../dos_transfer.h"
 #include "string_utils.h"
@@ -966,6 +967,10 @@ static int iec(int argc, char **argv)
     {
         return iecDiskCopy(argc, argv);
     }
+    else if (strcmp(argv[1], "fast") == 0)
+    {
+        return iecFast(argc, argv);
+    }
     else if (strcmp(argv[1], "atn") == 0)
     {
         return iecAtnTest(argc, argv);
@@ -994,7 +999,7 @@ static int iec(int argc, char **argv)
                       (unsigned long)js.stdTxLate);
         if (IECRegion::swaps())
         {
-            static const char *const names[] = { "none", "standard", "jiffydos", "host" };
+            static const char *const names[] = { "none", "standard", "jiffydos", "host", "fast" };
             const auto &rs = IEC.region().stats();
             Serial.printf("region[%s, %lu loads, last %lu us, worst %lu us]\r\n",
                           names[(uint8_t)IEC.region().current()], (unsigned long)rs.loads,
@@ -1049,7 +1054,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count]|send {text|0xXX}|progress [on|off]|reset]\r\n");
+    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|fast <id> [{file}|write]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count]|send {text|0xXX}|progress [on|off]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else

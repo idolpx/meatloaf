@@ -41,7 +41,8 @@ def store_images(target, source, env):  # noqa: ARG001
     # The stored images have no code left in the ELF; this copy is for disassembly
     shutil.copy(elf, elf + ".pre")
     return subprocess.call([env.subst("$PYTHONEXE"), STORE, elf, "iec_image_store", "4096",
-                            ".iec_img.std", ".iec_img.jiffy", ".iec_img.host"])
+                            ".iec_img.std", ".iec_img.jiffy", ".iec_img.host",
+                            ".iec_img.fast"])
 
 
 if env.BoardConfig().get("build.mcu") in ("esp32", "esp32s3"):

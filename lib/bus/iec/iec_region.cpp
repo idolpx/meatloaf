@@ -29,9 +29,10 @@ extern uint32_t _iec_region_start[] __attribute__((weak));
 extern char _iec_std_size[] __attribute__((weak));
 extern char _iec_jiffy_size[] __attribute__((weak));
 extern char _iec_host_size[] __attribute__((weak));
+extern char _iec_fast_size[] __attribute__((weak));
 
-// From iec_region_store.cpp, in the order std, jiffy, host
-extern const uint32_t iec_image_store[3][1024];
+// From iec_region_store.cpp, in the order std, jiffy, host, fast
+extern const uint32_t iec_image_store[4][1024];
 }
 
 __attribute__((weak)) bool iecRegionUnlock()
@@ -43,7 +44,8 @@ static uint32_t IRAM_ATTR imageWords(IECImage image)
 {
   const char *size = image == IECImage::Standard ? _iec_std_size
                    : image == IECImage::JiffyDOS ? _iec_jiffy_size
-                                                 : _iec_host_size;
+                   : image == IECImage::Host     ? _iec_host_size
+                                                 : _iec_fast_size;
   return (uint32_t) size / 4;
 }
 
@@ -66,7 +68,7 @@ void IECRegion::begin()
   if( swaps() )
   {
     const char *problem = ready ? nullptr : "memory is locked";
-    for(IECImage image : { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host })
+    for(IECImage image : { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host, IECImage::Fast })
       if( !iecImageStored(imageSlot(image)) )
         problem = "images are not in this build";
 

@@ -63,7 +63,7 @@ static const char *iecFormatExt(IECImageFormat f)
 }
 
 // "8" -> 8; false for anything that is not a device id 4-30.
-static bool iecParseId(const char *arg, uint8_t *devnr)
+bool iecParseId(const char *arg, uint8_t *devnr)
 {
     char *end = nullptr;
     long v = strtol(arg, &end, 10);
@@ -99,7 +99,7 @@ static bool iecGetPartition(IECHost &host, uint8_t devnr, uint8_t part,
 }
 
 // The bus lines as the last failure left them, for the abort message.
-static void iecPrintLevels(IECHost &host)
+void iecPrintLevels(IECHost &host)
 {
     // At the failure the host still holds ATN from the transaction that
     // failed; the cleanup releases it. Both are shown: the first says where
@@ -135,7 +135,7 @@ static void iecSrqProgress(uint32_t done, uint32_t total)
 // A Meatloaf virtual drive answering the same ID contends for every
 // transaction and can answer a status for the real drive: a U2 the drive never
 // took could then read as 00. Refuse rather than guess (docs/iec-host.md §9).
-static bool iecVirtualClash(uint8_t devnr)
+bool iecVirtualClash(uint8_t devnr)
 {
     IECDevice *virt = IEC.findDevice(devnr);
     if (virt == nullptr || !virt->isActive()) return false;
@@ -594,7 +594,7 @@ static bool iecFormatForD71(IECStandardMover &dst, IECStandardMover &src)
 }
 
 // 5 seconds to press ESC before anything is written. True to go ahead.
-static bool iecCountdown()
+bool iecCountdown()
 {
     Serial.printf("  writing in 5 s, ESC to cancel:");
     for (uint8_t i = 50; i > 0; i--)
@@ -1007,7 +1007,7 @@ bool iecTryOnHostCore(int (*fn)(int, char**), int argc, char** argv, uint32_t st
     return started;
 }
 
-static int iecRunOnHostCore(int (*fn)(int, char**), int argc, char** argv)
+int iecRunOnHostCore(int (*fn)(int, char**), int argc, char** argv)
 {
     int rc;
     if (iecTryOnHostCore(fn, argc, argv, IEC_HOST_TASK_STACK, rc)) return rc;

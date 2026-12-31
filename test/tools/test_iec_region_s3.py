@@ -71,7 +71,7 @@ class MemoryProtection(unittest.TestCase):
 
     def test_region_is_opened_and_then_locked(self):
         output = self.run_code(OPEN_ONLY, "-Wl,--defsym=_iec_region_start=0x40374410",
-                               *(f"-Wl,--defsym=_iec_{image}_size=0x1000" for image in ("std", "jiffy", "host")))
+                               *(f"-Wl,--defsym=_iec_{image}_size=0x1000" for image in ("std", "jiffy", "host", "fast")))
         self.assertEqual(output, ["open"] + ["lock"] * LOCKS + ["ok"])
 
 
