@@ -39,6 +39,7 @@ PLACEHOLDER = 0x1ECCA5E5  # first word of an unfilled table, see iec_region_stor
 SHT_PROGBITS = 1
 SHT_SYMTAB = 2
 SHT_NOBITS = 8
+SHF_ALLOC = 2
 SECTION = "<10I"  # name, type, flags, addr, offset, size, link, info, addralign, entsize
 SYMBOL = "<IIIBBH"  # name, value, size, info, other, shndx
 
@@ -84,6 +85,13 @@ def store_images(elf, sections, symbol):
         if size % 4:
             raise ValueError(f"{name}: {size} bytes, not a multiple of 4")
         images.append((name, index, offset, size))
+    # Copying an image must not overwrite anything else
+    begin = min((found[name][1][3] for name, _, _, size in images if size), default=0)
+    end = begin + max(size for *_, size in images)
+    for name, (_, head) in found.items():
+        if head[2] & SHF_ALLOC and head[5] and not name.startswith(".iec_") \
+                and head[3] < end and head[3] + head[5] > begin:
+            raise ValueError(f"{name}: overlaps the images")
     needed = 4 * len(images) + sum(size for *_, size in images)
     if needed == 4 * len(images):
         raise ValueError("no image has any code, is the overlay in this build?")

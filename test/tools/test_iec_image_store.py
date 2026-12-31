@@ -20,7 +20,7 @@ STORE_ADDR = 0x3C000000
 HEADER = "<16sHHIIIIIHHHHHH"
 
 
-def make_elf(images, room=ROOM, symbol="iec_image_store"):
+def make_elf(images, room=ROOM, symbol="iec_image_store", code_at=0x40090000):
     """A small ELF32 with one section per image and an unfilled flash table."""
     rodata = b"\x55" * STORE_OFFSET + struct.pack("<I", PLACEHOLDER) + bytes(room - 4)
     strtab = b"\0other\0" + symbol.encode() + b"\0"
@@ -28,6 +28,7 @@ def make_elf(images, room=ROOM, symbol="iec_image_store"):
     sections = [("", 0, 0, b"", 0, 0)]
     for i, (name, data) in enumerate(images.items()):
         sections.append((name, 1, 0x40080410, data, 0, 0))
+    sections.append((".iram0.text", 1, code_at, b"\3" * 4, 0, 0))
     rodata_index = len(sections)
     sections.append((".flash.rodata", 1, STORE_ADDR, rodata, 0, 0))
     symtab = bytes(16) + struct.pack("<IIIBBH", 1, STORE_ADDR, 4, 0x11, 0, rodata_index)
@@ -43,7 +44,7 @@ def make_elf(images, room=ROOM, symbol="iec_image_store"):
     body = b""
     headers = b""
     for (_, kind, addr, data, link, entsize), name in zip(sections, names):
-        headers += struct.pack("<10I", name, kind, 0, addr, 52 + len(body), len(data), link, 0, 4, entsize)
+        headers += struct.pack("<10I", name, kind, 2 if addr else 0, addr, 52 + len(body), len(data), link, 0, 4, entsize)
         body += data
     return bytearray(struct.pack(HEADER, b"\x7fELF\x01\x01\x01", 2, 94, 1, 0, 0, 52 + len(body), 0,
                                  52, 32, 0, 40, len(sections), len(sections) - 1) + body + headers)
@@ -115,6 +116,11 @@ class StoreImages(unittest.TestCase):
 
     def test_a_bad_second_image_leaves_the_first_alone(self):
         self.refuses(make_elf({A: b"\1" * 8, B: b"\1" * 10}), r"\.iec_img\.b.*not a multiple of 4")
+
+    def test_code_inside_the_region(self):
+        images = {A: b"\1" * 12, B: b"\2" * 4}
+        self.refuses(make_elf(images, code_at=0x40080418), r"\.iram0\.text.*overlaps the images")
+        store_images(make_elf(images, code_at=0x4008041C), (A, B), "iec_image_store")
 
     def test_sections_come_from_the_linker_script(self):
         self.assertEqual(image_sections(SCRIPT), [A, B])

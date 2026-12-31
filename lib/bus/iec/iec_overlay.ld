@@ -30,6 +30,9 @@ SECTIONS
     .iec_img.sams      { *(.iram1.iec_img_sams.literal      .iram1.iec_img_sams)      . = ALIGN(4); }
     .iec_img.transwarp { *(.iram1.iec_img_transwarp.literal .iram1.iec_img_transwarp) . = ALIGN(4); }
     .iec_img.ultraboot { *(.iram1.iec_img_ultraboot.literal .iram1.iec_img_ultraboot) . = ALIGN(4); }
+    /* The linker makes room for the largest image only if the last section is not
+       empty, and a build without EXTRA_FASTLOADERS has no code for the last images. */
+    .iec_region_end    { . += 4; }
   } > iram0_0_seg
   _iec_region_start = ABSOLUTE(ADDR(.iec_img.std));
 } INSERT AFTER .iram0.vectors;
