@@ -6,4 +6,5 @@
 #include "../../../lib/utils/string_utils.cpp"
 #include "../../../lib/meatloaf/network/ai/ai_chat.cpp"
 #include "../../../lib/meatloaf/network/ai/ai_text.cpp"
+#include "../../../lib/meatloaf/network/ai/ai_stream.cpp"
 #include "../test_disk_write/native_stubs.cpp"

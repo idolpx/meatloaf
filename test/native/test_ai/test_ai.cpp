@@ -455,6 +455,8 @@ static void test_text_ascii(void)
     TEST_ASSERT_EQUAL_UINT(0, petscii(std::string("\0\x07\x0c\x13\x1b\x7f", 6)).size());
 }
 
+void runStreamTests(void); // test_ai_stream.cpp
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -487,5 +489,6 @@ int main(int, char **)
     RUN_TEST(test_text_split);
     RUN_TEST(test_text_broken);
     RUN_TEST(test_text_ascii);
+    runStreamTests();
     return UNITY_END();
 }

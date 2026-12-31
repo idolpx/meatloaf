@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+static constexpr size_t AI_ANSWER_MAX = 8192; // bytes of an answer that are remembered
+
 // The conversation of one AI:// channel and the protocol it travels in.
 class AIConversation {
 public:

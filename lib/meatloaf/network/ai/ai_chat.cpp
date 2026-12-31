@@ -22,7 +22,6 @@
 #include "mlConfig.h"
 
 static constexpr size_t HISTORY_MAX = 16384;
-static constexpr size_t ANSWER_MAX = 8192;
 static constexpr size_t LINE_MAX_BYTES = 65536;
 static constexpr size_t ERROR_MAX = 200;
 
@@ -92,7 +91,7 @@ std::string AIConversation::request(const std::string &question) const
 
 void AIConversation::add(const std::string &question, const std::string &answer)
 {
-    _history.emplace_back(question, cut(answer, ANSWER_MAX));
+    _history.emplace_back(question, cut(answer, AI_ANSWER_MAX));
 
     size_t size = 0;
     for (const auto &pair : _history)
