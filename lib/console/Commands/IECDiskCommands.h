@@ -32,6 +32,19 @@ int iecDiskCopy(int argc, char **argv);
 // nothing run, when there is no memory for the task.
 bool iecTryOnHostCore(int (*fn)(int, char**), int argc, char** argv, uint32_t stack, int &rc);
 
+// The same with the stack of a transfer; runs here when there is no memory.
+int iecRunOnHostCore(int (*fn)(int, char**), int argc, char** argv);
+
+// "8" -> 8; false for anything that is not a device id 4-30.
+bool iecParseId(const char *arg, uint8_t *devnr);
+// True, with a message, if a virtual device of Meatloaf answers this ID too.
+bool iecVirtualClash(uint8_t devnr);
+// The bus lines at the last failure and now.
+class IECHost;
+void iecPrintLevels(IECHost &host);
+// "writing in 5 s"; false when the user pressed ESC.
+bool iecCountdown();
+
 // Whether dump/write/copy send their progress over SRQ ("iec progress").
 void iecSetSrqProgress(bool on);
 bool iecSrqProgressOn();

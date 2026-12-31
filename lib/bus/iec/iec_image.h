@@ -21,7 +21,7 @@
 #include <stdint.h>
 
 // The timed IEC code that is loaded into the shared IRAM region (iec_region.h).
-enum class IECImage : uint8_t { None, Standard, JiffyDOS, Host };
+enum class IECImage : uint8_t { None, Standard, JiffyDOS, Host, Fast };
 
 // Which image a transfer with the computer needs. parallel: DolphinDOS or
 // SpeedDOS, whose code is resident. None means: leave the region as it is.

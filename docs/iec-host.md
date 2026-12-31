@@ -1,11 +1,12 @@
 # IECHost and the IEC bus
 
-Status: 2026-12-16. This document describes the code as it is, not as it is planned.
+Status: 2026-12-31. This document describes the code as it is, not as it is planned.
 
 - Host side: `lib/bus/iec/IECHost.h`, `lib/bus/iec/IECHost.cpp`
 - Bus and device side: `lib/bus/iec/IECBusHandler.h`, `.cpp`, `IECDevice.h`
 - JiffyDOS: `lib/bus/iec/protocol/jiffydos.cpp`
-- Console commands: `lib/console/Commands/IECCommands.cpp`, `IECDiskCommands.cpp`
+- Fast Serial: `lib/bus/iec/IECHostFast.cpp`, `iec_burst.h`, `protocol/fastserial.h`, `.cpp` (`docs/loaders/cbm-fast-serial.md`)
+- Console commands: `lib/console/Commands/IECCommands.cpp`, `IECDiskCommands.cpp`, `IECFastCommands.cpp`
 - Disk transfer: `lib/bus/iec/IECBlockMover.h`, `.cpp`, `iec_disk_image.h`, `.cpp`
 
 The bus code began as David Hansle's IEC implementation for sd2iec-style
@@ -709,6 +710,9 @@ a failed transfer.
 | `iec dump <id> [p<n>] <file>` | dump the disk (or partition n) to an image |
 | `iec write <id> [p<n>] <file>` | write an image to the disk (or partition n) |
 | `iec copy <src> [p<n>] <dst> [p<n>]` | copy a disk between two drives |
+| `iec fast <id> <file>` | read a file with standard bytes, Fast Serial bytes and burst load, and compare |
+| `iec fast <id>` | read track 1 with `U1` and with burst sector read, and compare (1571, 1581) |
+| `iec fast <id> write` | the same for a burst write of block 1/0, on a scratch disk; the block is put back |
 | `iec jiffy [id]` | status read forced through Jiffy and channel 15 reset |
 | `iec jiffy [id] t` | the same read with the receive trace on |
 | `iec jiffy enable\|disable` | the host-wide Jiffy switch |
@@ -722,7 +726,7 @@ a failed transfer.
 `iec state` prints `stage[...]`, `bytes`, live ATN/CLK/DATA, `last[...]` and the
 hand-over timing. Use it after a failure; it says which wait expired.
 
-The timed code of standard serial, JiffyDOS and host mode shares one region of IRAM
+The timed code of standard serial, JiffyDOS, host mode and Fast Serial shares one region of IRAM
 (`lib/bus/iec/iec_region.h`) and is copied in when it is needed. `iec state` shows
 what is loaded and how long the copies took: `region[...]`. `iec region` fails when
 a copy is wrong or takes more than 500 us. It runs on core 1, where the bus task
@@ -745,6 +749,9 @@ parser has no handler for it.
 
 ### Open items
 
+3. **Fast Serial has not met a real drive.** `iec fast` is tested only against a
+   simulated drive; `docs/loaders/cbm-fast-serial.md` lists what a 1571 and a
+   1581 have to confirm.
 4. **No device acknowledged ATN.** One 1571 write failed at block 29/12 with
    `no device pulled DATA low after ATN` while three drives were on the bus. It
    was not captured and has not come back.

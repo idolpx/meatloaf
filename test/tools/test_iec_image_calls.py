@@ -10,6 +10,8 @@ IMAGES = {
     "jiffy": ("receiveJiffyByte", "transmitJiffyByte", "transmitJiffyBlock"),
     "host": ("endATNSequenceReceiveHost", "transmitIECByteHost", "receiveIECByteHost",
              "transmitJiffyByteHost", "receiveJiffyByteHost"),
+    "fast": ("sendFastRequestHost", "countFastAnswerHost", "receiveFastBytesHost",
+             "receiveBurstHost", "sendBurstHost"),
 }
 IMAGE_OF = {name: image for image, names in IMAGES.items() for name in names}
 MENTION = re.compile(r"\b(" + "|".join(IMAGE_OF) + r")\b")
@@ -59,7 +61,7 @@ class ImageCalls(unittest.TestCase):
         for path, text in self.sources.items():
             allowed = [m.span(3) for m in DEFINITION.finditer(text)]
             allowed += [m.span(1) for m in DECLARATION.finditer(text)]
-            if path == "lib/bus/iec/IECHost.cpp":
+            if path in ("lib/bus/iec/IECHost.cpp", "lib/bus/iec/IECHostFast.cpp"):
                 continue
             if path == "lib/bus/iec/IECBusHandler.cpp":
                 allowed.append(body_of(text, text.index("IECBusHandler::busPass()")))

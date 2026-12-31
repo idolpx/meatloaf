@@ -41,6 +41,7 @@ extern char _iec_region_start[] __attribute__((weak));
 extern char _iec_std_size[] __attribute__((weak));
 extern char _iec_jiffy_size[] __attribute__((weak));
 extern char _iec_host_size[] __attribute__((weak));
+extern char _iec_fast_size[] __attribute__((weak));
 }
 
 static bool lockProtection()
@@ -65,7 +66,7 @@ static bool lockProtection()
 
 static bool openRegion()
 {
-  for(const char *size : { _iec_std_size, _iec_jiffy_size, _iec_host_size })
+  for(const char *size : { _iec_std_size, _iec_jiffy_size, _iec_host_size, _iec_fast_size })
     if( (uint32_t) _iec_region_start + (uint32_t) size > AREA_END ) return false;
 
   const uint32_t wanted = MEMPROT_OP_READ | MEMPROT_OP_WRITE | MEMPROT_OP_EXEC;

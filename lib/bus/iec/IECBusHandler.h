@@ -248,6 +248,8 @@ class IECBusHandler
 
   // The SRQ byte sender (IECSrqTx.h) drives SRQ through writePinSRQ().
   friend class IECSrqTx;
+  // The pins for Fast Serial (protocol/fastserial.cpp)
+  friend struct IECFastPins;
 
  protected:
   virtual void currentDeviceSelected(IECDevice *) {}
@@ -311,6 +313,27 @@ class IECBusHandler
   // answer through jiffyDetected().
   bool transmitIECByteHost(uint8_t data, bool eoi, bool detectJiffy = false);
   bool receiveIECByteHost(uint8_t &data, bool &eoi);
+
+  // Fast Serial as the host (protocol/fastserial.cpp). Host mode only, on a board with
+  // SRQ, with the image Fast loaded. IECHostFast.cpp has the transactions around them.
+  struct FastBlock
+  {
+    uint8_t *data;
+    uint32_t length;
+    uint32_t waitUs;        // longest wait for the first byte, and for the status
+    bool     clk = true;    // where the burst handshake is; stays between the sectors of a command
+    uint32_t done = 0;      // bytes that came or went
+    uint8_t  result = 0;    // fastserial::Result
+    uint32_t firstUs = 0;   // until the first byte
+    uint32_t us = 0;
+  };
+  bool sendFastRequestHost();
+  // How many clocks a listener answers with; false if it does not take data
+  bool countFastAnswerHost(uint8_t &clocks);
+  // From a talker, fast or standard as it comes
+  bool receiveFastBytesHost(FastBlock &block, uint32_t &fastBytes, bool &eoi);
+  bool receiveBurstHost(FastBlock &block);
+  bool sendBurstHost(FastBlock &block, uint8_t &status);
 
 
   // Why the last host-mode transaction failed, and the line levels at that
@@ -376,8 +399,10 @@ class IECBusHandler
   // ATN mode/output registers: host mode asserts ATN through these, as it
   // does CLK and DATA. pinMode() costs ~130 us there (gpio_config()).
   volatile IOREG_TYPE *m_regATNmode, *m_regATNwrite;
+  // SRQ output, for the bytes of Fast Serial
+  volatile IOREG_TYPE *m_regSRQmode, *m_regSRQwrite;
   volatile const IOREG_TYPE *m_regATNread, *m_regCLKread, *m_regDATAread, *m_regRESETread, *m_regSRQread;
-  IOREG_TYPE m_bitATN, m_bitCLK, m_bitDATA, m_bitRESET, m_bitSRQ;
+  IOREG_TYPE m_bitATN, m_bitCLK, m_bitDATA, m_bitRESET, m_bitSRQ, m_bitSRQout;
 #ifdef IEC_USE_LINE_DRIVERS
   IOREG_TYPE m_bitCLKout, m_bitDATAout;
 #endif
