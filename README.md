@@ -186,7 +186,8 @@ Every scheme below can appear anywhere in a path, including as the bottom of a n
 † Off in the default build or still in development — see [What your board actually gets](#what-your-board-actually-gets).
 
 Plus service and device schemes: `ml:` (the Meatloaf server), `mdns://` (browse the services on your
-LAN as a directory), `mqtt://`, `i2c://`, and `sd:`.
+LAN as a directory), `mqtt://`, `i2c://`, and `sd:`. `ai://` is a
+conversation with an OpenAI-compatible server, see [docs/ai.md](docs/ai.md).
 
 And transform prefixes that turn a stream into something else on the way out: `json:` (query a JSON
 document by path), `qr:` (render a QR code), `hash:` (checksum a stream), `csip:` (Commodore Server),
