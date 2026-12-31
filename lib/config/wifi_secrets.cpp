@@ -29,15 +29,15 @@ static SecretMap passwords(const std::vector<WifiSecret> &nets)
     return out;
 }
 
-WifiTake wifiSecretsTake(SecretsStore &store, std::vector<WifiSecret> &nets)
+WifiTake wifiSecretsTake(SecretsStore &store, std::vector<WifiSecret> &nets, const std::vector<WifiSecret> &flash)
 {
     SecretMap stored;
-    if (store.all(KIND, stored) == SecretRead::Error)
-        return WifiTake::Failed;
+    const bool readable = store.all(KIND, stored) != SecretRead::Error;
 
-    SecretMap typed = passwords(nets);
+    const SecretMap typed = passwords(nets), old = passwords(flash);
     SecretMap known = typed;
     known.insert(stored.begin(), stored.end()); // keeps what was typed
+    known.insert(old.begin(), old.end());
     for (auto &net : nets)
     {
         auto it = known.find(net.ssid);
@@ -45,9 +45,11 @@ WifiTake wifiSecretsTake(SecretsStore &store, std::vector<WifiSecret> &nets)
             *net.passphrase = it->second;
     }
 
-    if (typed.empty())
+    if (!readable)
+        return WifiTake::Failed;
+    if (typed.empty() && old.empty())
         return WifiTake::Unchanged;
-    return store.merge(KIND, typed) ? WifiTake::Moved : WifiTake::Failed;
+    return store.merge(KIND, known) ? WifiTake::Moved : WifiTake::Failed;
 }
 
 bool wifiSecretsPut(SecretsStore &store, const std::vector<WifiSecret> &nets, bool keep_unknown)

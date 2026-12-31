@@ -35,9 +35,9 @@ static void checkStore(const SecretMap &expected)
     TEST_ASSERT_TRUE(m == expected);
 }
 
-static void checkTake(WifiTake expected, std::vector<WifiSecret> nets)
+static void checkTake(WifiTake expected, std::vector<WifiSecret> nets, const std::vector<WifiSecret> &flash = {})
 {
-    TEST_ASSERT_EQUAL((int)expected, (int)wifiSecretsTake(store, nets));
+    TEST_ASSERT_EQUAL((int)expected, (int)wifiSecretsTake(store, nets, flash));
 }
 
 static void test_take_moves_typed_password(void)
@@ -127,6 +127,57 @@ static void test_take_write_error(void)
     TEST_ASSERT_FALSE(wifiSecretsPut(store, {{"home", &pw}, {"work", &other}}, true));
 }
 
+// The card lists the network without its password: another board already took it off.
+static void test_flash_password_is_stored(void)
+{
+    clean();
+    std::string pw, home = "pw1", work = "w";
+    checkTake(WifiTake::Moved, {{"home", &pw}}, {{"home", &home}, {"work", &work}});
+    checkStore({{"home", "pw1"}, {"work", "w"}}); // work is not on the card
+    TEST_ASSERT_EQUAL_STRING("pw1", pw.c_str());
+}
+
+static void test_flash_password_comes_last(void)
+{
+    clean();
+    std::string typed = "typed", pw, old1 = "old1", old2 = "old2";
+    store.set("wifi", "work", "stored");
+    checkTake(WifiTake::Moved, {{"home", &typed}, {"work", &pw}}, {{"home", &old1}, {"work", &old2}});
+    checkStore({{"home", "typed"}, {"work", "stored"}});
+    TEST_ASSERT_EQUAL_STRING("typed", typed.c_str());
+    TEST_ASSERT_EQUAL_STRING("stored", pw.c_str());
+}
+
+// Nothing to store, but the file on flash still has to be cleaned.
+static void test_flash_password_already_stored(void)
+{
+    clean();
+    std::string pw, old = "old", none;
+    store.set("wifi", "home", "pw1");
+    checkTake(WifiTake::Moved, {{"home", &pw}}, {{"home", &old}});
+    checkStore({{"home", "pw1"}});
+    pw = "";
+    checkTake(WifiTake::Unchanged, {{"home", &pw}}, {{"home", &none}});
+}
+
+// Not stored: the caller must leave flash alone, and Wi-Fi still connects.
+static void test_flash_password_store_error(void)
+{
+    clean();
+    damage();
+    std::string typed = "typed", pw, old1 = "old1", old2 = "old2";
+    checkTake(WifiTake::Failed, {{"home", &typed}, {"work", &pw}}, {{"home", &old1}, {"work", &old2}});
+    TEST_ASSERT_EQUAL_STRING("typed", typed.c_str());
+    TEST_ASSERT_EQUAL_STRING("old2", pw.c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"home\":", slurp().c_str());
+
+    clean();
+    std::filesystem::create_directories(FILE_ ".tmp"); // cannot be written
+    pw = "";
+    checkTake(WifiTake::Failed, {{"work", &pw}}, {{"work", &old2}});
+    TEST_ASSERT_EQUAL_STRING("old2", pw.c_str());
+}
+
 static void test_put_drops_removed_networks(void)
 {
     clean();
@@ -175,6 +226,10 @@ void run_wifi_secrets_tests(void)
     RUN_TEST(test_take_store_error);
     RUN_TEST(test_take_store_error_without_typed_password);
     RUN_TEST(test_take_write_error);
+    RUN_TEST(test_flash_password_is_stored);
+    RUN_TEST(test_flash_password_comes_last);
+    RUN_TEST(test_flash_password_already_stored);
+    RUN_TEST(test_flash_password_store_error);
     RUN_TEST(test_put_drops_removed_networks);
     RUN_TEST(test_put_same_ssid_first_wins);
     RUN_TEST(test_put_after_read_error_keeps_store);

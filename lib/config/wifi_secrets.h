@@ -29,7 +29,9 @@ enum class WifiTake { Unchanged, Moved, Failed };
 // Of two for one network the first in the list wins.
 // Moved: rewrite config.ini. Failed: the store could not be read or written, so a
 // password in the file stays there and an empty one may only be unknown.
-WifiTake wifiSecretsTake(SecretsStore &store, std::vector<WifiSecret> &nets);
+// flash: the list in the config.ini on flash, when nets is from the one on SD. Its
+// passwords count last. Moved: they are stored too. Failed: that file must stay as it is.
+WifiTake wifiSecretsTake(SecretsStore &store, std::vector<WifiSecret> &nets, const std::vector<WifiSecret> &flash = {});
 
 // Save: the store holds exactly these networks. False: config.ini must carry the passwords.
 // keep_unknown: a network with an empty password keeps the one the store has for it.

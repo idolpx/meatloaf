@@ -228,7 +228,7 @@ void fnConfig::save()
 
     // The copy on flash isn't in use, but may still hold a password. It goes
     // first: if this is cut short, the one on SD makes the next boot do it again.
-    if (stored && _wifi_clean_flash && !get_general_fnconfig_spifs() && fsFlash.exists(CONFIG_FILENAME))
+    if (stored && _wifi_clean_flash && !_wifi_keep_flash && !get_general_fnconfig_spifs() && fsFlash.exists(CONFIG_FILENAME))
     {
         fout = fsFlash.file_open(CONFIG_FILENAME, "w");
         bool ok = fout && fwrite(result.c_str(), 1, result.length(), fout) == result.length();
@@ -244,7 +244,8 @@ void fnConfig::save()
         _wifi_clean_flash = false;
     }
 
-    if (fnConfig::get_general_fnconfig_spifs() == true) //only if spiffs is enabled
+    const bool to_flash = get_general_fnconfig_spifs() && !_wifi_keep_flash;
+    if (to_flash) //only if spiffs is enabled
     {
         Debug_println("FLASH Config Storage: Enabled. Saving config to FLASH");
         if ( !(fout = fsFlash.file_open(CONFIG_FILENAME, "w")))
@@ -282,7 +283,7 @@ void fnConfig::save()
 
 #ifdef ESP_PLATFORM
     // Copy to SD if possible, only when wrote FLASH first 
-    if (fnSDFAT.running() && fnConfig::get_general_fnconfig_spifs() == true)
+    if (fnSDFAT.running() && to_flash)
     {
         Debug_println("Attempting config copy to SD");
         if (0 == fnSystem.copy_file(&fsFlash, CONFIG_FILENAME, &fnSDFAT, CONFIG_FILENAME))

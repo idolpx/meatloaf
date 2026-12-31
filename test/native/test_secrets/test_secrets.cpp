@@ -267,23 +267,34 @@ static void test_dropped_ssh_key_replaces(void)
 }
 
 // libssh offers <key>.pub first, so an old one must not outlive its key.
-static void test_replaced_ssh_key_drops_old_pub(void)
+static void test_dropped_ssh_key_drops_old_pub(void)
 {
     sysPut("secrets/ssh/id_rsa", "old");
     sysPut("secrets/ssh/id_rsa.pub", "old pub");
     sysPut("secrets/ssh/id_ecdsa.pub", "lone pub");
     sysPut("ssh/id_rsa", "dropped");
-    sysPut("ssh/id_ecdsa", "new key"); // replaces nothing
+    sysPut("ssh/id_ecdsa", "new key"); // the old key was deleted first
     TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
     sysCheck("secrets/ssh/id_rsa", "dropped");
     TEST_ASSERT_FALSE(sysHas("secrets/ssh/id_rsa.pub"));
     sysCheck("secrets/ssh/id_ecdsa", "new key");
-    sysCheck("secrets/ssh/id_ecdsa.pub", "lone pub");
+    TEST_ASSERT_FALSE(sysHas("secrets/ssh/id_ecdsa.pub"));
 }
 
 static void test_dropped_ssh_key_and_pub(void)
 {
     sysPut("secrets/ssh/id_rsa", "old");
+    sysPut("secrets/ssh/id_rsa.pub", "old pub");
+    sysPut("ssh/id_rsa", "dropped");
+    sysPut("ssh/id_rsa.pub", "dropped pub");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/ssh/id_rsa", "dropped");
+    sysCheck("secrets/ssh/id_rsa.pub", "dropped pub");
+}
+
+// The same with the old key deleted first.
+static void test_dropped_ssh_key_and_pub_over_old_pub(void)
+{
     sysPut("secrets/ssh/id_rsa.pub", "old pub");
     sysPut("ssh/id_rsa", "dropped");
     sysPut("ssh/id_rsa.pub", "dropped pub");
@@ -441,8 +452,9 @@ int main(int, char **)
     RUN_TEST(test_existing_key_file_wins);
     RUN_TEST(test_existing_leftover_stays);
     RUN_TEST(test_dropped_ssh_key_replaces);
-    RUN_TEST(test_replaced_ssh_key_drops_old_pub);
+    RUN_TEST(test_dropped_ssh_key_drops_old_pub);
     RUN_TEST(test_dropped_ssh_key_and_pub);
+    RUN_TEST(test_dropped_ssh_key_and_pub_over_old_pub);
     RUN_TEST(test_dropped_pub_alone);
     RUN_TEST(test_replaced_ssh_key_power_cut);
     RUN_TEST(test_dot_files_stay);

@@ -23,8 +23,18 @@ the Wi-Fi password or pair a TV again.
 
 The files are not encrypted. Someone who has the board and a USB cable can read its flash.
 
-**Not covered:** a password inside a mounted URL, such as `ftp://user:password@server/`, stays in
-`/.sys/devices.json`, and that file can be read.
+**Not covered:**
+
+- A password inside a mounted URL, such as `ftp://user:password@server/`, stays in
+  `/.sys/devices.json`, and that file can be read.
+- A program on the C64 can still ask for the password of the current Wi-Fi network, with the raw
+  FujiNet command "get SSID".
+
+## Erasing the flash
+
+Uploading a filesystem image or erasing the flash deletes all secrets. The SD card does not bring
+the Wi-Fi password back, because it no longer holds it: enter it again, pair the TVs again and copy
+your SSH keys again.
 
 ## Resetting a secret
 
@@ -38,7 +48,8 @@ the copy it has in memory.
 | All Apple TV pairings | `rm /.sys/secrets/airplay.json` | The next `play` on each TV shows a new PIN. |
 | The Fire TV key | `rm /.sys/secrets/adbkey` | Meatloaf makes a new key, and every Fire TV asks **Allow debugging?** again. |
 | All Roku passwords | `rm /.sys/secrets/roku.json` | Meatloaf tries `meatloaf` again. Send `install <password>` if yours is different. |
-| An SSH key | `rm /.sys/secrets/ssh/id_rsa` | Drop in a new one, see below. |
+| An SSH key | `rm /.sys/secrets/ssh/id_rsa` | Drop in a new one, see below. Its old `id_rsa.pub` is removed when the new key arrives. |
+| The known SSH servers | `rm /.sys/secrets/ssh/known_hosts` | Drop in a new file if you want one, see below. |
 
 ## Typing a Wi-Fi password into config.ini
 
@@ -51,12 +62,14 @@ card:
     passphrase=my password
 
 At the next boot Meatloaf saves the password in `wifi.json` and empties the `passphrase=` line, on
-flash and on the card. A password you type here replaces the one saved for that network.
+flash and on the card. A password you type here replaces the one saved for that network. Until that
+reboot, anyone on your network can read it in `config.ini` through the web server.
 
 - If the password cannot be saved, it stays in `config.ini` and Wi-Fi still connects. Meatloaf
   tries again at the next boot.
-- If the card has a `config.ini`, Meatloaf reads that one and not the one on flash. An empty
-  `config.ini` on the card is ignored.
+- If the card has a `config.ini`, Meatloaf reads that one and not the one on flash. From the one on
+  flash it only takes passwords of networks that have none yet. An empty `config.ini` on the card
+  is ignored.
 - The option `encrypt_passphrase` is retired. A password that was saved with it on is still
   understood once, while it is moved. After that Meatloaf always writes the option as 0.
 
@@ -68,9 +81,11 @@ flash and on the card. A password you type here replaces the one saved for that 
 
 Until that reboot the key can still be read over the web server.
 
-- A new key replaces a key of the same name. The old key's `.pub` file is removed too, because it
-  no longer matches.
+- A new key replaces a key of the same name. An old `.pub` file of that name is removed too, because
+  it no longer matches.
 - If `known_hosts` is in both folders, the one in `/.sys/secrets/ssh/` is kept.
+  After a server's host key changed, delete that one, drop the corrected file in `/.sys/ssh/` and
+  reboot. Meatloaf does not refuse a server because of its host key, so a login works without this.
 - Empty files and files whose name starts with a dot stay in `/.sys/ssh/`.
 
 ## Moving an SD card to another board

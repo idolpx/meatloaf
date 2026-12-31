@@ -79,15 +79,12 @@ static bool moveSshFile(const std::string &from, const std::string &to, const st
     const Found now = look(dst, st);
     if (now == Found::Error)
         return false;
-    if (now == Found::Yes)
-    {
-        if (name == "known_hosts")
-            return ::remove(src.c_str()) == 0;
-        // libssh offers <key>.pub first and makes a missing one again. The old one
-        // goes before the new key comes, so a power cut cannot leave the two together.
-        if (::remove((dst + ".pub").c_str()) != 0 && errno != ENOENT)
-            return false;
-    }
+    if (now == Found::Yes && name == "known_hosts")
+        return ::remove(src.c_str()) == 0;
+    // libssh offers <key>.pub first and makes a missing one again. An old one, also of a
+    // key deleted before, goes first, so a power cut cannot leave it with the new key.
+    if (::remove((dst + ".pub").c_str()) != 0 && errno != ENOENT)
+        return false;
     return moveFile(src, dst);
 }
 

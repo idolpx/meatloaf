@@ -1,5 +1,6 @@
 #include "fnConfig.h"
 #include "fnWiFi.h"
+#include "crypt.h"
 #include "string_utils.h"
 #include <cstring>
 #include "../../include/debug.h"
@@ -57,6 +58,14 @@ std::vector<WifiSecret> fnConfig::_wifi_secrets()
         if (net.enabled)
             nets.push_back({net.ssid, &net.passphrase});
     return nets;
+}
+
+// Undoes the retired encrypt_passphrase. Only the current network's was ever encrypted.
+void fnConfig::_decrypt_wifi()
+{
+    if (_general.encrypt_passphrase)
+        _wifi.passphrase = crypto.crypt(_wifi.passphrase);
+    _general.encrypt_passphrase = false;
 }
 
 void fnConfig::_read_section_wifi(std::stringstream &ss)

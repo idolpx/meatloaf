@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <dirent.h>
+#include <sys/stat.h>
 bool readdirFails = false;
 int movesLeft = -1; // no cut
 static struct dirent *testReaddir(DIR *d)
@@ -22,7 +23,12 @@ static bool cut()
     return false;
 }
 static int testRename(const char *from, const char *to) { return cut() ? -1 : ::rename(from, to); }
-static int testRemove(const char *path) { return cut() ? -1 : ::remove(path); }
+static int testRemove(const char *path)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) return ::remove(path); // nothing there: not a change
+    return cut() ? -1 : ::remove(path);
+}
 #define readdir(d) testReaddir(d)
 #define rename(from, to) testRename(from, to)
 #define remove(path) testRemove(path)

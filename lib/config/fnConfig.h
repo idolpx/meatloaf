@@ -310,12 +310,15 @@ private:
     bool _wifi_keep_unknown = true;
     // config.ini on flash may hold a Wi-Fi password while it isn't being saved to
     bool _wifi_clean_flash = false;
+    // config.ini on flash holds a Wi-Fi password that could not be stored: don't write to it
+    bool _wifi_keep_flash = false;
 
     int _read_line(std::stringstream &ss, std::string &line, char abort_if_starts_with = '\0');
 
     void _read_section_general(std::stringstream &ss);
-    void _copy_sd_to_flash(const std::string &sd_config);
+    void _copy_sd_to_flash(const std::string &sd_config, const std::string &flash_config);
     std::vector<WifiSecret> _wifi_secrets();
+    void _decrypt_wifi();
     void _read_section_wifi(std::stringstream &ss);
     void _read_section_wifi_stored(std::stringstream &ss, int index);
     void _read_section_bt(std::stringstream &ss);
