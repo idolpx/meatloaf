@@ -18,6 +18,7 @@ void fnConfig::store_wifi_ssid(const char *ssid_octets, int num_octets)
     Debug_println("new SSID provided");
 
     _dirty = true;
+    _wifi_unsaved = true;
     _wifi.ssid = ssid;
 }
 
@@ -28,10 +29,16 @@ void fnConfig::store_wifi_passphrase(const char *passphrase_octets, int num_octe
     // Whole-string compare, as for the SSID: a new passphrase that was the
     // start of the old one was not saved.
     std::string passphrase(passphrase_octets, strnlen(passphrase_octets, num_octets));
+
+    // Joined as an open network: that is known now, so save() must not keep an old password.
+    if (_wifi_keep_unknown && passphrase.empty())
+        secrets().remove("wifi", _wifi.ssid);
+
     if (_wifi.passphrase == passphrase)
         return;
 
     _dirty = true;
+    _wifi_unsaved = true;
     _wifi.passphrase = passphrase;
 }
 
@@ -63,13 +70,11 @@ void fnConfig::_read_section_wifi(std::stringstream &ss)
     // Read lines until one starts with '[' which indicates a new section
     while (_read_line(ss, line, '[') >= 0)
     {
-        // Debug_printf("wifi line: >%s<\r\n", line.c_str());
         std::string name;
         std::string value;
         if (_split_name_value(line, name, value))
         {
             // Debug_printf(" name: >%s<\r\n", name.c_str());
-            // Debug_printf("value: >%s<\r\n", value.c_str());
 
             if (strcasecmp(name.c_str(), "SSID") == 0)
             {
@@ -125,16 +130,19 @@ void fnConfig::store_wifi_stored_ssid(int index, const std::string &ssid)
 { 
     _wifi_stored[index].ssid = ssid;
     _dirty = true;
+    _wifi_unsaved = true;
 }
 
 void fnConfig::store_wifi_stored_passphrase(int index, const std::string &passphrase)
 {
     _wifi_stored[index].passphrase = passphrase;
     _dirty = true;
+    _wifi_unsaved = true;
 }
 
 void fnConfig::store_wifi_stored_enabled(int index, bool enabled)
 { 
     _wifi_stored[index].enabled = enabled;
     _dirty = true;
+    _wifi_unsaved = true;
 }

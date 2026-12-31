@@ -3,6 +3,7 @@
 
 #include "fsFlash.h"
 
+#include <algorithm>
 #include <cstring>
 #include <sstream>
 #include <sys/stat.h>
@@ -71,8 +72,9 @@ Original behavior: read from FLASH first and only read from SD if nothing found 
 New behavior: copy from SD first if available, then read FLASH.
 */
     // See if we have a copy on SD load it to check if we should write to flash (only copy from SD if we don't have a local copy)
+    // An empty one is what a power cut during a save leaves: it counts as absent
     FILE *fin = NULL; //declare fin
-    if (fnSDFAT.running() && fnSDFAT.exists(CONFIG_FILENAME))
+    if (fnSDFAT.running() && fnSDFAT.filesize(CONFIG_FILENAME) > 0)
     {
         Debug_println("Load config.ini from SD");
         fin = fnSDFAT.file_open(CONFIG_FILENAME);
@@ -123,7 +125,7 @@ New behavior: copy from SD first if available, then read FLASH.
 
     Debug_printf("fnConfig::load read %d bytes from config file\r\n", i);
 
-    if (i < 0)
+    if (i <= 0)
     {
         Debug_println("Failed to read data from configuration file");
         free(inibuffer);
@@ -216,9 +218,11 @@ New behavior: copy from SD first if available, then read FLASH.
         _general.encrypt_passphrase = false;
     }
     std::vector<WifiSecret> nets = _wifi_secrets();
+    bool in_file = std::any_of(nets.begin(), nets.end(), [](const WifiSecret &n) { return !n.passphrase->empty(); });
     WifiTake take = wifiSecretsTake(secrets(), nets);
     _wifi_keep_unknown = take == WifiTake::Failed;
-    _wifi_clean_flash = take != WifiTake::Unchanged;
+    _wifi_unsaved = in_file && take == WifiTake::Failed;
+    _wifi_clean_flash = in_file;
 
 #ifdef ESP_PLATFORM
     _copy_sd_to_flash(ss.str());

@@ -6,7 +6,6 @@
 
 #include "printer.h"
 #include "wifi_secrets.h"
-#include "../encrypt/crypt.h"
 
 #include "../../include/global_defines.h"
 #include "../../include/debug.h"
@@ -305,6 +304,8 @@ public:
 private:
     bool _dirty = false;
 
+    // The secrets store may not have the Wi-Fi passwords in memory: save() puts them there
+    bool _wifi_unsaved = false;
     // The secrets store was not read, so an empty Wi-Fi password may only be unknown
     bool _wifi_keep_unknown = true;
     // config.ini on flash may hold a Wi-Fi password while it isn't being saved to

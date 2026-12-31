@@ -435,7 +435,6 @@ int WiFiManager::test_connect(const char *ssid, const char *password)
     }
 
     // Debug_printf("wifi_config.sta.ssid: >%s<\r\n", wifi_config.sta.ssid);
-    // Debug_printf("wifi_config.sta.pass: >%s<\r\n", wifi_config.sta.password);
 
     wifi_config.sta.pmf_cfg.capable = true;
     wifi_config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;

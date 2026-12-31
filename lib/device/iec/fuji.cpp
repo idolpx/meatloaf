@@ -931,7 +931,7 @@ void iecFuji::net_set_ssid_basic(bool store)
 
     strncpy(net_config.ssid, ssid.c_str(), ssid.length());
     strncpy(net_config.password, passphrase.c_str(), passphrase.length());
-    Debug_printv("ssid[%s] pass[%s]", net_config.ssid, net_config.password);
+    Debug_printv("ssid[%s]", net_config.ssid);
 
     net_set_ssid(store, net_config);
 }
@@ -1011,7 +1011,7 @@ void iecFuji::net_set_ssid_raw(bool store)
     strncpy((char *)&net_config.ssid[0], (const char *) &payload[0], sent_ssid_len);
     std::string password = mstr::toPETSCII2((const char *) &payload[1 + sent_ssid_len]);
     strncpy((char *)&net_config.password[0], (const char *) &password[0], sent_pass_len);
-    Debug_printv("ssid[%s] pass[%s]", net_config.ssid, net_config.password);
+    Debug_printv("ssid[%s]", net_config.ssid);
 
     net_set_ssid(store, net_config);
 }

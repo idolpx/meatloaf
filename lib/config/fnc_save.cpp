@@ -27,7 +27,10 @@ void fnConfig::save()
     }
 
     // Passwords go to the secrets store. config.ini holds them only when that fails.
-    bool stored = wifiSecretsPut(secrets(), _wifi_secrets(), _wifi_keep_unknown);
+    // Only when the networks changed: a config.ini that was missing or empty lists none,
+    // and saving some other setting then must not empty the store.
+    bool stored = !_wifi_unsaved || wifiSecretsPut(secrets(), _wifi_secrets(), _wifi_keep_unknown);
+    _wifi_unsaved = !stored;
 
     // We're going to write a stringstream so that we have only one write to file at the end
     std::stringstream ss;
@@ -225,6 +228,7 @@ void fnConfig::save()
             ok = false;
         if (!ok)
         {
+            // Not to SD either: without a password there, the next boot would not try again
             Debug_println("Failed to take the passwords out of the config on FLASH");
             return;
         }

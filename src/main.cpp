@@ -78,6 +78,7 @@ static Display display;
 #include "fnSystem.h"
 #include "fnWiFi.h"
 #include "fnConfig.h"
+#include "crypt.h"
 #include "mlConfig.h"
 
 #include "fsFlash.h"
