@@ -514,6 +514,26 @@ namespace ESP32Console
             fflush(stdout);
         }
 
+        // Too long: drop the rest, or it would run as the next command.
+        if (out.length() + 1 >= max_cmdline_len_)
+        {
+            bool cut = false;
+            char c;
+            do
+            {
+                if (read(fd, &c, 1) != 1)
+                    return false;
+                cut = cut || (unsigned char)c >= 0x20;
+            } while (c != '\n');
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+            if (cut && aiIsKeyLine(out)) // never save part of a key
+            {
+                fputs("\nLine too long, not run.", stdout);
+                out.clear();
+            }
+#endif
+        }
+
         // One '\n': the console's TX line-ending translation expands it to CRLF.
         fputc('\n', stdout);
         fflush(stdout);
@@ -1170,6 +1190,15 @@ namespace ESP32Console
 
             std::string interpolated_line = interpolateLine(command_str.c_str());
 
+#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
+            // esp_console_run() would cut the line: never save part of a key.
+            if (interpolated_line.size() >= max_cmdline_len_ && aiIsKeyLine(interpolated_line))
+            {
+                lprint("Line too long, not run.\n");
+                interpolated_line.clear(); // an empty command does nothing
+            }
+#endif
+
             // Acquire/release around the command so WS-submitted commands
             // (no console session holding the executor) still get the 16 KB
             // executor stack. For TCP sessions this just bumps the refcount
@@ -1185,7 +1214,7 @@ namespace ESP32Console
                 printf("Unrecognized command\n");
             else if (err == ESP_OK && ret != ESP_OK)
                 printf("Command returned non-zero error code: 0x%x (%s)\n", ret, esp_err_to_name(ret));
-            else if (err != ESP_OK)
+            else if (err != ESP_OK && err != ESP_ERR_INVALID_ARG)
                 printf("Internal error: %s\n", esp_err_to_name(err));
         }
 

@@ -55,6 +55,39 @@ static void test_overrides(void)
     TEST_ASSERT_EQUAL_UINT(3, aiProviderNames(root).size());
 }
 
+static void test_capitals_by_hand(void)
+{
+    psram_json root = parse("{\"ai\":{\"default\":\"OLLAMA\",\"providers\":{\"Ollama\":{\"url\":\"http://h/v1\",\"model\":\"a\"},"
+                            "\"ollama\":{\"model\":\"b\"}}}}");
+    AIProvider p;
+    TEST_ASSERT_TRUE(aiFindProvider(root, "", p));
+    TEST_ASSERT_EQUAL_STRING("ollama", p.name.c_str());
+    TEST_ASSERT_EQUAL_STRING("http://h/v1", p.url.c_str());
+    TEST_ASSERT_EQUAL_STRING("b", p.model.c_str()); // the lower case entry, which "ai set" writes, wins
+    TEST_ASSERT_EQUAL_UINT(2, aiProviderNames(root).size());
+    TEST_ASSERT_EQUAL_STRING("ollama", aiProviderNames(root)[1].c_str());
+}
+
+static void test_valid_text(void)
+{
+    TEST_ASSERT_TRUE(aiValidText(""));
+    TEST_ASSERT_TRUE(aiValidText("Gr\xc3\xbc\xc3\x9f \"dich\" \\ \xf0\x9f\x98\x80"));
+    TEST_ASSERT_FALSE(aiValidText("Gr\xfc\xdf"));        // Latin-1
+    TEST_ASSERT_FALSE(aiValidText("cut \xc3"));          // cut in the middle
+    TEST_ASSERT_FALSE(aiValidText("\xc0\xaf"));          // overlong
+    TEST_ASSERT_FALSE(aiValidText("\xed\xa0\x80"));      // surrogate
+}
+
+static void test_key_line(void)
+{
+    TEST_ASSERT_TRUE(aiIsKeyLine("ai key openai x"));
+    TEST_ASSERT_TRUE(aiIsKeyLine("  ai   key"));
+    TEST_ASSERT_TRUE(aiIsKeyLine("\"ai\" \"key\" openai x"));
+    TEST_ASSERT_FALSE(aiIsKeyLine("ai keys openai x"));
+    TEST_ASSERT_FALSE(aiIsKeyLine("ai set openai system key"));
+    TEST_ASSERT_FALSE(aiIsKeyLine(""));
+}
+
 static void test_wrong_types(void)
 {
     const char *roots[] = {
@@ -87,6 +120,11 @@ static void test_origin(void)
                          "https://h:99999/", "https://h:x/", "https://h:/", "https://[::1/", "https://[]/"};
     for (const char *url : bad)
         TEST_ASSERT_EQUAL_STRING_MESSAGE("", aiOrigin(url).c_str(), url);
+    TEST_ASSERT_EQUAL_STRING("", aiOrigin("https://a.test\x01/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", aiOrigin("https://a.test\r\nx/").c_str());
+    // The host ends at ? and #, whatever follows.
+    TEST_ASSERT_EQUAL_STRING("https://api.openai.com", aiOrigin("https://api.openai.com?@evil.test").c_str());
+    TEST_ASSERT_EQUAL_STRING("https://api.openai.com", aiOrigin("https://api.openai.com#@evil.test").c_str());
 }
 
 static void test_name_from_url(void)
@@ -110,7 +148,11 @@ static void test_hide_key(void)
     TEST_ASSERT_EQUAL_STRING("ai key openai *******", aiHideKey("ai key openai sk-abcd").c_str());
     TEST_ASSERT_EQUAL_STRING("  ai   key  openai  ** **", aiHideKey("  ai   key  openai  sk xy").c_str());
     TEST_ASSERT_EQUAL_STRING("\xc0" "ai key x ***", aiHideKey("\xc0" "ai key x sk\xc0").c_str());
-    const char *same[] = {"", "ai", "ai key openai", "ai key openai ", "ai set openai system key words",
+    TEST_ASSERT_EQUAL_STRING("\"ai\" \"key\" openai ****", aiHideKey("\"ai\" \"key\" openai \"sk\"").c_str());
+    TEST_ASSERT_EQUAL_STRING("ai key *******", aiHideKey("ai key sk-abcd").c_str());
+    TEST_ASSERT_EQUAL_STRING("ai set x key *******", aiHideKey("ai set x key sk-abcd").c_str());
+    TEST_ASSERT_EQUAL_STRING("x ****** y", aiHideKey("x \"sk-a\" y").c_str());
+    const char *same[] = {"cat disk-sk-1", "", "ai", "ai key openai", "ai key openai ", "ai set openai system key words",
                           "aix key a b", "ai keys a b", "wifi connect a b"};
     for (const char *line : same)
         TEST_ASSERT_EQUAL_STRING(line, aiHideKey(line).c_str());
@@ -411,6 +453,9 @@ int main(int, char **)
     RUN_TEST(test_name_from_url);
     RUN_TEST(test_valid_name);
     RUN_TEST(test_hide_key);
+    RUN_TEST(test_capitals_by_hand);
+    RUN_TEST(test_valid_text);
+    RUN_TEST(test_key_line);
     RUN_TEST(test_request);
     RUN_TEST(test_request_odd_bytes);
     RUN_TEST(test_history_limit);

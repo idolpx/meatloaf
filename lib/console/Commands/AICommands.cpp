@@ -13,6 +13,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 
@@ -51,6 +52,11 @@ static int aiList()
 // The key itself is never printed, and no message repeats an argument of "ai key".
 static int aiKey(const std::string &name, const char *key)
 {
+    if (key && !*key)
+    {
+        Serial.printf("The key is empty.\r\n");
+        return EXIT_FAILURE;
+    }
     AIProvider p;
     if (!aiFindProvider(mlConfig.data(), name, p) || aiOrigin(p.url).empty())
     {
@@ -93,6 +99,11 @@ static int ai(int argc, char **argv)
         std::string text = argv[4];
         for (int i = 5; i < argc; i++)
             text += std::string(" ") + argv[i];
+        if (!aiValidText(text))
+        {
+            Serial.printf("The text is not valid UTF-8, nothing changed.\r\n");
+            return EXIT_FAILURE;
+        }
         if (strcmp(argv[3], "url") == 0 && aiOrigin(text).empty())
         {
             Serial.printf("Not a usable url. Use http://host[:port]/path or https://...\r\n");

@@ -37,7 +37,12 @@ std::string aiOrigin(const std::string &url);      // "https://api.openai.com"; 
 std::string aiNameFromUrl(const std::string &url); // "AI://Ollama/" -> "ollama"
 bool aiValidName(const std::string &name);         // usable in ai://<name>
 
-// A command line with the key of "ai key <name> <key>" starred out.
+// Text that mlConfig can save: it aborts on anything that is not UTF-8.
+bool aiValidText(const std::string &text);
+
+bool aiIsKeyLine(const std::string &line); // "ai key ...", quoted or not
+
+// A command line with the key of "ai key <name> <key>" and any "sk-" word starred out.
 std::string aiHideKey(const std::string &line);
 
 #endif

@@ -13,11 +13,13 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
 
 #include "ai_provider.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 
@@ -55,15 +57,22 @@ bool aiFindProvider(const psram_json &root, const std::string &name, AIProvider 
         out.model = "gpt-5.4-nano";
     }
 
-    const psram_json &node = child(child(child(root, "ai"), "providers"), out.name.c_str());
-    const struct { const char *key; std::string &value; } fields[] = {
-        {"url", out.url}, {"model", out.model}, {"system", out.system}};
-    for (const auto &field : fields)
-    {
-        std::string value = json_str(node, field.key);
-        if (!value.empty())
-            field.value = value;
-    }
+    // Names edited by hand may have capitals. The lower case entry sorts last and wins.
+    const psram_json &providers = child(child(root, "ai"), "providers");
+    if (providers.is_object())
+        for (auto it = providers.begin(); it != providers.end(); ++it)
+        {
+            if (lower(it.key().c_str()) != out.name)
+                continue;
+            const struct { const char *key; std::string &value; } fields[] = {
+                {"url", out.url}, {"model", out.model}, {"system", out.system}};
+            for (const auto &field : fields)
+            {
+                std::string value = json_str(it.value(), field.key);
+                if (!value.empty())
+                    field.value = value;
+            }
+        }
     return !out.url.empty();
 }
 
@@ -73,8 +82,11 @@ std::vector<std::string> aiProviderNames(const psram_json &root)
     const psram_json &providers = child(child(root, "ai"), "providers");
     if (providers.is_object())
         for (auto it = providers.begin(); it != providers.end(); ++it)
-            if (it.value().is_object() && it.key() != OPENAI)
-                names.emplace_back(it.key().c_str());
+        {
+            const std::string name = lower(it.key().c_str());
+            if (it.value().is_object() && std::find(names.begin(), names.end(), name) == names.end())
+                names.push_back(name);
+        }
     return names;
 }
 
@@ -146,27 +158,60 @@ bool aiValidName(const std::string &name)
     return !name.empty();
 }
 
-std::string aiHideKey(const std::string &line)
+bool aiValidText(const std::string &text)
+{
+    const psram_json j = text;
+    // Replacing and dropping bad bytes only agree when there are none.
+    return j.dump(-1, ' ', false, psram_json::error_handler_t::replace) ==
+           j.dump(-1, ' ', false, psram_json::error_handler_t::ignore);
+}
+
+// Where the command starts: a web socket frame may start with a framing byte.
+static size_t commandStart(const std::string &line)
 {
     size_t pos = 0;
-    // A web socket frame may start with a framing byte.
     while (pos < line.size() && (line[pos] <= ' ' || line[pos] > '~'))
         pos++;
+    return pos;
+}
 
-    for (const char *word : {"ai", "key", ""}) // "" is the provider name
-    {
-        size_t end = line.find(' ', pos);
-        if (end == std::string::npos || (*word && line.compare(pos, end - pos, word) != 0))
-            return line;
-        pos = line.find_first_not_of(' ', end);
-        if (pos == std::string::npos)
-            return line;
-    }
+// The word at pos without its quotes; pos moves to the next one.
+static std::string nextWord(const std::string &line, size_t &pos)
+{
+    std::string word;
+    for (; pos < line.size() && line[pos] != ' '; pos++)
+        if (line[pos] != '"')
+            word += line[pos];
+    while (pos < line.size() && line[pos] == ' ')
+        pos++;
+    return word;
+}
 
+bool aiIsKeyLine(const std::string &line)
+{
+    size_t pos = commandStart(line);
+    return nextWord(line, pos) == "ai" && nextWord(line, pos) == "key";
+}
+
+std::string aiHideKey(const std::string &line)
+{
+    const bool keyLine = aiIsKeyLine(line);
     std::string out = line;
-    for (; pos < out.size(); pos++)
-        if (out[pos] != ' ')
-            out[pos] = '*';
+    size_t pos = commandStart(line);
+    for (int n = 0; pos < line.size(); n++)
+    {
+        size_t at = pos;
+        const bool secret = nextWord(line, pos).compare(0, 3, "sk-") == 0;
+        // The fourth word of "ai key <name> <key>" and all after it.
+        const bool rest = keyLine && n == 3;
+        if (!secret && !rest)
+            continue;
+        for (const size_t end = rest ? line.size() : pos; at < end; at++)
+            if (out[at] != ' ')
+                out[at] = '*';
+        if (rest)
+            break;
+    }
     return out;
 }
 
