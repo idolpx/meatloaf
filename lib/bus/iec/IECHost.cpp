@@ -238,7 +238,6 @@ bool IECHost::deadlineExpired() const
 //    host now and then took its own released CLK for "ready", sent the Go into
 //    the turn-around and read $AA as the first byte of the block (84 of 3200
 //    blocks of a D81 dump, capture 2026-12-15).
-#define IEC_TURN_STD_US   1000
 #define IEC_TURN_JIFFY_US 150
 
 bool IECHost::talkTurnaround(uint8_t devnr)
@@ -1182,10 +1181,7 @@ uint16_t IECHost::readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf,
 // TALK for the whole file removes every such boundary.
 // ---------------------------------------------------------------------------
 
-#define IEC_READ_START_BYTES  (8u * 1024u)
-#define IEC_READ_MAX_BYTES    (2u * 1024u * 1024u)
-
-static uint8_t* iecAllocReadBuffer(uint32_t bytes)
+uint8_t* iecAllocReadBuffer(uint32_t bytes)
 {
     // A capability request is a hard filter: ask for PSRAM first, because the
     // internal heap is only a few KB after WiFi starts, then settle for any RAM
@@ -1196,7 +1192,7 @@ static uint8_t* iecAllocReadBuffer(uint32_t bytes)
     return p;
 }
 
-static uint8_t* iecGrowReadBuffer(uint8_t *buffer, uint32_t bytes)
+uint8_t* iecGrowReadBuffer(uint8_t *buffer, uint32_t bytes)
 {
     uint8_t *p = (uint8_t*)heap_caps_realloc(buffer, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (p == nullptr)

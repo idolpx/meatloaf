@@ -101,6 +101,25 @@ struct IECDeviceInfo {
 };
 
 
+// What came of a transfer over Fast Serial, good or not
+struct IECFastReport {
+    uint32_t bytes = 0;         // data bytes that came or went
+    uint32_t fastBytes = 0;     // of those, sent over SRQ (readFileFast)
+    uint32_t firstUs = 0;       // from the end of the command to the first byte
+    uint32_t us = 0;            // from the end of the command to the last byte
+    uint8_t  status = 0;        // the drive's last burst status byte
+};
+
+// The buffer of a file read, in PSRAM where there is any (IECHost.cpp)
+#define IEC_READ_START_BYTES  (8u * 1024u)
+#define IEC_READ_MAX_BYTES    (2u * 1024u * 1024u)
+uint8_t* iecAllocReadBuffer(uint32_t bytes);
+uint8_t* iecGrowReadBuffer(uint8_t *buffer, uint32_t bytes);
+
+// How long the ATN release waits for a talker to pull CLK low
+#define IEC_TURN_STD_US   1000
+
+
 class IECHost
 {
 public:
@@ -294,6 +313,39 @@ public:
     // answer: while ATN is held, the ATN line must read LOW.
     IECLineLevels atnTest(uint32_t holdMs = 500);
 
+    // -------------------------------------------------------------------------
+    // Fast Serial, for a 1571, 1581 or CMD drive (IECHostFast.cpp)
+    //
+    // Each is one transaction. When one fails, lastError() says why and
+    // lastLevels() how the lines were.
+    // -------------------------------------------------------------------------
+
+    // True if this board can drive and read SRQ.
+    bool hasSrq() const;
+
+    // Ask a drive for fast bytes. `clocks` is how many times it pulsed SRQ to
+    // answer: 8 or more from a fast drive, 0 from any other.
+    bool fastProbe(uint8_t devnr, uint8_t &clocks);
+
+    // Read an open file to its end, as readFileToPsram() does. The drive sends
+    // each byte over SRQ if it is fast.
+    uint8_t* readFileFast(uint8_t devnr, uint8_t channel, uint32_t &length, IECFastReport &report);
+
+    // Read a file with the burst command "fast load". It needs no OPEN.
+    uint8_t* burstLoad(uint8_t devnr, const char* name, uint32_t &length, IECFastReport &report);
+
+    // Run a burst command (iec_burst.h) that reads or writes `count` sectors of 256 bytes.
+    bool burstRead(uint8_t devnr, const uint8_t* cmd, uint8_t len, uint8_t* data,
+                   uint8_t count, IECFastReport &report);
+    bool burstWrite(uint8_t devnr, const uint8_t* cmd, uint8_t len, const uint8_t* data,
+                    uint8_t count, IECFastReport &report);
+
+    // Send a burst write command and end it with ATN before any data.
+    bool burstWriteAbandon(uint8_t devnr, const uint8_t* cmd, uint8_t len);
+
+    // Send a burst command that has no data phase.
+    bool burstCommand(uint8_t devnr, const uint8_t* cmd, uint8_t len);
+
     // The last transaction did not start: a transfer with the computer kept the bus.
     bool refused() const { return m_refused; }
 
@@ -341,6 +393,12 @@ private:
 
     // True when the current host-mode transaction has run past m_deadlineMs.
     bool deadlineExpired() const;
+
+    // Fast Serial (IECHostFast.cpp)
+    void fastRequest();
+    bool burstBegin(uint8_t devnr, const uint8_t* cmd, uint8_t len);
+    void burstEnd(bool ok);
+    bool fastResult(const char* what, uint8_t result, uint32_t bytes);
 
     // The ATN sequence and the byte transfers live in IECBusHandler, next to
     // the device-side ones: beginATNSequenceHost, endATNSequenceHost,

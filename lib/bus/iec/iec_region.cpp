@@ -55,7 +55,7 @@ void IECRegion::begin()
   if( swaps() )
   {
     const char *problem = ready ? nullptr : "memory is locked";
-    for(IECImage image : { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host })
+    for(IECImage image : { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host, IECImage::Fast })
       if( !iecImageStored(imageEntry(image)) )
         problem = "images are not in this build";
 

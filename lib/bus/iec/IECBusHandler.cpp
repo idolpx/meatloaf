@@ -1132,6 +1132,14 @@ IECBusHandler::IECBusHandler(uint8_t pinATN, uint8_t pinCLK, uint8_t pinDATA, ui
   m_regRESETread = portInputRegister(digitalPinToPort(pinRESET));
   m_bitSRQ       = digitalPinToBitMask(pinSRQ);
   m_regSRQread   = portInputRegister(digitalPinToPort(pinSRQ));
+#ifdef IEC_SPLIT_SRQ
+  const uint8_t srqOut = m_pinSRQout;
+#else
+  const uint8_t srqOut = pinSRQ;
+#endif
+  m_bitSRQout    = digitalPinToBitMask(srqOut);
+  m_regSRQmode   = portModeRegister(digitalPinToPort(srqOut));
+  m_regSRQwrite  = portOutputRegister(digitalPinToPort(srqOut));
   m_bitATN       = digitalPinToBitMask(pinATN);
   m_regATNread   = portInputRegister(digitalPinToPort(pinATN));
   m_regATNmode   = portModeRegister(digitalPinToPort(pinATN));

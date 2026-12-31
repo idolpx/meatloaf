@@ -26,6 +26,7 @@
 #include "../../config-ml/mlConfig.h"
 #include "../console_cancel.h"
 #include "IECDiskCommands.h"
+#include "IECFastCommands.h"
 #include "../dos_encode.h"
 #include "../dos_transfer.h"
 #include "string_utils.h"
@@ -1090,6 +1091,10 @@ static int iec(int argc, char **argv)
     {
         return iecDiskCopy(argc, argv);
     }
+    else if (strcmp(argv[1], "fast") == 0)
+    {
+        return iecFast(argc, argv);
+    }
     else if (strcmp(argv[1], "atn") == 0)
     {
         return iecAtnTest(argc, argv);
@@ -1172,7 +1177,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|send {text|0xXX}|progress [on|off]|reset]\r\n");
+    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|fast <id> [{file}|write]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|send {text|0xXX}|progress [on|off]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -1727,7 +1732,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|send {text|0xXX}|progress [on|off]|reset]");
+            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|fast <id> [{file}|write]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|send {text|0xXX}|progress [on|off]|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {

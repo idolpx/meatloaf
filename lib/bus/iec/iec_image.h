@@ -28,6 +28,7 @@
   X(Standard,     std,       "standard")        \
   X(JiffyDOS,     jiffy,     "jiffydos")        \
   X(Host,         host,      "host")            \
+  X(Fast,         fast,      "fast")            \
   X(DolphinDOS,   dolphin,   "dolphindos")      \
   X(Epyx,         epyx,      "epyx")            \
   X(FC3,          fc3,       "fc3")             \

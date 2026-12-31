@@ -10,6 +10,8 @@ IMAGES = {
     "jiffy": ("receiveJiffyByte", "transmitJiffyByte", "transmitJiffyBlock"),
     "host": ("endATNSequenceReceiveHost", "transmitIECByteHost", "receiveIECByteHost",
              "transmitJiffyByteHost", "receiveJiffyByteHost"),
+    "fast": ("sendFastRequestHost", "countFastAnswerHost", "receiveFastBytesHost",
+             "receiveBurstHost", "sendBurstHost"),
     "dolphin": ("transmitDolphinByte",),
 }
 IMAGE_OF = {name: image for image, names in IMAGES.items() for name in names}
@@ -60,7 +62,7 @@ class ImageCalls(unittest.TestCase):
         for path, text in self.sources.items():
             allowed = [m.span(3) for m in DEFINITION.finditer(text)]
             allowed += [m.span(1) for m in DECLARATION.finditer(text)]
-            if path == "lib/bus/iec/IECHost.cpp":
+            if path in ("lib/bus/iec/IECHost.cpp", "lib/bus/iec/IECHostFast.cpp"):
                 continue
             if path == "lib/bus/iec/IECBusHandler.cpp":
                 allowed.append(body_of(text, text.index("IECBusHandler::busPass()")))
@@ -91,7 +93,7 @@ FUNCTION = re.compile(
     r"(?:\b[A-Z0-9_]+\((?:(?P<image>\w+), *)?(?P<m1>\w+::)?(?P<n1>\w+)\)|\b(?P<m2>\w+::)?(?P<n2>\w+))"
     r" *\([^;{}]*\)\s*(?=\{)", re.M)
 WRAPPER = re.compile(r"#define (\w+)\(name\) IEC_IMAGE_CODE\((\w+), name\)")
-LOAD = re.compile(r"m_region\.load\((?:IECImage::)?(\w+)")
+LOAD = re.compile(r"(?:m_bus\.)?m_region\.load\((?:IECImage::)?(\w+)")
 
 
 def loaded(before):
@@ -129,6 +131,11 @@ class LoaderSessions(unittest.TestCase):
     LOAD_BY_ID = {
         "handleFastLoadProtocols": ("epyx", "fc3", "ar6", "hypraload", "turbodisk"),
         "busPass": ("std", "jiffy", "dolphin"),
+        # Loaded under the same ok that the call needs, or by burstBegin()
+        "readFileFast": ("fast",),
+        "burstLoad": ("fast",),
+        "burstRead": ("fast",),
+        "burstWrite": ("fast",),
     }
 
     @classmethod
@@ -136,7 +143,7 @@ class LoaderSessions(unittest.TestCase):
         cls.images = listed_images()
         cls.functions = []
         for path in sorted(IEC.rglob("*.cpp")):
-            if path.name.startswith("IECHost"):
+            if path.name.startswith("IECHost") and path.name != "IECHostFast.cpp":
                 continue
             text = without_comments(path.read_text(errors="replace"))
             wrappers = dict(WRAPPER.findall(text))

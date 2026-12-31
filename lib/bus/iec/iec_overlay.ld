@@ -9,6 +9,7 @@ SECTIONS
     .iec_img.std       { *(.iram1.iec_img_std.literal       .iram1.iec_img_std)       . = ALIGN(4); }
     .iec_img.jiffy     { *(.iram1.iec_img_jiffy.literal     .iram1.iec_img_jiffy)     . = ALIGN(4); }
     .iec_img.host      { *(.iram1.iec_img_host.literal      .iram1.iec_img_host)      . = ALIGN(4); }
+    .iec_img.fast      { *(.iram1.iec_img_fast.literal      .iram1.iec_img_fast)      . = ALIGN(4); }
     .iec_img.dolphin   { *(.iram1.iec_img_dolphin.literal   .iram1.iec_img_dolphin)   . = ALIGN(4); }
     .iec_img.epyx      { *(.iram1.iec_img_epyx.literal      .iram1.iec_img_epyx)      . = ALIGN(4); }
     .iec_img.fc3       { *(.iram1.iec_img_fc3.literal       .iram1.iec_img_fc3)       . = ALIGN(4); }
@@ -41,6 +42,7 @@ SECTIONS
 NOCROSSREFS_TO(.iec_img.std       .iram0.text)
 NOCROSSREFS_TO(.iec_img.jiffy     .iram0.text)
 NOCROSSREFS_TO(.iec_img.host      .iram0.text)
+NOCROSSREFS_TO(.iec_img.fast      .iram0.text)
 NOCROSSREFS_TO(.iec_img.dolphin   .iram0.text)
 NOCROSSREFS_TO(.iec_img.epyx      .iram0.text)
 NOCROSSREFS_TO(.iec_img.fc3       .iram0.text)
@@ -67,6 +69,7 @@ NOCROSSREFS_TO(.iec_img.ultraboot .iram0.text)
 ASSERT(SIZEOF(.iec_img.std      ) <= 4096, "IEC image std is too big")
 ASSERT(SIZEOF(.iec_img.jiffy    ) <= 4096, "IEC image jiffy is too big")
 ASSERT(SIZEOF(.iec_img.host     ) <= 4096, "IEC image host is too big")
+ASSERT(SIZEOF(.iec_img.fast     ) <= 4096, "IEC image fast is too big")
 ASSERT(SIZEOF(.iec_img.dolphin  ) <= 4096, "IEC image dolphin is too big")
 ASSERT(SIZEOF(.iec_img.epyx     ) <= 4096, "IEC image epyx is too big")
 ASSERT(SIZEOF(.iec_img.fc3      ) <= 4096, "IEC image fc3 is too big")

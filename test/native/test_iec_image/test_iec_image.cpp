@@ -24,7 +24,7 @@ void test_image_for_transfer()
 void test_transfer_images_are_not_loader_images()
 {
     for (IECImage image : { IECImage::None, IECImage::Standard, IECImage::JiffyDOS, IECImage::Host,
-                            IECImage::DolphinDOS })
+                            IECImage::Fast, IECImage::DolphinDOS })
         TEST_ASSERT_FALSE(iecIsLoaderImage(image));
     TEST_ASSERT_TRUE(iecIsLoaderImage(IECImage::Epyx));
     TEST_ASSERT_TRUE(iecIsLoaderImage((IECImage) IEC_IMAGE_COUNT));
