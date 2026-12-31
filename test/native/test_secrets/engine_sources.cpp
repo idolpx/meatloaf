@@ -32,3 +32,4 @@ static int testRemove(const char *path) { return cut() ? -1 : ::remove(path); }
 #undef remove
 
 #include "../../../lib/config/wifi_secrets.cpp"
+#include "../../../lib/config-ml/config_secrets.cpp"

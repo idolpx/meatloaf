@@ -16,6 +16,7 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include "mlConfig.h"
+#include "config_secrets.h"
 
 #include <array>
 #include <cstdint>
@@ -260,6 +261,15 @@ bool MeatloafConfig::load()
     }
     _config_hash = _json_hash(cfg);
 
+    // Roku passwords belong in the secrets folder. A copy left in flash behind
+    // the SD card goes first, so the card's password wins.
+    if (fnSDFAT.running()) {
+        psram_json flash;
+        if (_read_json(CFG_FILE, flash, fsFlash) && configTakeRokuPasswords(flash, secrets()))
+            _write_json(CFG_FILE, flash, fsFlash);
+    }
+    bool secrets_taken = configTakeRokuPasswords(_data, secrets());
+
     // Merge devices.json into _data["devices"].
     psram_json dev;
     bool dev_ok = _read_json(DEVICES_FILE, dev, fnSDFAT);
@@ -275,6 +285,10 @@ bool MeatloafConfig::load()
     } else {
         _devices_hash = _json_hash(psram_json::object());
     }
+
+    // Only now: before the merge, save() would write devices.json without devices.
+    if (secrets_taken)
+        save();
 
     // Apply preferences.timezone (if set) so localtime()/strftime() reflect
     // it immediately. iana_to_posix_tz() maps the IANA zone name (e.g.

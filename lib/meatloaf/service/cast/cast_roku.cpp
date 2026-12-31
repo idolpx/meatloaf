@@ -25,7 +25,7 @@
 #include "cast_roku_xml.h"
 
 #include "../../../../include/debug.h"
-#include "mlConfig.h"
+#include "secrets.h"
 
 #include <esp_http_client.h>
 #include <esp_random.h>
@@ -35,7 +35,6 @@
 #include <strings.h>
 
 #include <algorithm>
-#include <mutex>
 
 #define ROKU_HTTP_TIMEOUT_MS 3000
 #define ROKU_HTTP_MAX_BYTES 4096
@@ -278,39 +277,21 @@ CastResult RokuDriver::installPlayer(const std::string &password)
     return r;
 }
 
-// Passwords live in config.json under cast.roku.<serial>.dev_password.
-static std::mutex s_pw_mutex;
-
+// Passwords live in the secrets folder, kind "roku", by serial number.
 std::string RokuDriver::savedPassword(const std::string &serial)
 {
-    if (serial.empty()) return "";
-    std::lock_guard<std::mutex> l(s_pw_mutex);
-    const psram_json &root = mlConfig.data();
-    if (!root.is_object() || !root.contains("cast")) return "";
-    const psram_json &cast = root.at("cast");
-    if (!cast.is_object() || !cast.contains("roku")) return "";
-    const psram_json &roku = cast.at("roku");
-    if (!roku.is_object() || !roku.contains(serial)) return "";
-    return json_str(roku.at(serial), "dev_password");
+    std::string password;
+    if (serial.empty() || secrets().get("roku", serial, password) != SecretRead::Ok) return "";
+    return password;
 }
 
 void RokuDriver::savePassword(const std::string &serial, const std::string &password)
 {
     if (serial.empty()) return;
-    std::lock_guard<std::mutex> l(s_pw_mutex);
-    auto &roku = json_object_at(json_object_at(mlConfig.data(), "cast"), "roku");
     if (password.empty())
-    {
-        if (!roku.contains(serial)) return;
-        roku.erase(serial);
-    }
+        secrets().remove("roku", serial);
     else
-    {
-        auto &node = json_object_at(roku, serial.c_str());
-        if (json_str(node, "dev_password") == password) return;
-        node["dev_password"] = password;
-    }
-    mlConfig.save();
+        secrets().set("roku", serial, password);
 }
 
 CastResult RokuDriver::setPlaying(bool want)

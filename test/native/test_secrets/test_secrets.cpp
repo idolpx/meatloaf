@@ -422,6 +422,7 @@ static void test_failed_move_keeps_the_file(void)
 }
 
 void run_wifi_secrets_tests(void); // test_wifi_secrets.cpp
+void run_config_secrets_tests(void); // test_config_secrets.cpp
 
 int main(int, char **)
 {
@@ -452,5 +453,6 @@ int main(int, char **)
     RUN_TEST(test_nothing_to_move);
     RUN_TEST(test_failed_move_keeps_the_file);
     run_wifi_secrets_tests();
+    run_config_secrets_tests();
     return UNITY_END();
 }
