@@ -72,33 +72,6 @@ void fnConfig::store_general_status_wait_enabled(bool status_wait_enabled)
     _dirty = true;
 }
 
-void fnConfig::store_general_encrypt_passphrase(bool encrypt_passphrase)
-{
-    if (_general.encrypt_passphrase == encrypt_passphrase)
-        return;
-
-    // It changed, so either we were encrypting before and it needs decrypting, or v.v.
-    // Either way, we will simply reverse the buffer, as enc/dec are isomorphic
-    _wifi.passphrase = crypto.crypt(_wifi.passphrase);
-    _general.encrypt_passphrase = encrypt_passphrase;
-
-    // Do the same to any enabled stored wifi configs
-    for (int i = 0; i < MAX_WIFI_STORED; i++)
-    {
-        if (_wifi_stored[i].enabled) {
-            _wifi_stored[i].passphrase = crypto.crypt(_wifi_stored[i].passphrase);
-        }
-    }
-
-    _dirty = true;
-
-}
-
-bool fnConfig::get_general_encrypt_passphrase()
-{
-    return _general.encrypt_passphrase;
-}
-
 void fnConfig::store_general_boot_mode(uint8_t boot_mode)
 {
     if (_general.boot_mode == boot_mode)

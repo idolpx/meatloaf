@@ -2,8 +2,10 @@
 #define _FN_CONFIG_H
 
 #include <string>
+#include <vector>
 
 #include "printer.h"
+#include "wifi_secrets.h"
 #include "../encrypt/crypt.h"
 
 #include "../../include/global_defines.h"
@@ -134,8 +136,6 @@ public:
     void store_general_fnconfig_spifs(bool fnconfig_spifs);
     bool get_general_status_wait_enabled() { return _general.status_wait_enabled; }
     void store_general_status_wait_enabled(bool status_wait_enabled);
-    void store_general_encrypt_passphrase(bool encrypt_passphrase);
-    bool get_general_encrypt_passphrase();
 
     const char * get_network_sntpserver() { return _network.sntpserver; };
 
@@ -162,16 +162,7 @@ public:
     // WIFI
     bool have_wifi_info() { return _wifi.ssid.empty() == false; };
     std::string get_wifi_ssid() { return _wifi.ssid; };
-    std::string get_wifi_passphrase() {
-        if (_general.encrypt_passphrase) {
-            // crypt is an isomorphic operation, calling it when passphrase is encrypted will decrypt it.
-            std::string cleartext = crypto.crypt(_wifi.passphrase);
-            // Debug_printf("Decrypting passphrase >%s< for ssid >%s< with key >%s<, cleartext: >%s<\r\n", _wifi.passphrase.c_str(), _wifi.ssid.c_str(), crypto.getkey().c_str(), cleartext.c_str());
-            return cleartext;
-        } else {
-            return _wifi.passphrase;
-        }
-    }
+    std::string get_wifi_passphrase() { return _wifi.passphrase; }
     void store_wifi_ssid(const char *ssid_octets, int num_octets);
     void store_wifi_passphrase(const char *passphrase_octets, int num_octets);
     void reset_wifi() { _wifi.ssid.clear(); _wifi.passphrase.clear(); };
@@ -314,9 +305,16 @@ public:
 private:
     bool _dirty = false;
 
+    // The secrets store was not read, so an empty Wi-Fi password may only be unknown
+    bool _wifi_keep_unknown = true;
+    // config.ini on flash may hold a Wi-Fi password while it isn't being saved to
+    bool _wifi_clean_flash = false;
+
     int _read_line(std::stringstream &ss, std::string &line, char abort_if_starts_with = '\0');
 
     void _read_section_general(std::stringstream &ss);
+    void _copy_sd_to_flash(const std::string &sd_config);
+    std::vector<WifiSecret> _wifi_secrets();
     void _read_section_wifi(std::stringstream &ss);
     void _read_section_wifi_stored(std::stringstream &ss, int index);
     void _read_section_bt(std::stringstream &ss);

@@ -1,6 +1,5 @@
 #include "fnConfig.h"
 #include "fnWiFi.h"
-#include "crypt.h"
 #include "string_utils.h"
 #include <cstring>
 #include "../../include/debug.h"
@@ -29,9 +28,6 @@ void fnConfig::store_wifi_passphrase(const char *passphrase_octets, int num_octe
     // Whole-string compare, as for the SSID: a new passphrase that was the
     // start of the old one was not saved.
     std::string passphrase(passphrase_octets, strnlen(passphrase_octets, num_octets));
-    if (_general.encrypt_passphrase) {
-        passphrase = crypto.crypt(passphrase);
-    }
     if (_wifi.passphrase == passphrase)
         return;
 
@@ -44,6 +40,16 @@ void fnConfig::store_wifi_enabled(bool status)
 {
     _wifi.enabled = status;
     _dirty = true;
+}
+
+// The current network first, then the stored ones in use.
+std::vector<WifiSecret> fnConfig::_wifi_secrets()
+{
+    std::vector<WifiSecret> nets = {{_wifi.ssid, &_wifi.passphrase}};
+    for (auto &net : _wifi_stored)
+        if (net.enabled)
+            nets.push_back({net.ssid, &net.passphrase});
+    return nets;
 }
 
 void fnConfig::_read_section_wifi(std::stringstream &ss)
@@ -123,7 +129,6 @@ void fnConfig::store_wifi_stored_ssid(int index, const std::string &ssid)
 
 void fnConfig::store_wifi_stored_passphrase(int index, const std::string &passphrase)
 {
-    // TODO: check if encryption is an issue here. Should be coming from previous "current" config, which will already be encrypted if enabled.
     _wifi_stored[index].passphrase = passphrase;
     _dirty = true;
 }

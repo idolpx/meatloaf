@@ -208,7 +208,32 @@ New behavior: copy from SD first if available, then read FLASH.
 
     _dirty = false;
 
+    // Passwords are clear text from here on. Only the current network's was ever encrypted.
+    bool was_encrypted = _general.encrypt_passphrase;
+    if (was_encrypted)
+    {
+        _wifi.passphrase = crypto.crypt(_wifi.passphrase);
+        _general.encrypt_passphrase = false;
+    }
+    std::vector<WifiSecret> nets = _wifi_secrets();
+    WifiTake take = wifiSecretsTake(secrets(), nets);
+    _wifi_keep_unknown = take == WifiTake::Failed;
+    _wifi_clean_flash = take != WifiTake::Unchanged;
+
 #ifdef ESP_PLATFORM
+    _copy_sd_to_flash(ss.str());
+#endif
+
+    if (take == WifiTake::Moved || was_encrypted)
+    {
+        _dirty = true;
+        save();
+    }
+}
+
+#ifdef ESP_PLATFORM
+void fnConfig::_copy_sd_to_flash(const std::string &sd_config)
+{
     if (fnConfig::get_general_fnconfig_spifs() == true) // Only if flash is enabled
     {
         if (true == fsFlash.exists(CONFIG_FILENAME))
@@ -235,7 +260,7 @@ New behavior: copy from SD first if available, then read FLASH.
             std::stringstream ss_ffs;
             ss_ffs << inibuffer;
             free(inibuffer);
-            if (ss.str() != ss_ffs.str()) {
+            if (sd_config != ss_ffs.str()) {
                 Debug_println("Copying SD config file to FLASH");
                 if (0 == fnSystem.copy_file(&fnSDFAT, CONFIG_FILENAME, &fsFlash, CONFIG_FILENAME))
                 {
@@ -255,5 +280,5 @@ New behavior: copy from SD first if available, then read FLASH.
             } 
         }
     }
-#endif // ESP_PLATFORM
 }
+#endif // ESP_PLATFORM

@@ -26,6 +26,9 @@ void fnConfig::save()
         return;
     }
 
+    // Passwords go to the secrets store. config.ini holds them only when that fails.
+    bool stored = wifiSecretsPut(secrets(), _wifi_secrets(), _wifi_keep_unknown);
+
     // We're going to write a stringstream so that we have only one write to file at the end
     std::stringstream ss;
 
@@ -45,7 +48,7 @@ void fnConfig::save()
     ss << "fnconfig_on_spifs=" << _general.fnconfig_spifs << LINETERM;
     ss << "status_wait_enabled=" << _general.status_wait_enabled << LINETERM;
     ss << "printer_enabled=" << _general.printer_enabled << LINETERM;
-    ss << "encrypt_passphrase=" << _general.encrypt_passphrase << LINETERM;
+    ss << "encrypt_passphrase=0" LINETERM;
 
     // ss << LINETERM;
 
@@ -53,7 +56,7 @@ void fnConfig::save()
     ss << LINETERM << "[WiFi]" LINETERM;
     ss << "enabled=" << _wifi.enabled << LINETERM;
     ss << "SSID=" << _wifi.ssid << LINETERM;
-    ss << "passphrase=" << _wifi.passphrase << LINETERM;
+    ss << "passphrase=" << (stored ? "" : _wifi.passphrase) << LINETERM;
 
     // WIFI STORED
     for (i = 0; i < MAX_WIFI_STORED; i++)
@@ -62,10 +65,8 @@ void fnConfig::save()
         {
             ss << LINETERM << "[WiFiStored" << (i + 1) << "]" LINETERM;
             ss << "SSID=" << _wifi_stored[i].ssid << LINETERM;
-            ss << "passphrase=" << _wifi_stored[i].passphrase << LINETERM;
+            ss << "passphrase=" << (stored ? "" : _wifi_stored[i].passphrase) << LINETERM;
         }
-        else
-            break;
     }
 
     // BLUETOOTH
@@ -208,9 +209,28 @@ void fnConfig::save()
 #endif
 #endif
 
+    std::string result = ss.str();
+
 #ifdef ESP_PLATFORM
     // Write the results out
     FILE *fout = NULL;
+
+    // The copy on flash isn't in use, but may still hold a password. It goes
+    // first: if this is cut short, the one on SD makes the next boot do it again.
+    if (stored && _wifi_clean_flash && !get_general_fnconfig_spifs() && fsFlash.exists(CONFIG_FILENAME))
+    {
+        fout = fsFlash.file_open(CONFIG_FILENAME, "w");
+        bool ok = fout && fwrite(result.c_str(), 1, result.length(), fout) == result.length();
+        if (fout && fclose(fout) != 0)
+            ok = false;
+        if (!ok)
+        {
+            Debug_println("Failed to take the passwords out of the config on FLASH");
+            return;
+        }
+        _wifi_clean_flash = false;
+    }
+
     if (fnConfig::get_general_fnconfig_spifs() == true) //only if spiffs is enabled
     {
         Debug_println("FLASH Config Storage: Enabled. Saving config to FLASH");
@@ -239,7 +259,6 @@ void fnConfig::save()
         return;
     }
 #endif
-    std::string result = ss.str();
     size_t z = fwrite(result.c_str(), 1, result.length(), fout);
     (void)z; // Get around unused var
     Debug_printf("fnConfig::save wrote %u bytes\r\n", (unsigned)z);

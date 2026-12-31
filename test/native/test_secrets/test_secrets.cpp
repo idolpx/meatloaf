@@ -307,6 +307,8 @@ static void test_failed_move_keeps_the_file(void)
     sysCheck("adbkey", "key");
 }
 
+void run_wifi_secrets_tests(void); // test_wifi_secrets.cpp
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -328,5 +330,6 @@ int main(int, char **)
     RUN_TEST(test_move_resumes);
     RUN_TEST(test_nothing_to_move);
     RUN_TEST(test_failed_move_keeps_the_file);
+    run_wifi_secrets_tests();
     return UNITY_END();
 }
