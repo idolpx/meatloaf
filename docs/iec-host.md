@@ -715,6 +715,7 @@ a failed transfer.
 | `iec atn [ms]` | hold ATN and read the lines |
 | `iec state [reset]` | host stage, line levels, timeouts, the code region |
 | `iec region [count]` | copy the shared code region `count` times (default 10000) and check each copy |
+| `iec region file {folder} [rounds]` | write each code image to a file in `{folder}` (`/sd` or a folder on flash), load every one from its file `rounds` times (default 10), check and time each load, and delete the files |
 | `iec send {text\|0xXX}` | send bytes to the computer as SRQ pulses (§8, "Progress over SRQ") |
 | `iec progress [on\|off]` | whether dump/write/copy send their progress over SRQ |
 | `iec reset` | pulse RESET when wired; on this board (input only) free a held bus |

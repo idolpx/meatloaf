@@ -302,6 +302,11 @@ public:
     // the copies that differ. Returns false when the bus stayed busy.
     bool regionTest(uint32_t count, uint32_t &bad);
 
+    // Load one image into the shared region from a file, compare it with the copy in
+    // the firmware, and go back to standard. us is the time from open to usable code.
+    // Returns what went wrong, or nullptr.
+    const char *regionFileTest(IECImage image, const char *path, uint32_t &us);
+
     // Why the last host-mode operation failed, and the line levels (bit 0 =
     // ATN low, bit 1 = CLK low, bit 2 = DATA low) read at that moment.
     // Both come from IECBusHandler, which records them where the byte

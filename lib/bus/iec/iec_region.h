@@ -44,6 +44,14 @@ class IECRegion
   bool verify(IECImage image) const;  // the region holds exactly this image
   static bool swaps();                // false in a build without the overlay
 
+  // The same load from a file on flash or SD (iec_region_file.cpp). The file passes
+  // through IEC_IMAGE_FILE_BYTES on the caller's stack, which must be internal RAM,
+  // and is checked there: a bad file leaves the region alone. Returns what is wrong,
+  // or nullptr. A file is only good for the firmware that saved it, because the code
+  // calls resident functions by address.
+  const char *loadFile(IECImage image, const char *path);
+  static const char *saveFile(IECImage image, const char *path);
+
   const IECRegionStats &stats() const { return m_stats; }
   void resetStats() { m_stats = {}; }
 
@@ -52,6 +60,12 @@ class IECRegion
   volatile IECImage m_current = IECImage::None;
   IECRegionStats m_stats;
 };
+
+struct IECImageFileHeader
+{
+  uint32_t magic, address, words, crc;   // address: where the code is linked to run
+};
+constexpr uint32_t IEC_IMAGE_FILE_BYTES = sizeof(IECImageFileHeader) + IEC_IMAGE_MAX_WORDS * 4;
 
 // Make the region writable, if this build has one, and set up memory protection.
 // The ESP32 needs nothing; see iec_region_s3.cpp.
