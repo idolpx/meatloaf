@@ -30,7 +30,8 @@ static const char *AI_USAGE =
     "Usage: ai\r\n"
     "       ai key <name> [key]\r\n"
     "       ai set <name> url|model|system <text>\r\n"
-    "       ai default <name>\r\n";
+    "       ai default <name>\r\n"
+    "A name can hold letters, digits, - and _.\r\n";
 
 static int aiList()
 {

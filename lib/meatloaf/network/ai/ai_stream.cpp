@@ -148,6 +148,8 @@ void AIMStream::drop()
     {
         _t->stop();
         _chat.add(_question, _answer);
+        _code = 0;
+        _result = "ok";
     }
     _state = State::Idle;
     _events = AIEvents();

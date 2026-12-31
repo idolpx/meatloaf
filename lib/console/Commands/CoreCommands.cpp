@@ -94,11 +94,11 @@ static int run_script(const char *path)
     while (fgets(line, sizeof(line), f))
     {
         line_num++;
-        // Too long for one command: drop the rest, or it would run as the next one.
+        // Too long for one command: run neither the start of the line nor the rest of it.
         bool cut = false;
         if (strlen(line) == sizeof(line) - 1 && line[sizeof(line) - 2] != '\n')
             for (int c = fgetc(f); c != EOF && c != '\n'; c = fgetc(f))
-                cut = true;
+                cut = cut || c != '\r'; // of a CRLF
         std::string cmd = line;
         mstr::trim(cmd);
         if (cmd.empty() || cmd[0] == '#')
@@ -106,15 +106,15 @@ static int run_script(const char *path)
 
 #if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
         Serial.printf("%s\r\n", aiHideKey(cmd).c_str());
-        if (cut && aiIsKeyLine(cmd)) // never save part of a key
+#else
+        Serial.printf("%s\r\n", cmd.c_str());
+#endif
+        if (cut)
         {
             Serial.printf("Line %d: too long, not run\r\n", line_num);
             overall_ret = EXIT_FAILURE;
             continue;
         }
-#else
-        Serial.printf("%s\r\n", cmd.c_str());
-#endif
 
         int ret = 0;
         esp_err_t err = esp_console_run(cmd.c_str(), &ret);

@@ -149,7 +149,7 @@ int AIMSession::request(const std::string &body, const std::string &key, uint32_
         esp_http_client_set_header(_http, "Authorization", ("Bearer " + key).c_str());
 
     // Not esp_http_client_perform(): that one follows redirects and answers 401 challenges.
-    int status = left() ? NO_CONNECTION : TOO_LATE;
+    int status = NO_CONNECTION;
     esp_http_client_set_timeout_ms(_http, std::min(left(), CONNECT_MS));
     if (left() && esp_http_client_open(_http, body.size()) == ESP_OK)
     {
@@ -164,6 +164,8 @@ int AIMSession::request(const std::string &body, const std::string &key, uint32_
                 status = TOO_LATE;
         }
     }
+    if (!left())
+        status = TOO_LATE;
     drop();
     return status;
 }

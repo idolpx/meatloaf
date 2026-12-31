@@ -35,7 +35,7 @@ one:
        ai set ollama model qwen2.5:0.5b
        ai default ollama
 
-No key is needed. The name `ollama` is your choice. It can hold letters, digits, `-`, `_` and `.`.
+No key is needed. The name `ollama` is your choice. It can hold letters, digits, `-` and `_`.
 
 Other servers work the same way. The url is always the complete address, up to and including
 `/chat/completions`. The model name is the one the server uses.
@@ -55,7 +55,13 @@ Other servers work the same way. The url is always the complete address, up to a
 The built-in instructions are: "Answer in plain text without Markdown. Be brief, the reader has a
 40 column screen."
 
-The providers are kept in `config.json`, without the keys.
+The providers are kept in `config.json`, without the keys. To remove one, delete its key with
+`ai key <name>`, take its entry out of `config.json`, and type `config load`.
+
+A channel that is already open keeps its settings. Changes apply at the next `OPEN`. A new key
+applies to the next question.
+
+A console line can hold 255 characters. A longer one is not run, and the console says so.
 
 ## Your key
 
@@ -107,7 +113,7 @@ These are for Meatloaf and are not sent to the server. Read the reply like an an
 | Line | What it does | Reply |
 |---|---|---|
 | `/new` | Forgets the conversation. | `ok` |
-| `/model <name>` | Uses another model on this channel. | `ok` |
+| `/model <name>` | Uses another model on this channel. | `ok`, or `?model name missing` without a name |
 | `/system <text>` | Uses other instructions on this channel. Without a text the provider's come back. | `ok` |
 | `/status` | Tells how the last question went. | `0,"ok"` |
 
@@ -144,8 +150,8 @@ An answer can also start with `?` by itself. A program that must be sure asks fo
 | 200 | The server reported an error inside its answer. |
 | other | The HTTP status of the server, for example 401. |
 
-The commands with `/` do not change the status. After a question that gave no text at all, the
-conversation is as it was before.
+The commands with `/` do not change the status. An answer that you interrupt counts as 0. After a
+question that gave no text at all, the conversation is as it was before.
 
 ## Waiting
 

@@ -136,7 +136,8 @@ static void test_name_from_url(void)
 
 static void test_valid_name(void)
 {
-    TEST_ASSERT_TRUE(aiValidName("my-llm_2.0"));
+    TEST_ASSERT_TRUE(aiValidName("my-llm_2"));
+    TEST_ASSERT_FALSE(aiValidName("x.d64"));
     TEST_ASSERT_FALSE(aiValidName(""));
     TEST_ASSERT_FALSE(aiValidName("a/b"));
     TEST_ASSERT_FALSE(aiValidName("a b"));

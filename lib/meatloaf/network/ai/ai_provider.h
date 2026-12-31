@@ -35,7 +35,8 @@ bool aiFindProvider(const psram_json &root, const std::string &name, AIProvider 
 std::vector<std::string> aiProviderNames(const psram_json &root); // openai always included
 std::string aiOrigin(const std::string &url);      // "https://api.openai.com"; "" when not usable
 std::string aiNameFromUrl(const std::string &url); // "AI://Ollama/" -> "ollama"
-bool aiValidName(const std::string &name);         // usable in ai://<name>
+// Usable in ai://<name>. No dot: ai://x.d64 would be taken for a disk image.
+bool aiValidName(const std::string &name);
 
 // Text that mlConfig can save: it aborts on anything that is not UTF-8.
 bool aiValidText(const std::string &text);

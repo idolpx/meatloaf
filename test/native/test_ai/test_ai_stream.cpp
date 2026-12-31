@@ -325,6 +325,18 @@ static void test_too_long_interrupts(void)
     CHECK("system:sys|user:q|assistant:one\r|user:q2|", c.sent());
 }
 
+// It went well as far as it was read, whatever the question before it did.
+static void test_status_of_an_interrupted_question(void)
+{
+    Chat c;
+    c.t->replies = {json(401, "{}"), events({say("one "), say("never")})};
+    c.answerTo("q");
+    CHECK("401,\"key refused\"", c.answerTo("/status"));
+    c.ask("q2");
+    CHECK("one ", c.fill());
+    CHECK("0,\"ok\"", c.answerTo("/status"));
+}
+
 static void test_second_question_replaces_first(void)
 {
     Chat c;
@@ -508,6 +520,7 @@ void runStreamTests(void)
     RUN_TEST(test_lost_midway);
     RUN_TEST(test_new_question_interrupts);
     RUN_TEST(test_too_long_interrupts);
+    RUN_TEST(test_status_of_an_interrupted_question);
     RUN_TEST(test_second_question_replaces_first);
     RUN_TEST(test_commands);
     RUN_TEST(test_command_interrupts);

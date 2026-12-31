@@ -514,7 +514,7 @@ namespace ESP32Console
             fflush(stdout);
         }
 
-        // Too long: drop the rest, or it would run as the next command.
+        // Too long: run neither the start of the line nor the rest of it.
         if (out.length() + 1 >= max_cmdline_len_)
         {
             bool cut = false;
@@ -523,15 +523,13 @@ namespace ESP32Console
             {
                 if (read(fd, &c, 1) != 1)
                     return false;
-                cut = cut || (unsigned char)c >= 0x20;
+                cut = cut || c != '\n';
             } while (c != '\n');
-#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
-            if (cut && aiIsKeyLine(out)) // never save part of a key
+            if (cut)
             {
                 fputs("\nLine too long, not run.", stdout);
                 out.clear();
             }
-#endif
         }
 
         // One '\n': the console's TX line-ending translation expands it to CRLF.
@@ -789,6 +787,13 @@ namespace ESP32Console
 
     esp_err_t Console::runCommand(const char *line, int *ret, Origin origin)
     {
+        // esp_console_run() would cut the line and run what is left of it.
+        if (strlen(line) >= max_cmdline_len_)
+        {
+            ::printf("Line too long, not run.\r\n");
+            return ESP_ERR_INVALID_ARG;
+        }
+
         // Create the executor, or grow it, for what this command is about to
         // touch. Most commands need only EXEC_STACK_SMALL; a deep allocation
         // that fails leaves the small executor running, so the console stays
@@ -1189,15 +1194,6 @@ namespace ESP32Console
             lprint("\n");
 
             std::string interpolated_line = interpolateLine(command_str.c_str());
-
-#if !defined(DISABLE_AI) && !defined(MIN_CONFIG) // MEATLOAF-GATE
-            // esp_console_run() would cut the line: never save part of a key.
-            if (interpolated_line.size() >= max_cmdline_len_ && aiIsKeyLine(interpolated_line))
-            {
-                lprint("Line too long, not run.\n");
-                interpolated_line.clear(); // an empty command does nothing
-            }
-#endif
 
             // Acquire/release around the command so WS-submitted commands
             // (no console session holding the executor) still get the 16 KB

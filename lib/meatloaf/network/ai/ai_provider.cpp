@@ -153,7 +153,7 @@ std::string aiNameFromUrl(const std::string &url)
 bool aiValidName(const std::string &name)
 {
     for (char c : name)
-        if (!isalnum((unsigned char)c) && c != '-' && c != '_' && c != '.')
+        if (!isalnum((unsigned char)c) && c != '-' && c != '_')
             return false;
     return !name.empty();
 }

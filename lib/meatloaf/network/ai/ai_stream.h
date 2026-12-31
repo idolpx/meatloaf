@@ -37,11 +37,13 @@ public:
     enum class Rx { Data, Timeout, End, Lost };
     static constexpr int NO_CONNECTION = 0, TOO_LATE = -1, NO_KEY = -2;
     virtual ~AITransport() = default;
-    // HTTP status, or one of the above, and then nothing is left running.
+    // HTTP status, or one of the above. Keeps to timeout_ms itself. When it returns 0 or less,
+    // nothing is left running, and stop() is not called.
     virtual int start(const std::string &body, uint32_t timeout_ms) = 0;
     virtual bool eventStream() = 0;                                // reply is text/event-stream
+    // Waits inside the call, up to timeout_ms, for the first bytes: the caller does not pause.
     virtual Rx read(std::string &bytes, uint32_t timeout_ms) = 0;
-    virtual void stop() = 0;       // give up the running answer
+    virtual void stop() = 0;       // give up the running answer; also called after Lost
     virtual void close() = 0;      // disconnect, release the broker hold
     virtual uint32_t nowMs() = 0;
 };
