@@ -125,6 +125,9 @@ uint8_t writeErrorStatus(int error);
 // A command as a log may show it. DOS commands have at most three characters
 // before the first ':' or ','. After a longer word ("SETSSID:", "WIFI:",
 // "auth:", or one of them mistyped) there may be a password: only the word is kept.
+// The raw SSID packet (SSID, NULs, password) gets here too, so nothing is shown
+// from the first NUL on, nor past 32 bytes, the longest SSID, which no NUL ends.
+// M-R, M-W and M-E show their address and count whatever the bytes.
 std::string commandForLog(const std::string& command);
 
 #endif

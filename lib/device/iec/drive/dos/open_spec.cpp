@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include "open_spec.h"
@@ -428,8 +429,13 @@ uint8_t writeErrorStatus(int error)
 
 std::string commandForLog(const std::string& command)
 {
-    size_t end = command.find_first_of(":,");
-    if ( end == std::string::npos || end <= 3 )
+    bool memory = command.size() > 3 && command[0] == 'M' && command[1] == '-' &&
+                  (command[2] == 'R' || command[2] == 'W' || command[2] == 'E');
+    std::string shown = command.substr(0, memory ? 6 : std::min<size_t>(command.find('\0'), 32));
+    size_t end = memory ? std::string::npos : shown.find_first_of(":,");
+    if ( end != std::string::npos && end > 3 )
+        return shown.substr(0, end + 1) + "...";
+    if ( shown.size() == command.size() )
         return command;
-    return command.substr(0, end + 1) + "...";
+    return shown + "... (" + std::to_string(command.size()) + " bytes)";
 }
