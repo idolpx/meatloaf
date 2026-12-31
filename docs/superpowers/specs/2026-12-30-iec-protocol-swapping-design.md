@@ -461,9 +461,37 @@ file.
 - **A protocol file** holds a header (a magic number, the interface version, the chip, sizes and a
   checksum), the code, its data, and the detection rows (upload CRCs and `M-E` addresses) that choose
   it. It is a separate small build, from a template in the repository.
-- **Loading.** Files in `/.sys/protocols/` on flash and `/sd/.sys/protocols/` are read into PSRAM at
-  boot and on `iec protocol load`. Reading a file at detection would be too slow. On detection the
-  image is copied from PSRAM into the region like any other. Boards without PSRAM do not load files.
+- **Loading.** Files are in `/.sys/protocols/` on flash and `/sd/.sys/protocols/`. No code goes through
+  PSRAM. **[decided, 2026-12-31: "We can block indefinitely between bytes while the host is waiting."]**
+  This replaces an earlier version of this section, which read all files into PSRAM at boot. At boot
+  and on `iec protocol load` only the headers and detection rows are read. When a row matches, the
+  file is read through a buffer of about 4 KB in internal RAM, on the bus task's stack, checked there,
+  and copied into the region. A file that is missing or damaged leaves the region alone, and the
+  loader is treated as unknown. So boards without PSRAM can load files too.
+- **When it is read.** Only while the computer waits: Meatloaf pulls the line that means "busy" in that
+  protocol before it opens the file. It never reads with interrupts off, because flash and SD
+  drivers need them. "Between bytes" is not every gap. Under ATN the computer gives up after about
+  1 ms, so nothing is read there, and that is also why standard serial, JiffyDOS and host mode stay in
+  the firmware's own flash table. These already set a busy line before they load their image: AR6,
+  BKSLoad, Booze, the older FC3 freezer, FC3 save, Hypra-Load, NEC IFFL, Nostalgia, Snapload,
+  Spindle 3 and Ultraboot. The others do not, or not in every case, so each needs its busy state
+  looked up before it can come from a file.
+- **Measured (2026-12-31, fujiloaf-rev0, `iec region file`).** 4,623 loads from files, 0 bad. Time from
+  opening the file to usable code, for images of up to 4 KB:
+
+  | From | Loads | Best | Average | Worst |
+  |---|---|---|---|---|
+  | firmware image (as now) | 10,000 | | | 0.213 ms |
+  | `/sd`, idle | 1,150 | 9.7 ms | 11.0 ms | 14.1 ms |
+  | `/.sys` (flash), idle | 1,150 | 17.1 ms | 22.9 ms | 28.7 ms |
+  | `/sd` during uploads to it | 1,150 | 12.0 ms | 45.6 ms | 89.9 ms |
+  | `/.sys` during uploads to `/sd` | 1,150 | 18.0 ms | 25.4 ms | 31.7 ms |
+
+  The code goes only through 4,112 bytes of internal stack. On a board with PSRAM the file system
+  still puts its own buffers there, as for every file (2.4 to 3.6 KB of heap more in use while idle,
+  counted over all tasks). An emulated original ESP32 without PSRAM loaded all of its images from
+  SD, 120 loads and 0 bad, so PSRAM is not needed. Not tested: whether a computer waits this long
+  in each protocol, and the first read from a card that has been idle.
 - **One file per chip.** The two chips have different addresses and instructions, so a protocol is
   built once for each, and the header's chip field makes the wrong one be refused.
 - **Its data** goes in the reserved data block. The file is linked for the two fixed addresses, and its
