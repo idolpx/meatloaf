@@ -57,10 +57,18 @@ static std::string resolvedPath(const std::string &path, bool url)
     return out.empty() ? "/" : out;
 }
 
+// p is entry, or lies below it.
+static bool isAtOrBelow(const std::string &p, const char *entry)
+{
+    return p == entry || p.compare(0, strlen(entry) + 1, std::string(entry) + "/") == 0;
+}
+
 static bool isKeyPath(const std::string &p)
 {
+    if (isAtOrBelow(p, SECRETS_DIR))
+        return true;
     for (const char *key : PRIVATE_KEY_FILES)
-        if (p == key || p.compare(0, strlen(key) + 1, std::string(key) + "/") == 0)
+        if (isAtOrBelow(p, key))
             return true;
     return p.compare(0, 6, "/.sys/") == 0 && p.find('/', 6) == std::string::npos &&
            p.find('*', 6) != std::string::npos;
@@ -86,9 +94,13 @@ bool folderHoldsPrivateKey(const std::string &path)
 {
     struct stat st;
     if (isPrivateKeyFolder(path))
+    {
+        if (stat(SECRETS_DIR, &st) == 0)
+            return true;
         for (const char *key : PRIVATE_KEY_FILES)
             if (stat(key, &st) == 0)
                 return true;
+    }
     return false;
 }
 
@@ -100,9 +112,14 @@ bool folderMovePlantsPrivateKey(const std::string &from, const std::string &to)
         std::string dest = resolvedPath(to, url);
         if (dest != "/")
             dest += '/';
+        auto plants = [&](const char *entry) {
+            return strncmp(entry, dest.c_str(), dest.size()) == 0 &&
+                   stat((from + "/" + (entry + dest.size())).c_str(), &st) == 0;
+        };
+        if (plants(SECRETS_DIR))
+            return true;
         for (const char *key : PRIVATE_KEY_FILES)
-            if (strncmp(key, dest.c_str(), dest.size()) == 0 &&
-                stat((from + "/" + (key + dest.size())).c_str(), &st) == 0)
+            if (plants(key))
                 return true;
     }
     return false;
