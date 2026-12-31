@@ -464,16 +464,18 @@ std::string PeoplesUrlParser::fragmentValue(const std::string& key, bool caseIns
 
 
 void PeoplesUrlParser::dump() {
-    // Never print the password
-    auto hide = [this](std::string u) {
-        size_t pos = password.empty() ? std::string::npos : u.find(':' + password + '@');
-        return pos == std::string::npos ? u : u.replace(pos + 1, password.size(), "...");
+    // Never print the password. In csip://user:password/ it is the port.
+    const bool csip = mstr::equals(scheme, "csip", false);
+    const std::string secret = csip ? port : password;
+    auto hide = [&](std::string u) {
+        size_t pos = secret.empty() ? std::string::npos : u.find(csip ? ':' + secret : ':' + secret + '@');
+        return pos == std::string::npos ? u : u.replace(pos + 1, secret.size(), "...");
     };
     printf("mRawUrl: %s\r\n", hide(mRawUrl).c_str());
     printf("url:     %s\r\n", hide(url).c_str());
     printf("scheme: %s\r\n", scheme.c_str());
     printf("user pass: %s:(%u bytes)\r\n", user.c_str(), (unsigned)password.size());
-    printf("host port: %s:%s\r\n", host.c_str(), port.c_str());
+    printf("host port: %s:%s\r\n", host.c_str(), csip ? "..." : port.c_str());
     printf("path: %s\r\n", path.c_str());
     printf("pathToFile: %s\r\n", pathToFile().c_str());
     printf("name: %s\r\n", name.c_str());

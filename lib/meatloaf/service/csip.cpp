@@ -143,8 +143,9 @@ bool CSIPMSession::sendCommand(const std::string& command) {
     std::string c = mstr::toPETSCII2(command);
     // 13 (CR) sends the command
     if(establish()) {
-        // "user <name>, <password>"
-        Debug_printv("command[%s]", mstr::startsWith(command, "user ") ? "user ..." : c.c_str());
+        // "user <name>, <password>" and "login <name>, <password>"
+        bool login = mstr::startsWith(command, "user ") || mstr::startsWith(command, "login ");
+        Debug_printv("command[%s]", login ? "login ..." : c.c_str());
         (*this) << (c+'\r');
         (*this).flush();
         (*this).sync();
