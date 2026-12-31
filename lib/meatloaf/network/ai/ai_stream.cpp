@@ -198,7 +198,7 @@ void AIMStream::ask()
     if (_http <= 0)
     {
         int code = _http == AITransport::NO_CONNECTION ? NO_CONNECTION
-                 : _http == AITransport::TIMED_OUT     ? TIMED_OUT
+                 : _http == AITransport::TOO_LATE      ? TIMED_OUT
                                                        : REFUSED;
         return end(code, aiErrorText(_http, "", _provider));
     }

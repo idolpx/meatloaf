@@ -174,6 +174,9 @@
 #ifndef DISABLE_WS   // MEATLOAF-GATE
 #include "network/ws.h"
 #endif // !DISABLE_WS
+#ifndef DISABLE_AI   // MEATLOAF-GATE
+#include "network/ai.h"
+#endif // !DISABLE_AI
 #endif
 #endif // !MEATLOAF_FS
 
@@ -521,6 +524,9 @@ ISCSIMFileSystem iscsiFS;
 #ifndef DISABLE_WS   // MEATLOAF-GATE
 WSMFileSystem wsFS;
 #endif // !DISABLE_WS
+#ifndef DISABLE_AI   // MEATLOAF-GATE
+AIMFileSystem aiFS;
+#endif // !DISABLE_AI
 #endif
 #endif // !MEATLOAF_FS
 
@@ -642,6 +648,9 @@ std::vector<MFileSystem*> MFSOwner::availableFS {
 #endif
 #ifndef DISABLE_WS   // MEATLOAF-GATE
     &wsFS,
+#endif
+#ifndef DISABLE_AI   // MEATLOAF-GATE
+    &aiFS,
 #endif
     //&ipfsFS,
 #endif

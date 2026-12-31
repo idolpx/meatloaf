@@ -35,7 +35,7 @@
 class AITransport {
 public:
     enum class Rx { Data, Timeout, End, Lost };
-    static constexpr int NO_CONNECTION = 0, TIMED_OUT = -1, NO_KEY = -2;
+    static constexpr int NO_CONNECTION = 0, TOO_LATE = -1, NO_KEY = -2;
     virtual ~AITransport() = default;
     // HTTP status, or one of the above, and then nothing is left running.
     virtual int start(const std::string &body, uint32_t timeout_ms) = 0;

@@ -258,7 +258,7 @@ static void test_errors(void)
 {
     const struct { Reply reply; const char *text, *status; } cases[] = {
         {{AITransport::NO_CONNECTION, false, {}, 0}, "?cannot connect", "1,\"cannot connect\""},
-        {{AITransport::TIMED_OUT, false, {}, 0}, "?no answer", "2,\"no answer\""},
+        {{AITransport::TOO_LATE, false, {}, 0}, "?no answer", "2,\"no answer\""},
         {{AITransport::NO_KEY, false, {}, 0}, "?no key for openai", "3,\"no key for openai\""},
         {json(401, "{}"), "?key refused", "401,\"key refused\""},
         {json(404, "{\"error\":{\"message\":\"no \\\"x\\\"\"}}"), "?no \"x\"", "404,\"no 'x'\""},
