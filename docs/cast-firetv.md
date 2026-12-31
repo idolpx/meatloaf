@@ -22,13 +22,13 @@ Once you press Allow, play the link again. From then on links just play; the TV 
 ### The key
 
 Meatloaf uses one RSA key for every Fire TV. It is made once, on the first Fire TV command after
-the firmware is installed, and kept on internal flash at `/.sys/adbkey` (not on the SD card, so
-swapping cards does not make every TV ask again). Making it takes a second or two; that first
-command answers:
+the firmware is installed, and kept on internal flash in the [secrets folder](secrets.md), as
+`/.sys/secrets/adbkey` (not on the SD card, so swapping cards does not make every TV ask again).
+Making it takes a second or two; that first command answers:
 
     generating adb key, try again
 
-Delete `/.sys/adbkey` only if you want every TV to ask again.
+Delete `/.sys/secrets/adbkey` (and reboot) only if you want every TV to ask again.
 
 ## Apps
 
