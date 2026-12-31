@@ -1,6 +1,6 @@
 # AI:// chat filesystem and one protected secrets folder
 
-Date: 2026-12-31. Status: for review, nothing built.
+Date: 2026-12-31. Status: approved by Jaime 2026-12-31, all secrets move.
 
 ## Intent
 
@@ -54,13 +54,12 @@ All of it goes to **`/.sys/secrets/` on internal flash**, never the SD card.
 | SSH private keys | `/.sys/ssh/` | `/.sys/secrets/ssh/` |
 | AI keys (new) | none | `/.sys/secrets/ai.json`, by server |
 
-> **To confirm at review.** Jaime asked for "all secrets"; including the Wi-Fi, Roku and SSH secrets
-> is an assumption, not an answer from Jaime.
+> **Confirmed.** Jaime approved moving all secrets, the Wi-Fi, Roku and SSH ones included, on
+> 2026-12-31, knowing the cost below.
 > **The cost: an SD card no longer carries the Wi-Fi password.** Today, moving a card to another
 > board brings its Wi-Fi along. After this change the second board needs the password entered once,
 > or typed into `config.ini` on the card as described below. Going back to older firmware also needs
 > the Wi-Fi password entered again and the TVs paired again.
-> The smaller choice is to move only the Apple TV, Fire TV and AI keys and leave the rest as it is.
 
 ### The rule
 
