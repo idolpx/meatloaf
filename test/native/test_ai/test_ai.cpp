@@ -6,6 +6,8 @@
 
 #include "../../../lib/meatloaf/network/ai/ai_chat.h"
 #include "../../../lib/meatloaf/network/ai/ai_provider.h"
+#include "../../../lib/meatloaf/network/ai/ai_text.h"
+#include "../../../lib/utils/string_utils.h"
 
 #define URL "https://api.openai.com/v1/chat/completions"
 #define MODEL "gpt-5.4-nano"
@@ -318,6 +320,84 @@ static void test_error_text(void)
                              errorText(400, errorBody(std::string(197, 'x') + "\xc3\xa9zz")).c_str());
 }
 
+// feed() and finish() of one answer.
+static std::string petscii(const std::string &utf8)
+{
+    AITextOut out;
+    std::string s = out.feed(utf8);
+    return s + out.finish();
+}
+
+static void checkText(const char *expected, const char *utf8)
+{
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(mstr::toPETSCII2(expected).c_str(), petscii(utf8).c_str(), utf8);
+}
+
+static void test_text(void)
+{
+    checkText("Hello", "Hello");
+    checkText("\"a\"", "\xe2\x80\x9c" "a\xe2\x80\x9d");
+    checkText("\"a\"", "\xe2\x80\x9e" "a\xe2\x80\x9c");
+    checkText("it's 'x'", "it\xe2\x80\x99s \xe2\x80\x98x\xe2\x80\x99");
+    checkText("1-2 - 3", "1\xe2\x80\x93" "2 \xe2\x80\x94 3");
+    checkText("so...", "so\xe2\x80\xa6");
+    checkText("* a", "\xe2\x80\xa2 a");
+    checkText("a b c", "a\xc2\xa0" "b\tc");
+    checkText("caf? ? ?", "caf\xc3\xa9 \xf0\x9f\x98\x80 \xe6\x97\xa5");
+    checkText("ab", "a\xe2\x80\x8d\xef\xb8\x8f\xe2\x80\x8b\xef\xbb\xbf" "b");
+}
+
+static void test_text_line_ends(void)
+{
+    TEST_ASSERT_EQUAL_STRING("\r", petscii("\n").c_str());
+    TEST_ASSERT_EQUAL_STRING("\r", petscii("\r").c_str());
+    TEST_ASSERT_EQUAL_STRING("\r", petscii("\r\n").c_str());
+    TEST_ASSERT_EQUAL_STRING("\r\r", petscii("\n\n").c_str());
+    TEST_ASSERT_EQUAL_STRING("\r\r", petscii("\r\r\n").c_str());
+}
+
+static void test_text_split(void)
+{
+    const std::string utf8 = "A\r\nb\r\xe2\x80\xa6 \xc3\xa9\xf0\x9f\x98\x80\n\xe2\x80\x9cq\r";
+    const std::string whole = petscii(utf8);
+    TEST_ASSERT_EQUAL_STRING(mstr::toPETSCII2("A\rb\r... ??\r\"q\r").c_str(), whole.c_str());
+    for (size_t cut = 0; cut <= utf8.size(); cut++)
+    {
+        AITextOut out;
+        std::string s = out.feed(utf8.substr(0, cut));
+        s += out.feed(utf8.substr(cut));
+        TEST_ASSERT_EQUAL_STRING(whole.c_str(), (s + out.finish()).c_str());
+    }
+    AITextOut out;
+    std::string s;
+    for (char c : utf8)
+        s += out.feed(std::string(1, c));
+    TEST_ASSERT_EQUAL_STRING(whole.c_str(), (s + out.finish()).c_str());
+}
+
+static void test_text_broken(void)
+{
+    checkText("?", "\xe2\x80");
+    checkText("\r?", "\r\xf0\x9f");
+    checkText("?a", "\xe2\x80" "a");
+    checkText("??", "\x80\xff");
+
+    // finish() leaves nothing behind for the next answer.
+    AITextOut out;
+    TEST_ASSERT_EQUAL_STRING("", out.feed("\xe2").c_str());
+    TEST_ASSERT_EQUAL_STRING("?", out.finish().c_str());
+    TEST_ASSERT_EQUAL_STRING("\r", (out.feed("\n") + out.finish()).c_str());
+    TEST_ASSERT_EQUAL_STRING("", out.finish().c_str());
+}
+
+static void test_text_ascii(void)
+{
+    for (char c = ' '; c <= '~'; c++)
+        TEST_ASSERT_EQUAL_UINT(1, petscii(std::string(1, c)).size());
+    // Control codes would clear or move on the C64's screen.
+    TEST_ASSERT_EQUAL_UINT(0, petscii(std::string("\0\x07\x0c\x13\x1b\x7f", 6)).size());
+}
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -341,5 +421,10 @@ int main(int, char **)
     RUN_TEST(test_events_long_line);
     RUN_TEST(test_plain_reply);
     RUN_TEST(test_error_text);
+    RUN_TEST(test_text);
+    RUN_TEST(test_text_line_ends);
+    RUN_TEST(test_text_split);
+    RUN_TEST(test_text_broken);
+    RUN_TEST(test_text_ascii);
     return UNITY_END();
 }
