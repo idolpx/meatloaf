@@ -53,7 +53,8 @@ class IECRegion
   IECRegionStats m_stats;
 };
 
-// Make the region writable. The ESP32 needs nothing; see iec_region_s3.cpp.
+// Make the region writable, if this build has one, and set up memory protection.
+// The ESP32 needs nothing; see iec_region_s3.cpp.
 bool iecRegionUnlock();
 
 #endif

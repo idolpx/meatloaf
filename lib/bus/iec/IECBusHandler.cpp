@@ -294,7 +294,7 @@ bool RAMFUNC(IECBusHandler::waitPinDATA)(bool state, uint16_t timeout)
   // In host mode we drive ATN ourselves, so DATA LOW is an answer from a
   // device, not a level left by another device. The wait above already saw
   // the level, so there is nothing more to check.
-  if( m_gate.hostActive() ) return true;
+  if( m_gate.hostIsIn() ) return true;
 
   // DATA LOW can only be properly detected if ATN went HIGH->LOW
   // (m_flags&ATN)==0 and readPinATN()==0)
@@ -2570,11 +2570,12 @@ bool IECBusHandler::atnHostReady()
 // Called right before the device is asked for data, which may take milliseconds:
 // the computer waits, the interrupt answers ATN, and task() checks P_ATN again
 // before it moves a byte.
-void IECBusHandler::loadTransferImage()
+// protocol is one reading of the device's m_flFlags. The byte routine is chosen by
+// the same reading: the console can clear a flag while the device looks for data.
+void IECBusHandler::loadTransferImage(uint8_t protocol)
 {
-  const uint8_t flags = m_currentDevice->m_flFlags;
-  m_region.load(iecTransferImage((flags & (S_JIFFY_DETECTED|S_JIFFY_BLOCK))!=0,
-                                 (flags & (S_DOLPHIN_DETECTED|S_SPEEDDOS_DETECTED))!=0));
+  m_region.load(iecTransferImage((protocol & (S_JIFFY_DETECTED|S_JIFFY_BLOCK))!=0,
+                                 (protocol & (S_DOLPHIN_DETECTED|S_SPEEDDOS_DETECTED))!=0));
 }
 
 
@@ -2584,12 +2585,13 @@ void IECBusHandler::task()
   // region are not ours.
   if( !m_gate.enterBus() ) return;
   busPass();
-  m_gate.leaveBus();
 
-  // call "task" function for attached devices
+  // call "task" function for attached devices (may run a whole fast loader session)
   if( m_enabled )
     for(uint8_t i=0; i<m_numDevices; i++)
       m_devices[i]->task();
+
+  m_gate.leaveBus();
 }
 
 
@@ -2739,8 +2741,9 @@ void IECBusHandler::busPass()
 
       // check if we can write (also gives devices a chance to
       // execute time-consuming tasks while bus master waits for ready-for-data)
+      const uint8_t protocol = m_currentDevice->m_flFlags;
       m_inTask = false;
-      loadTransferImage();
+      loadTransferImage(protocol);
       int8_t numData = m_currentDevice->canWrite();
       m_inTask = true;
 
@@ -2749,7 +2752,7 @@ void IECBusHandler::busPass()
          // a falling edge on ATN happened while we were stuck in "canWrite"
         }
 #ifdef IEC_FP_JIFFY
-      else if( (m_currentDevice->m_flFlags & S_JIFFY_DETECTED)!=0 && numData>=0 )
+      else if( (protocol & S_JIFFY_DETECTED)!=0 && numData>=0 )
         {
           // receiving under JiffyDOS protocol
           if( !receiveJiffyByte(numData>0) )
@@ -2763,7 +2766,7 @@ void IECBusHandler::busPass()
           }
 #endif
 #ifdef IEC_FP_DOLPHIN
-      else if( (m_currentDevice->m_flFlags & S_DOLPHIN_DETECTED)!=0 && numData>=0 )
+      else if( (protocol & S_DOLPHIN_DETECTED)!=0 && numData>=0 )
         {
           // receiving under DolphinDOS protocol
           if( !readPinCLK() )
@@ -2779,7 +2782,7 @@ void IECBusHandler::busPass()
         }
 #endif
 #ifdef IEC_FP_SPEEDDOS
-      else if( (m_currentDevice->m_flFlags & S_SPEEDDOS_DETECTED)!=0 && numData>=0 )
+      else if( (protocol & S_SPEEDDOS_DETECTED)!=0 && numData>=0 )
         {
           // receiving under SpeedDos protocol
           if( !readPinCLK() )
@@ -2811,13 +2814,14 @@ void IECBusHandler::busPass()
   if( (m_flags & (P_ATN|P_TALKING|P_DONE))==P_TALKING && (m_currentDevice!=NULL) )
   {
     // we are not under ATN, are in "talking" mode and not done with the transaction
+    const uint8_t protocol = m_currentDevice->m_flFlags;
 
 #ifdef IEC_FP_JIFFY
-    if( (m_currentDevice->m_flFlags & S_JIFFY_BLOCK)!=0 )
+    if( (protocol & S_JIFFY_BLOCK)!=0 )
       {
         // JiffyDOS block transfer mode
         m_inTask = false;
-        loadTransferImage();
+        loadTransferImage(protocol);
         uint8_t numData = m_currentDevice->read(m_buffer, m_bufferSize);
         m_inTask = true;
 
@@ -2856,7 +2860,7 @@ void IECBusHandler::busPass()
         // and waits for DATA high with no timeout while we wait for CLK high.
         if( m_atnInterrupt!=NOT_AN_INTERRUPT && !readPinATN() && !(m_flags & P_ATN) ) { noInterrupts(); atnRequest(); interrupts(); }
 
-        loadTransferImage();
+        loadTransferImage(protocol);
         m_dbgStage = 6;
         int8_t numData = m_currentDevice->canRead();
         m_dbgStage = 0;
@@ -2871,7 +2875,7 @@ void IECBusHandler::busPass()
             // either timeout not yet met or canRead() returned a negative value => do nothing
           }
 #ifdef IEC_FP_JIFFY
-        else if( (m_currentDevice->m_flFlags & S_JIFFY_DETECTED)!=0 )
+        else if( (protocol & S_JIFFY_DETECTED)!=0 )
           {
             // JiffyDOS byte-by-byte transfer mode
             if( !transmitJiffyByte(numData) )
@@ -2882,7 +2886,7 @@ void IECBusHandler::busPass()
           }
 #endif
 #ifdef IEC_FP_DOLPHIN
-        else if( (m_currentDevice->m_flFlags & S_DOLPHIN_DETECTED)!=0 )
+        else if( (protocol & S_DOLPHIN_DETECTED)!=0 )
           {
             // DolphinDOS byte-by-byte transfer mode
             if( !transmitDolphinByte(numData) )
@@ -2894,7 +2898,7 @@ void IECBusHandler::busPass()
           }
 #endif
 #ifdef IEC_FP_SPEEDDOS
-        else if( (m_currentDevice->m_flFlags & S_SPEEDDOS_DETECTED)!=0 )
+        else if( (protocol & S_SPEEDDOS_DETECTED)!=0 )
           {
             // SpeedDOS byte-by-byte transfer mode
             if( !transmitSpeedDosByte(numData) )

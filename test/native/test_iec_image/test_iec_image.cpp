@@ -29,15 +29,27 @@ void test_gate_keeps_the_bus_out_while_host_waits_or_runs()
     IECRegionGate gate;
     TEST_ASSERT_TRUE(gate.enterBus());
     gate.requestHost();
-    TEST_ASSERT_TRUE(gate.hostActive());
-    TEST_ASSERT_FALSE(gate.busIsOut());
+    TEST_ASSERT_FALSE(gate.enterHost());
+    TEST_ASSERT_FALSE(gate.hostIsIn());     // the transfer still runs by the bus task's rules
     gate.leaveBus();
-    TEST_ASSERT_TRUE(gate.busIsOut());
+    TEST_ASSERT_TRUE(gate.enterHost());
+    TEST_ASSERT_TRUE(gate.hostIsIn());
     TEST_ASSERT_FALSE(gate.enterBus());
-    TEST_ASSERT_TRUE(gate.busIsOut());
+    TEST_ASSERT_TRUE(gate.hostIsIn());
     gate.releaseHost();
-    TEST_ASSERT_FALSE(gate.hostActive());
+    TEST_ASSERT_FALSE(gate.hostIsIn());
     TEST_ASSERT_TRUE(gate.enterBus());
+}
+
+// The console is up before the bus is. Until the bus task has run once the region
+// is not ready, so a host command must wait.
+void test_gate_makes_the_host_wait_for_the_first_bus_pass()
+{
+    IECRegionGate gate;
+    gate.requestHost();
+    TEST_ASSERT_FALSE(gate.enterHost());
+    TEST_ASSERT_FALSE(gate.enterBus());
+    TEST_ASSERT_TRUE(gate.enterHost());
 }
 
 void test_gate_never_lets_both_in()
@@ -58,7 +70,7 @@ void test_gate_never_lets_both_in()
         for (int i = 0; i < rounds; i++)
         {
             gate.requestHost();
-            while (!gate.busIsOut()) std::this_thread::yield();
+            while (!gate.enterHost()) std::this_thread::yield();
             visit();
             gate.releaseHost();
         }
@@ -74,6 +86,7 @@ int main()
     RUN_TEST(test_image_for_transfer);
     RUN_TEST(test_unfilled_slot_is_not_stored);
     RUN_TEST(test_gate_keeps_the_bus_out_while_host_waits_or_runs);
+    RUN_TEST(test_gate_makes_the_host_wait_for_the_first_bus_pass);
     RUN_TEST(test_gate_never_lets_both_in);
     return UNITY_END();
 }

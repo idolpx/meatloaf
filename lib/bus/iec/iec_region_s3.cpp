@@ -18,7 +18,8 @@
 // The ESP32-S3 protects IRAM from being written. This opens the first part of it,
 // where the shared IEC region is, and then locks the protection for good, as
 // ESP-IDF does at start-up with CONFIG_ESP_SYSTEM_MEMPROT_FEATURE_LOCK. That
-// option has to be off, or it is too late here.
+// option has to be off, or it is too late here, so this locks in a build without the
+// region too.
 
 #include <initializer_list>
 #include <sdkconfig.h>
@@ -62,7 +63,7 @@ static bool lockProtection()
   return ok;
 }
 
-bool iecRegionUnlock()
+static bool openRegion()
 {
   for(const char *size : { _iec_std_size, _iec_jiffy_size, _iec_host_size })
     if( (uint32_t) _iec_region_start + (uint32_t) size > AREA_END ) return false;
@@ -71,8 +72,13 @@ bool iecRegionUnlock()
   uint32_t set = 0;
   return esp_mprot_set_pms_area(MEMPROT_PMS_AREA_ICACHE_1, wanted, DEFAULT_CPU_NUM) == ESP_OK
       && esp_mprot_get_pms_area(MEMPROT_PMS_AREA_ICACHE_1, &set, DEFAULT_CPU_NUM) == ESP_OK
-      && set == wanted
-      && lockProtection();
+      && set == wanted;
+}
+
+bool iecRegionUnlock()
+{
+  const bool open = _iec_region_start == nullptr || openRegion();
+  return lockProtection() && open;
 }
 
 #endif // CONFIG_IDF_TARGET_ESP32S3

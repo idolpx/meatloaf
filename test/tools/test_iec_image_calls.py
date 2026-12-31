@@ -68,6 +68,21 @@ class ImageCalls(unittest.TestCase):
                     elsewhere.append(f"{path}:{text.count(chr(10), 0, m.start()) + 1} {m[0]}")
         self.assertEqual(elsewhere, [])
 
+    def test_image_and_call_follow_one_reading_of_the_flags(self):
+        # The console can switch a protocol off while the device looks for data. A
+        # second reading of the flags would then call into an image that is not loaded.
+        text = self.sources["lib/bus/iec/IECBusHandler.cpp"]
+        first, last = body_of(text, text.index("IECBusHandler::busPass()"))
+        lines = [line.strip() for line in text[first:last].splitlines() if "m_flFlags" in line]
+        self.assertEqual(lines, ["const uint8_t protocol = m_currentDevice->m_flFlags;"] * 2)
+
+    def test_the_bus_task_is_out_only_after_the_devices_ran(self):
+        # A device's task() can run a whole fast loader session on the bus.
+        text = self.sources["lib/bus/iec/IECBusHandler.cpp"]
+        first, last = body_of(text, text.index("IECBusHandler::task()"))
+        task = text[first:last]
+        self.assertLess(task.index("->task()"), task.index("leaveBus()"))
+
 
 if __name__ == "__main__":
     unittest.main()

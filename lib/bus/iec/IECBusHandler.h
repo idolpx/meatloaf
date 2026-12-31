@@ -284,7 +284,7 @@ class IECBusHandler
   bool receiveIECByte(bool canWriteOk);
   bool transmitIECByte(uint8_t numData);
   void busPass();
-  void loadTransferImage();
+  void loadTransferImage(uint8_t protocol);
   void handleFastLoadProtocols();
   void handleATNSequence();
 

@@ -726,7 +726,7 @@ The timed code of standard serial, JiffyDOS and host mode shares one region of I
 (`lib/bus/iec/iec_region.h`) and is copied in when it is needed. `iec state` shows
 what is loaded and how long the copies took: `region[...]`. `iec region` fails when
 a copy is wrong or takes more than 500 us. A host command waits up to 2 s for a
-transfer with the computer to end, then fails with "the bus is busy with a transfer".
+transfer with the computer to end, then fails with "the bus is busy".
 
 The registered command help also names `exclusive [id]`, but this build's
 parser has no handler for it.

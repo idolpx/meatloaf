@@ -93,12 +93,12 @@ bool IECHost::enterHostMode()
     // it is out: a command that gives up here must not disturb the transfer.
     m_bus.m_gate.requestHost();
     const uint32_t asked = micros();
-    while (!m_bus.m_gate.busIsOut())
+    while (!m_bus.m_gate.enterHost())
     {
         if ((uint32_t)micros() - asked >= 2000000)
         {
             m_bus.m_gate.releaseHost();
-            m_bus.fail("the bus is busy with a transfer");
+            m_bus.fail("the bus is busy");
             m_refused = true;
             return false;
         }

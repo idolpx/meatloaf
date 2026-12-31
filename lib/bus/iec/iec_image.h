@@ -44,7 +44,7 @@ constexpr bool iecImageStored(const uint32_t *slot)
 // never waits: while the host waits or runs, it stays out.
 //
 // The compiler's atomics and not std::atomic: debug builds call the member functions
-// of std::atomic, in flash, and timed code asks hostActive().
+// of std::atomic, in flash, and timed code asks hostIsIn().
 class IECRegionGate
 {
  public:
@@ -52,20 +52,32 @@ class IECRegionGate
   inline __attribute__((always_inline)) bool enterBus()
   {
     __atomic_store_n(&m_bus, true, __ATOMIC_SEQ_CST);
-    if( !hostActive() ) return true;
+    if( !__atomic_load_n(&m_host, __ATOMIC_SEQ_CST) ) return true;
     leaveBus();
     return false;
   }
   inline __attribute__((always_inline)) void leaveBus() { __atomic_store_n(&m_bus, false, __ATOMIC_SEQ_CST); }
 
-  // Host: ask, then wait for busIsOut() before using the region
+  // Host: ask, then call enterHost() until it is true before using the region
   void requestHost() { __atomic_store_n(&m_host, true, __ATOMIC_SEQ_CST); }
-  bool busIsOut() const { return !__atomic_load_n(&m_bus, __ATOMIC_SEQ_CST); }
-  void releaseHost() { __atomic_store_n(&m_host, false, __ATOMIC_SEQ_CST); }
-  inline __attribute__((always_inline)) bool hostActive() const { return __atomic_load_n(&m_host, __ATOMIC_SEQ_CST); }
+  bool enterHost()
+  {
+    if( __atomic_load_n(&m_bus, __ATOMIC_SEQ_CST) ) return false;
+    __atomic_store_n(&m_hostIn, true, __ATOMIC_SEQ_CST);
+    return true;
+  }
+  void releaseHost()
+  {
+    __atomic_store_n(&m_hostIn, false, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&m_host, false, __ATOMIC_SEQ_CST);
+  }
+
+  // Host mode drives the lines, not only asked for them
+  inline __attribute__((always_inline)) bool hostIsIn() const { return __atomic_load_n(&m_hostIn, __ATOMIC_SEQ_CST); }
 
  private:
-  bool m_bus = false, m_host = false;
+  bool m_bus = true;     // until the first pass ends: before that nothing is set up
+  bool m_host = false, m_hostIn = false;
 };
 
 #endif

@@ -62,9 +62,10 @@ void IECRegion::begin()
   if( m_begun ) return;
   m_begun = true;
 
+  const bool ready = iecRegionUnlock();
   if( swaps() )
   {
-    const char *problem = iecRegionUnlock() ? nullptr : "memory is locked";
+    const char *problem = ready ? nullptr : "memory is locked";
     for(IECImage image : { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host })
       if( !iecImageStored(imageSlot(image)) )
         problem = "images are not in this build";
@@ -75,6 +76,8 @@ void IECRegion::begin()
       abort();
     }
   }
+  else
+    printf("IEC region: not in this build, all protocols stay loaded\n");
 
   load(IECImage::Standard);
 }
