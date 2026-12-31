@@ -222,7 +222,7 @@ void iecFuji::process_cmd()
     }
     else if(!response.empty() && !is_raw_command) {
         // only send string response back for basic command
-        Debug_printv("BASIC response: %s", response.c_str());
+        Debug_printv("BASIC response: %u bytes", (unsigned) response.size());
         responseV.assign(response.begin(), response.end());
         response.clear();
     }
@@ -1625,7 +1625,7 @@ void iecFuji::write_app_key_raw()
     }
 
     std::vector<uint8_t> key_data(payload.begin(), payload.end());
-    Debug_printf("key_data: \r\n%s\r\n", util_hexdump(key_data.data(), key_data.size()).c_str());
+    Debug_printf("key_data: %u bytes\r\n", (unsigned) key_data.size());
     int count = write_app_key(std::move(key_data));
     if (count != write_size) {
         int e = errno;
@@ -1698,10 +1698,7 @@ void iecFuji::read_app_key_basic()
         return;
     }
 
-// use ifdef to guard against calling hexdump if we're not using debug
-#ifdef DEBUG
-	Debug_printf("appkey data:\r\n%s\r\n", util_hexdump(response_data.data(), response_data.size()).c_str());
-#endif
+    Debug_printf("appkey data: %u bytes\r\n", (unsigned) response_data.size());
 
     response.assign(response_data.begin(), response_data.end());
     set_fuji_iec_status(0, "ok");
@@ -1734,10 +1731,7 @@ void iecFuji::read_app_key_raw()
         return;
     }
 
-// use ifdef to guard against calling hexdump if we're not using debug
-#ifdef DEBUG
-	Debug_printf("appkey data:\r\n%s\r\n", util_hexdump(responseV.data(), responseV.size()).c_str());
-#endif
+    Debug_printf("appkey data: %u bytes\r\n", (unsigned) responseV.size());
 
     set_fuji_iec_status(0, "");
 }
@@ -2584,7 +2578,8 @@ std::string iecFuji::get_host_prefix(int host_slot)
 */
 std::vector<std::string> iecFuji::tokenize_basic_command(std::string command)
 {
-    Debug_printf("Tokenizing basic command: %s\r\n", command.c_str());
+    // The data may be a password or an app key
+    Debug_printf("Tokenizing basic command: %s\r\n", commandForLog(command).c_str());
 
     // Replace the first ":" with "," for easy tokenization.
     // Assume it is fine to change the payload at this point.

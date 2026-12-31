@@ -464,18 +464,23 @@ std::string PeoplesUrlParser::fragmentValue(const std::string& key, bool caseIns
 
 
 void PeoplesUrlParser::dump() {
-    printf("mRawUrl: %s\r\n", mRawUrl.c_str());
-    printf("url:     %s\r\n", url.c_str());
+    // Never print the password
+    auto hide = [this](std::string u) {
+        size_t pos = password.empty() ? std::string::npos : u.find(':' + password + '@');
+        return pos == std::string::npos ? u : u.replace(pos + 1, password.size(), "...");
+    };
+    printf("mRawUrl: %s\r\n", hide(mRawUrl).c_str());
+    printf("url:     %s\r\n", hide(url).c_str());
     printf("scheme: %s\r\n", scheme.c_str());
-    printf("user pass: %s:%s\r\n", user.c_str(), password.c_str());
+    printf("user pass: %s:(%u bytes)\r\n", user.c_str(), (unsigned)password.size());
     printf("host port: %s:%s\r\n", host.c_str(), port.c_str());
     printf("path: %s\r\n", path.c_str());
     printf("pathToFile: %s\r\n", pathToFile().c_str());
     printf("name: %s\r\n", name.c_str());
     printf("base_name: %s\r\n", base_name.c_str());
     printf("extension: %s\r\n", extension.c_str());
-    printf("root: %s\r\n", root().c_str());
-    printf("base: %s\r\n", base().c_str());
+    printf("root: %s\r\n", hide(root()).c_str());
+    printf("base: %s\r\n", hide(base()).c_str());
     printf("query: %s\r\n", query.c_str());
     printf("fragment: %s\r\n\r\n", fragment.c_str());
 }
