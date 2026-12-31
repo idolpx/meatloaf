@@ -81,6 +81,7 @@ static Display display;
 #include "mlConfig.h"
 
 #include "fsFlash.h"
+#include "secrets_move.h"
 #include "fnFsSD.h"
 
 
@@ -283,6 +284,10 @@ void main_setup()
         // Create SYSTEM DIR if it doesn't exist
         fsFlash.create_path( SYSTEM_DIR );
         fsFlash.create_path( SYSTEM_DIR "/ssh" );
+
+        // Must run before anything reads a key
+        if ( !secretsMoveFiles( SYSTEM_DIR ) )
+            printf("Could not move every key file to " SYSTEM_DIR "/secrets\r\n");
     }
     //log_heap_checkpoint("after flash FS init");
 

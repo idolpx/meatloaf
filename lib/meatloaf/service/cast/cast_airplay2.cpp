@@ -173,7 +173,7 @@ static void storeDrop(const std::string &key)
 {
     std::lock_guard<std::mutex> l(s_store_mutex);
     if (s_store.tvs.erase(key) && !airplay2StoreSave(s_store))
-        Debug_printv("airplay2: could not save %s after dropping %s", "/.sys/airplay.json", key.c_str());
+        Debug_printv("airplay2: could not save %s after dropping %s", "/.sys/secrets/airplay.json", key.c_str());
 }
 
 static void wipe(volatile uint8_t *p, size_t n)

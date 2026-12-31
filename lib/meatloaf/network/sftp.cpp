@@ -20,7 +20,7 @@
 
 #include "meatloaf.h"
 #include "../../../include/debug.h"
-#include "../../../include/global_defines.h"
+#include "private_files.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -82,7 +82,7 @@ bool SFTPMSession::connect() {
     ssh_options_set(ssh_handle, SSH_OPTIONS_PORT, &port);
 
     // Point libssh at our flash filesystem for ssh_config/known_hosts
-    ssh_options_set(ssh_handle, SSH_OPTIONS_SSH_DIR, SYSTEM_DIR "/ssh");
+    ssh_options_set(ssh_handle, SSH_OPTIONS_SSH_DIR, SECRETS_DIR "/ssh");
 
     // Always set a username — ESP32 has no local user system, so
     // ssh_get_local_username() returns NULL and ssh_options_apply() fails.

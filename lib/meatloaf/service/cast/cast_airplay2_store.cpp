@@ -28,6 +28,7 @@
 #include <cstring>
 #include <sys/stat.h>
 #include "mlConfig.h"
+#include "private_files.h"
 
 #ifndef TEST_NATIVE
 #include "../../../../include/debug.h"
@@ -36,11 +37,9 @@
 #define Debug_printv(format, ...)
 #endif
 
-#define AP2_STORE_DIR "/.sys"
-// These three must be listed in PRIVATE_KEY_FILES.
-#define AP2_STORE_PATH "/.sys/airplay.json"
-#define AP2_STORE_TMP "/.sys/airplay.json.tmp"
-#define AP2_STORE_BAK "/.sys/airplay.json.bak"
+#define AP2_STORE_PATH SECRETS_DIR "/airplay.json"
+#define AP2_STORE_TMP SECRETS_DIR "/airplay.json.tmp"
+#define AP2_STORE_BAK SECRETS_DIR "/airplay.json.bak"
 #define AP2_STORE_MAX 8192
 
 static std::string hexOf(const uint8_t *p, size_t n)
@@ -227,7 +226,7 @@ Airplay2Load airplay2StoreLoad(Airplay2Store &out)
 bool airplay2StoreSave(const Airplay2Store &s)
 {
     if (!fsFlash.running()) return false;
-    fsFlash.create_path(AP2_STORE_DIR);
+    fsFlash.create_path(SECRETS_DIR);
     return airplay2StoreWriteFile(AP2_STORE_PATH, AP2_STORE_TMP, AP2_STORE_BAK, s);
 }
 

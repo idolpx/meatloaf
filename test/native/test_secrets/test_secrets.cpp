@@ -1,16 +1,22 @@
 #include <unity.h>
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utime.h>
 
 #include "secrets.h"
+#include "secrets_move.h"
 
 #define DIR_ "secrets_scratch"
 #define FILE_ DIR_ "/sub/wifi.json"
 #define TMP_ FILE_ ".tmp"
+
+#define SYS_ "secrets_move_scratch"
 
 static SecretsStore store(DIR_ "/sub"); // neither folder exists at first
 
@@ -21,6 +27,7 @@ void setUp(void)
     remove(TMP_);
     rmdir(DIR_ "/sub");
     rmdir(DIR_);
+    std::filesystem::remove_all(SYS_);
 }
 void tearDown(void) { setUp(); }
 
@@ -157,6 +164,149 @@ static void test_no_change_no_write(void)
     TEST_ASSERT_EQUAL_INT(1000, (int)st.st_mtime);
 }
 
+// Each key file of older firmware and where it goes, below the system folder.
+static const char *const MOVES[][2] = {
+    {"airplay.json", "secrets/airplay.json"},
+    {"airplay.json.tmp", "secrets/airplay.json.tmp"},
+    {"airplay.json.bak", "secrets/airplay.json.bak"},
+    {"adbkey", "secrets/adbkey"},
+    {"adbkey.tmp", "secrets/adbkey.tmp"},
+    {"ssh/id_rsa", "secrets/ssh/id_rsa"},
+    {"ssh/known_hosts", "secrets/ssh/known_hosts"},
+};
+
+static bool sysHas(const std::string &name) { return std::filesystem::exists(SYS_ "/" + name); }
+
+static void sysPut(const std::string &name, const std::string &text)
+{
+    std::filesystem::path p = SYS_ "/" + name;
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream(p) << text;
+}
+
+static void sysCheck(const std::string &name, const std::string &text)
+{
+    std::ifstream f(SYS_ "/" + name);
+    TEST_ASSERT_TRUE_MESSAGE(f.good(), name.c_str());
+    std::string got((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(text.c_str(), got.c_str(), name.c_str());
+}
+
+static void checkAllMoved(void)
+{
+    for (const auto &m : MOVES)
+    {
+        sysCheck(m[1], m[0]); // each file holds its old name
+        TEST_ASSERT_FALSE_MESSAGE(sysHas(m[0]), m[0]);
+    }
+    TEST_ASSERT_TRUE(sysHas("ssh"));
+}
+
+static void test_move_all(void)
+{
+    for (const auto &m : MOVES) sysPut(m[0], m[0]);
+    sysPut("config.json", "{}");
+    sysPut("ssh/sub/file", "x");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    checkAllMoved();
+    sysCheck("config.json", "{}");
+    sysCheck("ssh/sub/file", "x");
+}
+
+static void test_move_twice(void)
+{
+    for (const auto &m : MOVES) sysPut(m[0], m[0]);
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    checkAllMoved();
+}
+
+static void test_existing_key_file_wins(void)
+{
+    sysPut("secrets/adbkey", "new");
+    sysPut("adbkey", "old");
+    sysPut("secrets/airplay.json", "new");
+    sysPut("airplay.json", "old");
+    sysPut("airplay.json.bak", "old bak");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/adbkey", "new");
+    sysCheck("adbkey", "old");
+    sysCheck("secrets/airplay.json", "new");
+    sysCheck("airplay.json", "old");
+    sysCheck("airplay.json.bak", "old bak"); // stays with its store
+    TEST_ASSERT_FALSE(sysHas("secrets/airplay.json.bak"));
+}
+
+static void test_existing_leftover_stays(void)
+{
+    sysPut("airplay.json", "old");
+    sysPut("airplay.json.bak", "old bak");
+    sysPut("secrets/airplay.json.bak", "new bak");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/airplay.json", "old");
+    sysCheck("secrets/airplay.json.bak", "new bak");
+    sysCheck("airplay.json.bak", "old bak");
+}
+
+static void test_dropped_ssh_key_replaces(void)
+{
+    sysPut("secrets/ssh/id_rsa", "old");
+    sysPut("secrets/ssh/known_hosts", "kept");
+    sysPut("ssh/id_rsa", "dropped");
+    sysPut("ssh/known_hosts", "stale");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/ssh/id_rsa", "dropped");
+    sysCheck("secrets/ssh/known_hosts", "kept");
+    TEST_ASSERT_FALSE(sysHas("ssh/id_rsa"));
+    TEST_ASSERT_FALSE(sysHas("ssh/known_hosts"));
+}
+
+// What a power cut during an upload leaves on LittleFS.
+static void test_empty_ssh_key_does_not_replace(void)
+{
+    sysPut("secrets/ssh/id_rsa", "good");
+    sysPut("ssh/id_rsa", "");
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    sysCheck("secrets/ssh/id_rsa", "good");
+}
+
+static void test_move_resumes(void)
+{
+    const size_t count = sizeof(MOVES) / sizeof(*MOVES);
+    for (size_t n = 0; n <= count; n++)
+    {
+        setUp();
+        mkdir(SYS_, 0775);
+        mkdir(SYS_ "/ssh", 0775);
+        for (size_t i = 0; i < count; i++) sysPut(MOVES[i][i < n], MOVES[i][0]);
+        TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+        checkAllMoved();
+    }
+}
+
+static void test_nothing_to_move(void)
+{
+    mkdir(SYS_, 0775);
+    TEST_ASSERT_TRUE(secretsMoveFiles(SYS_));
+    TEST_ASSERT_TRUE(std::filesystem::is_directory(SYS_ "/secrets/ssh"));
+}
+
+static void test_failed_move_keeps_the_file(void)
+{
+    sysPut("ssh/id_rsa", "key");
+    sysPut("ssh/id_ecdsa", "key2");
+    sysPut("secrets/ssh/id_rsa/x", "in the way");
+    TEST_ASSERT_FALSE(secretsMoveFiles(SYS_));
+    sysCheck("ssh/id_rsa", "key");
+    sysCheck("secrets/ssh/id_ecdsa", "key2"); // the others still move
+
+    setUp();
+    sysPut("adbkey", "key");
+    sysPut("secrets", "not a folder");
+    TEST_ASSERT_FALSE(secretsMoveFiles(SYS_));
+    sysCheck("adbkey", "key");
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -169,5 +319,14 @@ int main(int, char **)
     RUN_TEST(test_failed_write_keeps_old);
     RUN_TEST(test_replace);
     RUN_TEST(test_no_change_no_write);
+    RUN_TEST(test_move_all);
+    RUN_TEST(test_move_twice);
+    RUN_TEST(test_existing_key_file_wins);
+    RUN_TEST(test_existing_leftover_stays);
+    RUN_TEST(test_dropped_ssh_key_replaces);
+    RUN_TEST(test_empty_ssh_key_does_not_replace);
+    RUN_TEST(test_move_resumes);
+    RUN_TEST(test_nothing_to_move);
+    RUN_TEST(test_failed_move_keeps_the_file);
     return UNITY_END();
 }

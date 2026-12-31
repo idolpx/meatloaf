@@ -16,7 +16,7 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 // The RSA-2048 key Meatloaf presents to Fire TVs over ADB. One key for every TV, kept as PEM on
-// INTERNAL flash at /.sys/adbkey (never the SD card: a new key means a new prompt on every TV).
+// INTERNAL flash at /.sys/secrets/adbkey (never the SD card: a new key means a new prompt on every TV).
 #pragma once
 #include <string>
 

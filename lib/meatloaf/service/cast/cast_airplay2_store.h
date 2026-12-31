@@ -16,7 +16,7 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 // The AirPlay 2 pairing store: our own long-term identity and, per Apple TV, the key it gave us
-// at pairing. Kept as JSON on INTERNAL flash at /.sys/airplay.json (never the SD card: a new
+// at pairing. Kept as JSON on INTERNAL flash at /.sys/secrets/airplay.json (never the SD card: a new
 // identity would mean pairing every TV again).
 // {"me":{"id":"<uuid>","seed":"<64 hex>"},"tvs":{"<deviceid>":{"id":"<tv pairing id>","pk":"<64 hex>"}}}
 // MEATLOAF-GATE

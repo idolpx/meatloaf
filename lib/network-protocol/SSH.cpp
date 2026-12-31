@@ -6,7 +6,7 @@
 #include "SSH.h"
 
 #include "../../include/debug.h"
-#include "../../include/global_defines.h"
+#include "private_files.h"
 
 #include "status_error_codes.h"
 
@@ -86,7 +86,7 @@ fujiError_t NetworkProtocolSSH::open(PeoplesUrlParser *urlParser, fileAccessMode
 #ifdef ESP_PLATFORM // apc: access to private member!
     session->opts.config_processed = true;
     // There is no home directory to find ~/.ssh in, and ssh_connect() fails without one.
-    ssh_options_set(session, SSH_OPTIONS_SSH_DIR, SYSTEM_DIR "/ssh");
+    ssh_options_set(session, SSH_OPTIONS_SSH_DIR, SECRETS_DIR "/ssh");
 #endif
 
     ret = ssh_connect(session);

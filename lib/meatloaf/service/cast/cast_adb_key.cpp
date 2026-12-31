@@ -43,7 +43,6 @@
 #include <cstring>
 #include <mutex>
 
-#define ADB_KEY_DIR "/.sys"
 #define ADB_KEY_BITS 2048
 #define ADB_KEY_EXPONENT 65537
 #define ADB_KEY_GEN_STACK 6144
@@ -97,7 +96,7 @@ static bool adbKeyIsRsa2048(mbedtls_pk_context *pk)
 
 enum class AdbLoad { Loaded, Missing, Retry };
 
-// Reads /.sys/adbkey from internal flash. Missing = absent or unusable (make a new key);
+// Reads /.sys/secrets/adbkey from internal flash. Missing = absent or unusable (make a new key);
 // Retry = flash not up, out of memory or a failed read, which must NOT replace a key that is fine.
 static AdbLoad adbKeyLoad(mbedtls_pk_context **out)
 {
@@ -168,7 +167,7 @@ static bool adbKeySave(mbedtls_pk_context *pk)
     bool ok = mbedtls_pk_write_key_pem(pk, pem, ADB_KEY_PEM_MAX) == 0;
     if (ok)
     {
-        fsFlash.create_path(ADB_KEY_DIR);
+        fsFlash.create_path(SECRETS_DIR);
         ok = adbKeyWriteFile(ADB_KEY_PATH, ADB_KEY_TMP, reinterpret_cast<const char *>(pem));
     }
     free(pem);
