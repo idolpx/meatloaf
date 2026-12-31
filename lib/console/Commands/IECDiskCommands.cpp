@@ -982,6 +982,7 @@ struct IecHostJob {
     int argc;
     char** argv;
     int rc;
+    uint32_t stack;
     SemaphoreHandle_t done;
 };
 
@@ -990,22 +991,26 @@ static void iecHostTask(void* arg)
     IecHostJob* job = (IecHostJob*) arg;
     job->rc = job->fn(job->argc, job->argv);
     Debug_printv("iec_host stack: %u of %u bytes never used", (unsigned) uxTaskGetStackHighWaterMark(NULL),
-                 (unsigned) IEC_HOST_TASK_STACK);
+                 (unsigned) job->stack);
     xSemaphoreGive(job->done);
     vTaskDelete(NULL);
 }
 
+bool iecTryOnHostCore(int (*fn)(int, char**), int argc, char** argv, uint32_t stack, int &rc)
+{
+    IecHostJob job = { fn, argc, argv, EXIT_FAILURE, stack, xSemaphoreCreateBinary() };
+    bool started = job.done && xTaskCreatePinnedToCore(iecHostTask, "iec_host", stack, &job,
+                                                       IEC_HOST_TASK_PRIO, NULL, IEC_HOST_TASK_CORE) == pdPASS;
+    if (started) xSemaphoreTake(job.done, portMAX_DELAY);
+    if (job.done) vSemaphoreDelete(job.done);
+    rc = job.rc;
+    return started;
+}
+
 static int iecRunOnHostCore(int (*fn)(int, char**), int argc, char** argv)
 {
-    IecHostJob job = { fn, argc, argv, EXIT_FAILURE, xSemaphoreCreateBinary() };
-    if (job.done && xTaskCreatePinnedToCore(iecHostTask, "iec_host", IEC_HOST_TASK_STACK, &job,
-                                            IEC_HOST_TASK_PRIO, NULL, IEC_HOST_TASK_CORE) == pdPASS)
-    {
-        xSemaphoreTake(job.done, portMAX_DELAY);
-        vSemaphoreDelete(job.done);
-        return job.rc;
-    }
-    if (job.done) vSemaphoreDelete(job.done);
+    int rc;
+    if (iecTryOnHostCore(fn, argc, argv, IEC_HOST_TASK_STACK, rc)) return rc;
     Serial.printf("  (no memory for the core-%u transfer task, running on core %u)\r\n",
                   (unsigned) IEC_HOST_TASK_CORE, (unsigned) xPortGetCoreID());
     return fn(argc, argv);

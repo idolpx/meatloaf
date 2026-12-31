@@ -725,7 +725,8 @@ hand-over timing. Use it after a failure; it says which wait expired.
 The timed code of standard serial, JiffyDOS and host mode shares one region of IRAM
 (`lib/bus/iec/iec_region.h`) and is copied in when it is needed. `iec state` shows
 what is loaded and how long the copies took: `region[...]`. `iec region` fails when
-a copy is wrong or takes more than 500 us. A host command waits up to 2 s for a
+a copy is wrong or takes more than 500 us. It runs on core 1, where the bus task
+copies, and stops with a message when there is no memory for its task. A host command waits up to 2 s for a
 transfer with the computer to end, then fails with "the bus is busy".
 
 The registered command help also names `exclusive [id]`, but this build's

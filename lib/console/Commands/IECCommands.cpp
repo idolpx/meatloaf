@@ -379,7 +379,7 @@ static int iecAtnTest(int argc, char **argv)
 
 // Copy the shared IEC code region over and over (IECHost::regionTest()). A device
 // has to answer ATN within 1 ms, so a copy may take half of that at most.
-static int iecRegionTest(int argc, char **argv)
+static int iecRegionTestBody(int argc, char **argv)
 {
     const uint32_t markUs = 500;
     uint32_t count = 10000;
@@ -416,6 +416,16 @@ static int iecRegionTest(int argc, char **argv)
                   (unsigned long)count, (unsigned long)bad, (unsigned long)worst,
                   (unsigned long)markUs, pass ? "pass" : "FAIL");
     return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+// The bus task copies on core 1. On core 0 Wi-Fi interrupts a copy for up to
+// 33 ms (fujiloaf-rev0, 2026-12-31), so a time measured there says nothing.
+static int iecRegionTest(int argc, char **argv)
+{
+    int rc;
+    if (iecTryOnHostCore(iecRegionTestBody, argc, argv, 4096, rc)) return rc;
+    Serial.printf("region: not enough memory to run on the bus core, try again later\r\n");
+    return EXIT_FAILURE;
 }
 
 // Test the JiffyDOS host byte receive against one device: read the status line

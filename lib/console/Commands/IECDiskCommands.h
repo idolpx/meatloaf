@@ -20,12 +20,17 @@
 // "iec dump", "iec write" and "iec copy": whole disks and CMD partitions
 // between a physical drive and an image file, or between two drives.
 
+#include <cstdint>
 #include <string>
 
 #ifdef BUILD_IEC
 int iecDiskDump(int argc, char **argv);
 int iecDiskWrite(int argc, char **argv);
 int iecDiskCopy(int argc, char **argv);
+
+// Run a console command in its own task on the bus task's core. False, with
+// nothing run, when there is no memory for the task.
+bool iecTryOnHostCore(int (*fn)(int, char**), int argc, char** argv, uint32_t stack, int &rc);
 
 // Whether dump/write/copy send their progress over SRQ ("iec progress").
 void iecSetSrqProgress(bool on);
