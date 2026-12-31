@@ -62,6 +62,21 @@ const char *IECRegion::saveFile(IECImage image, const char *path)
   return ok ? nullptr : "cannot write the file";
 }
 
+uint32_t IECRegion::address()
+{
+  return (uint32_t) (uintptr_t) _iec_region_start;
+}
+
+void IECRegion::loadCode(const uint32_t *code, uint32_t words)
+{
+  // As in load()
+  m_current = IECImage::None;
+  volatile uint32_t *to = _iec_region_start;
+  for(uint32_t i = 0; i < words; i++) to[i] = code[i];
+  __asm__ __volatile__("memw\nisync");
+  m_stats.loads++;
+}
+
 // noinline: the buffer is on the stack only while this runs
 const char * __attribute__((noinline)) IECRegion::loadFile(IECImage image, const char *path)
 {
@@ -85,12 +100,7 @@ const char * __attribute__((noinline)) IECRegion::loadFile(IECImage image, const
   if( size != sizeof(header) + header.words * 4 ) return "wrong size";
   if( codeCrc(data.code, header.words) != header.crc ) return "damaged";
 
-  // From here on as in load()
-  m_current = IECImage::None;
-  volatile uint32_t *to = _iec_region_start;
-  for(uint32_t i = 0; i < header.words; i++) to[i] = data.code[i];
-  __asm__ __volatile__("memw\nisync");
-  m_stats.loads++;
+  loadCode(data.code, header.words);
   m_current = image;
   return nullptr;
 }

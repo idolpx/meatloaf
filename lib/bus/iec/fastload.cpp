@@ -691,6 +691,7 @@ void IECFastLoadDetect::reset()
   m_detected = IEC_FLV_NONE;
   m_previous = IEC_FLV_NONE;
   m_rxtx = IEC_FLRX_NONE;
+  m_fileSeen = false;
 #ifdef IEC_IMPL_SOFTLOAD
   m_captureActive = false;
   m_captureDone = false;
@@ -700,8 +701,31 @@ void IECFastLoadDetect::reset()
 }
 
 
+static const IECProtocolRow *s_fileRows = nullptr;
+static uint8_t s_fileRowCount = 0;
+
+void IECFastLoadDetect::setFileRows(const IECProtocolRow *rows, uint8_t count)
+{
+  s_fileRowCount = 0;
+  s_fileRows = rows;
+  s_fileRowCount = count;
+}
+
+
+int IECFastLoadDetect::fileRow(uint16_t address) const
+{
+  if( m_fileSeen )
+    for(uint8_t i=0; i<s_fileRowCount; i++)
+      if( s_fileRows[i].used && s_fileRows[i].crc==m_fileCrc && s_fileRows[i].address==address )
+        return i;
+  return -1;
+}
+
+
 void IECFastLoadDetect::setResident(uint8_t variant, uint8_t rxtx)
 {
+  m_fileSeen = false;
+
   // drop any half-finished upload: a detection pending from it would
   // otherwise outrank the resident loader at the next M-E
   m_crc = 0xFFFF;
@@ -727,6 +751,7 @@ uint8_t IECFastLoadDetect::memWrite(uint16_t address, const uint8_t *data, size_
   // this here so that a loader which uploads twice (FC3, GEOS) cannot have its
   // first stage credited to its second M-E.
   m_previous = IEC_FLV_NONE;
+  if( m_execDone ) { m_fileSeen = false; m_execDone = false; }
 
   for(size_t i=0; i<len; i++)
     {
@@ -750,6 +775,10 @@ uint8_t IECFastLoadDetect::memWrite(uint16_t address, const uint8_t *data, size_
         if( p->rxtx!=IEC_FLRX_NONE ) m_rxtx = p->rxtx;
         break;
       }
+
+  for(uint8_t i=0; i<s_fileRowCount; i++)
+    if( s_fileRows[i].used && s_fileRows[i].crc==m_crc )
+      { m_fileCrc = m_crc; m_fileSeen = true; }
 
 #ifdef IEC_IMPL_SOFTLOAD
   // Copy out any part of this block that falls inside a capture window. This
@@ -793,6 +822,8 @@ uint8_t IECFastLoadDetect::memWrite(uint16_t address, const uint8_t *data, size_
 
 uint8_t IECFastLoadDetect::memExec(uint16_t address, uint8_t *param, bool *matched, bool catchAll)
 {
+  m_execDone = true;
+
   // A loader that uploads once and then starts twice (FC3, GEOS) sends the
   // second M-E with nothing in between, so this round detected nothing. Fall
   // back to what the previous round found.
@@ -853,6 +884,8 @@ bool iecFastLoadRequiresExclusiveBus(uint8_t, uint8_t) { return false; }
 const char *iecFastLoadName(uint8_t) { return "none"; }
 
 void IECFastLoadDetect::reset() {}
+void IECFastLoadDetect::setFileRows(const IECProtocolRow *, uint8_t) {}
+int IECFastLoadDetect::fileRow(uint16_t) const { return -1; }
 void IECFastLoadDetect::setResident(uint8_t, uint8_t) {}
 uint8_t IECFastLoadDetect::memWrite(uint16_t, const uint8_t *, size_t) { return IEC_FLV_NONE; }
 uint8_t IECFastLoadDetect::memExec(uint16_t, uint8_t *, bool *, bool) { return IEC_FLV_NONE; }
