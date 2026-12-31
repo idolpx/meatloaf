@@ -49,8 +49,8 @@ const char *iecBurstErrorText(uint8_t status);
 uint8_t iecBurstNextSector(uint8_t s, uint8_t interleave, uint8_t sectors);
 ```
 
-- [ ] Write tests with the exact bytes above, statuses 0, 1, 2, 5, 8, 15, and interleave 5 visiting each sector of 21, 19, 18 and 17 once. Run `pio test -e native -f native/test_iec_burst`: fails to build.
-- [ ] Implement; same command passes; commit.
+- [x] Write tests with the exact bytes above, statuses 0, 1, 2, 5, 8, 15, and interleave 5 visiting each sector of 21, 19, 18 and 17 once. Run `pio test -e native -f native/test_iec_burst`: fails to build.
+- [x] Implement; same command passes; commit.
 
 ### Task 2: Fast bytes and the burst handshake
 
@@ -68,8 +68,8 @@ template<class P> Result serialByte(P&, uint8_t &b, bool &eoi, bool &fast);
 template<class P> uint8_t countAnswer(P&, uint32_t waitUs);
 ```
 
-- [ ] Write a simulated drive on a second thread in lockstep virtual time. Tests: MSB first; a 1571's 7 us bits and a 1581's shorter ones; 258 burst bytes; drive stops after byte 100 gives `LostClock` or `NoStart` in bounded time; a stall gives `Late`; send plus status; serial byte fast, standard and with EOI; answer of 8 pulses and of none.
-- [ ] Implement until they pass; commit.
+- [x] Write a simulated drive on a second thread in lockstep virtual time. Tests: MSB first; a 1571's 7 us bits and a 1581's shorter ones; 258 burst bytes; drive stops after byte 100 gives `LostClock` or `NoStart` in bounded time; a stall gives `Late`; send plus status; serial byte fast, standard and with EOI; answer of 8 pulses and of none.
+- [x] Implement until they pass; commit.
 
 ### Task 3: The fourth image
 
@@ -77,7 +77,7 @@ template<class P> uint8_t countAnswer(P&, uint32_t waitUs);
 
 **Produces:** `IECImage::Fast` and `IECBusHandler` members `sendFastByteHost`, `countFastAnswerHost`, `receiveFastIECByteHost`, `receiveBurstHost`, `sendBurstHost`, and SRQ output registers.
 
-- [ ] Extend the tool tests to four images and see them fail; implement; `python3 -m unittest discover -s test/tools` passes; commit.
+- [x] Extend the tool tests to four images and see them fail; implement; `python3 -m unittest discover -s test/tools` passes; commit.
 
 ### Task 4: Host transactions
 
@@ -85,15 +85,15 @@ template<class P> uint8_t countAnswer(P&, uint32_t waitUs);
 
 **Produces:** on `IECHost`: `fastProbe`, `readFileFast`, `burstLoad`, `burstRead`, `burstWrite`, `burstWriteAbandon`, each with an `IECFastReport` (bytes, result, status, levels, time).
 
-- [ ] Implement; both boards build; commit.
+- [x] Implement; both boards build; commit.
 
 ### Task 5: `iec fast` and the documents
 
 **Files:** Create `lib/console/Commands/IECFastCommands.h`, `.cpp`; Modify `IECDiskCommands.h/.cpp` (share helpers), `IECCommands.cpp`; Docs `docs/iec-host.md`, `docs/loaders/cbm-fast-serial.md`
 
-- [ ] `iec fast <id> <file>`, `iec fast <id>`, `iec fast <id> write` as in the spec. Write test order: save the block with `U1`, end a write command without data and compare, burst-write a pattern and compare, put the original back.
-- [ ] Build `lolin-d32-pro` and `esp32-s3-devkitc-1`, record IRAM against the start of the branch, run `iec region` and `iec fast 8` in the emulator (no drive: a clean error).
-- [ ] Run the affected native suites and the tool tests; commit; open the pull request.
+- [x] `iec fast <id> <file>`, `iec fast <id>`, `iec fast <id> write` as in the spec. Write test order: save the block with `U1`, end a write command without data and compare, burst-write a pattern and compare, put the original back.
+- [x] Build `lolin-d32-pro` and `esp32-s3-devkitc-1`, record IRAM against the start of the branch, run `iec region` and `iec fast 8` in the emulator (no drive: a clean error).
+- [x] Run the affected native suites and the tool tests; commit; open the pull request.
 
 ### Task 6: On the real drives (waits for the 1571 and 1581)
 
