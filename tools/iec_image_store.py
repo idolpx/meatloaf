@@ -20,17 +20,21 @@ Move IEC protocol images from the linked ELF's overlay into a table in flash.
 
 The overlay's sections share one address in IRAM, and an ESP32 app image can
 hold only one piece of data for an address. So each section's bytes are copied
-into its slot of the table, and the section is marked as having no contents.
-The firmware copies an image from the table when it needs it
-(lib/bus/iec/iec_region.cpp).
+into the table, and the section is marked as having no contents. The firmware
+copies an image from the table when it needs it (lib/bus/iec/iec_region.cpp).
 
-Usage: iec_image_store.py <elf> <symbol of the table> <slot size> <section>...
+The table starts with one word for each image: where it starts in the table
+(high half) and its length (low half), both in words. The images follow, packed.
+An image without code, such as a loader that is not in the build, has length 0.
+
+Usage: iec_image_store.py <elf> <symbol of the table> <linker script of the overlay>
 """
 
+import re
 import struct
 import sys
 
-PLACEHOLDER = 0x1ECCA5E5  # first word of an unfilled slot, see iec_region_store.cpp
+PLACEHOLDER = 0x1ECCA5E5  # first word of an unfilled table, see iec_region_store.cpp
 
 SHT_PROGBITS = 1
 SHT_SYMTAB = 2
@@ -54,56 +58,65 @@ def _find_symbol(elf, heads, wanted):
     raise ValueError(f"{wanted}: symbol not found")
 
 
-def store_images(elf, sections, symbol, slot):
-    """Fill the table in `elf` (a bytearray) and return (section, address, size) for each image."""
+def image_sections(linker_script):
+    """The overlay's sections, in order."""
+    return re.findall(r"^\s*(\.iec_img\.\w+)\s*\{", linker_script, re.M)
+
+
+def store_images(elf, sections, symbol):
+    """Fill the table in `elf` (a bytearray). Returns each image's name and size, and the
+    bytes of the table that are used and that there are."""
     table, = struct.unpack_from("<I", elf, 32)
     entry, count, strings = struct.unpack_from("<HHH", elf, 46)
     heads = [struct.unpack_from(SECTION, elf, table + i * entry) for i in range(count)]
     found = {_string(elf, heads[strings], h[0]): (i, h) for i, h in enumerate(heads)}
     start, room = _find_symbol(elf, heads, symbol)
-    if room < slot * len(sections):
-        raise ValueError(f"{symbol}: has {room // slot} slots for {len(sections)} images")
 
     # Check everything before anything is changed
-    for number, name in enumerate(sections):
-        if name not in found:
-            raise ValueError(f"{name}: section not found")
-        _, (_, kind, _, _, offset, size, *_) = found[name]
-        if size == 0:
-            raise ValueError(f"{name}: is empty")
-        in_slot, = struct.unpack_from("<I", elf, start + number * slot)
-        if kind != SHT_PROGBITS or in_slot != PLACEHOLDER:
+    if struct.unpack_from("<I", elf, start)[0] != PLACEHOLDER:
+        raise ValueError(f"{symbol}: already filled")
+    images = []
+    for name in sections:
+        index, head = found.get(name, (0, (0,) * 10))
+        kind, offset, size = head[1], head[4], head[5]
+        if size and kind != SHT_PROGBITS:
             raise ValueError(f"{name}: already stored")
-        if size > slot:
-            raise ValueError(f"{name}: {size} bytes, does not fit a slot of {slot}")
         if size % 4:
             raise ValueError(f"{name}: {size} bytes, not a multiple of 4")
-        if struct.unpack_from("<I", elf, offset)[0] in (0, PLACEHOLDER):
-            raise ValueError(f"{name}: first word marks an unfilled slot")
+        images.append((name, index, offset, size))
+    needed = 4 * len(images) + sum(size for *_, size in images)
+    if needed == 4 * len(images):
+        raise ValueError("no image has any code, is the overlay in this build?")
+    if needed > min(room, 4 * 0xFFFF):
+        raise ValueError(f"{symbol}: has {room} bytes, the images need {needed}")
 
-    stored = []
-    for number, name in enumerate(sections):
-        index, (_, _, _, address, offset, size, *_) = found[name]
-        elf[start + number * slot:start + number * slot + size] = elf[offset:offset + size]
-        struct.pack_into("<I", elf, table + index * entry + 4, SHT_NOBITS)
-        stored.append((name, address, size))
-    return stored
+    to = 4 * len(images)
+    for number, (_, index, offset, size) in enumerate(images):
+        struct.pack_into("<I", elf, start + 4 * number, (to // 4) << 16 | size // 4)
+        if size:
+            elf[start + to:start + to + size] = elf[offset:offset + size]
+            struct.pack_into("<I", elf, table + index * entry + 4, SHT_NOBITS)
+        to += size
+    return [(name, size) for name, *_, size in images], needed, room
 
 
 def main(arguments):
-    if len(arguments) < 4:
+    if len(arguments) != 3:
         sys.exit(__doc__)
-    path, symbol, slot, *sections = arguments
+    path, symbol, script = arguments
     with open(path, "rb") as f:
         elf = bytearray(f.read())
+    with open(script) as f:
+        sections = image_sections(f.read())
     try:
-        stored = store_images(elf, sections, symbol, int(slot))
+        images, used, room = store_images(elf, sections, symbol)
     except ValueError as error:
         sys.exit(f"iec_image_store: {error}")
     with open(path, "wb") as f:
         f.write(elf)
-    for name, address, size in stored:
-        print(f"stored {name}: {size} of {slot} bytes, runs at 0x{address:08x}")
+    for name, size in images:
+        print(f"stored {name}: {size} bytes")
+    print(f"{symbol}: {used} of {room} bytes used")
 
 
 if __name__ == "__main__":

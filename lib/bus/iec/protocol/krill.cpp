@@ -114,7 +114,7 @@ bool IECBusHandler::krillReadByte(uint8_t rxtx, uint8_t &data, bool atnData)
 }
 
 
-bool RAMFUNC(IECBusHandler::krillSendByte)(uint8_t rxtx, uint8_t b)
+bool IEC_IMAGE_CODE(clocked, IECBusHandler::krillSendByte)(uint8_t rxtx, uint8_t b)
 {
   if( rxtx==IEC_FLRX_KRILL_58PRE )
     {
@@ -151,7 +151,7 @@ bool RAMFUNC(IECBusHandler::krillSendByte)(uint8_t rxtx, uint8_t b)
 // payload bytes (sd2iec keeps it inside the loop as well): the computer
 // samples CLK/DATA about 10 us after it toggles ATN, and a flash cache miss
 // between those steps is longer than that.
-bool RAMFUNC(IECBusHandler::krillSendBlock)(uint8_t rxtx, uint8_t variant,
+bool IEC_IMAGE_CODE(clocked, IECBusHandler::krillSendBlock)(uint8_t rxtx, uint8_t variant,
                                            const uint8_t *hdr, uint8_t hdrLen,
                                            const uint8_t *data, uint16_t dataLen,
                                            uint16_t &crc)
@@ -569,6 +569,7 @@ bool IECBusHandler::runKrillLoader(uint8_t rxtx, uint8_t variant,
 
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::Clocked);
 
   uint8_t maxLen = (variant != IEC_FLV_KRILL_R58PRE) ? KR_CBM_NAME_LENGTH : 2;
 

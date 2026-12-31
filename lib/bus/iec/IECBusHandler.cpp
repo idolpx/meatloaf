@@ -1602,6 +1602,32 @@ bool IECBusHandler::enableFastLoader(IECDevice *dev, uint8_t loader, bool enable
 }
 
 
+// The timed code of the loaders that handleFastLoadProtocols() serves. DolphinDOS
+// burst code is resident.
+static IECImage loaderImage(uint8_t loader)
+{
+  switch( loader )
+    {
+#ifdef IEC_FP_EPYX
+    case IEC_FP_EPYX:      return IECImage::Epyx;
+#endif
+#ifdef IEC_FP_FC3
+    case IEC_FP_FC3:       return IECImage::FC3;
+#endif
+#ifdef IEC_FP_AR6
+    case IEC_FP_AR6:       return IECImage::AR6;
+#endif
+#ifdef IEC_FP_HYPRALOAD
+    case IEC_FP_HYPRALOAD: return IECImage::HypraLoad;
+#endif
+#ifdef IEC_FP_TURBODISK
+    case IEC_FP_TURBODISK: return IECImage::Turbodisk;
+#endif
+    default:               return IECImage::None;
+    }
+}
+
+
 void IECBusHandler::fastLoadRequest(IECDevice *dev, uint8_t protocol, uint8_t request)
 {
   selectCurrentDevice(dev);
@@ -1667,6 +1693,9 @@ void IECBusHandler::fastLoadRequest(IECDevice *dev, uint8_t protocol, uint8_t re
     default:
       break;
     }
+
+  // after the "not ready" signals above: the computer may already look for them
+  m_region.load(loaderImage(protocol));
 }
 
 
@@ -2300,6 +2329,7 @@ void IECBusHandler::handleFastLoadProtocols()
         {
           uint8_t loader = protocol >> 3;
           protocol &= 0x07;
+          m_region.load(loaderImage(loader));
 
 #ifdef IEC_FP_DOLPHIN
           // ------------------ DolphinDos burst transmit handling -------------------
@@ -2575,7 +2605,8 @@ bool IECBusHandler::atnHostReady()
 void IECBusHandler::loadTransferImage(uint8_t protocol)
 {
   m_region.load(iecTransferImage((protocol & (S_JIFFY_DETECTED|S_JIFFY_BLOCK))!=0,
-                                 (protocol & (S_DOLPHIN_DETECTED|S_SPEEDDOS_DETECTED))!=0));
+                                 (protocol & S_DOLPHIN_DETECTED)!=0,
+                                 (protocol & S_SPEEDDOS_DETECTED)!=0));
 }
 
 
@@ -2590,6 +2621,12 @@ void IECBusHandler::task()
   if( m_enabled )
     for(uint8_t i=0; i<m_numDevices; i++)
       m_devices[i]->task();
+
+  // A loader's code stays only as long as its transfer does: ATN, an error or the
+  // end of a session brings standard serial back.
+  if( iecIsLoaderImage(m_region.current()) &&
+      (m_currentDevice==NULL || m_currentDevice->m_flProtocol==IEC_FL_PROT_NONE) )
+    m_region.load(IECImage::Standard);
 
   m_gate.leaveBus();
 }

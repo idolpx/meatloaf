@@ -228,7 +228,7 @@ bool IECBusHandler::transmitDefenderByte(uint8_t value)
   return transmitDefenderPhases(pLow, qLow, pHigh, qHigh);
 }
 
-bool RAMFUNC(IECBusHandler::transmitDefenderPhases)(uint8_t pLow, uint8_t qLow,
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::transmitDefenderPhases)(uint8_t pLow, uint8_t qLow,
                                                     uint8_t pHigh, uint8_t qHigh)
 {
   writePinCLK(HIGH);
@@ -374,7 +374,7 @@ uint8_t IECBusHandler::defenderBuildTables(uint8_t *page)
   return 0;
 }
 
-bool RAMFUNC(IECBusHandler::transmitN0SD0SByte)(uint8_t value, bool detectRequest)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::transmitN0SD0SByte)(uint8_t value, bool detectRequest)
 {
   uint8_t pLow  = s_n0sd0sLineTable[value & 0x0F];
   uint8_t qLow  = (uint8_t)((pLow << 1) & 0x0F);
@@ -485,6 +485,7 @@ bool IECBusHandler::runN0SD0SLoader(uint16_t address)
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::N0SD0S);
 
   // Defender of the Crown's sender starts the 8-bit request immediately and
   // shifts least-significant bit first. The both-lines handshake below eats

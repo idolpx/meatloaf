@@ -105,7 +105,7 @@ static bool s_n0sInBlock;          // the computer does not wait between the byt
 
 
 // Wait for DATA. False if the computer pulls ATN or was reset
-bool RAMFUNC(IECBusHandler::n0sWaitDATA)(bool state)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::n0sWaitDATA)(bool state)
 {
   timer_init();
   timer_reset();
@@ -140,7 +140,7 @@ bool IECBusHandler::n0sWaitStart()
 
 
 // Leaves both lines released
-bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
 {
   uint8_t value = 0;
 
@@ -192,7 +192,7 @@ bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
 // to 'start': LOW for this loader, HIGH for SNAPLOAD (n0sd0s_snapload.cpp). With
 // 'more' the interrupts stay off, for a computer that does not wait for CLK
 // before the next byte
-bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool more)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool more)
 {
   int8_t shift = start==LOW ? s_n0sShift : N0S_RELEASE_SHIFT;
 
@@ -303,7 +303,7 @@ bool IECBusHandler::n0sScanFile(uint8_t *sectors, uint8_t *tracks)
 
 // The buffer, from 'pos' to its end. In RAM: with a computer that does not wait
 // between the bytes, there is no time to read this from the flash
-bool RAMFUNC(IECBusHandler::n0sSendBuffer)(uint8_t pos)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::n0sSendBuffer)(uint8_t pos)
 {
   uint16_t i;
   for(i=pos; i<256; i++)
@@ -444,6 +444,7 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
   // the blocks of the file instead CLK released means that a byte is ready
   writePinCLK(allFirst ? LOW : HIGH);
   writePinDATA(HIGH);
+  m_region.load(IECImage::N0SD0S);
 
   bool ok = m_currentDevice->readDriveRAM(N0S_TABLE_SECTOR, sectors, N0S_FILES) &&
             m_currentDevice->readDriveRAM(N0S_TABLE_TRACK,  tracks,  N0S_FILES) &&

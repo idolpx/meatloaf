@@ -52,7 +52,7 @@
 // wait for the receiver's handshake: it pulls DATA low, we release CLK, it
 // releases DATA again. Returns false if ATN is asserted while waiting, which
 // means the computer has given up on us.
-bool RAMFUNC(IECBusHandler::waitTurbodiskHandshake)()
+bool IEC_IMAGE_CODE(turbodisk, IECBusHandler::waitTurbodiskHandshake)()
 {
   if( !waitPinDATA(LOW, 0) ) return false;
   writePinCLK(HIGH);
@@ -61,7 +61,7 @@ bool RAMFUNC(IECBusHandler::waitTurbodiskHandshake)()
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitTurbodiskByte)(uint8_t data)
+bool IEC_IMAGE_CODE(turbodisk, IECBusHandler::transmitTurbodiskByte)(uint8_t data)
 {
   if( !waitTurbodiskHandshake() ) return false;
 
@@ -97,7 +97,7 @@ bool RAMFUNC(IECBusHandler::transmitTurbodiskByte)(uint8_t data)
 
 // stream "len" bytes after a single handshake. All times are measured from
 // that handshake so a late edge does not accumulate into the next one.
-bool RAMFUNC(IECBusHandler::transmitTurbodiskBuffer)(const uint8_t *data, uint8_t len)
+bool IEC_IMAGE_CODE(turbodisk, IECBusHandler::transmitTurbodiskBuffer)(const uint8_t *data, uint8_t len)
 {
   if( !waitTurbodiskHandshake() ) return false;
 
@@ -133,7 +133,7 @@ bool RAMFUNC(IECBusHandler::transmitTurbodiskBuffer)(const uint8_t *data, uint8_
 // returns false, so the bus is only held for the length of a single block
 // rather than for the whole file -- sd2iec blocks for the entire transfer
 // because an AVR has no other work to get back to.
-bool RAMFUNC(IECBusHandler::transmitTurbodiskBlock)()
+bool IEC_IMAGE_CODE(turbodisk, IECBusHandler::transmitTurbodiskBlock)()
 {
   bool first = (m_currentDevice->m_flFlags & S_TURBODISK_FIRST)!=0;
 

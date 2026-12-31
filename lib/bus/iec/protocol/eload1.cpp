@@ -38,6 +38,7 @@ bool IECBusHandler::runELoad1Loader()
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::ULoad3);
 
   while( true )
     {

@@ -36,7 +36,7 @@
 #pragma GCC push_options
 #pragma GCC optimize ("O2")
 
-void RAMFUNC(IECBusHandler::transmitFC3Bytes)(uint8_t *data)
+void IEC_IMAGE_CODE(fc3, IECBusHandler::transmitFC3Bytes)(uint8_t *data)
 {
   // In the following table, the "Cycle" column for PAL/NTSC gives the cycle number
   // counted from the beginning of the "CLK low" detection loop on the C64 (at $9962),
@@ -169,7 +169,7 @@ void RAMFUNC(IECBusHandler::transmitFC3Bytes)(uint8_t *data)
 }
 
 
-bool RAMFUNC(IECBusHandler::receiveFC3Byte)(uint8_t *pdata)
+bool IEC_IMAGE_CODE(fc3, IECBusHandler::receiveFC3Byte)(uint8_t *pdata)
 {
   uint8_t data = 0;
   timer_init();
@@ -231,7 +231,7 @@ bool RAMFUNC(IECBusHandler::receiveFC3Byte)(uint8_t *pdata)
 
 #pragma GCC pop_options
 
-int8_t RAMFUNC(IECBusHandler::transmitFC3Block)()
+int8_t IEC_IMAGE_CODE(fc3, IECBusHandler::transmitFC3Block)()
 {
   m_inTask = false;
   if( m_buffer[1]==0 )
@@ -310,7 +310,7 @@ int8_t RAMFUNC(IECBusHandler::transmitFC3Block)()
 }
 
 
-int8_t RAMFUNC(IECBusHandler::transmitFC3ImageBlock)()
+int8_t IEC_IMAGE_CODE(fc3, IECBusHandler::transmitFC3ImageBlock)()
 {
   m_inTask = false;
   uint8_t n = m_currentDevice->read(m_buffer+3, 254);
@@ -359,7 +359,7 @@ int8_t RAMFUNC(IECBusHandler::transmitFC3ImageBlock)()
 }
 
 
-int8_t RAMFUNC(IECBusHandler::receiveFC3Block)()
+int8_t IEC_IMAGE_CODE(fc3, IECBusHandler::receiveFC3Block)()
 {
   noInterrupts();
 

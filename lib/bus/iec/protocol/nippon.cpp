@@ -41,7 +41,7 @@
 // sd2iec leaves the idle loop when a button on the device is pressed. There is
 // no equivalent here, so the escape is the RESET line dropping -- ATN cannot
 // serve as one, because Nippon uses it as a protocol signal.
-bool RAMFUNC(IECBusHandler::nipponAbort)()
+bool IEC_IMAGE_CODE(nippon, IECBusHandler::nipponAbort)()
 {
   return !isResetPinIdle();
 }
@@ -49,7 +49,7 @@ bool RAMFUNC(IECBusHandler::nipponAbort)()
 
 // Wait for "pin" to reach "state", feeding the watchdog. Returns false if the
 // wait was given up on.
-bool RAMFUNC(IECBusHandler::nipponWait)(bool clkNotAtn, bool state)
+bool IEC_IMAGE_CODE(nippon, IECBusHandler::nipponWait)(bool clkNotAtn, bool state)
 {
   while( (clkNotAtn ? readPinCLK() : readPinATN()) != state )
     {
@@ -72,7 +72,7 @@ bool RAMFUNC(IECBusHandler::nipponWait)(bool clkNotAtn, bool state)
 
 // One bit of handshake. Returns false when the computer has asserted ATN,
 // which means the two ends are out of step and the transfer must be abandoned.
-bool RAMFUNC(IECBusHandler::nipponHandshake)()
+bool IEC_IMAGE_CODE(nippon, IECBusHandler::nipponHandshake)()
 {
   if( readPinATN() )
     return nipponWait(true, LOW);   // ATN released: wait for CLK low
@@ -88,7 +88,7 @@ bool RAMFUNC(IECBusHandler::nipponHandshake)()
 }
 
 
-bool RAMFUNC(IECBusHandler::receiveNipponByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(nippon, IECBusHandler::receiveNipponByte)(uint8_t &data)
 {
   uint8_t value = 0;
 
@@ -114,7 +114,7 @@ bool RAMFUNC(IECBusHandler::receiveNipponByte)(uint8_t &data)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitNipponByte)(uint8_t value)
+bool IEC_IMAGE_CODE(nippon, IECBusHandler::transmitNipponByte)(uint8_t value)
 {
   timer_init();
   timer_reset();
@@ -144,6 +144,7 @@ bool IECBusHandler::runNipponLoader()
   // protocol is built on.
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::Nippon);
 
   while( true )
     {

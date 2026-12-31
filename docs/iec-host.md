@@ -722,7 +722,7 @@ a failed transfer.
 `iec state` prints `stage[...]`, `bytes`, live ATN/CLK/DATA, `last[...]` and the
 hand-over timing. Use it after a failure; it says which wait expired.
 
-The timed code of standard serial, JiffyDOS and host mode shares one region of IRAM
+The timed code of standard serial, JiffyDOS, host mode and every fast loader shares one region of IRAM
 (`lib/bus/iec/iec_region.h`) and is copied in when it is needed. `iec state` shows
 what is loaded and how long the copies took: `region[...]`. `iec region` fails when
 a copy is wrong or takes more than 500 us. It runs on core 1, where the bus task

@@ -74,7 +74,7 @@ static const uint8_t s_necLines[16] =
 
 
 // Until the computer pulls ATN. False if it was reset
-bool RAMFUNC(IECBusHandler::necWaitATN)()
+bool IEC_IMAGE_CODE(neciffl, IECBusHandler::necWaitATN)()
 {
   timer_init();
   timer_reset();
@@ -94,7 +94,7 @@ bool RAMFUNC(IECBusHandler::necWaitATN)()
 
 
 // Leaves CLK low, that is busy
-bool RAMFUNC(IECBusHandler::transmitNecIfflByte)(uint8_t value)
+bool IEC_IMAGE_CODE(neciffl, IECBusHandler::transmitNecIfflByte)(uint8_t value)
 {
   uint8_t lo = s_necLines[value & 0x0F];
   uint8_t hi = s_necLines[value >> 4];
@@ -230,6 +230,7 @@ bool IECBusHandler::runNecIfflLoader(uint8_t param)
   // busy: the computer waits for CLK low before it asks for the first byte
   writePinDATA(HIGH);
   writePinCLK(LOW);
+  m_region.load(IECImage::NecIffl);
 
   // the UNLISTEN that ended the M-E can still be on the bus
   timer_init();

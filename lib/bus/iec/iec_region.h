@@ -25,9 +25,9 @@ struct IECRegionStats
   uint32_t loads = 0, lastUs = 0, worstUs = 0;
 };
 
-// The part of IRAM that standard serial, JiffyDOS and host mode share. Their timed
-// code is linked for the same address (iec_overlay.ld) and kept in flash; the image
-// that is needed is copied in. In a build without the overlay all of it is resident
+// The part of IRAM that the IEC protocols, the fast loaders and host mode share.
+// Their timed code is linked for the same address (iec_overlay.ld) and kept in flash;
+// the image that is needed is copied in. In a build without the overlay all of it is resident
 // and there is nothing to copy.
 //
 // Nothing may run in the region, or be about to, while load() copies.

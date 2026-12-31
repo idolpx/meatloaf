@@ -994,10 +994,9 @@ static int iec(int argc, char **argv)
                       (unsigned long)js.stdTxLate);
         if (IECRegion::swaps())
         {
-            static const char *const names[] = { "none", "standard", "jiffydos", "host" };
             const auto &rs = IEC.region().stats();
             Serial.printf("region[%s, %lu loads, last %lu us, worst %lu us]\r\n",
-                          names[(uint8_t)IEC.region().current()], (unsigned long)rs.loads,
+                          iecImageName(IEC.region().current()), (unsigned long)rs.loads,
                           (unsigned long)rs.lastUs, (unsigned long)rs.worstUs);
         }
         else

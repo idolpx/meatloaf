@@ -130,7 +130,6 @@ void IECHost::exitHostMode()
 
 bool IECHost::regionTest(uint32_t count, uint32_t &bad)
 {
-    static const IECImage images[] = { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host };
     IECRegion &region = m_bus.m_region;
     bad = 0;
 
@@ -141,7 +140,7 @@ bool IECHost::regionTest(uint32_t count, uint32_t &bad)
         if (!enterHostMode()) return false;
         for (uint32_t i = 0; i < 100 && count > 0; i++, count--)
         {
-            IECImage image = images[i % 3];
+            IECImage image = (IECImage)(i % IEC_IMAGE_COUNT + 1);
             region.load(image);
             if (!region.verify(image)) bad++;
         }

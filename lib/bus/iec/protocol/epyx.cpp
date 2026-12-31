@@ -31,7 +31,7 @@
 // ------------------------------------  Epyx FastLoad support routines  ------------------------------------
 
 
-bool RAMFUNC(IECBusHandler::receiveEpyxByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(epyx, IECBusHandler::receiveEpyxByte)(uint8_t &data)
 {
   bool clk = HIGH;
   for(uint8_t i=0; i<8; i++)
@@ -53,7 +53,7 @@ bool RAMFUNC(IECBusHandler::receiveEpyxByte)(uint8_t &data)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitEpyxByte)(uint8_t data)
+bool IEC_IMAGE_CODE(epyx, IECBusHandler::transmitEpyxByte)(uint8_t data)
 {
   // receiver expects all data bits to be inverted
   data = ~data;
@@ -141,7 +141,7 @@ bool RAMFUNC(IECBusHandler::transmitEpyxByte)(uint8_t data)
 // form of the call - timeouts are dealt with using the micros() function
 // which does not work properly when interrupts are disabled.
 
-bool RAMFUNC(IECBusHandler::startEpyxSectorCommand)(uint8_t command)
+bool IEC_IMAGE_CODE(epyx, IECBusHandler::startEpyxSectorCommand)(uint8_t command)
 {
   // interrupts are assumed to be disabled when we get here
   // and will be re-enabled before we exit
@@ -199,7 +199,7 @@ bool RAMFUNC(IECBusHandler::startEpyxSectorCommand)(uint8_t command)
 }
 
 
-bool RAMFUNC(IECBusHandler::finishEpyxSectorCommand)()
+bool IEC_IMAGE_CODE(epyx, IECBusHandler::finishEpyxSectorCommand)()
 {
   // this was set in receiveEpyxSectorCommand
   uint8_t command = m_buffer[0];
@@ -286,7 +286,7 @@ bool RAMFUNC(IECBusHandler::finishEpyxSectorCommand)()
 
 #endif
 
-bool RAMFUNC(IECBusHandler::receiveEpyxHeader)()
+bool IEC_IMAGE_CODE(epyx, IECBusHandler::receiveEpyxHeader)()
 {
   // all timing is clocked by the computer so we can't afford
   // interrupts to delay execution as long as we are signaling "ready"
@@ -376,7 +376,7 @@ bool RAMFUNC(IECBusHandler::receiveEpyxHeader)()
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitEpyxBlock)()
+bool IEC_IMAGE_CODE(epyx, IECBusHandler::transmitEpyxBlock)()
 {
   // set channel number for read() call below
   m_currentDevice->talk(0);

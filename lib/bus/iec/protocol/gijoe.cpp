@@ -49,7 +49,7 @@
 // computer simply being switched off part way through a transfer, which would
 // otherwise leave the IEC task spinning in a wait that never ends. The shared
 // bus helpers filter crosstalk glitches on ESP32; split-line boards read raw.
-bool RAMFUNC(IECBusHandler::gijoeAbort)()
+bool IEC_IMAGE_CODE(gijoe, IECBusHandler::gijoeAbort)()
 {
   if( !isResetPinIdle() ) return true;
   return !isATNIdleFiltered();
@@ -59,7 +59,7 @@ bool RAMFUNC(IECBusHandler::gijoeAbort)()
 // Wait for CLK to reach "state", returning false if we should give up. The
 // watchdog has to be fed here: with interrupts disabled this loop is the one
 // place a stopped computer can hold us indefinitely.
-bool RAMFUNC(IECBusHandler::gijoeWaitCLK)(bool state)
+bool IEC_IMAGE_CODE(gijoe, IECBusHandler::gijoeWaitCLK)(bool state)
 {
   while( readPinCLK()!=state )
     {
@@ -78,7 +78,7 @@ bool RAMFUNC(IECBusHandler::gijoeWaitCLK)(bool state)
 
 
 // Four CLK cycles carry eight bits, two per cycle, least significant first.
-bool RAMFUNC(IECBusHandler::receiveGIJoeByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(gijoe, IECBusHandler::receiveGIJoeByte)(uint8_t &data)
 {
   uint8_t value = 0;
 
@@ -104,7 +104,7 @@ bool RAMFUNC(IECBusHandler::receiveGIJoeByte)(uint8_t &data)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitGIJoeByte)(uint8_t value)
+bool IEC_IMAGE_CODE(gijoe, IECBusHandler::transmitGIJoeByte)(uint8_t value)
 {
   timer_init();
   timer_reset();
@@ -127,14 +127,14 @@ bool RAMFUNC(IECBusHandler::transmitGIJoeByte)(uint8_t value)
 
 // 0xAC introduces the end-of-block and error markers, so a data byte that
 // happens to be 0xAC is sent twice.
-bool RAMFUNC(IECBusHandler::transmitGIJoeData)(uint8_t value)
+bool IEC_IMAGE_CODE(gijoe, IECBusHandler::transmitGIJoeData)(uint8_t value)
 {
   if( value==0xAC && !transmitGIJoeByte(0xAC) ) return false;
   return transmitGIJoeByte(value);
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitGIJoeError)()
+bool IEC_IMAGE_CODE(gijoe, IECBusHandler::transmitGIJoeError)()
 {
   return transmitGIJoeByte(0xFE) && transmitGIJoeByte(0xFE)
       && transmitGIJoeByte(0xAC) && transmitGIJoeByte(0xF7);
@@ -143,6 +143,8 @@ bool RAMFUNC(IECBusHandler::transmitGIJoeError)()
 
 bool IECBusHandler::runGIJoeLoader()
 {
+  m_region.load(IECImage::GIJoe);
+
   // Let the bus settle BEFORE taking it over. delay() yields to the scheduler,
   // and ten milliseconds of not servicing the bus is exactly the window in
   // which the computer starts its first handshake -- so it has to happen while

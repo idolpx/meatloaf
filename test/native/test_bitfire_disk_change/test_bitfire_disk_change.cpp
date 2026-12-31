@@ -35,6 +35,7 @@
 #define LOW  0
 #define HIGH 1
 #define RAMFUNC(name) name
+#define IEC_IMAGE_CODE(image, name) name
 #define interrupts()
 #define noInterrupts()
 #define timer_reset()
@@ -66,8 +67,11 @@ struct FakeDrive
 static struct { bool atn, clk, data, reset; } computer;
 static struct { bool clk, data; } drive;
 
+enum class IECImage { Clocked };
+
 struct IECBusHandler
 {
+    struct { void load(IECImage) {} } m_region;
     struct BitfireSession {
         uint8_t variant, dirSector, interleave, nextFile, track, sector, offset;
         uint16_t fileCrc;

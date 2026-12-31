@@ -159,6 +159,7 @@ bool IECBusHandler::runN0SD0SSnapLoader()
   // the computer waits for both lines released before it sends a command
   writePinCLK(LOW);
   writePinDATA(HIGH);
+  m_region.load(IECImage::N0SD0S);
 
   uint8_t files = snapScanFile(tracks, sectors, offsets);
   delayMicrosecondsISafe(SNAP_BUSY_TIME);

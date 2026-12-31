@@ -35,7 +35,7 @@
 #pragma GCC push_options
 #pragma GCC optimize ("O2")
 
-bool RAMFUNC(IECBusHandler::transmitAR6Byte)(uint8_t data, bool ar6Protocol)
+bool IEC_IMAGE_CODE(ar6, IECBusHandler::transmitAR6Byte)(uint8_t data, bool ar6Protocol)
 {
   noInterrupts();
   timer_init();
@@ -135,7 +135,7 @@ bool RAMFUNC(IECBusHandler::transmitAR6Byte)(uint8_t data, bool ar6Protocol)
 }
 
 
-bool RAMFUNC(IECBusHandler::receiveAR6Byte)(uint8_t *pdata)
+bool IEC_IMAGE_CODE(ar6, IECBusHandler::receiveAR6Byte)(uint8_t *pdata)
 {
   uint8_t data = 0;
 
@@ -210,7 +210,7 @@ bool RAMFUNC(IECBusHandler::receiveAR6Byte)(uint8_t *pdata)
 #pragma GCC pop_options
 
 
-int8_t RAMFUNC(IECBusHandler::transmitAR6Block)(bool ar6Protocol)
+int8_t IEC_IMAGE_CODE(ar6, IECBusHandler::transmitAR6Block)(bool ar6Protocol)
 {
   uint8_t n;
 
@@ -235,7 +235,7 @@ int8_t RAMFUNC(IECBusHandler::transmitAR6Block)(bool ar6Protocol)
 }
 
 
-int8_t RAMFUNC(IECBusHandler::receiveAR6Block)()
+int8_t IEC_IMAGE_CODE(ar6, IECBusHandler::receiveAR6Block)()
 {
   for(uint16_t i=0; i<256; i++)
     if( !receiveAR6Byte(m_buffer+i) )

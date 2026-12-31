@@ -137,7 +137,7 @@ bool IECBusHandler::receiveDolphinByte(bool canWriteOk)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitDolphinByte)(uint8_t numData)
+bool IEC_IMAGE_CODE(dolphin, IECBusHandler::transmitDolphinByte)(uint8_t numData)
 {
   // Note: receiver starts a 50us timeout after setting DATA high
   // (ready-to-receive) waiting for CLK low (data valid). If we take

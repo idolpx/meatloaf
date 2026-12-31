@@ -71,7 +71,7 @@ bool IECBusHandler::dreamloadWait(bool atnNotCLK, bool state)
 
 
 // One bit per CLK edge, most significant first, inverted at the end.
-bool RAMFUNC(IECBusHandler::receiveDreamloadByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(dreamload, IECBusHandler::receiveDreamloadByte)(uint8_t &data)
 {
   uint8_t v = 0;
 
@@ -100,7 +100,7 @@ bool RAMFUNC(IECBusHandler::receiveDreamloadByte)(uint8_t &data)
 // Old variant: ATN is the strobe and CLK/DATA carry two data bits each way.
 // First ATN low: CLK=bit7, DATA=bit5; ATN high: CLK=bit6, DATA=bit4; then
 // the same pair for bits 3/1 and 2/0. Low on the bus means 1.
-bool RAMFUNC(IECBusHandler::receiveDreamloadByteOld)(uint8_t &data)
+bool IEC_IMAGE_CODE(dreamload, IECBusHandler::receiveDreamloadByteOld)(uint8_t &data)
 {
   uint8_t v = 0;
 
@@ -125,7 +125,7 @@ bool RAMFUNC(IECBusHandler::receiveDreamloadByteOld)(uint8_t &data)
 
 
 // Two bits per ATN transition: CLK takes the low bit, DATA the next one.
-bool RAMFUNC(IECBusHandler::transmitDreamloadByte)(uint8_t value)
+bool IEC_IMAGE_CODE(dreamload, IECBusHandler::transmitDreamloadByte)(uint8_t value)
 {
   uint8_t v = (uint8_t) ~value;
 
@@ -174,6 +174,7 @@ bool IECBusHandler::runDreamloadLoader()
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::DreamLoad);
 
   writePinCLK(HIGH);
   writePinDATA(HIGH);

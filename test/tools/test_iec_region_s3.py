@@ -44,7 +44,7 @@ LOCKS = 12
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("g++"), "needs g++ on Linux")
 class MemoryProtection(unittest.TestCase):
-    def run_code(self, main, *link):
+    def run_code(self, main, *link, store=""):
         with tempfile.TemporaryDirectory() as folder:
             work = pathlib.Path(folder)
             for name, text in STUBS.items():
@@ -52,7 +52,7 @@ class MemoryProtection(unittest.TestCase):
                 (work / name).write_text(text)
             (work / "main.cpp").write_text(
                 f'#include <stdio.h>\n#include "iec_region.h"\n'
-                f"extern \"C\" const uint32_t iec_image_store[3][1024] = {{}};\n{main}\n")
+                f"extern \"C\" const uint32_t iec_image_store[IEC_IMAGE_COUNT] = {{{store}}};\n{main}\n")
             source = (IEC / "iec_region.cpp").read_text().replace('__asm__ __volatile__("memw\\nisync");', "")
             (work / "iec_region.cpp").write_text(source)
             # The addresses are 32 bits wide on the chip, so -fpermissive here
@@ -70,9 +70,12 @@ class MemoryProtection(unittest.TestCase):
         self.assertIn("IEC region: not in this build, all protocols stay loaded", output)
 
     def test_region_is_opened_and_then_locked(self):
-        output = self.run_code(OPEN_ONLY, "-Wl,--defsym=_iec_region_start=0x40374410",
-                               *(f"-Wl,--defsym=_iec_{image}_size=0x1000" for image in ("std", "jiffy", "host")))
+        output = self.run_code(OPEN_ONLY, "-Wl,--defsym=_iec_region_start=0x40374410", store="1024, 1024")
         self.assertEqual(output, ["open"] + ["lock"] * LOCKS + ["ok"])
+
+    def test_every_image_must_end_in_the_part_that_opens(self):
+        output = self.run_code(OPEN_ONLY, "-Wl,--defsym=_iec_region_start=0x40377410", store="8, 1024")
+        self.assertEqual(output, ["lock"] * LOCKS + ["failed"])
 
 
 if __name__ == "__main__":

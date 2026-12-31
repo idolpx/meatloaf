@@ -37,7 +37,7 @@
 
 #if defined(IEC_FP_MMZAK) && defined(IEC_IMPL_SOFTLOAD)
 
-bool RAMFUNC(IECBusHandler::mmzakWaitCLK)(bool state)
+bool IEC_IMAGE_CODE(mmzak, IECBusHandler::mmzakWaitCLK)(bool state)
 {
   while( readPinCLK()!=state )
     {
@@ -52,7 +52,7 @@ bool RAMFUNC(IECBusHandler::mmzakWaitCLK)(bool state)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitMMZakByte)(uint8_t value)
+bool IEC_IMAGE_CODE(mmzak, IECBusHandler::transmitMMZakByte)(uint8_t value)
 {
   timer_init();
   timer_reset();
@@ -73,7 +73,7 @@ bool RAMFUNC(IECBusHandler::transmitMMZakByte)(uint8_t value)
 }
 
 
-bool RAMFUNC(IECBusHandler::receiveMMZakByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(mmzak, IECBusHandler::receiveMMZakByte)(uint8_t &data)
 {
   uint8_t value = 0;
 
@@ -175,6 +175,7 @@ bool IECBusHandler::runMMZakLoader()
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::MMZak);
 
   // Opening handshake: eight long pulses on DATA. A real 1541 answers this
   // with its ATN acknowledge hardware, so sd2iec is not certain the software

@@ -69,7 +69,7 @@ static const uint8_t s_bksGCR[16] =
 
 
 // Wait for ATN. False if the computer was reset
-bool RAMFUNC(IECBusHandler::bksWaitATN)(bool state)
+bool IEC_IMAGE_CODE(bksload, IECBusHandler::bksWaitATN)(bool state)
 {
   timer_init();
   timer_reset();
@@ -91,7 +91,7 @@ bool RAMFUNC(IECBusHandler::bksWaitATN)(bool state)
 // Two bits at a time, the first on CLK, least significant first, a low line is
 // a 1. The computer waits for both lines before it releases ATN, and counts
 // from there. Leaves both lines low.
-bool RAMFUNC(IECBusHandler::receiveBksByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(bksload, IECBusHandler::receiveBksByte)(uint8_t &data)
 {
   if( !bksWaitATN(LOW) ) return false;
 
@@ -122,7 +122,7 @@ bool RAMFUNC(IECBusHandler::receiveBksByte)(uint8_t &data)
 
 // "gcr" is a block with its id, that is skipped: it is 10 bits, so the pairs of
 // bits start from the second pair of byte 1. Leaves both lines low.
-bool RAMFUNC(IECBusHandler::transmitBksBlock)(const uint8_t *gcr)
+bool IEC_IMAGE_CODE(bksload, IECBusHandler::transmitBksBlock)(const uint8_t *gcr)
 {
   // the computer waits for DATA with no limit
   if( !bksWaitATN(LOW) ) return false;
@@ -231,6 +231,7 @@ bool IECBusHandler::runBksLoader()
   writePinDATA(LOW);
   writePinCLK(LOW);
   writePinCTRL(HIGH);
+  m_region.load(IECImage::BKSLoad);
 
   // The rest of the drive code. Look for its end too: if the computer was
   // faster than us the first byte is lost

@@ -591,6 +591,7 @@ bool IECBusHandler::runSparkleLoader(const uint8_t *cmd, uint8_t cmdLen)
 
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::Clocked);
 
   uint8_t dirBuf[256];
   SparkleSession s;
