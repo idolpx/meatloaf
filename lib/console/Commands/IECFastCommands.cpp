@@ -138,7 +138,9 @@ static int fastFile(IECHost &host, uint8_t devnr, const char *name, bool fast)
         return EXIT_FAILURE;
     }
     printSpeed("burst load", got, us);
-    return same("burst load", data.get(), got, standard.get(), length) && ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    ok = same("burst load", data.get(), got, standard.get(), length) && ok;
+    Serial.printf("%s\r\n", ok ? "PASS" : "FAIL");
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 static bool readBlock(IECStandardMover &mover, uint8_t sector, uint8_t *data)
