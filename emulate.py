@@ -17,15 +17,19 @@
 # along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 """Start compiled Meatloaf firmware in an ESP32 emulator, without a board.
 
-Usage: emulate.py [-e ENVIRONMENT] [FIRMWARE.zip]
+Usage: emulate.py [--build] [-e ENVIRONMENT] [FIRMWARE.zip]
 
-Without either it lists the builds and the firmware zips it finds, to choose from.
+Without any of them it lists the builds and the firmware zips it finds, to choose from.
 The board's serial console is this terminal: press Enter when it asks to, and
-Ctrl-A then X to quit. The firmware runs from a copy, so nothing it saves is kept.
+Ctrl-A then X to quit.
 
-The emulator has no Wi-Fi radio and no SD card on the SPI bus, so there is no
-network, web server or /sd here. For those, build a special version for the
-emulator with .claude/skills/esp32-emulator/scripts/emulator.py.
+The emulator has no Wi-Fi radio and no SD card on the SPI bus, so firmware made for
+a board has no network, web server or /sd here. It runs from a copy, so nothing it
+saves is kept.
+
+--build makes firmware for the emulator from this folder, which does have a network
+and an SD card, and starts it. Its flash is kept until the next build, its SD card
+until .emulator/sd.img is deleted.
 """
 import argparse
 import hashlib
@@ -86,12 +90,26 @@ USB_CODE = (
 )
 
 
-def choose():
-    """Ask which firmware to start, and return the environment or the zip."""
+def current_environment():
     config = REPO / "platformio.ini"
-    current = config.exists() and re.search(r"^environment *= *([\w.-]+)",
-                                            config.read_text(encoding="utf-8"), re.M)
-    current = current and current[1]
+    found = config.exists() and re.search(r"^environment *= *([\w.-]+)",
+                                          config.read_text(encoding="utf-8"), re.M)
+    return found[1] if found else None
+
+
+def board_to_build():
+    """Return the environment set in platformio.ini, or a board with the same chip."""
+    current = current_environment()
+    if current in emulator.BOARDS:
+        return current
+    settings = REPO / f"sdkconfig.{current}"
+    s3 = settings.exists() and 'CONFIG_IDF_TARGET="esp32s3"' in settings.read_text(encoding="utf-8")
+    return "esp32-s3-devkitc-1" if s3 else "fujiloaf-rev0"
+
+
+def choose():
+    """Ask what to start, and return it as the options that main() takes."""
+    current = current_environment()
 
     def newest_first(paths):
         return sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)
@@ -107,10 +125,15 @@ def choose():
             name = path.name if path in zips else path.parent.name
             date = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
             note = "  (set in platformio.ini)" if name == current else ""
-            choices.append((None, path) if path in zips else (name, None))
+            choices.append({"zip": path} if path in zips else {"environment": name})
             print(f"  {len(choices):2}  {date}  {name}{note}")
-    if not choices:
-        print("Found no build in .pio/build and no zip in firmware.")
+    print("Firmware for the emulator, with network and SD card:")
+    if emulator.FLASH.exists() and emulator.BUILT.exists():
+        date = datetime.fromtimestamp(emulator.FLASH.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        choices.append({"built": True})
+        print(f"  {len(choices):2}  {date}  {emulator.BUILT.read_text()}")
+    choices.append({"build": True})
+    print(f"  {len(choices):2}  Build {board_to_build()} from this folder now")
     while True:
         try:
             answer = input("Number, or path to a firmware zip (Enter quits): ").strip(" \"'")
@@ -122,7 +145,7 @@ def choose():
             return choices[int(answer) - 1]
         path = Path(answer).expanduser()
         if path.is_file():
-            return None, path
+            return {"zip": path}
         print(f"There is no {answer}")
 
 
@@ -223,19 +246,48 @@ def make_flash(files):
     return chip
 
 
+def run(command):
+    sys.exit(subprocess.run([*command, "-serial", "mon:stdio"]).returncode)
+
+
+def run_emulator_build(env):
+    """Build the firmware for the emulator if env is given, and start the last build."""
+    if emulator.running():
+        sys.exit("The emulator is running in the background: stop it with emulator.py stop")
+    emulator.get_qemu()
+    emulator.make_card()
+    if env:
+        print("The first build takes 10 minutes or more, later ones a few minutes.")
+        emulator.build(env)
+    print(f"Starting {emulator.BUILT.read_text()}. The console is ready in a minute or two.\n"
+          f"Web and WebDAV: http://127.0.0.1:{emulator.WEB_PORT}/  "
+          f"TCP console: port {emulator.CONSOLE_PORT}  Ctrl-A then X quits.", flush=True)
+    run(emulator.qemu_command())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("zip", nargs="?", help="firmware zip")
     parser.add_argument("-e", "--environment", help="take the last build of this environment")
+    parser.add_argument("-b", "--build", action="store_true",
+                        help="build firmware for the emulator, with network and SD card: "
+                             + ", ".join(emulator.BOARDS))
+    parser.set_defaults(built=False)
     args = parser.parse_args()
-    if args.zip and args.environment:
-        parser.error("give a zip or an environment, not both")
+    if args.zip and (args.environment or args.build):
+        parser.error("-e and --build do not go with a zip")
+    if not (args.zip or args.environment or args.build):
+        vars(args).update(choose())
+    env = args.environment
+    if args.build:
+        env = env or board_to_build()
+        if env not in emulator.BOARDS:
+            parser.error("--build can only make " + ", ".join(emulator.BOARDS))
+    if args.build or args.built:
+        run_emulator_build(env)
 
-    env, path = args.environment, args.zip
-    if not env and not path:
-        env, path = choose()
-    name, files = from_build(env) if env else from_zip(path)
+    name, files = from_build(env) if env else from_zip(args.zip)
     emulator.get_qemu()
     chip = make_flash(files)
     delay = "about two minutes" if chip == "esp32" else "a few seconds"
@@ -244,11 +296,9 @@ def main():
     psram = emulator.PSRAM[chip]
     if b"quad_psram" in files["main"]:
         psram = psram[:2]
-    sys.exit(subprocess.run(
-        [emulator.QEMU, "-display", "none", "-no-reboot", "-machine", chip, *psram,
+    run([emulator.QEMU, "-display", "none", "-no-reboot", "-machine", chip, *psram,
          "-drive", f"file={FLASH},if=mtd,format=raw", "-nic", "none",
-         "-global", f"driver=timer.{chip}.timg,property=wdt_disable,value=true",
-         "-serial", "mon:stdio"]).returncode)
+         "-global", f"driver=timer.{chip}.timg,property=wdt_disable,value=true"])
 
 
 if __name__ == "__main__":
