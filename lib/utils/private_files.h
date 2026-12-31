@@ -44,8 +44,8 @@ bool isPrivateKeyFolder(const std::string &path);
 // True when removing or moving the folder at path would take a secret with it.
 bool folderHoldsPrivateKey(const std::string &path);
 
-// True when renaming the folder at from to to would put something of its where a
-// secret lives ("/x" holding "secrets", renamed to "/.sys").
+// True when renaming the folder at from to to would put a file or folder from it
+// where a secret lives ("/x" holding "secrets", renamed to "/.sys").
 bool folderMovePlantsPrivateKey(const std::string &from, const std::string &to);
 
 // fopen(), refusing a secret with EACCES.

@@ -1493,6 +1493,11 @@ int Server::doMove(Request &req, Response &resp)
             return 403;
     }
 
+    // Before either way of moving: the copy below leaves secrets out, and then
+    // the source would be deleted.
+    if (folderMovePlantsPrivateKey(source, destination))
+        return 403;
+
     if (!sameLocalFs(source, destination))
     {
         // Across filesystems (flash <-> /sd) or on a network path: copy, and
@@ -1514,9 +1519,6 @@ int Server::doMove(Request &req, Response &resp)
         default:      return 500;
         }
     }
-
-    if (folderMovePlantsPrivateKey(source, destination))
-        return 403;
 
     // Same local filesystem: an instant rename, for files and whole folders.
     // The destination is deleted only when the rename says it is in the way:
