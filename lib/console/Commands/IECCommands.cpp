@@ -18,6 +18,7 @@
 #include "IECCommands.h"
 
 #include "../../bus/iec/IECHost.h"
+#include "../../bus/iec/iec_protocol_files.h"
 #include "../../bus/iec/iec.h"
 #include "../Console.h"
 #include "../Helpers/PWDHelpers.h"
@@ -36,6 +37,10 @@
 #include <cstring>
 #include <memory>
 #include <string>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #ifdef ESP_PLATFORM
 #include <esp_heap_caps.h>
@@ -418,12 +423,177 @@ static int iecRegionTestBody(int argc, char **argv)
     return pass ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+// iec region file {folder} [rounds]: write every image of this firmware to a file in
+// the folder, load each one from its file into the region (IECHost::regionFileTest()),
+// check that damaged files are refused, and delete the files again.
+static int iecRegionFileBody(int argc, char **argv)
+{
+    uint32_t rounds = 10;
+    if (argc >= 5)
+    {
+        char *end;
+        long value = strtol(argv[4], &end, 10);
+        rounds = *end == '\0' && value >= 1 && value <= 10000 ? value : 0;
+    }
+    if (argc < 4 || rounds == 0)
+    {
+        Serial.printf("Usage: iec region file {folder} [rounds 1-10000]\r\n");
+        return EXIT_FAILURE;
+    }
+    if (!IECRegion::swaps())
+    {
+        Serial.printf("region: this board keeps all protocols resident\r\n");
+        return EXIT_SUCCESS;
+    }
+
+    char path[128];
+    auto setPath = [&](uint8_t image) {
+        snprintf(path, sizeof(path), "%s/iecimg%02u.tst", argv[3], (unsigned)image);
+    };
+    uint32_t stored = 0;        // bit for each image that has a file
+    uint32_t files = 0, bad = 0;
+    for (uint8_t i = 1; i <= IEC_IMAGE_COUNT; i++)
+    {
+        setPath(i);
+        if (access(path, F_OK) == 0)
+        {
+            Serial.printf("region: %s exists already, delete it first\r\n", path);
+            bad++;
+            break;
+        }
+        const char *problem = IECRegion::saveFile((IECImage)i, path);
+        if (!problem) { stored |= 1UL << i; files++; continue; }
+        if (strcmp(problem, "not in this build") == 0) continue;
+        Serial.printf("region: %s: %s\r\n", path, problem);
+        unlink(path);
+        bad++;
+        break;
+    }
+
+    IECHost host(IEC);
+    uint32_t loads = 0, us = 0, best = UINT32_MAX, worst = 0, over5 = 0, over20 = 0;
+    uint64_t total = 0;
+    size_t psram = 0, internal = 0;     // most that one load took, all tasks included
+    for (uint32_t round = 0; round < rounds && bad == 0; round++)
+        for (uint8_t i = 1; i <= IEC_IMAGE_COUNT; i++)
+        {
+            if (!(stored & 1UL << i)) continue;
+            setPath(i);
+            const size_t psramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+            const size_t internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+            heap_caps_monitor_local_minimum_free_size_start();
+            const char *problem = host.regionFileTest((IECImage)i, path, us);
+            const size_t psramLow = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
+            const size_t internalLow = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+            heap_caps_monitor_local_minimum_free_size_stop();
+            if (psramFree > psramLow) psram = std::max(psram, psramFree - psramLow);
+            if (internalFree > internalLow) internal = std::max(internal, internalFree - internalLow);
+
+            loads++;
+            if (problem)
+            {
+                if (bad++ < 5) Serial.printf("region: %s: %s\r\n", path, problem);
+                continue;
+            }
+            total += us;
+            best = std::min(best, us);
+            worst = std::max(worst, us);
+            if (us > 5000) over5++;
+            if (us > 20000) over20++;
+            vTaskDelay(1);
+        }
+
+    // A changed byte and a missing end must be refused
+    if (files > 0 && bad == 0)
+    {
+        setPath(1);
+        struct stat info = {};
+        stat(path, &info);
+        int file = open(path, O_RDWR);
+        uint8_t byte = 0;
+        bool changed = file >= 0 && lseek(file, 100, SEEK_SET) == 100 && read(file, &byte, 1) == 1;
+        byte ^= 1;
+        changed = changed && lseek(file, 100, SEEK_SET) == 100 && write(file, &byte, 1) == 1;
+        if (file >= 0) close(file);
+        const char *damaged = host.regionFileTest((IECImage)1, path, us);
+        const char *shorter = truncate(path, info.st_size - 4) == 0
+                            ? host.regionFileTest((IECImage)1, path, us) : nullptr;
+        Serial.printf("region: changed byte: %s, cut file: %s\r\n",
+                      damaged ? damaged : "ACCEPTED", shorter ? shorter : "ACCEPTED");
+        if (!changed || !damaged || !shorter) bad++;
+    }
+
+    for (uint8_t i = 1; i <= IEC_IMAGE_COUNT; i++)
+        if (stored & 1UL << i) { setPath(i); unlink(path); }
+
+    if (total > 0)
+    {
+        Serial.printf("region: open to usable code: best %lu us, average %lu us, worst %lu us; "
+                      "%lu over 5 ms, %lu over 20 ms\r\n",
+                      (unsigned long)best, (unsigned long)(total / loads), (unsigned long)worst,
+                      (unsigned long)over5, (unsigned long)over20);
+        Serial.printf("region: heap used during a load: PSRAM %u bytes, internal %u bytes, "
+                      "and %u bytes of stack\r\n",
+                      (unsigned)psram, (unsigned)internal, (unsigned)IEC_IMAGE_FILE_BYTES);
+    }
+    Serial.printf("region: %lu files in %s, %lu loads, %lu bad: %s\r\n", (unsigned long)files,
+                  argv[3], (unsigned long)loads, (unsigned long)bad, bad ? "FAIL" : "pass");
+    return bad ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
+// iec protocol [add {file}|remove {name}]: the fast loaders that come from files
+static int iecProtocol(int argc, char **argv)
+{
+#ifdef IEC_PROTOCOL_FILES
+    if (argc >= 4 && (strcmp(argv[2], "add") == 0 || strcmp(argv[2], "remove") == 0))
+    {
+        const bool add = argv[2][0] == 'a';
+        // Such a file is machine code that will run here: whoever only reaches the
+        // board over the network must not be able to choose it
+        if (add && console.execOrigin() != ESP32Console::Console::ORIGIN_SERIAL)
+        {
+            Serial.printf("Protocol files can only be added on the serial console.\r\n");
+            return EXIT_FAILURE;
+        }
+        const char *problem = add ? IECProtocolFiles::add(argv[3]) : IECProtocolFiles::remove(argv[3]);
+        if (problem)
+        {
+            Serial.printf("%s: %s\r\n", argv[3], problem);
+            return EXIT_FAILURE;
+        }
+    }
+    else if (argc != 2)
+    {
+        Serial.printf("Usage: iec protocol [add {file}|remove {name}]\r\n");
+        return EXIT_FAILURE;
+    }
+
+    bool any = false;
+    for (uint8_t i = 0; i < IECProtocolFiles::MAX; i++)
+    {
+        const IECProtocolFiles::Entry *e = IECProtocolFiles::entry(i);
+        if (!e) continue;
+        any = true;
+        const char *problem = e->crashed ? "the firmware crashed while it ran, add it again to use it"
+            : iecProtocolProblem(e->header, IECRegion::address(), IEC_IMAGE_MAX_WORDS);
+        Serial.printf("%-15s %s%s%s\r\n", e->header.name, e->path, problem ? ": " : "", problem ? problem : "");
+    }
+    if (!any) Serial.printf("No protocol files, all fast loaders are from the firmware.\r\n");
+    return EXIT_SUCCESS;
+#else
+    Serial.printf("This build cannot use protocol files.\r\n");
+    return EXIT_FAILURE;
+#endif
+}
+
 // The bus task copies on core 1. On core 0 Wi-Fi interrupts a copy for up to
 // 33 ms (fujiloaf-rev0, 2026-12-31), so a time measured there says nothing.
 static int iecRegionTest(int argc, char **argv)
 {
     int rc;
-    if (iecTryOnHostCore(iecRegionTestBody, argc, argv, 4096, rc)) return rc;
+    const bool file = argc >= 3 && strcmp(argv[2], "file") == 0;
+    if (iecTryOnHostCore(file ? iecRegionFileBody : iecRegionTestBody, argc, argv,
+                         4096 + (file ? IEC_IMAGE_FILE_BYTES : 0), rc)) return rc;
     Serial.printf("region: not enough memory to run on the bus core, try again later\r\n");
     return EXIT_FAILURE;
 }
@@ -1007,6 +1177,10 @@ static int iec(int argc, char **argv)
     {
         return iecRegionTest(argc, argv);
     }
+    else if (strcmp(argv[1], "protocol") == 0)
+    {
+        return iecProtocol(argc, argv);
+    }
     else if (strcmp(argv[1], "progress") == 0)
     {
         if (argc >= 3)
@@ -1048,7 +1222,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count]|send {text|0xXX}|progress [on|off]|reset]\r\n");
+    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|protocol [add {file}|remove {name}]|send {text|0xXX}|progress [on|off]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -1603,7 +1777,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count]|send {text|0xXX}|progress [on|off]|reset]");
+            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count|file {folder} [rounds]]|protocol [add {file}|remove {name}]|send {text|0xXX}|progress [on|off]|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {

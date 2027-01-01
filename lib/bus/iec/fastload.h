@@ -40,6 +40,7 @@
 #define IEC_FASTLOAD_H
 
 #include "IECConfig.h"
+#include "iec_protocol.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -210,6 +211,14 @@ class IECFastLoadDetect
   // clears every previous-round detection.
   void setResident(uint8_t variant, uint8_t rxtx);
 
+  // Loaders that come from protocol files (iec_protocol_files.h), for all drives.
+  // "rows" stays the caller's.
+  static void setFileRows(const IECProtocolRow *rows, uint8_t count);
+
+  // The row of the upload so far that starts at this address, or -1. As with
+  // memExec(), a second M-E with no upload in between finds it again.
+  int fileRow(uint16_t address) const;
+
   // Some loaders need a window of the code they upload kept, not just
   // hashed: GEOS stage 1 sends its sector chains XOR-ed with a 256-byte key
   // that only exists inside the upload. sd2iec calls this its capture table.
@@ -233,6 +242,9 @@ class IECFastLoadDetect
   uint8_t m_detected = IEC_FLV_NONE;
   uint8_t m_previous = IEC_FLV_NONE;
   uint8_t m_rxtx = IEC_FLRX_NONE;
+
+  uint16_t m_fileCrc = 0;          // the last CRC of this upload that is in a row
+  bool m_fileSeen = false, m_execDone = false;
 
 #ifdef IEC_IMPL_SOFTLOAD
   // capture window, see capturedData()

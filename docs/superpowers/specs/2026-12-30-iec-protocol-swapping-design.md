@@ -452,7 +452,28 @@ A CMD drive has not been available for testing, so burst stays off for those unt
 
 ### Loading protocols from files
 
-A secondary goal. All of this section is **[proposed]**.
+A secondary goal. All of this section is **[proposed]**, unless marked otherwise.
+
+**State (2026-12-31): the first loader runs from a file.** It is Nostalgia, from
+`tools/iec_protocols/nostalgia.cpp`. `docs/loaders/protocol-files.md` describes what was built, and where
+it differs from the text here:
+
+- Nothing is searched for in fixed folders. A file is added by its path with `iec protocol add {file}`,
+  on the serial console only, and may lie anywhere on flash or SD.
+- Instead of keeping the network from writing to two folders, the SHA-256 of an added file is kept in
+  NVS. A file that was changed since is refused. Without an added file nothing is ever loaded, so
+  there is no separate switch to turn it on.
+- An added file comes before the loader in the firmware for the same upload. If it cannot be used,
+  the one in the firmware runs.
+- A file is code only: no data block, no constants outside its functions. The interface is one struct
+  that later versions of the firmware may only add to, not a numbered table.
+- A file cannot ask for the bus alone yet, as loaders that use ATN as their clock on a bus with
+  several drives need.
+
+**State (2027-01-01): a loader that the firmware does not have runs from a file.** It is the Covert Bitops
+Loadersystem V3, from `tools/iec_protocols/covertbitops.cpp`, recognized by rows that are only in the
+file. It needed no change to the firmware or the interface. It loads but does not save, because the
+interface cannot write sectors.
 
 **It is possible on the original ESP32 and the S3, with limits.** The swap region already is
 executable memory that code is copied into, so a protocol file is one more image that comes from a
@@ -461,9 +482,37 @@ file.
 - **A protocol file** holds a header (a magic number, the interface version, the chip, sizes and a
   checksum), the code, its data, and the detection rows (upload CRCs and `M-E` addresses) that choose
   it. It is a separate small build, from a template in the repository.
-- **Loading.** Files in `/.sys/protocols/` on flash and `/sd/.sys/protocols/` are read into PSRAM at
-  boot and on `iec protocol load`. Reading a file at detection would be too slow. On detection the
-  image is copied from PSRAM into the region like any other. Boards without PSRAM do not load files.
+- **Loading.** Files are in `/.sys/protocols/` on flash and `/sd/.sys/protocols/`. No code goes through
+  PSRAM. **[decided, 2026-12-31: "We can block indefinitely between bytes while the host is waiting."]**
+  This replaces an earlier version of this section, which read all files into PSRAM at boot. At boot
+  and on `iec protocol load` only the headers and detection rows are read. When a row matches, the
+  file is read through a buffer of about 4 KB in internal RAM, on the bus task's stack, checked there,
+  and copied into the region. A file that is missing or damaged leaves the region alone, and the
+  loader is treated as unknown. So boards without PSRAM can load files too.
+- **When it is read.** Only while the computer waits: Meatloaf pulls the line that means "busy" in that
+  protocol before it opens the file. It never reads with interrupts off, because flash and SD
+  drivers need them. "Between bytes" is not every gap. Under ATN the computer gives up after about
+  1 ms, so nothing is read there, and that is also why standard serial, JiffyDOS and host mode stay in
+  the firmware's own flash table. These already set a busy line before they load their image: AR6,
+  BKSLoad, Booze, the older FC3 freezer, FC3 save, Hypra-Load, NEC IFFL, Nostalgia, Snapload,
+  Spindle 3 and Ultraboot. The others do not, or not in every case, so each needs its busy state
+  looked up before it can come from a file.
+- **Measured (2026-12-31, fujiloaf-rev0, `iec region file`).** 4,623 loads from files, 0 bad. Time from
+  opening the file to usable code, for images of up to 4 KB:
+
+  | From | Loads | Best | Average | Worst |
+  |---|---|---|---|---|
+  | firmware image (as now) | 10,000 | | | 0.213 ms |
+  | `/sd`, idle | 1,150 | 9.7 ms | 11.0 ms | 14.1 ms |
+  | `/.sys` (flash), idle | 1,150 | 17.1 ms | 22.9 ms | 28.7 ms |
+  | `/sd` during uploads to it | 1,150 | 12.0 ms | 45.6 ms | 89.9 ms |
+  | `/.sys` during uploads to `/sd` | 1,150 | 18.0 ms | 25.4 ms | 31.7 ms |
+
+  The code goes only through 4,112 bytes of internal stack. On a board with PSRAM the file system
+  still puts its own buffers there, as for every file (2.4 to 3.6 KB of heap more in use while idle,
+  counted over all tasks). An emulated original ESP32 without PSRAM loaded all of its images from
+  SD, 120 loads and 0 bad, so PSRAM is not needed. Not tested: whether a computer waits this long
+  in each protocol, and the first read from a card that has been idle.
 - **One file per chip.** The two chips have different addresses and instructions, so a protocol is
   built once for each, and the header's chip field makes the wrong one be refused.
 - **Its data** goes in the reserved data block. The file is linked for the two fixed addresses, and its
@@ -493,9 +542,10 @@ takes uploads without a password. So:
 - The name of a protocol file that is running is noted. If the board restarts while it runs, that
   file is not loaded again until it is enabled by hand.
 
-**Proof first.** One small loader that is already built in, such as Nippon, is built as a file and
-must behave the same, on both chips. If the region cannot have a fixed address, or the file does not
-fit, this goal is reported as not possible and dropped, and nothing else changes.
+**Proof first.** One small loader that is already built in is built as a file and must behave the
+same, on both chips. Nostalgia is that loader, because it keeps the computer waiting before every
+byte. Its transfer with a real computer has not been tried yet, neither from the file nor from the
+firmware's image.
 
 ## Order of work
 

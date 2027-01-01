@@ -150,6 +150,18 @@ bool IECHost::regionTest(uint32_t count, uint32_t &bad)
     return true;
 }
 
+const char *IECHost::regionFileTest(IECImage image, const char *path, uint32_t &us)
+{
+    if (!enterHostMode()) return lastError();
+    IECRegion &region = m_bus.m_region;
+    const uint32_t start = micros();
+    const char *problem = region.loadFile(image, path);
+    us = micros() - start;
+    if (!problem && !region.verify(image)) problem = "the copy in the region is wrong";
+    exitHostMode();
+    return problem;
+}
+
 // ---------------------------------------------------------------------------
 // atnTest — assert ATN, hold it, and read the lines back.
 //
