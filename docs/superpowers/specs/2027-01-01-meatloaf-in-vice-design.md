@@ -1,6 +1,6 @@
 # Meatloaf in VICE: design
 
-Status: waiting for approval. Items marked **[proposed]** are calls made while writing this, not
+Status: approved by Jaime, 2027-01-01. Items marked **[proposed]** are calls made while writing this, not
 things Jaime asked for. Findings come from reading both repositories; nothing was built or measured.
 
 ## What and why
