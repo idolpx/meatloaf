@@ -213,8 +213,6 @@ struct afp_server {
 	char signature[16];
 	unsigned short flags;
 	int connect_state;
-	/* New for every connection, a reconnect included. */
-	unsigned int connection_id;
 	/* Set once login has completed; only then may the login be shared. */
 	unsigned char logged_in;
 	/* The session ended or its connection was lost; afp_server_reap_closed() frees it. */
@@ -421,13 +419,6 @@ int afp_unmount_volume(struct afp_volume * volume);
 void afp_server_closed_by_peer(struct afp_server * server);
 void afp_server_reap_closed(void);
 
-enum afp_session_state {
-	AFP_SESSION_ENDED,	/* Nothing left to do; the library frees it */
-	AFP_SESSION_DROPPED,	/* The connection broke, the server is still listed */
-	AFP_SESSION_OPEN
-};
-enum afp_session_state afp_server_session_state(struct afp_server * server,
-	unsigned int connection_id);
 int afp_unmount_all_volumes(struct afp_server * server);
 
 #define volume_is_readonly(x) (((x)->attributes&kReadOnly) || \

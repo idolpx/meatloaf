@@ -285,32 +285,11 @@ int server_still_valid(struct afp_server * server)
 	return valid;
 }
 
-/* A later server can get the address of a freed one, so the pointer alone does
- * not tell them apart. */
-enum afp_session_state afp_server_session_state(struct afp_server * server,
-	unsigned int connection_id)
-{
-	struct afp_server * listed;
-	enum afp_session_state state=AFP_SESSION_ENDED;
-
-	afp_server_list_lock();
-	for (listed=server_base;listed;listed=listed->next)
-		if (listed==server) break;
-	if (listed && (listed->connection_id==connection_id) &&
-		!listed->closed_by_peer)
-		state=(listed->connect_state==SERVER_STATE_CONNECTED) ?
-			AFP_SESSION_OPEN : AFP_SESSION_DROPPED;
-	afp_server_list_unlock();
-	return state;
-}
-
 static void add_server(struct afp_server *newserver)
 {
-	static unsigned int last_connection_id;
 	struct afp_server * s;
 
 	afp_server_list_lock();
-	newserver->connection_id=++last_connection_id;
 	/* A reconnect comes through here with a server that is already listed. */
 	for (s=server_base;s;s=s->next)
 		if (s==newserver) break;

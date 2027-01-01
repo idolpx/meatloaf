@@ -359,6 +359,8 @@ build_flags =
     -I components/libnfs/include
     ; test_nfs_session, test_smb_remove: fnFS.h, which nfs.h and smb.h include by name
     -I lib/FileSystem
+    ; test_afp: lib/afp, which afp.h includes by name
+    -I lib/afp
     ; test_qrcode: qrmanager.h, which codec/qr.h includes by name
     -I lib/qrcode
     ; test_tnfs_wait: lib/TNFSlib and the socket classes it includes by name

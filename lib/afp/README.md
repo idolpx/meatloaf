@@ -4,7 +4,7 @@ Logs in to AFP servers, attaches volumes and reads and writes files on them thro
 
 ## How it fits
 - Uses the afpfs-ng library in [components/afpfs-ng/](../../components/afpfs-ng/).
-- No consumer yet: neither an N: protocol nor a host slot type uses it. The `afp://` filesystem in `lib/meatloaf/network/afp.cpp` uses the library directly and keeps its own sessions.
+- Used by the `afp://` filesystem in [lib/meatloaf/network/afp.cpp](../meatloaf/network/afp.cpp), whose `AFPMFileSystem` owns the `AFPClient`. Neither an N: protocol nor a host slot type uses it yet.
 - Kept the same as FujiNet's `lib/afp`, apart from this file.
 
 ## Build
