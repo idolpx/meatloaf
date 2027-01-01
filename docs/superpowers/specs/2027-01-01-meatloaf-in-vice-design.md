@@ -327,9 +327,13 @@ two folders. WebDAV can be mounted in Finder, Explorer or any WebDAV program wit
 - **Other web sites are kept out.** The pages can run console commands and change files, and a board lets any site call
   it. On a PC, any site open in the browser could then reach the SD folder. In VICE, a request that
   comes from another site, or uses a host name other than `127.0.0.1` or `localhost`, is refused. Boards stay as they are **[proposed]**.
-- **The web pages need a fix.** Parts of them, the console page among them, go to port 80 whatever port the page
-  came from, so they would not work here. They must use the page's own port, which is right on a board too. The pages are in this repository
-  only in built form, so the fix goes into their source and a new build is taken in.
+- **The pages come from `/.www` in Meatloaf's own file system, the same as on the ESP32** (Jaime, 2027-01-01). They are
+  part of the files copied to the flash folder on first use, taken from `data/BUILD_IEC.16m/.www`, and a `.www` folder on
+  the SD card is used instead when there is one, as on a board.
+- **Two addresses in those pages change.** The live connection (`/ws`), which the console page uses, and the WebDAV
+  address are built without the port, so they would go to port 80. Both are in the shipped `index-*.js.gz` and are changed
+  there to use the page's own port. On a board, where the port is 80, nothing changes. Boards and VICE keep
+  the same files. A later build of the pages must carry the same two changes, or this breaks again; a test checks it.
 - **On VICE's clock,** like the consoles: while VICE is paused, a page waits. In warp mode the server's own time limits
   are counted in real time, so that a browser is not cut off.
 - The `/proxy` address, which fetches other web sites, works from stage 3.
