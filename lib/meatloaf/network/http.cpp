@@ -971,6 +971,10 @@ bool HTTPMStream::open(std::ios_base::openmode mode) {
     }
 
     _size = ( client._range_size > 0) ? client._range_size : client._size;
+    // The first part of a chunked file can come with the headers. Taken as the
+    // size, a download that breaks off after it looks whole.
+    if ( client._range_size == 0 && client._sizeIsReceived && !client.complete() )
+        _size = 0;
     if ( client.wasRedirected )
         url = client.url;
 
@@ -2302,6 +2306,13 @@ int MeatHttpClient::openAndFetchHeaders(esp_http_client_method_t method, uint32_
         esp_http_client_set_header(_http, pair.first.c_str(), pair.second.c_str());
     }
 
+    // What arrived of the last response is not the size of the file: it would
+    // end the range too early, and the next response is counted from here.
+    if (_sizeIsReceived) {
+        _size = 0;
+        _sizeIsReceived = false;
+    }
+
     // Set Range Header — on EVERY GET, including position 0. The probe on the
     // first request is what detects range support: a range-capable server
     // answers 206, which sets isFriendlySkipper and _range_size (total size
@@ -2702,6 +2713,7 @@ esp_err_t MeatHttpClient::_http_event_handler(esp_http_client_event_t *evt)
             }
             if (esp_http_client_is_chunked_response(evt->client)) {
                 meatClient->_size += evt->data_len;
+                meatClient->_sizeIsReceived = true;
                 //Debug_printv("HTTP_EVENT_ON_DATA: chunked, added %d, total _size=%lu", evt->data_len, meatClient->_size);
             }
             break;

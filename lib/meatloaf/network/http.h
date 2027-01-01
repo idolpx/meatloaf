@@ -195,6 +195,8 @@ public:
 
     uint32_t _size = 0;
     uint32_t _range_size = 0;
+    // _size is only what has arrived of a chunked response, which has no length
+    bool _sizeIsReceived = false;
 
     // Last byte offset the currently open response can serve (inclusive), from
     // the Range header just sent. UINT32_MAX for an open-ended range. seek()'s

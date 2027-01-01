@@ -21,6 +21,8 @@ struct WebServer
     bool goes_quiet = false;                  // breaks off without closing: no error event
     bool stays_away = true;                   // no answer once it broke off
     bool broke_off = false;
+    size_t sent_with_headers = 0;             // the first part of the file
+    std::string last_range;                   // that was asked for
 };
 
 static WebServer server;
@@ -33,6 +35,7 @@ struct esp_http_client
     int64_t content_length = -1;
     size_t position = 0; // in the file
     size_t end = 0;      // of this answer
+    size_t received = 0; // position in the file, not read by the caller yet
 
     void header(std::string key, std::string value)
     {
@@ -42,6 +45,18 @@ struct esp_http_client
         event.user_data = config.user_data;
         event.header_key = &key[0];
         event.header_value = &value[0];
+        config.event_handler(&event);
+    }
+
+    void data(size_t count)
+    {
+        esp_http_client_event_t event = {};
+        event.event_id = HTTP_EVENT_ON_DATA;
+        event.client = this;
+        event.user_data = config.user_data;
+        event.data = &server.file[received];
+        event.data_len = static_cast<int>(count);
+        received += count;
         config.event_handler(&event);
     }
 
@@ -116,9 +131,13 @@ int64_t esp_http_client_fetch_headers(esp_http_client_handle_t client)
         client->header("Content-Range", "bytes " + std::to_string(first) + "-" + std::to_string(last) +
                                             "/" + std::to_string(server.file.size()));
     }
+    server.last_range = client->range;
     client->position = first;
+    client->received = first;
     client->end = last + 1;
     client->content_length = server.is_chunked ? -1 : client->end - client->position;
+    if (server.sent_with_headers > 0)
+        client->data(server.sent_with_headers);
     return std::max<int64_t>(client->content_length, 0);
 }
 
@@ -131,6 +150,8 @@ int esp_http_client_read(esp_http_client_handle_t client, char *buffer, int len)
     size_t count = std::min<size_t>(len, end - client->position);
     memcpy(buffer, server.file.data() + client->position, count);
     client->position += count;
+    if (client->position > client->received)
+        client->data(client->position - client->received);
     if (count == 0 && len > 0 && client->position < client->end)
     {
         server.broke_off = true;
@@ -148,7 +169,7 @@ bool esp_http_client_is_chunked_response(esp_http_client_handle_t) { return serv
 
 bool esp_http_client_is_complete_data_received(esp_http_client_handle_t client)
 {
-    return client->position == client->end;
+    return std::max(client->position, client->received) == client->end;
 }
 
 esp_err_t esp_http_client_flush_response(esp_http_client_handle_t client, int *len)
@@ -247,6 +268,46 @@ static void test_break_goes_on_when_server_is_back()
     check_whole(*open_stream());
 }
 
+// Without ranges the file comes from the start again
+static void test_chunked_break_goes_on_when_server_is_back()
+{
+    server = WebServer{make_file(20000), false, true};
+    server.breaks_off_at = 700;
+    server.stays_away = false;
+    auto stream = open_stream();
+    check_whole(*stream);
+    TEST_ASSERT_TRUE(static_cast<MStream &>(*stream).isWholeFile(server.file.size()));
+
+    unsigned long first = 0;
+    unsigned long last = 0;
+    TEST_ASSERT_EQUAL(2, sscanf(server.last_range.c_str(), "bytes=%lu-%lu", &first, &last));
+    TEST_ASSERT_EQUAL(700, first);
+    TEST_ASSERT_GREATER_OR_EQUAL(first, last);
+}
+
+// The first part of the file must not be taken for its size
+static void test_chunked_data_with_the_headers()
+{
+    server = WebServer{make_file(20000), false, true};
+    server.sent_with_headers = 300;
+    auto whole = open_stream();
+    check_whole(*whole);
+    TEST_ASSERT_TRUE(static_cast<MStream &>(*whole).isWholeFile(server.file.size()));
+
+    server = WebServer{make_file(20000), false, true};
+    server.sent_with_headers = 300;
+    server.breaks_off_at = 700;
+    auto broken = open_stream();
+    check_broken_off(*broken);
+    TEST_ASSERT_FALSE(static_cast<MStream &>(*broken).isWholeFile(server.breaks_off_at));
+
+    // All of it came with the headers
+    server = WebServer{make_file(300), false, true};
+    server.sent_with_headers = 300;
+    auto small = open_stream();
+    TEST_ASSERT_EQUAL(300, static_cast<MStream &>(*small).size());
+}
+
 // What reads a file inside the image asks the image's stream for the error
 static void test_image_reports_the_error()
 {
@@ -269,6 +330,8 @@ int main()
     RUN_TEST(test_server_closes_and_stays_away);
     RUN_TEST(test_server_goes_quiet_and_stays_away);
     RUN_TEST(test_break_goes_on_when_server_is_back);
+    RUN_TEST(test_chunked_break_goes_on_when_server_is_back);
+    RUN_TEST(test_chunked_data_with_the_headers);
     RUN_TEST(test_image_reports_the_error);
     return UNITY_END();
 }
