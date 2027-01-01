@@ -4,8 +4,19 @@ A fast loader can come from a file on flash or on the SD card, so it can be adde
 building and flashing the firmware. The file is read when the computer starts that loader, checked,
 and copied into the IRAM region that all protocols share (see [README.md](README.md)).
 
-Status, 2026-12-31: Nostalgia works this way in the emulator. No protocol file has been used with a
-real computer yet.
+Two loaders are there as files:
+
+| file | loader | in the firmware too |
+|---|---|---|
+| `nostalgia.cpp` | Nostalgia | yes, the file replaces it |
+| `covertbitops.cpp` | [Covert Bitops Loadersystem V3](https://github.com/cadaver/c64loader), also in [c64gameframework](https://github.com/cadaver/c64gameframework) | no, only the file knows it |
+
+Status, 2027-01-01: both are recognized, loaded and started in the emulator, and both transfer files to
+a simulated computer. No protocol file has been used with a real computer yet.
+
+`covertbitops.cpp` loads files but does not save: what the computer saves is taken and dropped. It finds
+the directory of a D64 or D71 (track 18), not of a D81. Games that changed the loader have another CRC
+and need a row of their own.
 
 ## Using one
 
@@ -41,7 +52,8 @@ address is refused, not run.
 
 ## Writing one
 
-`tools/iec_protocols/nostalgia.cpp` is the example, `lib/bus/iec/iec_protocol.h` is all that a file and
+`tools/iec_protocols/nostalgia.cpp` is the short example, `covertbitops.cpp` the one for a loader that the
+firmware does not have. `lib/bus/iec/iec_protocol.h` is all that a file and
 the firmware share. A source has two parts:
 
 - `info`: the name, up to four rows that say how the loader is recognized (the CRC of the upload and
@@ -49,6 +61,9 @@ the firmware share. A source has two parts:
   `M-E address[...] crc[...]`), and the lines to hold.
 - `run()`: the whole session. It gets the bus lines, a 256-byte buffer, and functions to read sectors,
   find the last opened file, look at RESET, and switch interrupts.
+
+To add a loader that the firmware does not have, load something with it once. The drive logs the address
+and the CRC of the upload; they are the row for `info`. No firmware change is needed.
 
 Rules:
 
@@ -66,4 +81,5 @@ Rules:
 
 Not possible yet: writing sectors, opening files by name, and taking the bus from the other drives.
 
-`test/native/test_protocol_files` runs a source against a simulated computer, without a board.
+`test/native/test_protocol_files` and `test/native/test_protocol_covertbitops` each run a source against a
+simulated computer, without a board.

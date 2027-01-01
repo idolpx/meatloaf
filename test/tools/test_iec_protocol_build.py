@@ -13,6 +13,7 @@ sys.path.insert(0, str(PROTOCOLS))
 import build  # noqa: E402
 
 NOSTALGIA = PROTOCOLS / "nostalgia.cpp"
+COVERT_BITOPS = PROTOCOLS / "covertbitops.cpp"
 
 
 @unittest.skipUnless(pathlib.Path(build.tool("esp32", "g++")).exists(), "needs the ESP32 compiler")
@@ -28,6 +29,11 @@ class ProtocolFile(unittest.TestCase):
             self.assertEqual(code[entry] & 0x0F, 0x06, "not the start of a function")
             self.assertEqual(struct.unpack_from("<4H", data, 44), (0xF32B, 0x0500, 0, 1))
         self.assertEqual(struct.unpack_from("<H", build.build(NOSTALGIA, "esp32", crc=0x1234), 44), (0x1234,))
+
+    def test_loader_of_its_own(self):
+        for chip in ("esp32", "esp32s3"):
+            data = build.build(COVERT_BITOPS, chip)
+            self.assertEqual(struct.unpack_from("<8H", data, 44), (0x9D48, 0x047B, 0, 1, 0x7E31, 0x047B, 0, 1))
 
     def check_refused(self, old, new, reason):
         with tempfile.TemporaryDirectory() as folder:

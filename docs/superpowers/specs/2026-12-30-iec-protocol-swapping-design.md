@@ -470,6 +470,11 @@ it differs from the text here:
 - A file cannot ask for the bus alone yet, as loaders that use ATN as their clock on a bus with
   several drives need.
 
+**State (2027-01-01): a loader that the firmware does not have runs from a file.** It is the Covert Bitops
+Loadersystem V3, from `tools/iec_protocols/covertbitops.cpp`, recognized by rows that are only in the
+file. It needed no change to the firmware or the interface. It loads but does not save, because the
+interface cannot write sectors.
+
 **It is possible on the original ESP32 and the S3, with limits.** The swap region already is
 executable memory that code is copied into, so a protocol file is one more image that comes from a
 file.
