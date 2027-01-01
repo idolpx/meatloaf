@@ -1343,6 +1343,15 @@ bool IECBusHandler::inTransaction()
 }
 
 
+#if defined(MEATLOAF_VICE)
+bool IECBusHandler::isIdle()
+{
+  return (m_flags & (P_ATN|P_LISTENING|P_TALKING))==0 && !m_atnStuck &&
+    (m_currentDevice==NULL || m_currentDevice->m_flProtocol==IEC_FL_PROT_NONE);
+}
+#endif
+
+
 void IECBusHandler::setATNInterruptEnabled(bool enable)
 {
   if( m_atnInterrupt==NOT_AN_INTERRUPT || s_bushandler!=this )

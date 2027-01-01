@@ -160,6 +160,12 @@ class IECBusHandler
   bool canServeATN();
   bool inTransaction();
 
+#if defined(MEATLOAF_VICE)
+  // True when task() has nothing to do before ATN or RESET changes, so that
+  // the bus task can sleep instead of reading the lines again and again
+  bool isIdle();
+#endif
+
   // True if the RESET pin currently reads idle (not asserted), or if this
   // board has no RESET pin wired at all. On ESP32 boards without split lines a
   // low shorter than IEC_RESET_FILTER_US (500 us) is treated as idle and the
