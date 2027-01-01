@@ -1,7 +1,10 @@
 # Meatloaf in VICE: design
 
 Status: approved by Jaime, 2027-01-01. Items marked **[proposed]** are calls made while writing this, not
-things Jaime asked for. Findings come from reading both repositories; nothing was built or measured.
+things Jaime asked for. Findings come from reading both repositories.
+
+Stage 1 is built (2027-01-01). Where it showed something the design did not have, the text says "Stage 1:".
+Everything else is still a plan. How to build and use it is in `vice/src/meatloaf/README.md` of `idolpx/vice-emu`.
 
 ## What and why
 
@@ -104,6 +107,10 @@ This is the core of the design.
   run forward together, one C64 cycle at a time, which 3.11 already does. VICE's drives
   stop at the end of a 6502 instruction, so they can overshoot by a few cycles, as they do today for
   the C64. That is the accuracy limit of Meatloaf against a VICE drive.
+- **Stage 1: the library is called only when it has something to do.** It names the next time it must run. VICE runs
+  its drives after every C64 instruction, and a call each time was most of the cost of an idle Meatloaf.
+- **Stage 1: switching between PAL and NTSC restarts Meatloaf** with the new number of cycles per second, because its
+  nanoseconds are counted from them.
 - **Only waiting, and touching a pin, takes time.** `timer_wait_until()`, `micros()`, `delay()` and the
   cycle counter use the Meatloaf clock. Each pin access or clock read costs a small fixed amount, so
   that polling loops move forward. All other code takes no time. The fast loaders time their bits from
@@ -143,10 +150,15 @@ if it covers Windows, Linux and macOS on both Intel and ARM.
   code repeated in `iecbus_cpu_write_conf1` to `conf3` today) and recomputes the drives' automatic ATN
   answer, which also depends on ATN.
 - **"IEC devices" in VICE** (`serial-iec-device.c`) are run up to the same moment and see the same ATN,
-  so a scan finds them too.
+  so a scan finds them too. Stage 1: they go one step each time they are run, so Meatloaf runs them only while it is
+  the one that talks to them. Run more often than the C64 looks, they lose bits of the C64's `LOAD`.
 - **A scan right after power-on is refused, as on real hardware.** The C64 holds CLK low from reset until
   its first serial access, and Meatloaf answers `the bus is not idle (CLK is held low)`. After any disk
   command, such as `LOAD"$",8`, the scan works. This is kept, and the user help says so **[proposed]**.
+  Stage 1: a refused scan keeps the devices found before. A scan also waits up to 10 seconds for the end of a
+  transfer between the C64 and another device, and is then refused. Both apply to boards too. Lines that do not move for
+  2 seconds count as no transfer, so a scan still disturbs a drive that is silent for longer, such as one
+  without a disk.
 - **With Meatloaf on, VICE uses the general bus path**, a variant of `conf3`. With it off, the function
   pointers are the ones used today, so there is no cost.
 - **RESET:** resetting the machine gives Meatloaf a RESET pulse. Meatloaf pulling RESET resets VICE's
@@ -172,7 +184,8 @@ party on the wires however many devices it answers for. VICE must not assume a l
 that VICE already uses (drive, IEC device, virtual device or printer) is kept off in Meatloaf and the
 settings page shows it as VICE's **[proposed]**. Every other number is Meatloaf's to use. Meatloaf's saved
 settings are not changed by this, and its device comes back when VICE's is removed. The page can hand any
-number over to Meatloaf, which turns VICE's device on it off.
+number over to Meatloaf, which turns VICE's device on it off. Stage 1: VICE takes a number, or gives it back, in
+several places, so the bridge compares the numbers in use each time before it runs the library.
 
 **On first use** the settings are the board's: 4, 8, 16 and 30 on. VICE has its own drive 8 by default, so the
 files shipped for VICE also turn on 9 **[proposed]**. Otherwise a new user would have no Meatloaf drive.
@@ -310,6 +323,9 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
 Both are Meatloaf's own consoles, with a board's commands, `iec scan` included. Both can be open at once, and
 commands then run one at a time, as on a board.
 
+Stage 1: a command typed while the C64 loads from Meatloaf is answered after the load. On a board the console runs on the
+ESP32's other core and answers during it. Stage 2 adds that second core.
+
 - **Serial console:** what the USB port shows on a board: the prompt, the boot messages and the debug log.
   "Open window" opens it in a terminal window in the GTK3 version. Text from before it was opened is kept and
   shown (the last 64 KB **[proposed]**). Closing the window does not stop Meatloaf. There is no baud rate, so
@@ -420,7 +436,7 @@ Each stage is usable and gets its own plan and pull requests.
    settings page (TCP port and log file, set on the command line). Minimal devices on several numbers at once. Done when `iec scan` finds VICE's drives and the C64
    finds every Meatloaf device that is on.
 2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk
-   images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the user port as a modem (without dialling), the settings page with the serial
+   images, fast loaders, a second core so that the console answers during a transfer, the parallel cable with DolphinDOS and SpeedDOS, the user port as a modem (without dialling), the settings page with the serial
    console window, the web server and WebDAV with "Open in browser", and Windows,
    Linux and macOS downloads. Fast Serial between Meatloaf and VICE's 1571 and 1581 (`iec fast`), once
    that command (pull request 245) is merged **[proposed]**. This is the first release for ordinary users.
@@ -475,6 +491,12 @@ SpeedDOS need the user's own ROMs, so their tests do not run on GitHub.
 
 Speed target **[proposed]**: on a current PC, VICE still runs at full speed during a JiffyDOS load, and
 an idle Meatloaf adds under 5% of one core. Stage 1 measures this before stage 2 starts.
+
+Measured in stage 1, on a virtual machine with a Xeon at 2.10 GHz and without picture and sound: an idle Meatloaf adds 1.1
+points of one core (1.3 with a VICE IEC device), so the target is met. A standard `LOAD` from Meatloaf runs at full speed, but adds
+about 50 points: Meatloaf reads the lines up to once per cycle then, and each read switches tasks twice. JiffyDOS was
+not measured, because its ROM is not at hand. If stage 2 needs a cheaper load, fewer switches per
+cycle is where to look.
 
 Board builds must still compile after every change to shared files.
 
