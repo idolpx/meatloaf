@@ -29,6 +29,9 @@ It is for two groups:
    automated tests (Jaime, 2027-01-01).
 7. An ordinary user needs no compiler, ESP32 tools or editing of files.
 8. The same inputs give the same bus traffic, as long as no network is used.
+9. Meatloaf speaks the WiC64 protocol, in the firmware on boards as well as in VICE, and a board can be built
+   without it (Jaime, 2027-01-01: "Include the WiC64 protocol in design and it should be merged into Meatloaf
+   firmware as well for use there with a DISABLE_WIC64 guard in platformio.ini").
 
 ## Not goals
 
@@ -179,10 +182,70 @@ files shipped for VICE also turn on 9 **[proposed]**. Otherwise a new user would
   (`userport.c`); with Meatloaf on the cable that warning must not appear.
 - **DolphinDOS and SpeedDOS** run Meatloaf's existing code (`dolphindos.cpp`, `speeddos.cpp`, `parallel.cpp`).
   The C64 needs the matching ROM, which the user supplies.
-- **WiC64:** Meatloaf has the pins and a class outline (`wic64.h`), but no working WiC64 code yet, so there is
-  nothing to run in VICE today. This design carries all the wires it needs. Writing the WiC64 protocol is a
-  Meatloaf feature for boards and VICE alike, with its own design **[proposed]**. Once it exists, it works
-  here from stage 3, because it needs the network.
+- **WiC64** uses the same cable and is described next.
+
+## WiC64
+
+WiC64 is a Wi-Fi adapter for the user port. C64 programs send it commands such as "fetch this web address" and
+read the answer. Meatloaf has the pins and an unused class outline for it (`wic64.h`), but no working code.
+
+**One implementation, in Meatloaf's firmware.** VICE runs that code like the rest. It is new Meatloaf code that
+replaces the outline. The reference for its behaviour is the WiC64 team's own firmware
+(`WiC64-Team/wic64-firmware`, BSD 2-clause, which fits GPL 3). That firmware cannot be taken over whole: it is built
+on ESP-IDF 4.4 and Arduino, Meatloaf on ESP-IDF 5.5. Ported parts name their origin and licence. VICE's own
+WiC64 (`userport_wic64.c`), which follows firmware 2.1.0, is a second reference.
+
+**In which builds**
+
+- It is built in wherever the cable includes PA2 (`PIN_PARALLEL_PA2`). Today that is `bcd-s3-meatloaf`, the
+  `wic64` board, and `lolin-d32-pro` when built with `ENABLE_PARALLEL`. Other boards lack that wire and get no
+  WiC64 code.
+- **`-D DISABLE_WIC64` leaves it out**, like the other `DISABLE_` options: whole files, marked `MEATLOAF-GATE`. It
+  is listed, commented out, in `platformio.ini.sample`, because `platformio.ini` itself is not in the repository.
+  A board where it does not fit sets it in its own section. The entry states the measured size.
+- It does not depend on DolphinDOS or SpeedDOS being built in. The shared cable code is built if any of the
+  three is.
+
+**Switching it on.** It is a setting of its own beside the cable's, `wic64` under `userport` in `devices.json`, off at
+first **[proposed]**. It takes effect at once, on a board and in VICE.
+
+**On the wires**
+
+- PA2 high means the C64 sends, low means it receives. Each port access by the C64 pulses PC2, and Meatloaf
+  answers each byte with a FLAG2 pulse. Every byte waits for the other side, so there are no bit times to hit.
+- A command starts with `W` (older programs), `R` or `E` (longer data), then command, length and data. Meatloaf
+  runs it once the last byte is in, and pulses FLAG2 when PA2 is low and the answer is ready.
+- If the C64 stops half way, the command is dropped after the transfer timeout, which a program can change.
+
+**Sharing with disk drives**
+
+- **The serial bus comes first.** The bus task moves WiC64 bytes only between serial transfers. Web and TCP work
+  runs in a background task, so a slow server never makes a drive answer late.
+- **DolphinDOS and SpeedDOS use the same data lines.** While a drive has the cable, WiC64 ignores it and drops a
+  half-received command. Afterwards WiC64 listens again **[proposed]**.
+
+**Commands:** all current ones of firmware 2.1.0.
+
+| Group | In Meatloaf |
+|---|---|
+| Web: GET, encoded GET, POST | Meatloaf's own HTTP and HTTPS client |
+| TCP: open, available, read, write, close | One connection at a time, as WiC64 |
+| Default server, time zone, local time, timeouts, status message | As WiC64; the time zone is Meatloaf's own setting |
+| Wi-Fi: scan, connect, connected, name, strength, IP, MAC | On a board, Meatloaf's Wi-Fi; connecting changes its saved network, as its console does. In VICE the PC's connection is reported, scan lists one network and connect changes nothing **[proposed]** |
+| Version, "is this hardware" | 2.1.0, with Meatloaf named in the version text. "Hardware" is yes on a board, no in VICE **[proposed]** |
+| Reboot | Restarts only the WiC64 part, not Meatloaf and its drives **[proposed]** |
+| Firmware update | Refused with an error: a WiC64 update must never be written to a Meatloaf board |
+| Echo, forced timeout, forced error | As WiC64, for tests |
+
+Commands the WiC64 team has retired get the answer WiC64 2.1.0 gives, except the old update commands, which are
+refused too.
+
+**Large answers.** The length is sent before the data. When the server states the length, data is passed on as it
+arrives. When it does not, the answer must be held first: in PSRAM, or on a board without it, up to what fits,
+beyond which the program gets an error. Meatloaf never restarts for lack of memory.
+
+**In VICE,** PA2 and the other wires arrive with the cable in stage 2, and WiC64 works from stage 3, with the
+network. VICE's own WiC64 stays available, but only one of the two can be plugged in at a time.
 
 ## What the user sees
 
@@ -193,6 +256,7 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
  SD card folder   [ ~/Meatloaf/sd          ] [Browse]
 
  [ ] Parallel cable on the user port (DolphinDOS, SpeedDOS)
+     [ ] WiC64 on the cable
 
  Nr   Device            Used by
   4   Printer           [x] Meatloaf
@@ -266,9 +330,13 @@ Each stage is usable and gets its own plan and pull requests.
    images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the settings page with the serial
    console window, and Windows, Linux and macOS downloads. This is the first release for ordinary users.
 3. **Network.** HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
-   Meatloaf's network device (16).
+   Meatloaf's network device (16), and WiC64 in VICE.
 4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and the C128's Fast
    Serial, which VICE passes as whole bytes rather than pulses on SRQ.
+
+**WiC64 in the firmware** is a separate piece of work with its own plan and pull request into Meatloaf. It needs
+nothing from VICE, so it can be built before, between or beside stages 1 and 2, and must be done before stage 3's
+WiC64 part. Starting it after stage 1 is **[proposed]**.
 
 Stages 1-3 cover x64sc first, then x64. The order of 2 to 4 is **[proposed]**. Meatloaf's own web pages
 and WebDAV are left out, because the SD card is already a folder on the PC **[proposed]**.
@@ -291,6 +359,9 @@ Automatic tests, run with headless VICE:
   Off, the user port behaves as if nothing of Meatloaf's is there.
 - The automatic tests use the TCP console themselves. Two VICEs at once get different ports, and a second
   program cannot reach the port from another computer.
+- WiC64: the command handling is tested on the PC without VICE, including cut-off and oversized commands. In VICE, the
+  WiC64 team's own test suite (`WiC64-Team/wic64-testsuite`) gives the same results with Meatloaf as with VICE's own
+  WiC64, apart from the differences listed above. Web and TCP tests use a server on the test computer.
 - `iec dump` of an emulated 1541 equals its disk image.
 - Two identical runs give identical line changes at identical cycles. VICE gets a log of line changes
   for this.
@@ -306,6 +377,10 @@ an idle Meatloaf adds under 5% of one core. Stage 1 measures this before stage 2
 
 Board builds must still compile after every change to shared files.
 
+WiC64 on a board: `bcd-s3-meatloaf` and `wic64` are built with and without `DISABLE_WIC64`, and the sizes recorded. A
+board with the cable then runs the test suite and one real program, and repeats a disk load while WiC64 is switched on.
+Until someone has done that, WiC64 counts as untested on hardware.
+
 ## Risks, hardest first
 
 1. **Running drives from inside a Meatloaf line read.** VICE's drives have only been
@@ -313,7 +388,9 @@ Board builds must still compile after every change to shared files.
 2. **Code that waits without touching a pin or the clock** would hang VICE. A watchdog stops Meatloaf
    and reports the task if it runs for 2 seconds of real time without moving its clock.
 3. **The amount of ESP32 code under the drive layer.** Stage 2 is the largest stage for this reason.
-4. **Open pull requests 240, 245-248** change the bus code. Work starts from `main` and takes those in
+4. **WiC64 and the parallel loaders on one cable.** A drive transfer also pulses PC2, and must never be taken for a
+   WiC64 command, or the reverse. The tests switch back and forth between them.
+5. **Open pull requests 240, 245-248** change the bus code. Work starts from `main` and takes those in
    as they merge.
 
 ## Left to the builder
