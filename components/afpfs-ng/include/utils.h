@@ -6,14 +6,14 @@
 
 #include "afp.h"
 
-#if BYTE_ORDER == BIG_ENDIAN
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 #define hton64(x)       (x)
 #define ntoh64(x)       (x)
-#else /* BYTE_ORDER == BIG_ENDIAN */
-#define hton64(x)       ((u_int64_t) (htonl((((unsigned long long)(x)) >> 32) & 0xffffffffLL)) | \
-                         (u_int64_t) ((htonl((unsigned long long)(x)) & 0xffffffffLL) << 32))
+#else /* __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ */
+#define hton64(x)       ((uint64_t) (htonl((((unsigned long long)(x)) >> 32) & 0xffffffffLL)) | \
+                         (uint64_t) ((htonl((unsigned long long)(x)) & 0xffffffffLL) << 32))
 #define ntoh64(x)       (hton64(x))
-#endif /* BYTE_ORDER == BIG_ENDIAN */
+#endif /* __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ */
 
 /* A field of a message can sit at any address, and some processors stop at a
  * misaligned access.  These go through memcpy(), which works at all of them. */
