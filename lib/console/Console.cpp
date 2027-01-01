@@ -98,8 +98,10 @@ private:
 
 #ifdef ENABLE_CONSOLE_TCP
 // Tee FILE* installed on the TCP task's stdout for the duration of a client
-// session. Non-null means a client is connected and all stdout writes go to
-// both UART (via _tee_orig) and TCP (via tcp_server.send).
+// session. Writes to it go to both UART (via _tee_orig) and TCP (via
+// tcp_server.send, which does nothing while no client is connected).
+// Made by the first session and never closed: a command from the web console
+// can still be printing to it on the executor when the TCP client leaves.
 static FILE *_tee      = nullptr;
 static FILE *_tee_orig = nullptr;
 
@@ -1072,7 +1074,10 @@ namespace ESP32Console
     void Console::tcpBegin()
     {
 #ifdef ENABLE_CONSOLE_TCP
-        if (_tee) return; // already active
+        if (_tee) {
+            stdout = _tee;
+            return;
+        }
         _tee_orig = stdout;
         FILE *tee = fopencookie(_tee_orig, "w", _stdout_tee_fns);
         if (tee) {
@@ -1089,9 +1094,6 @@ namespace ESP32Console
         if (!_tee) return;
         fflush(_tee);
         stdout = _tee_orig;
-        fclose(_tee);
-        _tee      = nullptr;
-        _tee_orig = nullptr;
 #endif
     }
 
