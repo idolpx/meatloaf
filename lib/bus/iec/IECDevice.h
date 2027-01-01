@@ -39,6 +39,10 @@ class IECDevice
   void setDeviceNumber(uint8_t devnr);
   uint8_t getDeviceNumber() const;
 
+  // The number the device is set up with. getDeviceNumber() differs from it
+  // between IECBusHandler::changeDeviceNumber() and the next RESET.
+  uint8_t getConfiguredDeviceNumber() const;
+
   // call this to enable or disable support for the various fast-load protocols
   // for your device.
   bool enableFastLoader(uint8_t protocol, bool enable);
@@ -217,6 +221,7 @@ class IECDevice
   // the OPEN is processed.
   bool       m_rawFilenameOpen;
   uint8_t    m_devnr;
+  uint8_t    m_configuredDevnr;
   uint32_t   m_flEnabled;  // bit-mask for which fast-loaders are enabled (IEC_FP_* in IECConfig.h)
   uint32_t   m_flFlags;    // internal fast-loader flags
   uint8_t    m_flProtocol; // currently active fast-load protocol

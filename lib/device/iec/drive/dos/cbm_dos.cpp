@@ -673,6 +673,34 @@ void CbmDos::cmdValidate()
 
 // --- U-x: user commands ------------------------------------------------------
 
+// U0 and a command byte. Of these only the utility commands (U0>) exist here;
+// those that move data by burst, and the ones that only prepare a burst
+// transfer, answer 74, as VICE does.
+void CbmDos::cmdBurst()
+{
+    if ( (m_raw[2] & 0x1F) != BURST_CMD_UTILITY )
+    {
+        m_host.dosSetStatus(ST_DRIVE_NOT_READY);
+        return;
+    }
+
+    BurstUtility u;
+    if ( !parseBurstUtility(m_raw, m_rawLen, u) )
+    {
+        m_host.dosSetStatus(ST_SYNTAX_UNKNOWN);
+        return;
+    }
+
+    bool ok = true;     // H I M R S T V mean nothing in an emulated drive
+    if ( u.action == '#' )
+        ok = m_host.dosChangeDeviceNumber(u.value);
+    else if ( u.action == 'B' )
+        ok = m_host.dosPauseFastSerial(u.value == 0);
+    else if ( u.action == '@' )
+        ok = false;
+    m_host.dosSetStatus(ok ? ST_OK : ST_DRIVE_NOT_READY);
+}
+
 bool CbmDos::cmdUser(const std::string& command)
 {
     if ( command.size() < 2 )
@@ -729,10 +757,12 @@ bool CbmDos::cmdUser(const std::string& command)
             m_host.dosReset();
             break;
 
-        // U0 alone is accepted; the U0> burst/device-number forms are not
-        // implemented (VICE answers 74 for them too).
+        // U0 alone is accepted; anything after it is a burst command.
         case '0':
-            m_host.dosSetStatus(command.size() == 2 ? ST_OK : ST_DRIVE_NOT_READY);
+            if ( isBurstCommand(m_raw, m_rawLen) )
+                cmdBurst();
+            else
+                m_host.dosSetStatus(ST_OK);
             break;
 
         default:

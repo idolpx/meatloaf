@@ -444,6 +444,96 @@ void test_write_error_status(void)
     TEST_ASSERT_EQUAL_UINT8(25, writeErrorStatus(0));
 }
 
+// U0> utility commands. The argument is a raw byte, so a CR can be one.
+static bool util(const std::string& raw, BurstUtility& out)
+{
+    return parseBurstUtility((const uint8_t*) raw.data(), (int) raw.size(), out);
+}
+
+void test_burst_utility_device_number(void)
+{
+    BurstUtility u;
+    TEST_ASSERT_TRUE(util("U0>\x09", u));
+    TEST_ASSERT_EQUAL_CHAR('#', u.action);
+    TEST_ASSERT_EQUAL_UINT8(9, u.value);
+    // PRINT# adds a CR
+    TEST_ASSERT_TRUE(util("U0>\x1e\r", u));
+    TEST_ASSERT_EQUAL_UINT8(30, u.value);
+    // device 13 is a CR itself, with and without the one PRINT# adds
+    TEST_ASSERT_TRUE(util("U0>\r", u));
+    TEST_ASSERT_EQUAL_UINT8(13, u.value);
+    TEST_ASSERT_TRUE(util("U0>\r\r", u));
+    TEST_ASSERT_EQUAL_UINT8(13, u.value);
+    // only the low five bits of the command byte count
+    TEST_ASSERT_TRUE(util("U0\x1e\x04", u));
+    TEST_ASSERT_EQUAL_UINT8(4, u.value);
+}
+
+void test_burst_utility_device_number_out_of_range(void)
+{
+    BurstUtility u;
+    TEST_ASSERT_FALSE(util("U0>\x03", u));
+    TEST_ASSERT_FALSE(util("U0>\x1f", u));
+    TEST_ASSERT_FALSE(util("U0>9", u));          // $39, not 9
+    TEST_ASSERT_FALSE(util("U0>\x09x", u));
+    TEST_ASSERT_FALSE(util("U0>", u));
+}
+
+void test_burst_utility_switches(void)
+{
+    BurstUtility u;
+    for (char c : { 'B', 'H', 'M', 'V' })
+    {
+        TEST_ASSERT_TRUE(util(std::string("U0>") + c + "0", u));
+        TEST_ASSERT_EQUAL_CHAR(c, u.action);
+        TEST_ASSERT_EQUAL_UINT8(0, u.value);
+        TEST_ASSERT_TRUE(util(std::string("U0>") + c + "1\r", u));
+        TEST_ASSERT_EQUAL_UINT8(1, u.value);
+        TEST_ASSERT_FALSE(util(std::string("U0>") + c + "2", u));
+        TEST_ASSERT_FALSE(util(std::string("U0>") + c, u));
+        TEST_ASSERT_FALSE(util(std::string("U0>") + c + "1x", u));
+    }
+}
+
+void test_burst_utility_byte_values_and_rom_test(void)
+{
+    BurstUtility u;
+    for (char c : { 'I', 'R', 'S' })
+    {
+        TEST_ASSERT_TRUE(util(std::string("U0>") + c + "\r", u));
+        TEST_ASSERT_EQUAL_CHAR(c, u.action);
+        TEST_ASSERT_EQUAL_UINT8(13, u.value);
+        TEST_ASSERT_TRUE(util(std::string("U0>") + c + "\x05\r", u));
+        TEST_ASSERT_EQUAL_UINT8(5, u.value);
+        TEST_ASSERT_FALSE(util(std::string("U0>") + c, u));
+    }
+    TEST_ASSERT_TRUE(util("U0>T", u));
+    TEST_ASSERT_EQUAL_CHAR('T', u.action);
+    TEST_ASSERT_TRUE(util("U0>T\r", u));
+    TEST_ASSERT_FALSE(util("U0>T1", u));
+}
+
+// Memory read and write move their data by burst: recognised, not parsed.
+void test_burst_utility_memory_and_unknown(void)
+{
+    BurstUtility u;
+    TEST_ASSERT_TRUE(util(std::string("U0>MR\x03\x01", 7), u));
+    TEST_ASSERT_EQUAL_CHAR('@', u.action);
+    TEST_ASSERT_TRUE(util(std::string("U0>MW\x03\x01", 7), u));
+    TEST_ASSERT_EQUAL_CHAR('@', u.action);
+    TEST_ASSERT_FALSE(util("U0>X1", u));
+}
+
+void test_burst_command_recognised(void)
+{
+    auto is = [](const std::string& s) { return isBurstCommand((const uint8_t*) s.data(), (int) s.size()); };
+    TEST_ASSERT_TRUE(is("U0>\x09"));
+    TEST_ASSERT_TRUE(is("U0\x1fNAME"));
+    TEST_ASSERT_FALSE(is("U0"));
+    TEST_ASSERT_FALSE(is("U0\r"));
+    TEST_ASSERT_FALSE(is("U1:2,0,18,1"));
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -468,5 +558,11 @@ int main(int, char **)
     RUN_TEST(test_extension_mode_parse);
     RUN_TEST(test_utf8_command_parse);
     RUN_TEST(test_write_error_status);
+    RUN_TEST(test_burst_utility_device_number);
+    RUN_TEST(test_burst_utility_device_number_out_of_range);
+    RUN_TEST(test_burst_utility_switches);
+    RUN_TEST(test_burst_utility_byte_values_and_rom_test);
+    RUN_TEST(test_burst_utility_memory_and_unknown);
+    RUN_TEST(test_burst_command_recognised);
     return UNITY_END();
 }

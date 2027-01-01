@@ -37,7 +37,7 @@ The loader loop follows the directories under `/sd/loaders` on the test board. C
 | JiffyDOS | [jiffydos.md](jiffydos.md) | `protocol/jiffydos.cpp`, `IECFileDevice.cpp` | Implemented; hardware-verified on IEC host + DOS command path | on `main` |
 | DolphinDOS | [dolphindos.md](dolphindos.md) | `protocol/dolphindos.cpp`, `protocol/parallel.cpp` | Implemented in code; parallel-bus build only; not hardware-verified in loop | on `main`; needs parallel pins/ROM |
 | SpeedDOS | [speeddos.md](speeddos.md) | `protocol/speeddos.cpp`, `protocol/parallel.cpp` | Implemented in code; parallel-bus build only; matcher hardware-proven per `AGENTS.md`; not run in loop | on `main`; needs parallel cable/ROM |
-| CBM Fast Serial (C128 burst) | [cbm-fast-serial.md](cbm-fast-serial.md) | `protocol/fastserial.h`, `IECConfig.h`, `include/cbm_defines.h` | Placeholder only — not implemented | on `main` |
+| CBM Fast Serial (C128 burst) | [cbm-fast-serial.md](cbm-fast-serial.md) | `protocol/fastserial.h`, `protocol/fastserial_device.h` | Fast bytes, off until `ES+`; not tested on a C128 | on `main` |
 
 ## Shared infrastructure and rules
 

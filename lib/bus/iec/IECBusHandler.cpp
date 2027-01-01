@@ -971,7 +971,12 @@ bool IECBusHandler::sendSRQByte(uint8_t data)
 #else
   if( m_pinSRQ==0xFF ) return false;
 #endif
-  return IECSrqTx::send(this, data);
+  if( m_hostFast ) return false;   // SRQ is the clock of the bytes now
+
+  m_srqSent = m_srqSending = true;
+  bool ok = IECSrqTx::send(this, data);
+  m_srqSending = false;
+  return ok;
 }
 
 
@@ -985,6 +990,8 @@ void IECBusHandler::sendSRQ()
 
   if( pinSRQ!=0xFF )
     {
+      if( m_hostFast ) { m_srqWaiting = true; return; }
+      m_srqSent = true;
 #if !defined(IEC_USE_SRQ_LINE_DRIVER)
       digitalWrite(pinSRQ, LOW);
       pinMode(pinSRQ, OUTPUT);
@@ -1292,6 +1299,7 @@ void IECBusHandler::end()
   // already past the ATN section when end() runs could clobber a sentinel
   // value via its own unrelated bitwise ops.
   m_enabled = false;
+  m_hostFast = false;
 
   // Stop reacting to ATN edges: task() runs continuously on its own FreeRTOS
   // task (possibly on the other core), so if we changed pins before detaching
@@ -1454,6 +1462,21 @@ IECDevice *IECBusHandler::findDevice(uint8_t devnr, bool includeInactive)
 }
 
 
+bool IECBusHandler::changeDeviceNumber(IECDevice *dev, uint8_t devnr)
+{
+  IECDevice *other = findDevice(devnr, true);
+  if( other==dev ) return true;
+  if( other!=NULL )
+    {
+      if( other->isActive() ) return false;
+      other->m_devnr = dev->m_devnr;
+    }
+
+  dev->m_devnr = devnr;
+  return true;
+}
+
+
 void IECBusHandler::selectCurrentDevice(IECDevice *dev)
 {
   m_currentDevice = dev;
@@ -1484,6 +1507,9 @@ void IECBusHandler::setBuffer(uint8_t *buffer, uint8_t bufferSize)
 uint32_t IECBusHandler::getSupportedFastLoaders()
 {
   uint32_t mask = 0;
+#ifdef IEC_FP_FAST_SERIAL
+  mask |= bit(IEC_FP_FAST_SERIAL);
+#endif
 #ifdef IEC_FP_JIFFY
   mask |= bit(IEC_FP_JIFFY);
 #endif
@@ -1581,6 +1607,11 @@ bool IECBusHandler::enableFastLoader(IECDevice *dev, uint8_t loader, bool enable
 
   switch( loader )
     {
+#ifdef IEC_FP_FAST_SERIAL
+    case IEC_FP_FAST_SERIAL:
+      dev->m_flFlags &= ~S_FAST_SERIAL;
+      return !enable || startFastSerial();
+#endif
 #ifdef IEC_FP_JIFFY
     case IEC_FP_JIFFY:
       dev->m_flFlags &= ~(S_JIFFY_DETECTED|S_JIFFY_BLOCK);
@@ -2091,6 +2122,9 @@ void RAMFUNC(IECBusHandler::atnRequest)()
 #ifdef IEC_FP_JIFFY
       m_devices[i]->m_flFlags &= ~(S_JIFFY_DETECTED|S_JIFFY_BLOCK);
 #endif
+#ifdef IEC_FP_FAST_SERIAL
+      m_devices[i]->m_flFlags &= ~S_FAST_SERIAL;
+#endif
 #ifdef IEC_FP_DOLPHIN
       m_devices[i]->m_flFlags &= ~S_DOLPHIN_DETECTED;
 #endif
@@ -2140,6 +2174,8 @@ bool IECBusHandler::waitAtnRelease()
 // (fujiloaf-rev0 overflowed iram0_0_seg by 68 bytes with it in IRAM).
 void IECBusHandler::handleATNSequence()
 {
+  checkFastSerial();
+
   // no more interrupts until the ATN sequence is finished. If we allowed interrupts
   // and a long interrupt occurred close to the end of the sequence then we may miss
   // a quick ATN low->high->low sequence, i.e completely missing the start of a new
@@ -2205,6 +2241,7 @@ void IECBusHandler::handleATNSequence()
       if( m_primary == 0x3f )
         {
           // all devices were told to stop listening
+          m_hostFast = false;
           if( m_flags & P_LISTENING )
             {
               if( m_currentDevice!=NULL ) m_currentDevice->unlisten();
@@ -2215,6 +2252,7 @@ void IECBusHandler::handleATNSequence()
       else if( m_primary == 0x5f )
         {
           // all devices were told to stop talking
+          m_hostFast = false;
           if( m_flags & P_TALKING )
             {
               if( m_currentDevice!=NULL ) m_currentDevice->untalk();
@@ -2249,6 +2287,10 @@ void IECBusHandler::handleATNSequence()
               if( (m_secondary & 0xF0)!=0xE0 ) m_currentDevice->listen(m_secondary);
               m_flags &= ~P_TALKING;
               m_flags |= P_LISTENING;
+#ifdef IEC_FP_FAST_SERIAL
+              if( m_hostFast && dev->isFastLoaderEnabled(IEC_FP_FAST_SERIAL) ) dev->m_flFlags |= S_FAST_SERIAL;
+              m_fastAnswer = true;
+#endif
 #ifdef IEC_FP_DOLPHIN
               // see comments in function receiveDolphinByte
               if( m_secondary==0x61 ) m_bufferCtr = 2*PARALLEL_PREBUFFER_BYTES;
@@ -2272,6 +2314,9 @@ void IECBusHandler::handleATNSequence()
                   m_currentDevice->m_flFlags |= S_JIFFY_BLOCK;
                 }
 #endif        
+#ifdef IEC_FP_FAST_SERIAL
+              if( m_hostFast && dev->isFastLoaderEnabled(IEC_FP_FAST_SERIAL) ) dev->m_flFlags |= S_FAST_SERIAL;
+#endif
               m_currentDevice->talk(m_secondary);
               m_flags &= ~P_LISTENING;
               m_flags |= P_TALKING;
@@ -2617,6 +2662,7 @@ bool IECBusHandler::atnHostReady()
 void IECBusHandler::loadTransferImage(uint8_t protocol)
 {
   m_region.load(iecTransferImage((protocol & (S_JIFFY_DETECTED|S_JIFFY_BLOCK))!=0,
+                                 (protocol & S_FAST_SERIAL)!=0,
                                  (protocol & S_DOLPHIN_DETECTED)!=0,
                                  (protocol & S_SPEEDDOS_DETECTED)!=0));
 }
@@ -2663,6 +2709,7 @@ void IECBusHandler::busPass()
       // falling edge on RESET pin
       m_currentDevice = NULL;
       m_flags = 0;
+      m_hostFast = false;
       m_atnStuck = false;
       m_atnHighSince = 0;
       m_region.load(IECImage::Standard);
@@ -2685,6 +2732,10 @@ void IECBusHandler::busPass()
       // enabled flag -- clearing afterwards would leave the slept ones off.
       m_exclusiveDevice = NULL;
 
+      // all numbers before the first reset(): two devices may have swapped
+      for(uint8_t i=0; i<m_numDevices; i++)
+        m_devices[i]->m_devnr = m_devices[i]->m_configuredDevnr;
+
       // call "reset" function for attached devices
       for(uint8_t i=0; i<m_numDevices; i++)
         m_devices[i]->reset();
@@ -2694,6 +2745,8 @@ void IECBusHandler::busPass()
   // don't do anything else if the bus hasn't been begin()'d, or is end()'d
   // and hasn't seen a RESET-line transition yet (handled above)
   if( !m_enabled ) return;
+
+  watchFastSerial();
 
   // A host that holds ATN low while stopped (for example after a Krill
   // transfer timed out) must not look like a new ATN request on every pass.
@@ -2814,6 +2867,20 @@ void IECBusHandler::busPass()
             }
           }
 #endif
+#ifdef IEC_FP_FAST_SERIAL
+      else if( (protocol & S_FAST_SERIAL)!=0 && numData>=0 )
+        {
+          // receiving under Fast Serial
+          if( !readPinCLK() )
+            { /* CLK is still low => sender is not ready yet */ }
+          else if( !receiveFastByte(numData>0) )
+            {
+              // standard bytes from here on, unless this was only the next ATN
+              if( readPinATN() ) m_hostFast = false;
+              m_flags |= P_DONE;
+            }
+        }
+#endif
 #ifdef IEC_FP_DOLPHIN
       else if( (protocol & S_DOLPHIN_DETECTED)!=0 && numData>=0 )
         {
@@ -2930,6 +2997,23 @@ void IECBusHandler::busPass()
             if( !transmitJiffyByte(numData) )
               {
                 // either a transmission error, no more data to send or falling edge on ATN
+                m_flags |= P_DONE;
+              }
+          }
+#endif
+#ifdef IEC_FP_FAST_SERIAL
+        else if( (protocol & S_FAST_SERIAL)!=0 )
+          {
+            // Fast Serial
+            if( transmitFastByte(numData) )
+              {
+                m_timeoutStart = micros();
+                m_timeoutDuration = 0;
+              }
+            else
+              {
+                // either a transmission error, no more data to send or falling edge on ATN
+                if( readPinATN() ) m_hostFast = false;
                 m_flags |= P_DONE;
               }
           }

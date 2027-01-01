@@ -279,7 +279,7 @@ public:
   void restoreActiveFromConfig();
 
   // Source identifier used for WS activity notifications, e.g. "drive8".
-  std::string activitySource() { return "drive" + std::to_string(m_devnr); }
+  std::string activitySource() { return "drive" + std::to_string(getConfiguredDeviceNumber()); }
 
   int     id() { return m_devnr; };
   uint8_t getNumOpenChannels();
@@ -486,10 +486,12 @@ protected:
   void     dosChangePartition(int pnum) override;
   void     dosTapeCommand(const std::string &command) override;
   driveMemory &dosMemory() override;
-  void     dosEnableFastLoader(uint8_t family, bool enable) override;
+  bool     dosEnableFastLoader(uint8_t family, bool enable) override;
   bool     dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx) override;
   void     dosReset() override;
   uint8_t  dosDeviceNumber() override;
+  bool     dosChangeDeviceNumber(uint8_t devnr) override;
+  bool     dosPauseFastSerial(bool pause) override;
   bool     dosWriteProtected() override;
   void     dosSetWriteProtected(bool enable) override;
   void     dosSleepDevice(uint8_t devnr) override;
@@ -508,6 +510,7 @@ protected:
   std::string m_statusMessage;   // when non-empty, replaces getStatus()'s canned text
   bool m_utf8Mode = false;       // runtime-only per-drive UTF-8 passthrough
   bool m_writeProtected = false; // runtime-only per-drive write protect (W-1)
+  bool m_fastSerialPaused = false; // U0>B0 while ES+ is set, until RESET
 //#ifdef USE_VDRIVE
   VDrive   *m_vdrive;
 //#endif

@@ -50,13 +50,18 @@ public:
   virtual void     dosChangePartition(int pnum) = 0;
   virtual void     dosTapeCommand(const std::string& command) = 0;
   virtual driveMemory& dosMemory() = 0;
-  virtual void     dosEnableFastLoader(uint8_t family, bool enable) = 0;
+  virtual bool     dosEnableFastLoader(uint8_t family, bool enable) = 0;
   // A loader resident in the drive's DOS rather than uploaded (IEC_FLV_* /
   // IEC_FLRX_*): the next M-E that detects nothing starts it. False when no
   // session could run (not compiled in, or the family is disabled).
   virtual bool     dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx) = 0;
   virtual void     dosReset() = 0;
   virtual uint8_t  dosDeviceNumber() = 0;
+  // Until RESET. False when another active device has the number.
+  virtual bool     dosChangeDeviceNumber(uint8_t devnr) = 0;
+  // U0>B0 / U0>B1: pause Fast Serial until RESET, or end the pause. False when
+  // asked to turn it on while ES- holds.
+  virtual bool     dosPauseFastSerial(bool pause) = 0;
 
   // Per-drive write protect (the sd2iec W-1 / W-0 command).
   virtual bool     dosWriteProtected() = 0;

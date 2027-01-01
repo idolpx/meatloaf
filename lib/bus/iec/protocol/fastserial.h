@@ -93,7 +93,8 @@ template<class P> FS_INLINE bool waitSrqLow(P &p, uint32_t &seen)
 // So SRQ has to be still high afterwards, and the time since it was last seen low has
 // to be short: nothing follows the last bit that would show a stall on the line. A
 // stall longer than a whole clock loses one, and then the last one never comes.
-template<class P> FS_INLINE Result receiveBits(P &p, uint8_t &value, uint32_t low)
+// `holdUs` is how long the sender is known to leave DATA alone after the rising edge.
+template<class P> FS_INLINE Result receiveBits(P &p, uint8_t &value, uint32_t low, uint32_t holdUs = 3)
 {
   Result result = Result::Ok;
   uint8_t bits = 0;
@@ -109,7 +110,7 @@ template<class P> FS_INLINE Result receiveBits(P &p, uint8_t &value, uint32_t lo
       if( passed(p, start, EDGE_US) ) return Result::LostClock;
     }
     bits = (bits << 1) | (p.data() ? 1 : 0);
-    if( passed(p, low, 3) || !p.srq() ) result = Result::Late;
+    if( passed(p, low, holdUs) || !p.srq() ) result = Result::Late;
   }
   value = bits;
   return result;

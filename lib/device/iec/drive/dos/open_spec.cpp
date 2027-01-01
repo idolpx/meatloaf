@@ -425,3 +425,49 @@ uint8_t writeErrorStatus(int error)
         return (uint8_t)error;
     return error == ENOSPC ? 72 : 25;   // ST_DISK_FULL, ST_WRITE_VERIFY
 }
+
+bool isBurstCommand(const uint8_t* data, int len)
+{
+    return len > 2 && data[0] == 'U' && data[1] == '0' && !(len == 3 && data[2] == 0x0D);
+}
+
+bool parseBurstUtility(const uint8_t* data, int len, BurstUtility& out)
+{
+    if ( len < 4 || !isBurstCommand(data, len) || (data[2] & 0x1F) != BURST_CMD_UTILITY )
+        return false;
+
+    // Nothing but one CR may follow the last byte of the command.
+    auto ends = [&](int size) { return len == size || (len == size + 1 && data[size] == 0x0D); };
+
+    uint8_t c = data[3];
+    if ( c >= 4 && c <= 30 )
+    {
+        out = { '#', c };
+        return ends(4);
+    }
+
+    switch ( c )
+    {
+        case 'B': case 'H': case 'M': case 'V':
+            if ( c == 'M' && len > 4 && (data[4] == 'R' || data[4] == 'W') )
+            {
+                out = { '@', 0 };
+                return true;
+            }
+            if ( len < 5 || (data[4] != '0' && data[4] != '1') )
+                return false;
+            out = { (char) c, (uint8_t) (data[4] - '0') };
+            return ends(5);
+
+        case 'I': case 'R': case 'S':
+            if ( len < 5 )
+                return false;
+            out = { (char) c, data[4] };
+            return ends(5);
+
+        case 'T':
+            out = { 'T', 0 };
+            return ends(4);
+    }
+    return false;
+}

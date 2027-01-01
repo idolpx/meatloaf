@@ -83,6 +83,7 @@ protected:
   void cmdScratch(const std::string& command, size_t colon);                  // S
   void cmdValidate();                                                         // V
   bool cmdUser(const std::string& command);                                   // U-x
+  void cmdBurst();                                                            // U0 + a command byte
   void cmdUserBlock(const std::string& command, bool for_write);              // U1/UA, U2/UB
   void cmdRename(const std::string& arg);                                     // R:new=old
   void cmdRenameHeader(const std::string& arg);                               // R-H:name

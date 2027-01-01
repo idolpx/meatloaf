@@ -117,6 +117,20 @@ std::string extensionModeStatus(int mode, bool hide);
 int parseUtf8Command(const std::string& command, bool* enable);
 bool isUtf8Command(const std::string& command);
 
+// A burst command: "U0" and a byte whose low five bits choose the command
+// (1570/1571/1581/CMD FD). "U0" alone, with or without a CR, is not one.
+bool isBurstCommand(const uint8_t* data, int len);
+
+// The burst command byte's low five bits for the utility command, "U0>".
+#define BURST_CMD_UTILITY 0x1E
+
+// "U0>": action is '#' for a new device number (value 4-30), the letter
+// B H M V (value 0 or 1), I R S (any byte) or T (no value), or '@' for a memory
+// read or write, whose data goes by burst. One trailing CR is dropped only when
+// it follows the value, so device 13 works. False when it is none of these.
+struct BurstUtility { char action; uint8_t value; };
+bool parseBurstUtility(const uint8_t* data, int len, BurstUtility& out);
+
 // The DOS status for a stream's error() after a failed write. Disk images set
 // a DOS status (71, 72), but flash, SD, FTP and CFS images set an errno: "no
 // space" becomes 72 DISK FULL and anything else 25 WRITE ERROR.

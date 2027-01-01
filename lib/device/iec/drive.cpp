@@ -1747,7 +1747,7 @@ bool iecDrive::open(uint8_t channel, const char *cname, uint8_t nameLen)
 #endif
 
                         //Debug_printv( ANSI_RED_BOLD_HIGH_INTENSITY "VDrive Opening file [%s] mode[%s]", full_path.c_str(), mode==std::ios_base::in ? "read" : "write");
-                        if( Meatloaf.use_vdrive && !is_dir && (m_vdrive=VDrive::create(m_devnr-8, full_path.c_str()))!=nullptr )
+                        if( Meatloaf.use_vdrive && !is_dir && (m_vdrive=VDrive::create(getConfiguredDeviceNumber()-8, full_path.c_str()))!=nullptr )
                         {
                             Debug_printv("Created VDrive for URL %s. Loading directory.", full_path.c_str());
                             delete f;
@@ -2404,7 +2404,7 @@ void iecDrive::executeData(const uint8_t *data, uint8_t dataLen)
 
 //#ifdef USE_VDRIVE
     // check whether we are currently operating in "virtual drive" mode
-    if( Meatloaf.use_vdrive && m_vdrive!=nullptr && !isUtf8Command(command) )
+    if( Meatloaf.use_vdrive && m_vdrive!=nullptr && !isUtf8Command(command) && !isBurstCommand(data, dataLen) )
     {
         if( (command=="CD_" || command=="CD:_" || command=="CD.." || command=="CD:.." || command=="CD^" || command=="CD:^") || 
             (mstr::startsWith(command, "CD:") && (mstr::contains(command, "ML:") || mstr::contains(command, "://"))) )
@@ -2466,6 +2466,15 @@ void iecDrive::executeData(const uint8_t *data, uint8_t dataLen)
     if ( m_dos == nullptr )
         return;
     m_dos->execute(command, data, dataLen);
+
+    // With VDrive on, a status read answers VICE's status, not that of a
+    // command VICE never saw. A filled status buffer goes first.
+    if ( m_vdrive != nullptr && isBurstCommand(data, dataLen) )
+    {
+        char status[64];
+        getStatus(status, sizeof(status));
+        setStatus(status, strlen(status));
+    }
 }
 
 
@@ -2774,6 +2783,8 @@ void iecDrive::reset()
         close(i);
     m_numOpenChannels = 0;
     m_memory.reset();
+    if( m_fastSerialPaused )
+        dosPauseFastSerial(false);
 
     //#ifdef USE_VDRIVE
     if( m_vdrive!=nullptr ) 
@@ -3050,7 +3061,36 @@ bool iecDrive::n0sd0sFileOffset(uint8_t file, uint32_t &offset)
     offset = ((uint32_t)hi<<16) | ((uint32_t)lo<<8) | sec;
     return file==0 || offset>0;
 }
-void iecDrive::dosEnableFastLoader(uint8_t family, bool enable) { enableFastLoader(family, enable); }
+bool iecDrive::dosEnableFastLoader(uint8_t family, bool enable)
+{
+#ifdef IEC_FP_FAST_SERIAL
+    if( family==IEC_FP_FAST_SERIAL )
+        m_fastSerialPaused = false;     // ES+ and ES- replace U0>B0
+#endif
+    return enableFastLoader(family, enable);
+}
+bool iecDrive::dosPauseFastSerial(bool pause)
+{
+#ifdef IEC_FP_FAST_SERIAL
+    if( pause )
+    {
+        if( isFastLoaderEnabled(IEC_FP_FAST_SERIAL) )
+        {
+            m_fastSerialPaused = true;
+            enableFastLoader(IEC_FP_FAST_SERIAL, false);
+        }
+        return true;
+    }
+    if( m_fastSerialPaused )
+    {
+        m_fastSerialPaused = false;
+        enableFastLoader(IEC_FP_FAST_SERIAL, true);
+    }
+    return isFastLoaderEnabled(IEC_FP_FAST_SERIAL);
+#else
+    return pause;
+#endif
+}
 bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
 {
     bool armed = armResidentFastLoader(variant, rxtx);
@@ -3061,6 +3101,7 @@ bool iecDrive::dosArmResidentFastLoader(uint8_t variant, uint8_t rxtx)
 // where it is. Only a bus RESET returns it to the image root.
 void iecDrive::dosReset() { reset(); m_resetCwdPending = false; }
 uint8_t iecDrive::dosDeviceNumber() { return m_devnr; }
+bool iecDrive::dosChangeDeviceNumber(uint8_t devnr) { return IEC.changeDeviceNumber(this, devnr); }
 bool iecDrive::dosWriteProtected() { return m_writeProtected; }
 void iecDrive::dosSetWriteProtected(bool enable) { m_writeProtected = enable; }
 
@@ -3188,7 +3229,7 @@ void iecDrive::set_cwd(std::string path, bool verified, bool fromRoot)
             }
 
             if( n->exists() && !isDirectory && haveStream &&
-                (m_vdrive=VDrive::create(m_devnr-8, vdrive_url.c_str()))!=nullptr )
+                (m_vdrive=VDrive::create(getConfiguredDeviceNumber()-8, vdrive_url.c_str()))!=nullptr )
             {
                 // we were able to creata a VDrive => this is a valid disk image
                 Debug_printv("Created VDrive for URL %s", vdrive_url.c_str());
@@ -3362,7 +3403,7 @@ void iecDrive::persistConfig()
     // json_object_at, not operator[]: indexing through a stale non-object
     // node anywhere along this path is type_error.305, an abort().
     auto &iec = json_object_at(json_object_at(mlConfig.data(), "devices"), "iec");
-    auto &entry = json_object_at(iec, std::to_string(m_devnr).c_str());
+    auto &entry = json_object_at(iec, std::to_string(getConfiguredDeviceNumber()).c_str());
     entry["enabled"] = isActive() ? 1 : 0;
     if (!entry.contains("type"))
         entry["type"] = "drive";  // don't clobber subclass types (e.g. "meatloaf")
@@ -3387,7 +3428,7 @@ bool iecDrive::reloadConfig()
         return false;
 
     const psram_json &iec = devices["iec"];
-    std::string key = std::to_string(m_devnr);
+    std::string key = std::to_string(getConfiguredDeviceNumber());
     if (!iec.contains(key))
         return false;
 
@@ -3425,7 +3466,7 @@ void iecDrive::restoreActiveFromConfig()
         return;
 
     const psram_json &iec = devices["iec"];
-    std::string key = std::to_string(m_devnr);
+    std::string key = std::to_string(getConfiguredDeviceNumber());
     if (!iec.contains(key))
         return;
 
