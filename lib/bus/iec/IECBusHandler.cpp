@@ -1933,7 +1933,10 @@ bool RAMFUNC(IECBusHandler::transmitIECByte)(uint8_t numData)
   // up the EOI timeout immediately after setting DATA HIGH. If we had exited the 
   // "task" function then it might be more than 200us until we get back here
   // to pull CLK low and the receiver will interpret that delay as EOI.
-  if( !waitPinDATA(HIGH, 0) ) { interrupts(); return false; }
+  beginLongWait();
+  bool dataReleased = waitPinDATA(HIGH, 0);
+  endLongWait();
+  if( !dataReleased ) { interrupts(); return false; }
   
   if( numData==1 || verifyError )
     {
@@ -1942,7 +1945,10 @@ bool RAMFUNC(IECBusHandler::transmitIECByte)(uint8_t numData)
       // if we got here by "verifyError" then wait indefinitely because we
       // didn't enter the "wait for DATA high" state above
       m_dbgStage = 2;
-      if( !waitPinDATA(LOW, verifyError ? 0 : 1000) ) { interrupts(); return false; }
+      if( verifyError ) beginLongWait();
+      bool acknowledged = waitPinDATA(LOW, verifyError ? 0 : 1000);
+      if( verifyError ) endLongWait();
+      if( !acknowledged ) { interrupts(); return false; }
       m_dbgStage = 3;
       if( !waitPinDATA(HIGH) ) { interrupts(); return false; }
     }

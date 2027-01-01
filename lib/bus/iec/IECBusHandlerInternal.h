@@ -244,6 +244,18 @@ IEC_GLOBAL unsigned long timer_start_us;
 
 #endif
 
+// Around a wait for the computer that has no timeout and must be left with
+// interrupts off. In VICE they are on meanwhile: all tasks share one thread
+// there, and none would run while the computer is stopped. The end of the wait
+// is still seen in its cycle, and m_inTask keeps the ATN interrupt out.
+#if defined(MEATLOAF_VICE)
+#define beginLongWait() interrupts()
+#define endLongWait()   noInterrupts()
+#else
+#define beginLongWait() while(0)
+#define endLongWait()   while(0)
+#endif
+
 #ifndef JDEBUG
 #define JDEBUGI()
 #define JDEBUG0()
