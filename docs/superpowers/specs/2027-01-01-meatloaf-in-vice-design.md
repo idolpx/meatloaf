@@ -32,6 +32,8 @@ It is for two groups:
 9. Meatloaf speaks the WiC64 protocol, in the firmware on boards as well as in VICE, and a board can be built
    without it (Jaime, 2027-01-01: "Include the WiC64 protocol in design and it should be merged into Meatloaf
    firmware as well for use there with a DISABLE_WIC64 guard in platformio.ini").
+10. Meatloaf's web server and WebDAV work in VICE too, and the settings page has a button that opens them in the
+   browser (Jaime, 2027-01-01).
 
 ## Not goals
 
@@ -72,10 +74,14 @@ has a version number; VICE refuses a library whose version differs and says so.
 
 **Where things live**
 
-- `idolpx/meatloaf`: the PC port and library build, in one new top-level folder `pc/` **[proposed]**.
-  Files shared with the firmware change only where a seam is needed, and firmware behaviour must not
-  change.
-- `idolpx/vice-emu`: the bus change, the loader, settings and console window. VICE code stays C.
+- `idolpx/vice-emu`: everything that exists only for VICE. The PC port and library build are in
+  `vice/src/meatloaf/` (Jaime, 2027-01-01: the folder is named "meatloaf", inside VICE). The bus change, the
+  loader, settings and console window are in VICE's own files beside it. VICE code stays C.
+- `idolpx/meatloaf`: the code shared with the firmware. Its files change only where a seam is needed, and firmware
+  behaviour must not change.
+- **VICE builds from Meatloaf's own source, not a copy.** `vice/src/meatloaf/firmware` is a git submodule that points at
+  one fixed Meatloaf commit **[proposed]**. A newer Meatloaf reaches VICE when that commit is moved. Source
+  archives of VICE include it. Without it, VICE still builds, with no Meatloaf library.
 - Licences fit: VICE is GPL 2 or later, Meatloaf GPL 3, so the two together are distributed under GPL 3.
 
 ## Time
@@ -269,6 +275,7 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
  30   Meatloaf          [x] Meatloaf
  Serial console   [ Open window ]   [ ] Save to file [ ~/Meatloaf/console.log ] [Browse]
  TCP console      [ ] On   Port [ 2323 ]   127.0.0.1:2323   [Copy address]
+ Web and WebDAV   [x] On   Port [ 8064 ]   http://127.0.0.1:8064/   [Open in browser]   [Copy address]
 ```
 
 - The SD folder appears as `/sd`. Meatloaf's internal flash (`/`) is a folder in VICE's user data
@@ -302,6 +309,29 @@ folders, the TCP port and the log file, and connects to the port. Port 0 picks a
 by side; the port in use is written to VICE's log. The port opens once Meatloaf is ready for commands, so connecting is the
 "ready" signal. VICE's own binary monitor controls the C64 side at the same time.
 
+## The web server and WebDAV
+
+These are Meatloaf's own (`lib/www`): the same pages, WebDAV, and live updates as on a board, working on the same
+two folders. WebDAV can be mounted in Finder, Explorer or any WebDAV program with the address shown.
+
+- **"Open in browser"** opens the address in the computer's default browser, the way VICE opens its manual. It is
+  greyed out while Meatloaf or the web server is off. The SDL version has no such button; the address is in VICE's log.
+- **On with Meatloaf, on port 8064 [proposed].** Port 80 often needs administrator rights or is taken. Port 0 picks a
+  free one, for tests. If the port is taken, the page says so.
+- **This computer only (127.0.0.1) [proposed]**, as for the TCP console, because there is no password. So a
+  player on the network, such as a Chromecast, cannot fetch a local file from Meatloaf in VICE.
+- **Other web sites are kept out.** The pages can run console commands and change files, and a board lets any site call
+  it. On a PC, any site open in the browser could then reach the SD folder. In VICE, a request that
+  comes from another site, or uses a host name other than `127.0.0.1` or `localhost`, is refused. Boards stay as they are **[proposed]**.
+- **The web pages need a fix.** Parts of them, the console page among them, go to port 80 whatever port the page
+  came from, so they would not work here. They must use the page's own port, which is right on a board too. The pages are in this repository
+  only in built form, so the fix goes into their source and a new build is taken in.
+- **On VICE's clock,** like the consoles: while VICE is paused, a page waits. In warp mode the server's own time limits
+  are counted in real time, so that a browser is not cut off.
+- The `/proxy` address, which fetches other web sites, works from stage 3.
+- The server underneath is ESP-IDF's `esp_http_server`. Its source is built for the PC if it can be, because WebDAV
+  relies on its inner behaviour. Otherwise a replacement offers the same calls. Stage 2 tries this first.
+
 ## What Meatloaf includes
 
 Files shared with the firmware are compiled for the PC as they are. What they call is replaced:
@@ -313,7 +343,9 @@ Files shared with the firmware are compiled for the PC as they are. What they ca
 | SD card, flash | Two PC folders |
 | PSRAM allocation | Ordinary memory |
 | Saved settings in NVS | A file in the flash folder |
-| Sockets, TLS, HTTP client | PC sockets and libraries (stage 3) |
+| Sockets | PC sockets (TCP console in stage 1, web server in stage 2, the rest in stage 3) |
+| Web server (`esp_http_server`) | The same server built for the PC (stage 2) |
+| TLS, HTTP client | PC libraries (stage 3) |
 | `IRAM_ATTR`, shared IRAM region | Nothing; all protocols are simply present |
 
 All fast loaders, the parallel ones included, and all disk image formats are built in, since there is no
@@ -328,7 +360,8 @@ Each stage is usable and gets its own plan and pull requests.
    finds every Meatloaf device that is on.
 2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk
    images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the settings page with the serial
-   console window, and Windows, Linux and macOS downloads. This is the first release for ordinary users.
+   console window, the web server and WebDAV with "Open in browser", and Windows,
+   Linux and macOS downloads. This is the first release for ordinary users.
 3. **Network.** HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
    Meatloaf's network device (16), and WiC64 in VICE.
 4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and the C128's Fast
@@ -338,8 +371,7 @@ Each stage is usable and gets its own plan and pull requests.
 nothing from VICE, so it can be built before, between or beside stages 1 and 2, and must be done before stage 3's
 WiC64 part. Starting it after stage 1 is **[proposed]**.
 
-Stages 1-3 cover x64sc first, then x64. The order of 2 to 4 is **[proposed]**. Meatloaf's own web pages
-and WebDAV are left out, because the SD card is already a folder on the PC **[proposed]**.
+Stages 1-3 cover x64sc first, then x64. The order of 2 to 4 is **[proposed]**.
 
 **Downloads** come from `idolpx/vice-emu`'s builds, with the library included. Its release workflow
 has no macOS job today, only the snapshot workflow does, so one is added.
@@ -362,6 +394,8 @@ Automatic tests, run with headless VICE:
 - WiC64: the command handling is tested on the PC without VICE, including cut-off and oversized commands. In VICE, the
   WiC64 team's own test suite (`WiC64-Team/wic64-testsuite`) gives the same results with Meatloaf as with VICE's own
   WiC64, apart from the differences listed above. Web and TCP tests use a server on the test computer.
+- Web server: a page loads, a file put over WebDAV is in the SD folder and loads on the C64, and the console page runs
+  `iec scan`. A request from another site, and one from another computer, are refused.
 - `iec dump` of an emulated 1541 equals its disk image.
 - Two identical runs give identical line changes at identical cycles. VICE gets a log of line changes
   for this.
@@ -395,5 +429,5 @@ Until someone has done that, WiC64 counts as untested on hardware.
 
 ## Left to the builder
 
-File layout inside `pc/`, the API's exact functions, the task switching library, the PC build system
+File layout inside `vice/src/meatloaf/`, the API's exact functions, the task switching library, the PC build system
 for the library, how the alarm interval is chosen, log format, and the wording of messages.
