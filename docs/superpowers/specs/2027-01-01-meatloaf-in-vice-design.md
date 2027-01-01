@@ -293,7 +293,7 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
  Serial console   [ Open window ]   [ ] Save to file [ ~/Meatloaf/console.log ] [Browse]
  TCP console      [ ] On   Port [ 2323 ]   127.0.0.1:2323   [Copy address]
  Web and WebDAV   [x] On   Port [ 8064 ]   http://127.0.0.1:8064/   [Open in browser]   [Copy address]
-                  [ ] Other computers on my network can use it (no password)
+ Consoles and web [ ] Allow remote access
 ```
 
 - The SD folder appears as `/sd`. Meatloaf's internal flash (`/`) is a folder in VICE's user data
@@ -315,10 +315,12 @@ commands then run one at a time, as on a board.
   shown (the last 64 KB **[proposed]**). Closing the window does not stop Meatloaf. There is no baud rate, so
   `baud` answers that, as it does on boards with native USB.
 - **Save to file** writes the serial console's output to a file as it happens, with or without the window.
-- **TCP console:** what port 23 gives on a board, for any telnet or terminal program. Off at first, on this
-  computer only (127.0.0.1), port 2323 **[proposed]**, because port 23 often needs administrator rights.
-  There is no password, so the page does not offer other addresses. If the port is taken, the page says so.
+- **TCP console:** what port 23 gives on a board, for any telnet or terminal program. Off at first, port 2323
+  **[proposed]**, because port 23 often needs administrator rights. Only this computer (127.0.0.1) can reach it, unless
+  "Allow remote access" is on (see "The web server and WebDAV"). If the port is taken, the page says so.
   It works in every version of VICE, SDL and headless included.
+- **Web sites cannot type into it.** A page in the browser can send a web request to any port of this computer, and its
+  lines would run as commands. So a connection whose first line is a web request is closed **[proposed]**.
 - **They run on VICE's clock.** While VICE is paused or stopped in its monitor, a command waits until it
   continues. The page and the help say so.
 
@@ -359,22 +361,23 @@ two folders. WebDAV can be mounted in Finder, Explorer or any WebDAV program wit
   greyed out while Meatloaf or the web server is off. The SDL version has no such button; the address is in VICE's log.
 - **On with Meatloaf, on port 8064 [proposed].** Port 80 often needs administrator rights or is taken. Port 0 picks a
   free one, for tests. If the port is taken, the page says so.
-- **A setting opens it to the network** (Jaime, 2027-01-01): "Other computers on my network can use it". It is also a VICE
-  resource and command line option.
-  - **Off at first [proposed]**, so only this computer (127.0.0.1) can reach it, as for the TCP console. There is no
-    password, as on a board, and the pages can run console commands and change the files in Meatloaf's two folders. The
-    settings page says so beside the switch.
-  - **On,** the server listens on all of this computer's IPv4 addresses. The settings page then also shows the address to
-    type on another computer, such as `http://192.168.1.20:8064/`, and "Copy address" copies that one. With several
+- **"Allow remote access"** (Jaime, 2027-01-01) is one setting that opens the web server, WebDAV and the TCP console to
+  other computers. Each still has its own on/off switch. It is also a VICE resource (`MeatloafRemoteAccess`) and command
+  line option (`-meatloafremote`).
+  - **Off at first [proposed]**, so only this computer (127.0.0.1) can reach them. There is no password, as on a
+    board, and anyone who can connect can run console commands and change the files in Meatloaf's two folders. The
+    switch's tooltip and the help say so.
+  - **On,** both servers listen on all of this computer's IPv4 addresses. The settings page then also shows the addresses to
+    type on another computer, such as `http://192.168.1.20:8064/` and `192.168.1.20:2323`, and "Copy address" copies those. With several
     network connections it shows the one with the default route; VICE's log lists them all **[proposed]**.
-  - Changing it restarts only the web server, not Meatloaf. Open connections are closed.
+  - Changing it restarts only the two servers, not Meatloaf. Open connections are closed. In stage 1, which has no settings
+    page yet, it applies the next time Meatloaf is switched on, like the TCP port.
   - The computer's own firewall may ask or block; the help says what to allow. VICE does not change the firewall.
   - A player on the network, such as a Chromecast, can fetch a local file from Meatloaf only while this is on. With it
     off, playing a local file answers with an error that says so (stage 3).
-  - The TCP console stays on this computer only **[proposed]**; from elsewhere, the web console page does the same job.
 - **Other web sites are kept out.** The pages can run console commands and change files, and a board lets any site call
   it. On a PC, any site open in the browser could then reach the SD folder. In VICE, a request that
-  comes from another site, or uses a host name other than `127.0.0.1` or `localhost`, is refused. With the network setting on,
+  comes from another site, or uses a host name other than `127.0.0.1` or `localhost`, is refused. With "Allow remote access" on,
   this computer's own addresses and its name (also with `.local`) are accepted too, and other sites are still
   refused. Boards stay as they are **[proposed]**.
 - **The pages come from `/.www` in Meatloaf's own file system, the same as on the ESP32** (Jaime, 2027-01-01). They are

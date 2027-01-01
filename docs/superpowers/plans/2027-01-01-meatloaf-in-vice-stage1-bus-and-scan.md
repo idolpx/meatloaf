@@ -18,7 +18,7 @@
 - Meatloaf off: same function pointers as today, identical bus results.
 - Time: 100 ns per pin access or clock read (`ML_PIN_COST_NS`), 2 us from ATN falling to the handler (`ML_ATN_RESPONSE_NS`). All other code takes no time.
 - Nothing waits for the operating system on the emulation thread. Only the watchdog uses real time: 2 seconds without the clock moving.
-- TCP console: 127.0.0.1 only, default port 2323, 0 = a free port, off at first, opens only when Meatloaf is ready for commands.
+- TCP console: 127.0.0.1 only, or all IPv4 addresses with `MeatloafRemoteAccess` on (off at first), default port 2323, 0 = a free port, off at first, opens only when Meatloaf is ready for commands.
 - No device list or limit in VICE. A number VICE uses is kept off in Meatloaf; every other number is Meatloaf's.
 - Scan right after power-on answers `the bus is not idle (CLK is held low)`.
 - New Meatloaf source files (library included) start with the GPL v3 header from `M:AGENTS.md`. The bridge, as a VICE file, uses VICE's header. Vendored code keeps its own.
@@ -351,12 +351,14 @@ def test_symbols(self):            # nm -D: only the seven ml_* functions are de
 
 **Files:**
 - Create: `port/shell.{h,cpp}`, `port/tcp_console.{h,cpp}`, `tests/test_console.py`
-- Modify: `port/library.cpp`, `tests/vice.py`, `tests/test_devices.py`
+- Modify: `port/library.cpp`, `ml_vice_api.h`, `V:vice/src/iecbus/meatloaf-bridge.c`, `V:vice/doc/vice.texi`, `tests/fakelib.c`, `tests/vice.py`, `tests/test_devices.py`, `tests/test_loader.py`
 
 **Interfaces:**
+- Remote access (Jaime, 2027-01-01: "Allow remote access" covers web, WebDAV and TCP console): resource `MeatloafRemoteAccess` (`-meatloafremote`, `+meatloafremote`, 0), new field `int remote_access` after `tcp_port` in `ml_config_t`. Applies at the next switch-on, like the port. The web server uses it from stage 2.
+- A connection whose first line is a web request (ends in ` HTTP/1.0` or ` HTTP/1.1`) is closed and nothing of it runs, because any web page can send one to a local port.
 - Produces, in `shell.h`: `void shellStart(const char *logPath);`, `void shellRun(const char *line, IecPrint print);`, `void serialPrintf(const char *format, ...);` (boot messages and debug log, to the log file, written out after every line).
 - Commands: `help`, `iec scan [from [to]]`, `iec state [reset]`, `iec send <text or 0xXX bytes>`, `baud` (answers `this console is VICE, it has no baud rate`, as boards with native USB word it), `exit` (TCP: closes the connection). Anything else: `Unrecognized command`. Commands run one at a time on one task, whichever console they come from.
-- TCP: one client at a time, as on a board; a second waits. Prompt `meatloaf[/]# `. After the port is open, VICE's log gets `Meatloaf: TCP console on 127.0.0.1:<port>`.
+- TCP: one client at a time, as on a board; a second waits. Prompt `meatloaf[/]# `. After the port is open, VICE's log gets `Meatloaf: TCP console on 127.0.0.1:<port>`, with remote access `Meatloaf: TCP console on 0.0.0.0:<port>, open to other computers`.
 - Produces, in `vice.py`: `.console(line: str, timeout=30) -> str` (finds the port in the log, returns the text up to the next prompt).
 
 - [ ] **Step 1: Write `test_console.py`**
@@ -365,6 +367,8 @@ def test_symbols(self):            # nm -D: only the seven ml_* functions are de
 def test_port_zero_twice(self):           # two VICEs: two different ports, both answer "help"
 def test_port_in_use(self):               # log: "Meatloaf: TCP port 2323 is in use"; VICE and Meatloaf run on
 def test_only_this_computer(self):        # connecting to the machine's own LAN address is refused
+def test_remote_access(self):             # -meatloafremote: the machine's own LAN address answers too
+def test_web_request_is_refused(self):    # "POST / HTTP/1.1\r\n\r\niec state": closed, no command runs
 def test_ready_when_connected(self):      # connect as soon as the port opens, "iec state": answer, no retry
 def test_client_leaves_during_command(self):  # close during "iec scan": the next client gets a prompt
 def test_client_does_not_read(self):      # client stops reading: the C64's cycle counter goes on
@@ -378,7 +382,7 @@ def test_waits_while_paused(self):        # stopped in the monitor: no answer; c
 - [ ] **Step 3: Implement.** Sockets never block: `mlWaitSocket()` is checked when Meatloaf next runs. Output for a client that does not read is kept up to 64 KB, then the client is disconnected.
 - [ ] **Step 4: Change `test_srq_bytes` to use `iec send` and remove `ML_TEST_SRQ`.**
 - [ ] **Step 5: Run** all tests. Expected: PASS.
-- [ ] **Step 6: Commit** in `V:`: "Meatloaf: TCP console and console log".
+- [ ] **Step 6: Commit** in `V:`: "Meatloaf: TCP console, remote access and console log".
 
 ---
 
