@@ -166,6 +166,11 @@ class IECBusHandler
   bool isBusExclusive() const { return m_exclusiveDevice!=0; }
 
   IECDevice *findDevice(uint8_t devnr, bool includeInactive = false);
+
+  // Give dev another number until the next RESET. False when an active device
+  // has it. An inactive one takes dev's old number, so that no two devices
+  // ever share one.
+  bool changeDeviceNumber(IECDevice *dev, uint8_t devnr);
   bool canServeATN();
   bool inTransaction();
 

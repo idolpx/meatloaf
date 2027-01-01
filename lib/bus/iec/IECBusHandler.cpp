@@ -1462,6 +1462,21 @@ IECDevice *IECBusHandler::findDevice(uint8_t devnr, bool includeInactive)
 }
 
 
+bool IECBusHandler::changeDeviceNumber(IECDevice *dev, uint8_t devnr)
+{
+  IECDevice *other = findDevice(devnr, true);
+  if( other==dev ) return true;
+  if( other!=NULL )
+    {
+      if( other->isActive() ) return false;
+      other->m_devnr = dev->m_devnr;
+    }
+
+  dev->m_devnr = devnr;
+  return true;
+}
+
+
 void IECBusHandler::selectCurrentDevice(IECDevice *dev)
 {
   m_currentDevice = dev;
@@ -2716,6 +2731,10 @@ void IECBusHandler::busPass()
       // calls below, because those are what restore each device's persisted
       // enabled flag -- clearing afterwards would leave the slept ones off.
       m_exclusiveDevice = NULL;
+
+      // all numbers before the first reset(): two devices may have swapped
+      for(uint8_t i=0; i<m_numDevices; i++)
+        m_devices[i]->m_devnr = m_devices[i]->m_configuredDevnr;
 
       // call "reset" function for attached devices
       for(uint8_t i=0; i<m_numDevices; i++)

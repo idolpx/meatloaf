@@ -28,6 +28,7 @@
 IECDevice::IECDevice(uint8_t devnr) 
 { 
   m_devnr      = devnr; 
+  m_configuredDevnr = devnr;
   m_handler    = NULL;
   m_isActive   = true;
   m_rawFilenameOpen = false;
@@ -39,6 +40,12 @@ IECDevice::IECDevice(uint8_t devnr)
 void IECDevice::setDeviceNumber(uint8_t devnr)
 {
   m_devnr = devnr;
+  m_configuredDevnr = devnr;
+}
+
+uint8_t IECDevice::getConfiguredDeviceNumber() const
+{
+  return m_configuredDevnr;
 }
 
 uint8_t IECDevice::getDeviceNumber() const
