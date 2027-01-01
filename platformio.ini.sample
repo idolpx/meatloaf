@@ -377,6 +377,9 @@ build_flags =
     -I lib/webdav
     -I test/native/test_n_http/host
     -I test/native/test_archive_extract/host
+    ; test_http_download: a stand-in for the ESP-IDF web client. Last, so that
+    ; the other suites keep their own headers
+    -I test/native/test_http_download/host
     -include test/native/test_archive_extract/host/host_posix_compat.h
     ;-lgcov
     ;--coverage
