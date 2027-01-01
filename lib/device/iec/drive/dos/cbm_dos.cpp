@@ -415,7 +415,7 @@ bool CbmDos::isBarePwd(const std::string& command) const
 
 // vdrive_command_memory: parsed from the RAW bytes. The address, count and data
 // are binary, and any of them may be $0D - which the CR-stripped command string
-// has lost when it was the last byte (an M-R of 13 bytes, an M-W ending in $0D).
+// has lost when it was the last byte (an M-W ending in $0D).
 bool CbmDos::cmdMemory(const std::string& command)
 {
     if ( m_raw == nullptr || m_rawLen < 5 )
@@ -456,12 +456,10 @@ CbmDos::MemoryIdentity CbmDos::memoryIdentity() const
     return { 0, nullptr };
 }
 
-// vdrive_command_memory_read: no count byte means one; 0 means 256 (the status
-// buffer holds 255 of them).
+// vdrive_command_memory_read: the status buffer holds 255 of 256 bytes.
 void CbmDos::cmdMemoryRead(uint16_t address)
 {
-    unsigned count = m_rawLen < 6 ? 1 : m_raw[5];
-    if ( count == 0 ) count = 256;
+    unsigned count = parseMemoryReadCount(m_raw, m_rawLen);
     if ( count > IECFILEDEVICE_STATUS_BUFFER_SIZE ) count = IECFILEDEVICE_STATUS_BUFFER_SIZE;
     Debug_printv("Memory Read address[%04X] size[%u]", address, count);
 
