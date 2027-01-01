@@ -87,6 +87,7 @@ struct afp_server * afp_server_full_connect (void * priv, struct afp_connection_
 	}
 
 	if ((tmpserver=afp_server_init(address))==NULL) {
+		freeaddrinfo(address);
 		failure=ENOMEM;
 		goto error;
 	}
@@ -135,7 +136,11 @@ struct afp_server * afp_server_full_connect (void * priv, struct afp_connection_
 	s=find_server_by_signature(signature,req->url.username);
 
 	if (!s) {
-		s = afp_server_init(address);
+		if ((s=afp_server_init(address))==NULL) {
+			freeaddrinfo(address);
+			failure=ENOMEM;
+			goto error;
+		}
 
 		if ((ret=afp_server_connect(s,0)) !=0) {
 			log_for_client(priv,AFPFSD,LOG_ERR,
