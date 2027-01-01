@@ -22,14 +22,17 @@ It is for two groups:
 3. Meatloaf can drive the bus as a computer does. `iec scan` finds VICE's drives.
 4. Meatloaf brings all its devices, on any number from 4 to 30 and many at once, as on a board (Jaime,
    2027-01-01: "Meatloaf can emulate many virtual devices. 4 through 30. Not just a single drive.").
-5. An ordinary user needs no compiler, ESP32 tools or editing of files.
-6. The same inputs give the same bus traffic, as long as no network is used.
+5. Parallel mode can be switched on and off, for DolphinDOS, SpeedDOS and WiC64 transfers over the user port
+   (Jaime, 2027-01-01: "Meatloaf can also have parallel mode enabled/disabled to support DolphinDOS, SpeedDOS,
+   or WiC64 parallel transfers.").
+6. An ordinary user needs no compiler, ESP32 tools or editing of files.
+7. The same inputs give the same bus traffic, as long as no network is used.
 
 ## Not goals
 
 - Delays caused by the ESP32 itself: flash stalls, interrupts, Wi-Fi load. A loader that works here
   still needs a board test.
-- Wi-Fi setup, display, LEDs, buttons, Bluetooth, sound, firmware update, parallel cable, modem mode
+- Wi-Fi setup, display, LEDs, buttons, Bluetooth, sound, firmware update, modem mode
   on a serial port.
 - Devices that VICE itself answers by intercepting Kernal calls (VICE calls them "virtual devices"). They are not on the
   wires, so a scan cannot see them.
@@ -151,6 +154,34 @@ files shipped for VICE also turn on 9 **[proposed]**. Otherwise a new user would
 **Virtual devices on other numbers can stay on.** VICE checks the number on each Kernal call
 (`device_uses_serial_traps()`), and passes the rest to the real bus.
 
+## The parallel cable
+
+- **On or off, off at first [proposed].** The switch is Meatloaf's `userport` setting in `devices.json`
+  (`enabled`, `mode: parallel`). No code reads it today: on a board the cable is a build option
+  (`ENABLE_PARALLEL`). The library reads it, and switching takes effect without restarting VICE. Off means
+  Meatloaf behaves as a board without the cable: it does not accept the DolphinDOS and SpeedDOS loaders. The per-drive
+  loader switches (`E?+/-`) keep working as they do on a board.
+- **The wires** are those of a board's cable: PB0-PB7, PC2 (C64 to Meatloaf), FLAG2 (Meatloaf to C64) and PA2
+  (direction, used by WiC64).
+- **In VICE, Meatloaf joins the existing "parallel drive cable"** (`c64parallel.c`) as one more party.
+  A data line is low if the C64, a VICE drive with a cable, or Meatloaf pulls it. That device has no PA2
+  today, so PA2 is added.
+- **Time works as on the serial bus.** Meatloaf runs up to the current moment before the C64 reads or writes
+  the port, before a PC2 pulse, and before the C64 reads the FLAG2 interrupt. VICE's drives on the cable run
+  up to the moment Meatloaf reads it. A PC2 pulse is kept until Meatloaf's code asks for it, as the board's
+  pulse counter does.
+- **One cable serves all Meatloaf devices.** The device being addressed uses it, as on a board.
+- **VICE's user port holds one device.** If something else is plugged in, such as a joystick adapter or VICE's own WiC64,
+  the page names it and asks before replacing it.
+  Meatloaf's switch plugs the cable in. VICE warns when the cable is plugged in and none of its drives uses it
+  (`userport.c`); with Meatloaf on the cable that warning must not appear.
+- **DolphinDOS and SpeedDOS** run Meatloaf's existing code (`dolphindos.cpp`, `speeddos.cpp`, `parallel.cpp`).
+  The C64 needs the matching ROM, which the user supplies.
+- **WiC64:** Meatloaf has the pins and a class outline (`wic64.h`), but no working WiC64 code yet, so there is
+  nothing to run in VICE today. This design carries all the wires it needs. Writing the WiC64 protocol is a
+  Meatloaf feature for boards and VICE alike, with its own design **[proposed]**. Once it exists, it works
+  here from stage 3, because it needs the network.
+
 ## What the user sees
 
 Settings > Peripheral devices > Meatloaf **[proposed]**:
@@ -158,6 +189,8 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
 ```
  [x] Enable Meatloaf
  SD card folder   [ ~/Meatloaf/sd          ] [Browse]
+
+ [ ] Parallel cable on the user port (DolphinDOS, SpeedDOS)
 
  Nr   Device            Used by
   4   Printer           [x] Meatloaf
@@ -197,8 +230,8 @@ Files shared with the firmware are compiled for the PC as they are. What they ca
 | Sockets, TLS, HTTP client | PC sockets and libraries (stage 3) |
 | `IRAM_ATTR`, shared IRAM region | Nothing; all protocols are simply present |
 
-All fast loaders and all disk image formats are switched on, since there is no space limit. Loaders that
-need the parallel cable are off. Some of this code already builds for the PC in the native tests.
+All fast loaders, the parallel ones included, and all disk image formats are built in, since there is no
+space limit. Some of this code already builds for the PC in the native tests.
 
 ## Stages
 
@@ -207,8 +240,8 @@ Each stage is usable and gets its own plan and pull requests.
 1. **Bus and scan.** VICE's bus change, the clock and tasks, the library, and the console on the local
    port. Minimal devices on several numbers at once. Done when `iec scan` finds VICE's drives and the C64
    finds every Meatloaf device that is on.
-2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk images, fast loaders, the settings page, the console
-   window, and Windows, Linux and macOS downloads. This is the first release for ordinary users.
+2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk
+   images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the settings page, the console window, and Windows, Linux and macOS downloads. This is the first release for ordinary users.
 3. **Network.** HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
    Meatloaf's network device (16).
 4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and the C128's Fast
@@ -231,6 +264,8 @@ Automatic tests, run with headless VICE:
   gives the "bus is not idle" answer a board gives.
 - Meatloaf devices on 4, 9-15, 29 and 30 all answer at once, next to a VICE drive 8.
 - The C64 loads, saves and lists from Meatloaf with the standard Kernal, comparing every byte.
+- Parallel cable: a small C64 test program exchanges bytes with Meatloaf both ways, and sees each handshake, without any ROM.
+  Off, the user port behaves as if nothing of Meatloaf's is there.
 - `iec dump` of an emulated 1541 equals its disk image.
 - Two identical runs give identical line changes at identical cycles. VICE gets a log of line changes
   for this.
@@ -238,8 +273,8 @@ Automatic tests, run with headless VICE:
   transfer and a JiffyDOS transfer. Sent bit edges must lie within 2 us of the board's. This needs
   captures from a board. Until then, edges are checked against the times in the source.
 
-By hand: one real program for each fast loader for which one is at hand. JiffyDOS needs the user's own
-ROM, so its tests do not run on GitHub.
+By hand: one real program for each fast loader for which one is at hand. JiffyDOS, DolphinDOS and
+SpeedDOS need the user's own ROMs, so their tests do not run on GitHub.
 
 Speed target **[proposed]**: on a current PC, VICE still runs at full speed during a JiffyDOS load, and
 an idle Meatloaf adds under 5% of one core. Stage 1 measures this before stage 2 starts.
