@@ -20,8 +20,10 @@ It is for two groups:
 2. Meatloaf talks through ATN, CLK, DATA and RESET on VICE's clock, using its own bus and fast loader
    code, not a rewrite of it.
 3. Meatloaf can drive the bus as a computer does. `iec scan` finds VICE's drives.
-4. An ordinary user needs no compiler, ESP32 tools or editing of files.
-5. The same inputs give the same bus traffic, as long as no network is used.
+4. Meatloaf brings all its devices, on any number from 4 to 30 and many at once, as on a board (Jaime,
+   2027-01-01: "Meatloaf can emulate many virtual devices. 4 through 30. Not just a single drive.").
+5. An ordinary user needs no compiler, ESP32 tools or editing of files.
+6. The same inputs give the same bus traffic, as long as no network is used.
 
 ## Not goals
 
@@ -29,8 +31,7 @@ It is for two groups:
   still needs a board test.
 - Wi-Fi setup, display, LEDs, buttons, Bluetooth, sound, firmware update, parallel cable, modem mode
   on a serial port.
-- Meatloaf's printer (4) and clock (29) devices **[proposed]**. VICE has its own printer support.
-- Devices that VICE answers by intercepting Kernal calls ("virtual devices"). They are not on the
+- Devices that VICE itself answers by intercepting Kernal calls (VICE calls them "virtual devices"). They are not on the
   wires, so a scan cannot see them.
 
 What would make this a failure: a second copy of Meatloaf's protocol code that drifts from the
@@ -133,15 +134,19 @@ if it covers Windows, Linux and macOS on both Intel and ARM.
   drives and the machine, as the shared line does on a C64.
 - **SRQ** is held high in the first version.
 
-**Which drive Meatloaf is.** Meatloaf's shipped settings turn on only drive 8 (with printer 4, network 16
-and device 30), and VICE also has a drive 8. So the files shipped for VICE make Meatloaf **drive 9**, next
-to VICE's drive 8, plus device 30 **[proposed]**. The settings page has a button that makes Meatloaf drive 8
-and turns VICE's drive 8 off, for programs that only load from 8. Drive numbers can be changed there.
+**Meatloaf's devices.** The library attaches what the firmware attaches, with the same code
+(`iecFuji::setup()`): today printer 4, drives 8-15, network device 16, clock 29 and the Meatloaf device 30.
+Numbers the firmware gains later (5-7, 17-28) appear in VICE without a VICE change, because Meatloaf is one
+party on the wires however many devices it answers for. VICE must not assume a list or a limit.
 
-**Same device number twice.** On real hardware that is a conflict. Here, a number that VICE already uses
-(drive, IEC device, virtual device or printer) is kept off in Meatloaf and VICE shows a message naming it
-**[proposed]**. Meatloaf's saved settings are not changed by this. When the VICE device is removed, the
-Meatloaf one comes back.
+**Each number belongs to one side.** Two devices on one number is a conflict on real hardware. Here, a number
+that VICE already uses (drive, IEC device, virtual device or printer) is kept off in Meatloaf and the
+settings page shows it as VICE's **[proposed]**. Every other number is Meatloaf's to use. Meatloaf's saved
+settings are not changed by this, and its device comes back when VICE's is removed. The page can hand any
+number over to Meatloaf, which turns VICE's device on it off.
+
+**On first use** the settings are the board's: 4, 8, 16 and 30 on. VICE has its own drive 8 by default, so the
+files shipped for VICE also turn on 9 **[proposed]**. Otherwise a new user would have no Meatloaf drive.
 
 **Virtual devices on other numbers can stay on.** VICE checks the number on each Kernal call
 (`device_uses_serial_traps()`), and passes the rest to the real bus.
@@ -153,7 +158,16 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
 ```
  [x] Enable Meatloaf
  SD card folder   [ ~/Meatloaf/sd          ] [Browse]
- Drives           [x] 9  [ ] 10  [ ] 11  ...     [ Use Meatloaf as drive 8 ]
+
+ Nr   Device            Used by
+  4   Printer           [x] Meatloaf
+  8   Drive             [ ] Meatloaf   VICE: 1541
+  9   Drive             [x] Meatloaf
+ 10   Drive             [ ] Meatloaf
+ ...
+ 16   Network           [x] Meatloaf
+ 29   Clock             [ ] Meatloaf
+ 30   Meatloaf          [x] Meatloaf
  [ Open console ]
 ```
 
@@ -191,8 +205,9 @@ need the parallel cable are off. Some of this code already builds for the PC in 
 Each stage is usable and gets its own plan and pull requests.
 
 1. **Bus and scan.** VICE's bus change, the clock and tasks, the library, and the console on the local
-   port. A minimal device. Done when `iec scan` finds VICE's drives and the C64 finds Meatloaf.
-2. **Local files.** Drives 8-15 and 30, disk images, fast loaders, the settings page, the console
+   port. Minimal devices on several numbers at once. Done when `iec scan` finds VICE's drives and the C64
+   finds every Meatloaf device that is on.
+2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk images, fast loaders, the settings page, the console
    window, and Windows, Linux and macOS downloads. This is the first release for ordinary users.
 3. **Network.** HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
    Meatloaf's network device (16).
@@ -214,6 +229,7 @@ Automatic tests, run with headless VICE:
 - `iec scan` finds a 1541, 1571, 1581 and an IEC device on different numbers, and does not list an
   unused number. It works with the C64 idle at READY after one serial access, and right after power-on it
   gives the "bus is not idle" answer a board gives.
+- Meatloaf devices on 4, 9-15, 29 and 30 all answer at once, next to a VICE drive 8.
 - The C64 loads, saves and lists from Meatloaf with the standard Kernal, comparing every byte.
 - `iec dump` of an emulated 1541 equals its disk image.
 - Two identical runs give identical line changes at identical cycles. VICE gets a log of line changes
