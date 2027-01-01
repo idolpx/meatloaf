@@ -96,6 +96,28 @@ void IECHost::enterHostMode()
     m_bus.setHostMode(true);
 }
 
+// The lines at one moment do not tell whether another master is in the middle
+// of a transfer. All are high for a moment in every byte, and between the
+// UNTALK and the CLOSE of a LOAD; and CLK is low while a drive looks for its
+// next sector, where clearBusHold() would end the C64's LOAD. So wait until they
+// stay high for 20 ms, 10 s in all as in enterHostMode(). Lines that do not
+// move for 2 s are not a transfer either: a C64 after power-on, or a device
+// that hangs. scanBus() deals with those.
+bool IECHost::waitForTransferEnd()
+{
+    const uint32_t start = micros();
+    uint32_t changed = start;
+    uint8_t levels = currentLevels();
+    while ((uint32_t)(micros() - changed) < (levels == 0 ? 20000UL : 2000000UL))
+    {
+        if ((uint32_t)(micros() - start) > 10000000UL) return false;
+        if (levels != 0) vTaskDelay(pdMS_TO_TICKS(10));
+        uint8_t now = currentLevels();
+        if (now != levels) { levels = now; changed = micros(); }
+    }
+    return true;
+}
+
 void IECHost::exitHostMode()
 {
     // Release CLK and DATA: a failed transfer can leave one of them driven LOW,
@@ -381,6 +403,11 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
 
     if (!isBusConnected())
         return -1;
+
+    if (!waitForTransferEnd()) {
+        m_bus.fail("the bus is not idle (a transfer is running)");
+        return 0;
+    }
 
     // Take the bus only while it is idle. CLK counts here: a C64 holds it low
     // after reset and no transfer can clock until it releases the line.

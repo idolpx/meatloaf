@@ -638,6 +638,9 @@ bool RAMFUNC(IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
 #endif
 #endif
   esp_cpu_cycle_count_t c1 = esp_cpu_get_cycle_count();
+  // as writePinATN() does: with P_ATN set and ATN high, every wait below and
+  // in the byte functions gives up at once ("ATN changed state")
+  m_flags &= ~P_ATN;
 #else
   uint32_t c0 = micros();
   writePinATN(true);

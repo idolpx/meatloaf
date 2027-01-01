@@ -35,7 +35,7 @@ struct IecScanStore {
     // Called once the device is switched off, before the line that says so is printed.
     virtual void recordVirtualDisabled(uint8_t devnr) = 0;
     virtual const char *virtualTypeLabel(uint8_t devnr) = 0;
-    virtual void save() = 0;
+    virtual bool save() = 0;    // false when nothing is kept
 };
 
 using IecPrint = void (*)(const char *format, ...);

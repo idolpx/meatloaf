@@ -322,6 +322,7 @@ private:
     // -------------------------------------------------------------------------
     void enterHostMode();
     void exitHostMode();
+    bool waitForTransferEnd();  // false: another master still uses the bus
 
     // True when the current host-mode transaction has run past m_deadlineMs.
     bool deadlineExpired() const;

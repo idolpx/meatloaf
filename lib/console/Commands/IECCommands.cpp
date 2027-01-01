@@ -203,7 +203,7 @@ struct DevicesJsonStore : IecScanStore
         ::recordVirtualDisabled(devnr);
     }
     const char *virtualTypeLabel(uint8_t devnr) override { return deviceTypeLabel(devnr); }
-    void save() override { mlConfig.save(); }
+    bool save() override { mlConfig.save(); return true; }
 };
 
 static void consolePrint(const char *format, ...)

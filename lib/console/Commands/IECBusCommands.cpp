@@ -179,8 +179,8 @@ int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, c
     // restoreActiveFromConfig() reads devices.iec.<id>.enabled back on every
     // bus RESET, so a disable that is not saved lasts only until the C64
     // resets. save() writes only when something changed.
-    store.save();
-    if (disabledAny)
+    const bool saved = store.save();
+    if (disabledAny && saved)
         print("Conflict fix saved to devices.json.\r\n");
 
     if (truncated)

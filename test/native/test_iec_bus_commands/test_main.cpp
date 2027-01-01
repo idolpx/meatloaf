@@ -26,6 +26,7 @@ static bool scanTruncated;
 static IECDevice *virtualDevice;
 static int  queueRoom;                  // bytes sendSRQByte() still takes
 static std::string queued;
+static bool storeSaves;
 
 static void print(const char *format, ...)
 {
@@ -77,7 +78,7 @@ struct FakeStore : IecScanStore
     }
     void recordVirtualDisabled(uint8_t devnr) override { out += "{disabled " + std::to_string(devnr) + "}"; }
     const char *virtualTypeLabel(uint8_t) override { return "drive"; }
-    void save() override { out += "{save}"; }
+    bool save() override { out += "{save}"; return storeSaves; }
 };
 
 static IECBusHandler &bus()
@@ -111,6 +112,7 @@ void setUp()
     scanTruncated = false;
     virtualDevice = nullptr;
     queueRoom = 100;
+    storeSaves = true;
 }
 void tearDown() {}
 
@@ -199,6 +201,19 @@ static void test_scan_records_devices_and_disables_the_virtual_one()
     TEST_ASSERT_FALSE(virt.isActive());
 }
 
+static void test_scan_does_not_claim_to_save()
+{
+    IECDevice virt(8);
+    virtualDevice = &virt;
+    scanResult = 1;
+    onBus[8] = device(IEC_KIND_DRIVE, "73,CBM DOS");
+    storeSaves = false;
+
+    TEST_ASSERT_EQUAL(EXIT_SUCCESS, scan("8", "8"));
+    TEST_ASSERT_NOT_NULL(strstr(out.c_str(), "#8 : disabled conflicting virtual drive device"));
+    TEST_ASSERT_NULL(strstr(out.c_str(), "saved"));
+}
+
 static void test_scan_cut_short_fails()
 {
     scanTruncated = true;
@@ -245,6 +260,7 @@ int main()
     RUN_TEST(test_scan_reports_a_bad_range);
     RUN_TEST(test_scan_without_a_bus_keeps_what_is_stored);
     RUN_TEST(test_scan_records_devices_and_disables_the_virtual_one);
+    RUN_TEST(test_scan_does_not_claim_to_save);
     RUN_TEST(test_scan_cut_short_fails);
     RUN_TEST(test_state_prints_three_lines);
     RUN_TEST(test_state_reset_zeroes_first);
