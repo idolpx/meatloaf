@@ -79,6 +79,8 @@ has a version number; VICE refuses a library whose version differs and says so.
   loader, settings and console window are in VICE's own files beside it. VICE code stays C.
 - `idolpx/meatloaf`: the code shared with the firmware. Its files change only where a seam is needed, and firmware
   behaviour must not change.
+- **VICE itself is the newest from its SVN** (Jaime, 2027-01-01). The work starts from trunk r46552, the 3.11 release
+  of 2026-12-23, and is compared with SVN again, and brought up to date, before each stage.
 - **VICE builds from Meatloaf's own source, not a copy.** `vice/src/meatloaf/firmware` is a git submodule that points at
   one fixed Meatloaf commit **[proposed]**. A newer Meatloaf reaches VICE when that commit is moved. Source
   archives of VICE include it. Without it, VICE still builds, with no Meatloaf library.
@@ -91,12 +93,14 @@ This is the core of the design.
 - **Meatloaf has its own clock**, in nanoseconds, tied to VICE's cycle counter. Anything Meatloaf does
   to a line appears at that VICE cycle. Resolution on the wire is one C64 cycle, about 1 us.
 - **VICE asks Meatloaf to run until time T** before every computer access to the serial bus and before
-  VICE's drives are caught up to T. That includes the places outside `iecbus.c` that advance drives: the
-  once-per-frame hook in `drive.c`, the C64's burst paths (`c64cia1.c`, `c64cia2.c`, `c64fastiec.c`) and
-  the binary monitor. A repeating VICE alarm does the same when nothing touches the bus, so `iec scan`
+  VICE's drives are caught up to T. Since 3.11 the bus code, the C64's burst paths and the binary monitor all do
+  that through two functions in `drive.c`, `drive_catch_up_hook()` and `drive_catch_up_one_hook()`, so the call goes
+  there. Three other places also move drives and need it: the once-per-frame hook, the hook after every
+  computer instruction that moves drives set to "no idle", and saving a snapshot. A repeating VICE alarm does the same when nothing touches the bus, so `iec scan`
   works while the C64 sits at READY.
 - **When Meatloaf reads a line at time t, VICE's drives are first run up to t.** So Meatloaf never
-  sees a stale line, and a drive never runs past a change that Meatloaf has yet to make. VICE's drives
+  sees a stale line, and a drive never runs past a change that Meatloaf has yet to make. Several drives are
+  run forward together, one C64 cycle at a time, which 3.11 already does. VICE's drives
   stop at the end of a 6502 instruction, so they can overshoot by a few cycles, as they do today for
   the C64. That is the accuracy limit of Meatloaf against a VICE drive.
 - **Only waiting, and touching a pin, takes time.** `timer_wait_until()`, `micros()`, `delay()` and the
@@ -418,7 +422,8 @@ Until someone has done that, WiC64 counts as untested on hardware.
 ## Risks, hardest first
 
 1. **Running drives from inside a Meatloaf line read.** VICE's drives have only been
-   advanced from the computer's side. Advancing them from Meatloaf must not re-enter drive code. Stage 1 proves this first.
+   advanced from the computer's side. Advancing them from Meatloaf must not re-enter drive code, including
+   3.11's loop that moves several drives in step. Stage 1 proves this first.
 2. **Code that waits without touching a pin or the clock** would hang VICE. A watchdog stops Meatloaf
    and reports the task if it runs for 2 seconds of real time without moving its clock.
 3. **The amount of ESP32 code under the drive layer.** Stage 2 is the largest stage for this reason.
