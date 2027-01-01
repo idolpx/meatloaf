@@ -22,7 +22,9 @@
 #include "IECConfig.h"
 #include <stdint.h>
 
-#if defined(__AVR__)
+#if defined(MEATLOAF_VICE)
+// no pin registers: the pins are lines of the emulated bus
+#elif defined(__AVR__)
 #define IOREG_TYPE uint8_t
 #elif defined(ARDUINO_UNOR4_MINIMA) || defined(ARDUINO_UNOR4_WIFI)
 #define IOREG_TYPE uint16_t

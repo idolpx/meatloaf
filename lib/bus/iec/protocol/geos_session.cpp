@@ -40,7 +40,9 @@
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
+#if !defined(MEATLOAF_VICE)
 #include "../../../../include/debug.h"
+#endif
 
 // The block loops below run between the timed bytes, so they are RAMFUNC too:
 // a flash cache miss here delays the wait for the next byte's start edge.

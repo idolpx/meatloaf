@@ -26,7 +26,9 @@
 #include "IECHost.h"
 #include "IECBusHandlerInternal.h"   // inline pin accessors
 
-#if defined(ARDUINO)
+#if defined(MEATLOAF_VICE)
+#include "ml_arduino.h"
+#elif defined(ARDUINO)
 #include <Arduino.h>
 #elif defined(ESP_PLATFORM)
 #include "../../../include/esp-idf-arduino.h"

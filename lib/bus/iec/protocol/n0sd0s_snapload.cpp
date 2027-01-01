@@ -51,7 +51,9 @@
 #include "../IECBusHandlerInternal.h"
 
 #if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+#if !defined(MEATLOAF_VICE)
 #include "../../../../include/debug.h"
+#endif
 
 #define SNAP_TABLE         0x35
 #define SNAP_FILES         ((256-SNAP_TABLE-1)/2)

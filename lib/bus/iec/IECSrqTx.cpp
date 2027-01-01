@@ -31,7 +31,15 @@
 #include <esp_cpu.h>
 #include <esp_rom_sys.h>
 
+#if defined(MEATLOAF_VICE)
+#include "IECBusHandlerInternal.h"
+#define wait_cycles(from, cycles) \
+  { const int32_t left = (int32_t) ((cycles) - (mlCycleCount() - (from))); \
+    if( left > 0 ) spend_cycles(left); }
+#else
 #include "../../../include/debug.h"
+#define wait_cycles(from, cycles) while( (int32_t) (esp_cpu_get_cycle_count() - (from)) < (int32_t) (cycles) )
+#endif
 
 #define SRQ_LATE_US      25    // an edge later than this is not sent; the receiver's IRQ latency needs the rest of half a unit
 #define SRQ_TRIES        8
@@ -41,6 +49,9 @@ bool IECSrqTx::sendByte(IECBusHandler *bus, uint8_t data)
 {
   const uint32_t perUs = esp_rom_get_cpu_ticks_per_us();
 
+#if defined(MEATLOAF_VICE)
+  mlPrecise(true);    // each edge reaches the computer at its own time
+#endif
   // Falling edges are scheduled from a common start, not from the previous
   // edge, so a late edge does not push the rest of the byte back. Interrupts
   // are off only from shortly before each edge to the end of its pulse; while
@@ -62,7 +73,7 @@ bool IECSrqTx::sendByte(IECBusHandler *bus, uint8_t data)
 
       const uint32_t fall = edgeUs * perUs;
       const uint32_t rise = (edgeUs + IEC_SRQ_PULSE_US) * perUs;
-      while( (int32_t) (esp_cpu_get_cycle_count() - start) < (int32_t) (fall - lead) );
+      wait_cycles(start, fall - lead);
 
       portDISABLE_INTERRUPTS();
       // writePinSRQ() runs from flash. Released again (no change on the line)
@@ -73,14 +84,17 @@ bool IECSrqTx::sendByte(IECBusHandler *bus, uint8_t data)
         ok = false;
       else
         {
-          while( (int32_t) (esp_cpu_get_cycle_count() - start) < (int32_t) fall );
+          wait_cycles(start, fall);
           bus->writePinSRQ(false);
-          while( (int32_t) (esp_cpu_get_cycle_count() - start) < (int32_t) rise );
+          wait_cycles(start, rise);
           bus->writePinSRQ(true);
         }
       portENABLE_INTERRUPTS();
     }
 
+#if defined(MEATLOAF_VICE)
+  mlPrecise(false);
+#endif
   // The gap only has a minimum, so it is timed with interrupts on.
   esp_rom_delay_us((IEC_SRQ_GAP_UNITS * IEC_SRQ_UNIT_US) - IEC_SRQ_PULSE_US);
   return ok;

@@ -24,7 +24,9 @@
 #include "IECBusHandlerInternal.h"
 #include "IECSrqTx.h"
 
-#if defined(ARDUINO)
+#if defined(MEATLOAF_VICE)
+#include "ml_arduino.h"
+#elif defined(ARDUINO)
 #include <Arduino.h>
 #elif defined(ESP_PLATFORM)
 #include "../../../include/esp-idf-arduino.h"
@@ -629,7 +631,7 @@ bool RAMFUNC(IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
 #endif
 #else
   if( m_pinATN!=0xFF )
-#ifdef IOREG_TYPE
+#if defined(IOREG_TYPE) || defined(MEATLOAF_VICE)
     pinModeFastExt(m_pinATN, m_regATNmode, m_bitATN, INPUT);
 #else
     digitalWrite(m_pinATN, HIGH);
@@ -984,6 +986,9 @@ void IECBusHandler::sendSRQ()
 
   if( pinSRQ!=0xFF )
     {
+#if defined(MEATLOAF_VICE)
+      mlPrecise(true);
+#endif
 #if !defined(IEC_USE_SRQ_LINE_DRIVER)
       digitalWrite(pinSRQ, LOW);
       pinMode(pinSRQ, OUTPUT);
@@ -997,6 +1002,9 @@ void IECBusHandler::sendSRQ()
       digitalWrite(pinSRQ, LOW);
       delayMicrosecondsISafe(1);
       digitalWrite(pinSRQ, HIGH);
+#endif
+#if defined(MEATLOAF_VICE)
+      mlPrecise(false);
 #endif
     }
 }
@@ -1186,7 +1194,7 @@ void IECBusHandler::begin()
   pinMode(m_pinDATAout, OUTPUT);
   writePinCLK(HIGH);
   writePinDATA(HIGH);
-#else
+#elif !defined(MEATLOAF_VICE)   // there an output pin is a line pulled low
   // set pins to output 0 (when in output mode)
   pinMode(m_pinCLK,  OUTPUT); digitalWrite(m_pinCLK, LOW);
   pinMode(m_pinDATA, OUTPUT); digitalWrite(m_pinDATA, LOW);
