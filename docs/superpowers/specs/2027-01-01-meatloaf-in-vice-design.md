@@ -293,6 +293,7 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
  Serial console   [ Open window ]   [ ] Save to file [ ~/Meatloaf/console.log ] [Browse]
  TCP console      [ ] On   Port [ 2323 ]   127.0.0.1:2323   [Copy address]
  Web and WebDAV   [x] On   Port [ 8064 ]   http://127.0.0.1:8064/   [Open in browser]   [Copy address]
+                  [ ] Other computers on my network can use it (no password)
 ```
 
 - The SD folder appears as `/sd`. Meatloaf's internal flash (`/`) is a folder in VICE's user data
@@ -358,11 +359,24 @@ two folders. WebDAV can be mounted in Finder, Explorer or any WebDAV program wit
   greyed out while Meatloaf or the web server is off. The SDL version has no such button; the address is in VICE's log.
 - **On with Meatloaf, on port 8064 [proposed].** Port 80 often needs administrator rights or is taken. Port 0 picks a
   free one, for tests. If the port is taken, the page says so.
-- **This computer only (127.0.0.1) [proposed]**, as for the TCP console, because there is no password. So a
-  player on the network, such as a Chromecast, cannot fetch a local file from Meatloaf in VICE.
+- **A setting opens it to the network** (Jaime, 2027-01-01): "Other computers on my network can use it". It is also a VICE
+  resource and command line option.
+  - **Off at first [proposed]**, so only this computer (127.0.0.1) can reach it, as for the TCP console. There is no
+    password, as on a board, and the pages can run console commands and change the files in Meatloaf's two folders. The
+    settings page says so beside the switch.
+  - **On,** the server listens on all of this computer's IPv4 addresses. The settings page then also shows the address to
+    type on another computer, such as `http://192.168.1.20:8064/`, and "Copy address" copies that one. With several
+    network connections it shows the one with the default route; VICE's log lists them all **[proposed]**.
+  - Changing it restarts only the web server, not Meatloaf. Open connections are closed.
+  - The computer's own firewall may ask or block; the help says what to allow. VICE does not change the firewall.
+  - A player on the network, such as a Chromecast, can fetch a local file from Meatloaf only while this is on. With it
+    off, playing a local file answers with an error that says so (stage 3).
+  - The TCP console stays on this computer only **[proposed]**; from elsewhere, the web console page does the same job.
 - **Other web sites are kept out.** The pages can run console commands and change files, and a board lets any site call
   it. On a PC, any site open in the browser could then reach the SD folder. In VICE, a request that
-  comes from another site, or uses a host name other than `127.0.0.1` or `localhost`, is refused. Boards stay as they are **[proposed]**.
+  comes from another site, or uses a host name other than `127.0.0.1` or `localhost`, is refused. With the network setting on,
+  this computer's own addresses and its name (also with `.local`) are accepted too, and other sites are still
+  refused. Boards stay as they are **[proposed]**.
 - **The pages come from `/.www` in Meatloaf's own file system, the same as on the ESP32** (Jaime, 2027-01-01). They are
   part of the files copied to the flash folder on first use, taken from `data/BUILD_IEC.16m/.www`, and a `.www` folder on
   the SD card is used instead when there is one, as on a board.
@@ -444,7 +458,8 @@ Automatic tests, run with headless VICE:
   WiC64 team's own test suite (`WiC64-Team/wic64-testsuite`) gives the same results with Meatloaf as with VICE's own
   WiC64, apart from the differences listed above. Web and TCP tests use a server on the test computer.
 - Web server: a page loads, a file put over WebDAV is in the SD folder and loads on the C64, and the console page runs
-  `iec scan`. A request from another site, and one from another computer, are refused.
+  `iec scan`. A request from another site is refused, with the network setting on or off. Off, the port cannot be reached
+  on the computer's network address; on, a page loads and a file is put over WebDAV through that address.
 - `iec dump` of an emulated 1541 equals its disk image.
 - Two identical runs give identical line changes at identical cycles. VICE gets a log of line changes
   for this.
