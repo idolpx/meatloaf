@@ -285,32 +285,11 @@ int server_still_valid(struct afp_server * server)
 	return valid;
 }
 
-/* A later server can get the address of a freed one, so the pointer alone does
- * not tell them apart. */
-enum afp_session_state afp_server_session_state(struct afp_server * server,
-	unsigned int connection_id)
-{
-	struct afp_server * listed;
-	enum afp_session_state state=AFP_SESSION_ENDED;
-
-	afp_server_list_lock();
-	for (listed=server_base;listed;listed=listed->next)
-		if (listed==server) break;
-	if (listed && (listed->connection_id==connection_id) &&
-		!listed->closed_by_peer)
-		state=(listed->connect_state==SERVER_STATE_CONNECTED) ?
-			AFP_SESSION_OPEN : AFP_SESSION_DROPPED;
-	afp_server_list_unlock();
-	return state;
-}
-
 static void add_server(struct afp_server *newserver)
 {
-	static unsigned int last_connection_id;
 	struct afp_server * s;
 
 	afp_server_list_lock();
-	newserver->connection_id=++last_connection_id;
 	/* A reconnect comes through here with a server that is already listed. */
 	for (s=server_base;s;s=s->next)
 		if (s==newserver) break;
@@ -457,6 +436,9 @@ void afp_server_closed_by_peer(struct afp_server * server)
 	struct afp_volume * volume;
 	int idx;
 
+	/* Whoever removes the server shuts its socket down and does the rest. */
+	if (server->being_removed) return;
+
 	for (idx=0;idx<server->num_volumes;idx++) {
 		volume=&server->volumes[idx];
 		if (volume->mounted!=AFP_VOLUME_MOUNTED) continue;
@@ -538,6 +520,7 @@ void afp_free_server(struct afp_server ** sp)
 	if (server->incoming_buffer) free(server->incoming_buffer);
 	if (server->attention_buffer) free(server->attention_buffer);
 	if (volumes) free(volumes);
+	if (server->address) freeaddrinfo(server->address);
 
 	free(server);
 
@@ -608,6 +591,12 @@ struct afp_server * afp_server_init(struct addrinfo * address)
 
 	s->attention_quantum=AFP_DEFAULT_ATTENTION_QUANTUM;
 	s->attention_buffer=malloc(s->attention_quantum);
+	if ((s->incoming_buffer==NULL) || (s->attention_buffer==NULL)) {
+		free(s->incoming_buffer);
+		free(s->attention_buffer);
+		free(s);
+		return NULL;
+	}
 	s->attention_len=0;
 
 	s->connect_state=SERVER_STATE_DISCONNECTED;

@@ -48,6 +48,11 @@ struct PositionCommand { uint8_t channel; uint16_t record; uint8_t position; };
 // only when it is not a required parameter byte.
 bool parsePositionCommand(const uint8_t* data, uint8_t len, PositionCommand& out);
 
+// How many bytes an M-R asks for: 1 when it has no count byte, 256 for a count
+// of 0. data is the raw command starting at 'M', with its address. One trailing
+// CR is dropped first, as a 1541 does: PRINT# adds it to an M-R without a count.
+unsigned parseMemoryReadCount(const uint8_t* data, int len);
+
 // Block command parameters (U1/U2, B-R/B-W/B-A/B-F/B-P/B-E), parsed the way
 // VICE's vdrive_command_get_block_parameters() does: the parameters start after
 // the colon, or after the command word when there is none; separators are

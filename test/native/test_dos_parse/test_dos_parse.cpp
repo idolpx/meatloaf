@@ -329,6 +329,20 @@ void test_get_partition_arg(void)
     TEST_ASSERT_EQUAL(-2, GP("G-P\x05\x06\x07", 6));    // too long
 }
 
+static unsigned MRC(const char *s, int n) { return parseMemoryReadCount((const uint8_t *)s, n); }
+
+static void test_memory_read_count(void)
+{
+    // without a count, with and without the CR of PRINT#
+    TEST_ASSERT_EQUAL_UINT(1, MRC("M-R\x00\x03", 5));
+    TEST_ASSERT_EQUAL_UINT(1, MRC("M-R\x00\x03\r", 6));
+    TEST_ASSERT_EQUAL_UINT(4, MRC("M-R\x00\x03\x04", 6));
+    TEST_ASSERT_EQUAL_UINT(4, MRC("M-R\x00\x03\x04\r", 7));
+    // a count of 13 needs the CR after it, as on a 1541
+    TEST_ASSERT_EQUAL_UINT(13, MRC("M-R\x00\x03\r\r", 7));
+    TEST_ASSERT_EQUAL_UINT(256, MRC("M-R\x00\x03\x00", 6));
+}
+
 // C64 OS 1.08 identifies an IDE64 by M-R $0002 answering "E6": the IDE64 holds
 // "IDE64" at $0000. The overlay lands only where the read overlaps it.
 void test_memory_identity_overlay(void)
@@ -463,6 +477,7 @@ int main(int, char **)
     RUN_TEST(test_partition_command_binary); RUN_TEST(test_single_partition_info);
     RUN_TEST(test_dir_request); RUN_TEST(test_get_partition_arg);
     RUN_TEST(test_memory_identity_overlay);
+    RUN_TEST(test_memory_read_count);
     RUN_TEST(test_build_partition_info);
     RUN_TEST(test_memory_identity_overlay_at_fea4);
     RUN_TEST(test_extension_mode_parse);

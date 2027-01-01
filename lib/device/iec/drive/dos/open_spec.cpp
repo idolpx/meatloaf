@@ -180,6 +180,15 @@ bool parsePositionCommand(const uint8_t* data, uint8_t len, PositionCommand& out
     return true;
 }
 
+unsigned parseMemoryReadCount(const uint8_t* data, int len)
+{
+    if (len > 0 && data[len - 1] == 0x0D)
+        len--;
+    if (len < 6)
+        return 1;
+    return data[5] == 0 ? 256 : data[5];
+}
+
 static bool isBlockParamSeparator(char c)
 {
     // vdrive_command_get_block_parameters: "1541 firmware skips 0x20, 0x2c,

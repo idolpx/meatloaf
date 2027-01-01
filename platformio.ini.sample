@@ -359,6 +359,8 @@ build_flags =
     -I components/libnfs/include
     ; test_nfs_session, test_smb_remove: fnFS.h, which nfs.h and smb.h include by name
     -I lib/FileSystem
+    ; test_afp: lib/afp, which afp.h includes by name
+    -I lib/afp
     ; test_qrcode: qrmanager.h, which codec/qr.h includes by name
     -I lib/qrcode
     ; test_tnfs_wait: lib/TNFSlib and the socket classes it includes by name
@@ -377,6 +379,9 @@ build_flags =
     -I lib/webdav
     -I test/native/test_n_http/host
     -I test/native/test_archive_extract/host
+    ; test_http_download: a stand-in for the ESP-IDF web client. Last, so that
+    ; the other suites keep their own headers
+    -I test/native/test_http_download/host
     -include test/native/test_archive_extract/host/host_posix_compat.h
     ;-lgcov
     ;--coverage
