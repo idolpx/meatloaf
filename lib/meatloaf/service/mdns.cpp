@@ -86,7 +86,7 @@ MFile* MDNSMFileSystem::getFile(std::string path) {
 #ifndef DISABLE_AFP   // MEATLOAF-GATE
                 } else if (service->service_type == "_afpovertcp") {
                     path = "afp://" + host + "/";
-                    file = new AFPMFile(path);
+                    file = afpFS.getFile(path);
 #endif
 #ifndef DISABLE_NFS   // MEATLOAF-GATE
                 } else if (service->service_type == "_nfs") {

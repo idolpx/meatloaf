@@ -29,97 +29,76 @@
 #include "meat_session.h"
 #include "service/mdns.h"
 
-extern "C" {
-#include <afp.h>
-#include <midlevel.h>
-#include <libafpclient.h>
-#include <uams_def.h>
-}
-
+#include <cstdint>
+#include <ctime>
+#include <functional>
 #include <map>
-#include <pthread.h>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
-#include "fnFS.h"
+#include "AFPClient.h"
+#include "AFPFile.h"
+#include "AFPPath.h"
+#include "AFPSession.h"
+
 #include "../../../include/debug.h"
 #include "../../../include/global_types.h"
-#include "make_unique.h"
-
-#include <dirent.h>
-#include <string.h>
-#include <fcntl.h>
 
 // AFP default port (548)
 #define AFP_DEFAULT_PORT 548
-
-// Seconds between AFP epoch (Jan 1 2000) and Unix epoch (Jan 1 1970)
-#define AFP_EPOCH_OFFSET 946684800
-
-// Helper function declarations
-bool parseAFPPath(const std::string& path, std::string& volume_name, std::string& file_path);
 
 
 /********************************************************
  * AFPMSession - AFP Session Management
  *
- * Manages a connection to one AFP server (host:port).
- * Caches mounted volumes by name so re-accessing the same
- * volume does not trigger a second FPOpenVol.
- *
- * keep_alive_interval = 0:  AFP FPZzzzz keepalive is
- * handled by afp_zzzzz() if needed; we disable SessionBroker
- * keep-alive to avoid concurrent socket access.
+ * One user's use of one AFP server (host:port), with the
+ * volumes opened on it so far. The server itself asks for
+ * and gets the keep-alives, so SessionBroker sends none.
  ********************************************************/
 
 class AFPMSession : public MSession {
 public:
-    AFPMSession(std::string host, uint16_t port, const std::string& user,
-                const std::string& password)
-        : MSession(sessionKey(host, port, user), host, port), _user(user), _password(password)
-    {
-        keep_alive_interval = 0;
-        Debug_printv("AFPMSession created for %s:%d", host.c_str(), port);
-    }
-    ~AFPMSession() override {
-        Debug_printv("AFPMSession destroyed for %s:%d", host.c_str(), port);
-        disconnect();
-    }
+    AFPMSession(AFPClient& client, const std::string& host, uint16_t port,
+                const std::string& user, const std::string& password);
+    ~AFPMSession() override;
 
     static std::string getScheme() { return "afp"; }
 
+    // Returns the session for the URL's server and user with the volume open on it, or with its
+    // volume names read when volume is empty. Null when the login or the volume fails, or when
+    // the password is not the open session's.
+    static std::shared_ptr<AFPMSession> obtain(AFPClient& client, PeoplesUrlParser& url,
+                                               const std::string& volume);
+
+    // Logs in to read the volume names, unless they are known.
     bool connect() override;
     void disconnect() override;
     bool keep_alive() override;
+    // False once the server has ended the session. It stays false; obtain() makes a new one.
     bool isConnected() const override;
 
-    // Returns this user's open session, or logs in to a new one. Null when that fails, or when the
-    // password is not the open session's.
-    static std::shared_ptr<AFPMSession> obtain(const std::string& host, const std::string& port,
-                                               const std::string& user,
-                                               const std::string& password);
+    // The open volume, opened first if need be. Null on failure. Lives as long as this session.
+    AFPSession* volume(const std::string& name);
 
-    struct afp_server* getServer() { return _server; }
-
-    // Get or open (mount) a volume by name; returns nullptr on failure.
-    struct afp_volume* getVolume(const std::string& volume_name);
-
-    // Cached, sorted list of volume names available on this server.
-    const std::vector<std::string>& getVolumes();
+    // Sorted
+    std::vector<std::string> volumeNames() const;
 
 private:
     // Names the user but not the password, because SessionBroker logs its keys.
     static std::string sessionKey(const std::string& host, uint16_t port, const std::string& user);
-    void enumerateVolumes();
+    // Logs in and opens the volume, or only reads the volume names. Null on failure.
+    std::unique_ptr<AFPSession> login(const std::string& volume_name);
 
+    AFPClient& _client;
     std::string _user;
     std::string _password;
-    struct afp_server* _server = nullptr;
-    unsigned int _connection_id = 0;
-    std::map<std::string, struct afp_volume*> _mounted_volumes;
-    std::vector<std::string> _volumes_list;
-    bool _volumes_enumerated = false;
 
-    // One-time global AFP library initialisation (loop thread is file-local in afp.cpp).
-    static bool _afp_initialized;
+    // Guards the members below. Never held during a request to the server.
+    mutable std::mutex _lock;
+    std::map<std::string, std::unique_ptr<AFPSession>> _volumes;
+    std::vector<std::string> _volume_names;
 };
 
 
@@ -130,34 +109,10 @@ private:
 class AFPMFile : public MFile
 {
 public:
-    std::string volume_name = "";
-    std::string file_path   = "";   // absolute path within volume, e.g. "/Games/Elite.prg"
-
-    AFPMFile(std::string path) : MFile(path) {
-        // Writable media: a read-only share or a missing permission
-        // surfaces as a failed open or write, not as this flag.
-        isWritable = true;
-        parseAFPPath(this->path, volume_name, file_path);
-
-        if (openSession().is_error())
-        {
-            m_isNull = true;
-            return;
-        }
-
-        if (mstr::contains(name, "?") || mstr::contains(name, "*"))
-            readEntry(name);
-
-        m_isNull = !pathValid(this->path.c_str());
-    }
-
-    ~AFPMFile() {
-        closeDir();
-        _volume = nullptr;
-    }
+    AFPMFile(std::string path, AFPClient& client);
 
     std::shared_ptr<MStream> getSourceStream(std::ios_base::openmode mode = std::ios_base::in) override;
-    std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src);
+    std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src) override { return src; }
     std::shared_ptr<MStream> createStream(std::ios_base::openmode mode) override;
 
     bool isDirectory() override;
@@ -170,51 +125,32 @@ public:
     bool rmDir() override;
     bool exists() override;
     bool remove() override;
-    bool rename(std::string dest);
-    bool readEntry(std::string filename);
-
-protected:
-    bool dirOpened = false;
-
-    std::shared_ptr<AFPMSession> _session;
-    struct afp_volume* _volume = nullptr;
-
-    // Directory listing — linked list returned by ml_readdir.
-    struct afp_file_info* _dir_base = nullptr;
-    struct afp_file_info* _dir_iter = nullptr;
-
-    struct afp_volume* getAFP();
+    bool rename(std::string dest) override;
 
 private:
-    // Connects and mounts the volume, unless that is already done.
+    // An entry of a directory that was just listed, which needs no request.
+    AFPMFile(const AFPMFile& dir, const AFPDirEntry& entry);
+
+    // Takes the session, or a new one if the server has ended it. False on failure, and always
+    // for a file that never had one.
     success_is_true openSession();
-    void openDir(std::string path);
-    void closeDir();
-    bool pathValid(std::string path);
+    // The result of a request on the open volume, which SessionBroker leaves open meanwhile. A
+    // negative errno on failure, also when the volume does not open.
+    int onVolume(const std::function<int(AFPSession&)>& request);
 
-    int entry_index = 0;                        // used when enumerating volumes
-    static std::vector<std::string> volumes;    // volume name list during root enumeration
-};
+    // The server's or a volume's top directory
+    bool isRoot() const { return _location.path.empty() || _location.path == "/"; }
+    int stat(AFPDirEntry& entry);
+    // Takes the name of the first entry that matches the wildcards in this one's.
+    void findMatch();
 
-
-/********************************************************
- * AFPHandle - Utility handle wrapper (mirrors NFSHandle)
- ********************************************************/
-
-class AFPHandle {
-public:
-    AFPHandle() : _session(nullptr), _fp(nullptr) {}
-    ~AFPHandle();
-    void obtain(std::string localPath, int flags);
-    void dispose();
-
-    struct afp_volume* getVolume();
-
-private:
+    AFPClient& _client;
+    AFPPath _location;
     std::shared_ptr<AFPMSession> _session;
-    struct afp_file_info* _fp = nullptr;
-    std::string _volume_name;
-    std::string _file_path;
+
+    bool _dir_opened = false;
+    std::vector<AFPDirEntry> _entries;
+    size_t _next_entry = 0;
 };
 
 
@@ -224,17 +160,8 @@ private:
 
 class AFPMStream : public MStream {
 public:
-    AFPMStream(std::string& path) : MStream(path) {
-        auto parser = PeoplesUrlParser::parseURL(path);
-        if (parser && parser->scheme == "afp") {
-            _session = AFPMSession::obtain(parser->host, parser->port, parser->user,
-                                           parser->password);
-        }
-    }
-    ~AFPMStream() override {
-        close();
-        _volume = nullptr;
-    }
+    AFPMStream(const std::string& path, AFPClient& client) : MStream(path), _client(client) {}
+    ~AFPMStream() override { close(); }
 
     bool isOpen() override;
     bool isNetwork() override { return true; }
@@ -245,23 +172,17 @@ public:
     uint32_t read(uint8_t* buf, uint32_t size) override;
     uint32_t write(const uint8_t* buf, uint32_t size) override;
 
-    virtual bool seek(uint32_t pos) override;
-    virtual bool seek(uint32_t pos, int mode) override;
+    using MStream::seek;
+    bool seek(uint32_t pos) override;
+    bool seekPath(std::string path) override { return false; }
 
-    virtual bool seekPath(std::string path) override {
-        Debug_printv("path[%s]", path.c_str());
-        return false;
-    }
+private:
+    // The count, or 0 with the error set. Brings position and size up to date.
+    uint32_t finish(int count, uint32_t requested);
 
-protected:
-    std::shared_ptr<AFPMSession> _session;
-    struct afp_volume* _volume   = nullptr;
-    struct afp_file_info* _fp    = nullptr;   // open fork
-    std::string _volume_name;
-    std::string _file_path;
-    int _eof = 0;
-
-    struct afp_volume* getAFP() { return _volume; }
+    AFPClient& _client;
+    std::shared_ptr<AFPMSession> _session; // outlives the file
+    std::unique_ptr<AFPFile> _file;
 };
 
 
@@ -277,7 +198,7 @@ public:
         service_type = "_afpovertcp._tcp";
     }
 
-    bool handles(std::string name) {
+    bool handles(std::string name) override {
         return mstr::equals(name, (char*)"afp:", false);
     }
 
@@ -287,9 +208,16 @@ public:
             path = "mdns://" + service_type;
             return new MDNSMFile(path);
         }
-        return new AFPMFile(path);
+        return new AFPMFile(path, _client);
     }
+
+private:
+    // The library starts once per program, so every AFP file shares this one.
+    AFPClient _client;
 };
+
+// Defined in meatloaf.cpp
+extern AFPMFileSystem afpFS;
 
 
 #endif // MEATLOAF_DEVICE_AFP
