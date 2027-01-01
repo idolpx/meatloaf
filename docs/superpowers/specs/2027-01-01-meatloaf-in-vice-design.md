@@ -34,13 +34,14 @@ It is for two groups:
    firmware as well for use there with a DISABLE_WIC64 guard in platformio.ini").
 10. Meatloaf's web server and WebDAV work in VICE too, and the settings page has a button that opens them in the
    browser (Jaime, 2027-01-01).
+11. With the user port in serial mode, a C64 terminal program reaches Meatloaf's console as it would a modem, and
+   `AT` starts modem mode (Jaime, 2027-01-01).
 
 ## Not goals
 
 - Delays caused by the ESP32 itself: flash stalls, interrupts, Wi-Fi load. A loader that works here
   still needs a board test.
-- Wi-Fi setup, display, LEDs, buttons, Bluetooth, sound, firmware update, modem mode
-  on a serial port.
+- Wi-Fi setup, display, LEDs, buttons, Bluetooth, sound, firmware update.
 - Devices that VICE itself answers by intercepting Kernal calls (VICE calls them "virtual devices"). They are not on the
   wires, so a scan cannot see them.
 
@@ -203,6 +204,7 @@ files shipped for VICE also turn on 9 **[proposed]**. Otherwise a new user would
 - **DolphinDOS and SpeedDOS** run Meatloaf's existing code (`dolphindos.cpp`, `speeddos.cpp`, `parallel.cpp`).
   The C64 needs the matching ROM, which the user supplies.
 - **WiC64** uses the same cable and is described next.
+- **The user port can be in serial mode instead,** see "The user port as a modem". It is serial or parallel, never both.
 
 ## WiC64
 
@@ -275,8 +277,9 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
  [x] Enable Meatloaf
  SD card folder   [ ~/Meatloaf/sd          ] [Browse]
 
- [ ] Parallel cable on the user port (DolphinDOS, SpeedDOS)
-     [ ] WiC64 on the cable
+ User port   (x) Off
+             ( ) Parallel cable (DolphinDOS, SpeedDOS)     [ ] WiC64 on the cable
+             ( ) Serial, as a modem     Speed [ 2400 ]   [ ] UP9600
 
  Nr   Device            Used by
   4   Printer           [x] Meatloaf
@@ -322,6 +325,29 @@ commands then run one at a time, as on a board.
 folders, the TCP port and the log file, and connects to the port. Port 0 picks a free one, so several VICEs can run side
 by side; the port in use is written to VICE's log. The port opens once Meatloaf is ready for commands, so connecting is the
 "ready" signal. VICE's own binary monitor controls the C64 side at the same time.
+
+## The user port as a modem
+
+With the user port in serial mode (`mode: serial` in the same `userport` setting), Meatloaf is where a modem would be.
+A C64 terminal program gets Meatloaf's console prompt and can type its commands, `iec scan` included. Typing `AT` starts
+modem mode, `AT+SHELL` goes back to the prompt. Both are Meatloaf's existing code (`lib/console`, `lib/modem`).
+
+- **In VICE** this uses VICE's own "Userport RS232/Modem" device (`rsuser.c`), which turns the bits on the port into
+  bytes. Those bytes now go to Meatloaf instead of to a network address or a serial port of the PC. The Kernal's
+  serial speeds and the faster UP9600 wiring both work, as VICE already emulates them.
+- **The speed** is VICE's setting and must match the terminal program's. Meatloaf has no speed of its own here, so
+  `baud` and `AT+IPR` answer that they cannot set it.
+- **It is the serial console,** as on a board, whose user port switch (`PIN_MODEM_ENABLE`) is there to put the board's serial
+  line on the port. So the C64 and the serial window show the same session, and either can type. The debug log
+  goes only to the window and the file, because it would fill a C64 screen **[proposed]**.
+- **Carrier:** the C64 sees the carrier line (DCD) on while a call is connected **[proposed]**, as terminal programs
+  expect.
+- **PETSCII:** bytes pass unchanged, as through a modem. `AT` commands work from a PETSCII or an ASCII terminal. Console
+  commands are lower case, so they need the terminal in ASCII mode; the help says so.
+- **Dialling** (`ATD`) needs the network, so it works from stage 3. Until then it answers `NO DIALTONE`, as a
+  board without Wi-Fi does.
+- **On a board,** nothing changes in this design. The firmware has the `userport` setting and the pins on some
+  boards, but always leaves the switch off (`src/main.cpp`).
 
 ## The web server and WebDAV
 
@@ -377,11 +403,11 @@ Each stage is usable and gets its own plan and pull requests.
    settings page (TCP port and log file, set on the command line). Minimal devices on several numbers at once. Done when `iec scan` finds VICE's drives and the C64
    finds every Meatloaf device that is on.
 2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk
-   images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the settings page with the serial
+   images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the user port as a modem (without dialling), the settings page with the serial
    console window, the web server and WebDAV with "Open in browser", and Windows,
    Linux and macOS downloads. Fast Serial between Meatloaf and VICE's 1571 and 1581 (`iec fast`), once
    that command (pull request 245) is merged **[proposed]**. This is the first release for ordinary users.
-3. **Network.** HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
+3. **Network.** Dialling with `ATD`, HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
    Meatloaf's network device (16), and WiC64 in VICE.
 4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and Fast Serial
    between a C128 and Meatloaf (`ES+`, pull request 248), using the same translation. The VIC-20's SRQ goes to VIA 2's CB1.
@@ -410,6 +436,8 @@ Automatic tests, run with headless VICE:
   on and quiet the datasette still loads. From stage 2, `iec fast` exchanges bytes with VICE's 1571 and 1581.
 - Parallel cable: a small C64 test program exchanges bytes with Meatloaf both ways, and sees each handshake, without any ROM.
   Off, the user port behaves as if nothing of Meatloaf's is there.
+- User port as a modem: a small C64 test program, at a Kernal speed and with UP9600, gets the prompt, runs a command, gets `OK` to
+  `AT` and returns with `AT+SHELL`. From stage 3 it dials a server on the test computer, and every byte arrives both ways.
 - The automatic tests use the TCP console themselves. Two VICEs at once get different ports, and a second
   program cannot reach the port from another computer.
 - WiC64: the command handling is tested on the PC without VICE, including cut-off and oversized commands. In VICE, the
