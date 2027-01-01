@@ -2685,14 +2685,17 @@ void IECBusHandler::task()
       // ATN was released before handleATNSequence() ran, i.e. no address byte
       // was received (e.g. ATN glitched low while the host powers up, or we
       // missed the sequence entirely). atnRequest() pulled DATA low ("I am
-      // here") and disabled the hardware ATN->DATA path; if no transaction is
-      // in progress nothing else will release DATA, leaving it latched low on
-      // an idle bus and wedging hosts that poll for bus-free before starting
-      // a transfer => restore the idle bus state
-      if( (m_flags & (P_LISTENING|P_TALKING))==0 )
+      // here") and disabled the hardware ATN->DATA path; unless we are listening
+      // (a listener holds DATA low between bytes) nothing else will release DATA,
+      // leaving it latched low on an idle bus and wedging hosts that poll for
+      // bus-free before starting a transfer => restore the idle bus state
+      if( (m_flags & P_LISTENING)==0 )
         {
           writePinCLK(HIGH);
           writePinDATA(HIGH);
+
+          // atnRequest() cut a talker off in the middle, so it must not go on
+          if( (m_flags & P_TALKING)!=0 ) m_flags |= P_DONE;
         }
 
       // allow ATN to pull DATA low in hardware
