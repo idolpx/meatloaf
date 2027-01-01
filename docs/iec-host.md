@@ -245,8 +245,9 @@ the one ATN path that does not go through `atnByte()`.
 `scanBus(from, to)` probes a range and identifies each device. It first waits
 until all lines have been high for 20 ms, for up to 10 s: between two bytes, and
 while a drive looks for a sector, the lines of a running LOAD look idle or stuck,
-and a scan would end it. `probeDevice(id)`
-answers "is this ID present"; it sets `protocol = NONE` and does not negotiate.
+and a scan would end it. If the bus does not become free it returns
+`SCAN_REFUSED`: no ID was probed, and `iec scan` keeps what earlier scans stored.
+`probeDevice(id)` answers "is this ID present"; it sets `protocol = NONE` and does not negotiate.
 `identify(id)` sends `UI` and fills the status. The live protocol choice is the
 per-session `m_atnJiffy`, not `IECDeviceInfo::protocol`, so do not read that
 field as a negotiated result.

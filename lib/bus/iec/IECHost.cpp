@@ -101,8 +101,9 @@ void IECHost::enterHostMode()
 // UNTALK and the CLOSE of a LOAD; and CLK is low while a drive looks for its
 // next sector, where clearBusHold() would end the C64's LOAD. So wait until they
 // stay high for 20 ms, 10 s in all as in enterHostMode(). Lines that do not
-// move for 2 s are not a transfer either: a C64 after power-on, or a device
-// that hangs. scanBus() deals with those.
+// move for 2 s count as no transfer: a C64 after power-on, or a device that
+// hangs. scanBus() deals with those. A drive that retries a bad sector may be
+// quiet for that long too, and then the scan can end that transfer.
 bool IECHost::waitForTransferEnd()
 {
     const uint32_t start = micros();
@@ -406,14 +407,14 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
 
     if (!waitForTransferEnd()) {
         m_bus.fail("the bus is not idle (a transfer is running)");
-        return 0;
+        return SCAN_REFUSED;
     }
 
     // Take the bus only while it is idle. CLK counts here: a C64 holds it low
     // after reset and no transfer can clock until it releases the line.
     if (!m_bus.readPinATN()) {
         m_bus.fail("the bus is not idle (ATN is held low by another master)");
-        return 0;
+        return SCAN_REFUSED;
     }
     if (!m_bus.readPinCLK()) {
         // A device left mid-handshake by a failed transfer holds CLK. One ATN
@@ -422,7 +423,7 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
         m_bus.clearBusHold();
         if (!m_bus.readPinCLK()) {
             m_bus.fail("the bus is not idle (CLK is held low)");
-            return 0;
+            return SCAN_REFUSED;
         }
     }
 

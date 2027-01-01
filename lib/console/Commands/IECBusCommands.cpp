@@ -102,6 +102,17 @@ int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, c
     bool truncated = false;
     int found = host.scanBus(first, last, &truncated);
 
+    if (found == IECHost::SCAN_REFUSED)
+    {
+        // No ID was probed, so what an earlier scan stored still counts.
+        print("The scan was not run: %s. Lines: ATN%s CLK%s DATA%s\r\n",
+              host.lastError(),
+              (host.lastLevels() & 1) ? "[0]" : "[1]",
+              (host.lastLevels() & 2) ? "[0]" : "[1]",
+              (host.lastLevels() & 4) ? "[0]" : "[1]");
+        return EXIT_FAILURE;
+    }
+
     if (found < 0)
     {
         print("IEC bus not connected (RESET line is low) -- aborting scan.\r\n");

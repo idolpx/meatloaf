@@ -49,6 +49,11 @@ IECDevice *IECBusHandler::findDevice(uint8_t devnr, bool)
 }
 void IECBusHandler::debugState(char *buf, int len) { snprintf(buf, len, "the state"); }
 void IECBusHandler::debugReset() { out += "{reset}"; }
+void IECBusHandler::fail(const char *why)
+{
+    m_lastError = why;
+    m_lastLevels = 2;       // CLK low
+}
 bool IECBusHandler::sendSRQByte(uint8_t data)
 {
     if (queueRoom == 0) return false;
@@ -62,6 +67,7 @@ int IECHost::scanBus(uint8_t, uint8_t, bool *truncated)
 {
     m_devices = onBus;
     *truncated = scanTruncated;
+    if (scanResult == SCAN_REFUSED) m_bus.fail("the bus is not idle (CLK is held low)");
     return scanResult;
 }
 IECDriveType IECHost::detectDrive(uint8_t) { return IEC_DRV_1571; }
@@ -176,6 +182,22 @@ static void test_scan_without_a_bus_keeps_what_is_stored()
                              "IEC bus not connected (RESET line is low) -- aborting scan.\r\n", out.c_str());
 }
 
+static void test_scan_that_was_refused_keeps_what_is_stored()
+{
+    scanResult = IECHost::SCAN_REFUSED;
+    TEST_ASSERT_EQUAL(EXIT_FAILURE, scan("8", "9"));
+    TEST_ASSERT_EQUAL_STRING("Scanning IEC devices in range 8-9 ...\r\n"
+                             "The scan was not run: the bus is not idle (CLK is held low). "
+                             "Lines: ATN[1] CLK[0] DATA[1]\r\n", out.c_str());
+}
+
+static void test_scan_that_found_nothing_forgets_what_is_stored()
+{
+    TEST_ASSERT_EQUAL(EXIT_SUCCESS, scan("8", "9"));
+    TEST_ASSERT_NOT_NULL(strstr(out.c_str(), "{forget 8}{forget 9}No physical IEC devices discovered.\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(out.c_str(), "{save}"));
+}
+
 static void test_scan_records_devices_and_disables_the_virtual_one()
 {
     IECDevice virt(8);
@@ -259,6 +281,8 @@ int main()
     RUN_TEST(test_scan_range_refuses_bad_numbers);
     RUN_TEST(test_scan_reports_a_bad_range);
     RUN_TEST(test_scan_without_a_bus_keeps_what_is_stored);
+    RUN_TEST(test_scan_that_was_refused_keeps_what_is_stored);
+    RUN_TEST(test_scan_that_found_nothing_forgets_what_is_stored);
     RUN_TEST(test_scan_records_devices_and_disables_the_virtual_one);
     RUN_TEST(test_scan_does_not_claim_to_save);
     RUN_TEST(test_scan_cut_short_fails);

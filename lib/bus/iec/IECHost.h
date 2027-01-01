@@ -120,10 +120,13 @@ public:
 
     // Probe a range of device IDs.  Detected devices are added to m_devices and
     // identified.  Returns the number of devices found, or -1 if
-    // isBusConnected() is false (scan is aborted without touching the bus).
+    // isBusConnected() is false (scan is aborted without touching the bus), or
+    // SCAN_REFUSED if the bus was not free: no ID was probed, nothing is known
+    // about any of them, and lastError() says why.
     // Defaults to the full disk-drive range (8-15).
     // *truncated is set when the scan stopped early because another master
     // started using the bus (a C64 mid-transfer).
+    static constexpr int SCAN_REFUSED = -2;
     int scanBus(uint8_t fromDevnr = IEC_DEV_DISK_MIN,
                 uint8_t toDevnr  = IEC_DEV_DISK_MAX,
                 bool* truncated  = nullptr);
