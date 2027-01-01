@@ -25,8 +25,10 @@ It is for two groups:
 5. Parallel mode can be switched on and off, for DolphinDOS, SpeedDOS and WiC64 transfers over the user port
    (Jaime, 2027-01-01: "Meatloaf can also have parallel mode enabled/disabled to support DolphinDOS, SpeedDOS,
    or WiC64 parallel transfers.").
-6. An ordinary user needs no compiler, ESP32 tools or editing of files.
-7. The same inputs give the same bus traffic, as long as no network is used.
+6. Both of a board's consoles, serial and TCP, can be reached from the settings page, for users and for
+   automated tests (Jaime, 2027-01-01).
+7. An ordinary user needs no compiler, ESP32 tools or editing of files.
+8. The same inputs give the same bus traffic, as long as no network is used.
 
 ## Not goals
 
@@ -201,20 +203,40 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
  16   Network           [x] Meatloaf
  29   Clock             [ ] Meatloaf
  30   Meatloaf          [x] Meatloaf
- [ Open console ]
+ Serial console   [ Open window ]   [ ] Save to file [ ~/Meatloaf/console.log ] [Browse]
+ TCP console      [ ] On   Port [ 2323 ]   127.0.0.1:2323   [Copy address]
 ```
 
 - The SD folder appears as `/sd`. Meatloaf's internal flash (`/`) is a folder in VICE's user data
   directory, filled on first use from the files that ship with Meatloaf. Meatloaf's settings are saved
   as they are on a board. Paths cannot leave these two folders, and names ignore case as on a card.
-- The console takes the same commands as a board, `iec scan` included. The window is in the GTK3
-  version. Every version can also offer the console on a local port (this computer only, off by
-  default), which SDL and headless builds use **[proposed]**.
-- The settings also exist as VICE resources and command line options, for scripts.
+- The settings also exist as VICE resources and command line options, for scripts, the consoles included.
 - If the library is missing, the switch stays off and VICE says why.
 - **Snapshots do not contain Meatloaf.** Loading one, or rewinding, releases Meatloaf's lines and resets
   it. The docs say so.
 - A crash in Meatloaf takes VICE down with it; this is accepted.
+
+## The consoles
+
+Both are Meatloaf's own consoles, with a board's commands, `iec scan` included. Both can be open at once, and
+commands then run one at a time, as on a board.
+
+- **Serial console:** what the USB port shows on a board: the prompt, the boot messages and the debug log.
+  "Open window" opens it in a terminal window in the GTK3 version. Text from before it was opened is kept and
+  shown (the last 64 KB **[proposed]**). Closing the window does not stop Meatloaf. There is no baud rate, so
+  `baud` answers that, as it does on boards with native USB.
+- **Save to file** writes the serial console's output to a file as it happens, with or without the window.
+- **TCP console:** what port 23 gives on a board, for any telnet or terminal program. Off at first, on this
+  computer only (127.0.0.1), port 2323 **[proposed]**, because port 23 often needs administrator rights.
+  There is no password, so the page does not offer other addresses. If the port is taken, the page says so.
+  It works in every version of VICE, SDL and headless included.
+- **They run on VICE's clock.** While VICE is paused or stopped in its monitor, a command waits until it
+  continues. The page and the help say so.
+
+**For automated tests,** a script starts VICE with command line options that turn Meatloaf on, set its
+folders, the TCP port and the log file, and connects to the port. Port 0 picks a free one, so several VICEs can run side
+by side; the port in use is written to VICE's log. The port opens once Meatloaf is ready for commands, so connecting is the
+"ready" signal. VICE's own binary monitor controls the C64 side at the same time.
 
 ## What Meatloaf includes
 
@@ -237,11 +259,12 @@ space limit. Some of this code already builds for the PC in the native tests.
 
 Each stage is usable and gets its own plan and pull requests.
 
-1. **Bus and scan.** VICE's bus change, the clock and tasks, the library, and the console on the local
-   port. Minimal devices on several numbers at once. Done when `iec scan` finds VICE's drives and the C64
+1. **Bus and scan.** VICE's bus change, the clock and tasks, the library, both consoles without the
+   settings page (TCP port and log file, set on the command line). Minimal devices on several numbers at once. Done when `iec scan` finds VICE's drives and the C64
    finds every Meatloaf device that is on.
 2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk
-   images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the settings page, the console window, and Windows, Linux and macOS downloads. This is the first release for ordinary users.
+   images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the settings page with the serial
+   console window, and Windows, Linux and macOS downloads. This is the first release for ordinary users.
 3. **Network.** HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
    Meatloaf's network device (16).
 4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and the C128's Fast
@@ -266,6 +289,8 @@ Automatic tests, run with headless VICE:
 - The C64 loads, saves and lists from Meatloaf with the standard Kernal, comparing every byte.
 - Parallel cable: a small C64 test program exchanges bytes with Meatloaf both ways, and sees each handshake, without any ROM.
   Off, the user port behaves as if nothing of Meatloaf's is there.
+- The automatic tests use the TCP console themselves. Two VICEs at once get different ports, and a second
+  program cannot reach the port from another computer.
 - `iec dump` of an emulated 1541 equals its disk image.
 - Two identical runs give identical line changes at identical cycles. VICE gets a log of line changes
   for this.
