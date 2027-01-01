@@ -17,7 +17,7 @@ It is for two groups:
 ## Goals
 
 1. A switch in VICE puts Meatloaf on the emulated serial bus. Off means VICE behaves exactly as now.
-2. Meatloaf talks through ATN, CLK, DATA and RESET on VICE's clock, using its own bus and fast loader
+2. Meatloaf talks through ATN, CLK, DATA, SRQ and RESET on VICE's clock, using its own bus and fast loader
    code, not a rewrite of it.
 3. Meatloaf can drive the bus as a computer does. `iec scan` finds VICE's drives.
 4. Meatloaf brings all its devices, on any number from 4 to 30 and many at once, as on a board (Jaime,
@@ -132,8 +132,8 @@ if it covers Windows, Linux and macOS on both Intel and ARM.
 
 ## The bus in VICE
 
-- **Meatloaf is another party on the bus** that can pull ATN, CLK and DATA. Each line is low if anyone
-  pulls it. Today `cpu_bus` is the only source of ATN.
+- **Meatloaf is another party on the bus** that can read and pull all five lines: ATN, CLK, DATA, SRQ
+  and RESET. Each line is low if anyone pulls it. Today `cpu_bus` is the only source of ATN.
 - **Every place that computes the lines must include Meatloaf's pulls.** That is not only
   `iec_update_ports()`: the port code of each emulated drive computes them again (`via1d1541.c`,
   `cia1581d.c`, `via4000.c`, `cmdhd.c` in `src/drive/iec/`). Fold the pulls into the fields those files
@@ -150,7 +150,17 @@ if it covers Windows, Linux and macOS on both Intel and ARM.
   pointers are the ones used today, so there is no cost.
 - **RESET:** resetting the machine gives Meatloaf a RESET pulse. Meatloaf pulling RESET resets VICE's
   drives and the machine, as the shared line does on a C64.
-- **SRQ** is held high in the first version.
+- **SRQ** is a new line in VICE, which has none on the C64 today. It is there from stage 1:
+  - On a C64, each time SRQ goes low, CIA 1's FLAG input gets it, the input the datasette also uses. A C64
+    can neither pull SRQ nor read its level, as on the real machine. So Meatloaf's SRQ interrupt (`sendSRQ()`) and the
+    bytes it sends as SRQ pulses (`sendSRQByte()`, for example the progress of `iec dump`) reach a C64 program.
+  - Fast Serial uses SRQ as the clock and DATA for the bits. VICE passes those bytes whole between computer and
+    drive, without pulses (`iec_fast_drive_write()`, `c128fastiec_fast_cpu_write()`). Meatloaf needs the pulses, so
+    VICE's side translates **[proposed]**. Pulses from Meatloaf go to the 1571's and 1581's CIA, which already
+    accepts single edges (`ciacore_set_cnt()`, `ciacore_set_sp()`); the CMD drives get the whole byte after eight
+    pulses. A byte from a VICE drive is played to Meatloaf as eight pulses on SRQ with its bits on DATA.
+  - The pulses made from a VICE drive's byte follow the speed the drive has set, but are not its exact edges,
+    because VICE does not emulate those. This is the one place where the wire timing is not the drive's own.
 
 **Meatloaf's devices.** The library attaches what the firmware attaches, with the same code
 (`iecFuji::setup()`): today printer 4, drives 8-15, network device 16, clock 29 and the Meatloaf device 30.
@@ -363,17 +373,18 @@ space limit. Some of this code already builds for the PC in the native tests.
 
 Each stage is usable and gets its own plan and pull requests.
 
-1. **Bus and scan.** VICE's bus change, the clock and tasks, the library, both consoles without the
+1. **Bus and scan.** VICE's bus change with all five lines (SRQ as far as the C64 sees it), the clock and tasks, the library, both consoles without the
    settings page (TCP port and log file, set on the command line). Minimal devices on several numbers at once. Done when `iec scan` finds VICE's drives and the C64
    finds every Meatloaf device that is on.
 2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk
    images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the settings page with the serial
    console window, the web server and WebDAV with "Open in browser", and Windows,
-   Linux and macOS downloads. This is the first release for ordinary users.
+   Linux and macOS downloads. Fast Serial between Meatloaf and VICE's 1571 and 1581 (`iec fast`), once
+   that command (pull request 245) is merged **[proposed]**. This is the first release for ordinary users.
 3. **Network.** HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
    Meatloaf's network device (16), and WiC64 in VICE.
-4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and the C128's Fast
-   Serial, which VICE passes as whole bytes rather than pulses on SRQ.
+4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and Fast Serial
+   between a C128 and Meatloaf (`ES+`, pull request 248), using the same translation. The VIC-20's SRQ goes to VIA 2's CB1.
 
 **WiC64 in the firmware** is a separate piece of work with its own plan and pull request into Meatloaf. It needs
 nothing from VICE, so it can be built before, between or beside stages 1 and 2, and must be done before stage 3's
@@ -395,6 +406,8 @@ Automatic tests, run with headless VICE:
   gives the "bus is not idle" answer a board gives.
 - Meatloaf devices on 4, 9-15, 29 and 30 all answer at once, next to a VICE drive 8.
 - The C64 loads, saves and lists from Meatloaf with the standard Kernal, comparing every byte.
+- SRQ: the C64 program `apps/srq/srqrecv.s` receives every byte Meatloaf sends as SRQ pulses, and with Meatloaf
+  on and quiet the datasette still loads. From stage 2, `iec fast` exchanges bytes with VICE's 1571 and 1581.
 - Parallel cable: a small C64 test program exchanges bytes with Meatloaf both ways, and sees each handshake, without any ROM.
   Off, the user port behaves as if nothing of Meatloaf's is there.
 - The automatic tests use the TCP console themselves. Two VICEs at once get different ports, and a second
