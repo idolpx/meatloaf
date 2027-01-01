@@ -13,9 +13,9 @@
 struct statvfs {
     unsigned long f_bsize;    /* Filesystem block size */
     unsigned long f_frsize;   /* Fragment size */
-    unsigned long f_blocks;   /* Size of fs in f_frsize units */
-    unsigned long f_bfree;    /* Number of free blocks */
-    unsigned long f_bavail;   /* Number of free blocks for unprivileged users */
+    unsigned long long f_blocks;   /* Size of fs in f_frsize units */
+    unsigned long long f_bfree;    /* Number of free blocks */
+    unsigned long long f_bavail;   /* Number of free blocks for unprivileged users */
     unsigned long f_files;    /* Number of inodes */
     unsigned long f_ffree;    /* Number of free inodes */
     unsigned long f_favail;   /* Number of free inodes for unprivileged users */
@@ -217,7 +217,7 @@ struct afp_server {
 	unsigned int connection_id;
 	/* Set once login has completed; only then may the login be shared. */
 	unsigned char logged_in;
-	/* The server ended the session; afp_server_reap_closed() frees it. */
+	/* The session ended or its connection was lost; afp_server_reap_closed() frees it. */
 	unsigned char closed_by_peer;
 	enum server_type server_type;
 
