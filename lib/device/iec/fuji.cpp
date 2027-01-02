@@ -277,6 +277,15 @@ void iecFuji::process_basic_commands()
 {
     // required for iec_appkey in BASIC
     payloadRaw = payload;
+
+    // A command sent with PRINT# ends with a CR, which the DOS strips too.
+    // Without this, "WIFI<CR>" is not the WIFI command, and the last
+    // argument (a passphrase, say) keeps the CR.
+    while (!payload.empty() && payload.back() == '\r')
+    {
+        payload.pop_back();
+    }
+
     payload = mstr::toUTF8(payload);
     pt = util_tokenize(payload, ',');
 
@@ -1576,14 +1585,22 @@ void iecFuji::write_app_key_basic()
     std::vector<std::string> ptRaw;
     ptRaw = tokenize_basic_command(payloadRaw);
 
-    // do we need keylen anymore?
     int keylen = atoi(pt[1].c_str());
     
     // Bounds check
     if (keylen > MAX_APPKEY_LEN)
         keylen = MAX_APPKEY_LEN;
 
-    std::vector<uint8_t> key_data(ptRaw[2].begin(), ptRaw[2].end());
+    // The key is the first keylen bytes of the data. PRINT# adds a CR after
+    // it, which this leaves out, while a key whose own last byte is $0D
+    // (sent with PRINT#...;) is kept. Shorter data, or a keylen of 0 (which
+    // is also what a missing or non-numeric one reads as), keeps all of it.
+    size_t take = ptRaw[2].size();
+    if (keylen > 0 && (size_t)keylen < take)
+    {
+        take = keylen;
+    }
+    std::vector<uint8_t> key_data(ptRaw[2].begin(), ptRaw[2].begin() + take);
     int write_size = key_data.size();
 
     int count = write_app_key(std::move(key_data));

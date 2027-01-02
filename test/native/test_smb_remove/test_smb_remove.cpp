@@ -1,5 +1,4 @@
-// Removing folders on a server that answers success for a folder that is not
-// empty and keeps it, as Samba does.
+// Removing folders that are empty and folders that are not.
 //
 // The SMB file system is the real one; the libsmb2 calls are replaced below.
 #include <unity.h>
@@ -32,10 +31,11 @@ int smb2_rmdir(struct smb2_context *, const char *path)
     {
         return -ENOENT;
     }
-    if (!has_entries(path))
+    if (has_entries(path))
     {
-        folders.erase(path);
+        return -ENOTEMPTY;
     }
+    folders.erase(path);
     return 0;
 }
 int smb2_unlink(struct smb2_context *, const char *path)

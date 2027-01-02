@@ -259,12 +259,11 @@ int smb2_stat(struct smb2_context *, const char *path, struct smb2_stat_64 *st)
     return smb_errno();
 }
 int smb2_unlink(struct smb2_context *, const char *path) { srv_remove(path); return smb_errno(); }
-// As Samba: success for a folder that is not empty, which stays
 int smb2_rmdir(struct smb2_context *, const char *path)
 {
     auto in = files.lower_bound(std::string(path) + "/");
     if (in != files.end() && in->first.rfind(std::string(path) + "/", 0) == 0)
-        return 0;
+        return -ENOTEMPTY;
     srv_rmdir(path);
     return smb_errno();
 }

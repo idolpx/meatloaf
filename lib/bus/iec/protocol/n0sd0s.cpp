@@ -47,7 +47,7 @@
 // -----------------------------------------------------------------------------
 
 #include "../IECConfig.h"
-#if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+#if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD) && !defined(MEATLOAF_VICE)
 #include "../../../device/iec/meatloaf.h"
 #include "../../../device/iec/drive.h"
 #include "../../../fuji/fujiDisk.h"
@@ -62,6 +62,15 @@
 #define DRAM_ATTR
 #endif
 
+#if defined(MEATLOAF_VICE)
+// The library has no disk drives, so no device has an IFFL container.
+struct iecDrive
+{
+  const char *n0sd0sContainer() { return nullptr; }
+  bool n0sd0sFileOffset(uint8_t, uint32_t &) { return false; }
+};
+static iecDrive *n0sd0sDrive(IECDevice *) { return nullptr; }
+#else
 static iecDrive *n0sd0sDrive(IECDevice *dev)
 {
   if( dev==nullptr ) return nullptr;
@@ -74,6 +83,7 @@ static iecDrive *n0sd0sDrive(IECDevice *dev)
     }
   return nullptr;
 }
+#endif
 
 bool IECBusHandler::openN0SD0SFile(const char *name)
 {

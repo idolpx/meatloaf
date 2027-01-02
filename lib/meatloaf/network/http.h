@@ -277,7 +277,7 @@ public:
     }
 
     std::shared_ptr<MStream> getSourceStream(std::ios_base::openmode mode=std::ios_base::in) override;
-    std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src);
+    std::shared_ptr<MStream> getDecodedStream(std::shared_ptr<MStream> src) override;
     std::shared_ptr<MStream> createStream(std::ios_base::openmode mode) override;
 
     bool isDirectory() override;
@@ -289,7 +289,7 @@ public:
     bool exists() override;
     bool remove() override;
     bool isText() override;
-    bool rename(std::string dest) { return false; };
+    bool rename(std::string dest) override { return false; };
     std::string getDownloadFilename() override;
 };
 
@@ -356,7 +356,7 @@ public:
         return 0;
     }
 
-    virtual bool seek(uint32_t pos);
+    bool seek(uint32_t pos) override;
     // Overridden away from MStream's: that one assigns _position before
     // delegating, and seek(uint32_t) needs this stream's real offset to tell
     // the shared MeatHttpClient where it actually is. See http.cpp.
@@ -452,7 +452,7 @@ public:
         //service_type = "_webdav._tcp";
     };
 
-    bool handles(std::string name) {
+    bool handles(std::string name) override {
         if (mstr::equals(name, (char *)"http:", false)) return true;
         if (mstr::equals(name, (char *)"https:", false)) return true;
         return false;

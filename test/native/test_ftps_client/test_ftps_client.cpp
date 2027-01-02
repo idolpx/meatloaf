@@ -4,10 +4,6 @@
 
 #include <unity.h>
 
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <chrono>
 #include <cstring>
 #include <string>
@@ -17,6 +13,8 @@
 
 #include "../../../lib/ftp/fnFTP.h"
 #include "fake_esp_tls.h"
+
+#include "../test_ftp_download/ftp_test_server.h"
 
 MlStubSystem fnSystem;
 
@@ -57,25 +55,6 @@ struct Server
     }
 
 private:
-    static int listen_on_loopback(unsigned short &port)
-    {
-        int listener = socket(AF_INET, SOCK_STREAM, 0);
-        struct sockaddr_in addr = {};
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        socklen_t len = sizeof(addr);
-        TEST_ASSERT_EQUAL(0, bind(listener, reinterpret_cast<sockaddr *>(&addr), len));
-        TEST_ASSERT_EQUAL(0, listen(listener, 1));
-        getsockname(listener, reinterpret_cast<sockaddr *>(&addr), &len);
-        port = ntohs(addr.sin_port);
-        return listener;
-    }
-
-    static void send_all(int sock, const std::string &text)
-    {
-        send(sock, text.data(), text.size(), MSG_NOSIGNAL);
-    }
-
     // Empty when the client is gone
     static std::string read_line(int sock)
     {
