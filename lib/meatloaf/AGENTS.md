@@ -1461,7 +1461,7 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
 ### Components
 
 - **`AFPMFileSystem`**: Factory, and owner of the program's one `AFPClient`
-  - afpfs-ng starts once per program, so a second `AFPClient` could not log in. Get files from `afpFS` (as `service/mdns.cpp` does) instead of making another
+  - afpfs-ng starts once per program, so a second `AFPClient` could not log in. Get files from `afpFS` (as `service/mdns.cpp` does), or its `client()` (as the N: device's `NetworkProtocolFactory` does), instead of making another
   - Empty host: redirects to `mdns://_afpovertcp._tcp` for service discovery
   - Registered in `meatloaf.cpp` alongside other network filesystems
 

@@ -11,6 +11,10 @@
 #include "network_data.h"
 
 #include "Protocol.h"
+#if !defined(DISABLE_AFP) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE: afpFS owns the client
+#include "AFP.h"
+#include "../meatloaf/network/afp.h"
+#endif
 #include "FTP.h"
 #include "HTTP.h"
 #ifndef DISABLE_SSH   // MEATLOAF-GATE
@@ -32,6 +36,9 @@ public:
 	static std::unique_ptr<NetworkProtocol> createProtocol(const std::string &scheme, NetworkData &data)
 	{
 		static const std::unordered_map<std::string, std::function<std::unique_ptr<NetworkProtocol>(NetworkData &)>> constructors = {
+#if !defined(DISABLE_AFP) && !defined(MIN_CONFIG) && !defined(MEATLOAF_FS)   // MEATLOAF-GATE: afpFS owns the client
+			{"AFP",    [](NetworkData &d) -> std::unique_ptr<NetworkProtocol> { return std::make_unique<NetworkProtocolAFP>(&d.receiveBuffer, &d.transmitBuffer, &d.specialBuffer, afpFS.client()); }},
+#endif
 			{"FTP",    [](NetworkData &d) -> std::unique_ptr<NetworkProtocol> { return std::make_unique<NetworkProtocolFTP>(&d.receiveBuffer, &d.transmitBuffer, &d.specialBuffer); }},
 			{"HTTP",   [](NetworkData &d) -> std::unique_ptr<NetworkProtocol> { return std::make_unique<NetworkProtocolHTTP>(&d.receiveBuffer, &d.transmitBuffer, &d.specialBuffer); }},
 			{"HTTPS",  [](NetworkData &d) -> std::unique_ptr<NetworkProtocol> { return std::make_unique<NetworkProtocolHTTP>(&d.receiveBuffer, &d.transmitBuffer, &d.specialBuffer); }},

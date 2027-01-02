@@ -61,7 +61,6 @@
 #include "fnFsSD.h"
 #include "fnWiFi.h"
 #include "fnLedStrip.h"
-#include "NetworkProtocolFactory.h"
 
 #ifdef BUILD_APPLE
 #define BUS_CLASS IWM

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cstring>
 #include <ctime>
 #include <functional>
@@ -70,6 +71,7 @@ struct Fake
     bool dirs_open_as_files = false; // some servers let a directory be opened
     int stat_error = 0;              // make every stat fail with this
     size_t max_read = 0;             // cap one read, as a server quantum does
+    unsigned int max_write = UINT_MAX; // cap one write; 0 takes nothing
     int login_error = 0;
     int lists = 0;
     std::string last_user, last_password;
@@ -92,6 +94,7 @@ struct Fake
         dirs_open_as_files = false;
         stat_error = 0;
         max_read = 0;
+        max_write = UINT_MAX;
         login_error = 0;
         lists = 0;
         last_user.clear();
@@ -309,6 +312,7 @@ extern "C"
     {
         if (file->mode == AFP_BRIDGE_READ)
             return -EACCES;
+        len = std::min(len, fake.max_write);
         std::string &data = volume->nodes[path].data;
         if (data.size() < offset + len)
             data.resize(offset + len);
