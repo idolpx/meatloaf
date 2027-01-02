@@ -18,8 +18,9 @@ void fnConfig::store_wifi_ssid(const char *ssid_octets, int num_octets)
 
     Debug_println("new SSID provided");
 
-    _dirty = true;
     _wifi.ssid = ssid;
+    _dirty = true;
+    _wifi_unsaved = true;
 }
 
 /* Replaces stored passphrase with up to num_octets bytes, but stops if '\0' is reached
@@ -29,14 +30,17 @@ void fnConfig::store_wifi_passphrase(const char *passphrase_octets, int num_octe
     // Whole-string compare, as for the SSID: a new passphrase that was the
     // start of the old one was not saved.
     std::string passphrase(passphrase_octets, strnlen(passphrase_octets, num_octets));
-    if (_general.encrypt_passphrase) {
-        passphrase = crypto.crypt(passphrase);
-    }
+
+    // Joined as an open network: that is known now, so save() must not keep an old password.
+    if (_wifi_keep_unknown && passphrase.empty())
+        secrets().remove("wifi", _wifi.ssid);
+
     if (_wifi.passphrase == passphrase)
         return;
 
-    _dirty = true;
     _wifi.passphrase = passphrase;
+    _dirty = true;
+    _wifi_unsaved = true;
 }
 
 /* Stores whether Wifi is enabled or not */
@@ -44,6 +48,24 @@ void fnConfig::store_wifi_enabled(bool status)
 {
     _wifi.enabled = status;
     _dirty = true;
+}
+
+// The current network first, then the stored ones in use.
+std::vector<WifiSecret> fnConfig::_wifi_secrets()
+{
+    std::vector<WifiSecret> nets = {{_wifi.ssid, &_wifi.passphrase}};
+    for (auto &net : _wifi_stored)
+        if (net.enabled)
+            nets.push_back({net.ssid, &net.passphrase});
+    return nets;
+}
+
+// Undoes the retired encrypt_passphrase. Only the current network's was ever encrypted.
+void fnConfig::_decrypt_wifi()
+{
+    if (_general.encrypt_passphrase)
+        _wifi.passphrase = crypto.crypt(_wifi.passphrase);
+    _general.encrypt_passphrase = false;
 }
 
 void fnConfig::_read_section_wifi(std::stringstream &ss)
@@ -57,13 +79,11 @@ void fnConfig::_read_section_wifi(std::stringstream &ss)
     // Read lines until one starts with '[' which indicates a new section
     while (_read_line(ss, line, '[') >= 0)
     {
-        // Debug_printf("wifi line: >%s<\r\n", line.c_str());
         std::string name;
         std::string value;
         if (_split_name_value(line, name, value))
         {
             // Debug_printf(" name: >%s<\r\n", name.c_str());
-            // Debug_printf("value: >%s<\r\n", value.c_str());
 
             if (strcasecmp(name.c_str(), "SSID") == 0)
             {
@@ -119,17 +139,19 @@ void fnConfig::store_wifi_stored_ssid(int index, const std::string &ssid)
 { 
     _wifi_stored[index].ssid = ssid;
     _dirty = true;
+    _wifi_unsaved = true;
 }
 
 void fnConfig::store_wifi_stored_passphrase(int index, const std::string &passphrase)
 {
-    // TODO: check if encryption is an issue here. Should be coming from previous "current" config, which will already be encrypted if enabled.
     _wifi_stored[index].passphrase = passphrase;
     _dirty = true;
+    _wifi_unsaved = true;
 }
 
 void fnConfig::store_wifi_stored_enabled(int index, bool enabled)
 { 
     _wifi_stored[index].enabled = enabled;
     _dirty = true;
+    _wifi_unsaved = true;
 }

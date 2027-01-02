@@ -38,7 +38,7 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 | A name that tells two Meatloaf boards apart | The TV's "Remote App and Devices" list would call both "Meatloaf" |
 | Native tests for the AirPlay 2 playback states | The rules that decide started, ended and stopped are only tested on hardware |
 | Chromecast: protect a reconnect in progress | `ChromecastDriver::acquire()` reconnects without marking the session busy, so the cleanup can drop it and the next command opens a second connection. Put `acquireIO()`/`releaseIO()` around that `connect()` |
-| Fire TV: say when the key cannot be read | It answers `generating adb key, try again` even when flash cannot be read. The guide should also say that deleting `/.sys/adbkey` makes a new key |
+| Fire TV: say when the key cannot be read | It answers `generating adb key, try again` even when flash cannot be read. The guide should also say that deleting `/.sys/secrets/adbkey` and rebooting makes a new key |
 | Share code between the two AirPlay drivers | Time helpers, the photo upload and the session setup are duplicated |
 
 ### Files and the web server
@@ -55,7 +55,7 @@ Suggestions, not decisions. "Seen" means it happened on a board; the rest come f
 **What:** ask for a password before the Meatloaf console can be used over the network.
 
 **Why:** anyone on the local network can open the console with no password and run any command. (The
-private key files are the exception: since 2026-12-19 the console cannot open or rename them.)
+files in `/.sys/secrets` are the exception: the console cannot open or rename them.)
 
 **Where the console can be reached:**
 

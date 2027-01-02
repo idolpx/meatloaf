@@ -92,7 +92,7 @@ void CbmDos::execute(std::string command, const uint8_t* raw, uint8_t rawLen)
     {
         media = atoi((char *) &command[colon_position - 1]);
     }
-    Debug_printv("media[%d] colon_position[%d] command[%s]", media, colon_position, command.c_str());
+    Debug_printv("media[%d] colon_position[%d] command[%s]", media, colon_position, commandForLog(command).c_str());
 
     if ( cmdCbm(command, media, colon_position) )
         return;

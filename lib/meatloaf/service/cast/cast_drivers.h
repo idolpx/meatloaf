@@ -44,7 +44,7 @@
 // AirPlay 2 (tvOS Apple TV: TXT model AppleTV5,* and later; cast_airplay2.h, gated by
 //   DISABLE_AIRPLAY2): HAP over HTTP to port 7000 with X-Apple-HKP: 3 and TLV8 bodies.
 //   Pairing: POST /pair-pin-start (the TV shows a PIN), then /pair-setup M1-M6 (SRP-6a 3072 SHA-512,
-//   user Pair-Setup) on the SAME connection; the TV's long-term key is kept in /.sys/airplay.json
+//   user Pair-Setup) on the SAME connection; the TV's long-term key is kept in /.sys/secrets/airplay.json
 //   keyed by TXT deviceid. Every session: /pair-verify M1-M4 (X25519 + Ed25519), then the connection
 //   is framed [len LE16 <= 1024][ChaCha20-Poly1305][tag] under HKDF(Control-Salt, Control-Write/
 //   Read-Encryption-Key). RTSP SETUP rtsp://<our ip>/<n> (binary plist: deviceID, timingPort ...)

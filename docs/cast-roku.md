@@ -29,7 +29,7 @@ If you chose another password, `play` answers:
 
 Send `install <password>` on the cast channel once (from BASIC: `PRINT#2,"install mypassword"`, or
 in a link: `cast://<roku>#c=install%20mypassword`). Meatloaf installs the channel and remembers the
-password for that Roku.
+password for that Roku in its [secrets folder](secrets.md), as `/.sys/secrets/roku.json`.
 
 ## What works
 

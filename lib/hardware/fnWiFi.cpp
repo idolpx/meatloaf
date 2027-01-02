@@ -296,7 +296,6 @@ int WiFiManager::connect()
         // Check if main config works
         Debug_println("WiFiManager attempting to connect:");
         Debug_printf("ssid = %s\r\n", Config.get_wifi_ssid().c_str());
-        // Debug_printf("pass = %s\r\n", Config.get_wifi_passphrase().c_str());
 
         return connect(Config.get_wifi_ssid().c_str(), Config.get_wifi_passphrase().c_str());
     }
@@ -304,7 +303,7 @@ int WiFiManager::connect()
     {
         if ( strlen( WIFI_SSID ) )
         {
-            Debug_printv("Connection failed.  Trying default WiFi Settings. [%s][%s]", WIFI_SSID, WIFI_PASSWORD);
+            Debug_printv("Connection failed.  Trying default WiFi Settings. [%s]", WIFI_SSID);
             return connect( WIFI_SSID, WIFI_PASSWORD );
         }
     }
@@ -341,8 +340,6 @@ int WiFiManager::connect(const char *ssid, const char *password)
 
         strlcpy((char *)wifi_config.sta.ssid, ssid, sizeof(wifi_config.sta.ssid));
         strlcpy((char *)wifi_config.sta.password, password, sizeof(wifi_config.sta.password));
-
-        // Debug_printf("WiFi config double-check: \"%s\", \"%s\"\r\n", (char *)wifi_config.sta.ssid, (char *)wifi_config.sta.password );
 
         wifi_config.sta.pmf_cfg.capable = true;
         // Scan every channel and join the strongest AP for this SSID. The
@@ -438,7 +435,6 @@ int WiFiManager::test_connect(const char *ssid, const char *password)
     }
 
     // Debug_printf("wifi_config.sta.ssid: >%s<\r\n", wifi_config.sta.ssid);
-    // Debug_printf("wifi_config.sta.pass: >%s<\r\n", wifi_config.sta.password);
 
     wifi_config.sta.pmf_cfg.capable = true;
     wifi_config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
@@ -1214,7 +1210,6 @@ void WiFiManager::store_wifi(std::string ssid, std::string password)
 
     // save the new SSID as current
     Config.store_wifi_ssid(ssid.c_str(), ssid.size());
-    // Clear text here, it will be encrypted internally if enabled for encryption
     Config.store_wifi_passphrase(password.c_str(), password.size());
 
     Config.save();

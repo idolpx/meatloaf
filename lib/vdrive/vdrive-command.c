@@ -433,7 +433,8 @@ int vdrive_command_execute(vdrive_t *vdrive, const uint8_t *buf,
 out:
 
     if (status == CBMDOS_IPE_INVAL) {
-        log_error(vdrive_command_log, "Wrong command `%s'.", p);
+        /* MEATLOAF: not the whole command, it may hold a password */
+        log_error(vdrive_command_log, "Wrong command `%.2s...' (%u bytes).", p, length);
     }
 
     vdrive_command_set_error(vdrive, status, statret1, 0);

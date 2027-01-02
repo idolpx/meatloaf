@@ -1,6 +1,7 @@
 #if defined(BUILD_IEC)
 
 #include "fuji.h"
+#include "drive/dos/open_spec.h"
 #include "../../../include/cbm_defines.h"
 
 #include <driver/ledc.h>
@@ -178,7 +179,8 @@ void logResponse(const void* data, size_t length)
 void iecFuji::process_cmd()
 {
     _display->activity();
-    Debug_printv("command: %s", dataToHexString((uint8_t *) payload.data(), payload.size()).c_str());
+    // Commands, their data and raw answers may hold the Wi-Fi password: never log them whole
+    Debug_printv("command: %u bytes", (unsigned) payload.size());
 
     responseV.clear();
     response.clear();
@@ -204,23 +206,23 @@ void iecFuji::process_cmd()
         process_immediate_raw_cmds();
         } else if (payload.size() > 0) {
         // "IEC: [EF] (E0 CLOSE  15 CHANNEL)" happens with an UNLISTEN, which has no command, so we can skip it to save trying BASIC commands
-        Debug_printv("BASIC command: %s", payload.c_str());
+        Debug_printv("BASIC command: %s", commandForLog(payload).c_str());
         process_basic_commands();
         }
     } else {
         // we're in the middle of some data, let's continue
         // Debug_printf("IN CMD, processing data\r\n");
-        Debug_printv("RAW data: %s", dataToHexString((uint8_t *) payload.data(), payload.size()).c_str());
+        Debug_printv("RAW data for cmd x%02x: %u bytes", current_fuji_cmd, (unsigned) payload.size());
         process_raw_cmd_data();
     }
 
     if (!responseV.empty() && is_raw_command) {
         // only send raw back for a raw command, thus code can set "response", but we won't send it back as that's BASIC response
-        Debug_printv("RAW response: %s", dataToHexString(responseV.data(), responseV.size()).c_str());
+        Debug_printv("RAW response: %u bytes", (unsigned) responseV.size());
     }
     else if(!response.empty() && !is_raw_command) {
         // only send string response back for basic command
-        Debug_printv("BASIC response: %s", response.c_str());
+        Debug_printv("BASIC response: %u bytes", (unsigned) response.size());
         responseV.assign(response.begin(), response.end());
         response.clear();
     }
@@ -289,7 +291,7 @@ void iecFuji::process_basic_commands()
     payload = mstr::toUTF8(payload);
     pt = util_tokenize(payload, ',');
 
-    Debug_printv("payload[%s]", payload.c_str());
+    Debug_printv("payload[%s]", commandForLog(payload).c_str());
     basic_handled = true;
     // WIFI first and as a whole word: "wifi:scan" would otherwise go to
     // "scan" below. The old wifienable, wifistatus... are other words.
@@ -922,8 +924,6 @@ void iecFuji::net_set_ssid_basic(bool store)
         pt[0] = fnWiFi.get_network_name_by_crc8(std::stoi(pt[0]));
     }
 
-    // Debug_printv("pt1[%s] pt2[%s]", pt[1].c_str(), pt[2].c_str());
-
     // URL Decode SSID/PASSWORD. This will convert any %xx values to their equivalent char for the xx code. e.g. "%20" is a space
     // It does NOT replace '+' with a space as that's frankly just insane.
     // NOTE: if your password or username has a deliberate % followed by 2 digits, (e.g. the literal string "%69") you will have to type "%2569" to "escape" the percentage.
@@ -940,7 +940,7 @@ void iecFuji::net_set_ssid_basic(bool store)
 
     strncpy(net_config.ssid, ssid.c_str(), ssid.length());
     strncpy(net_config.password, passphrase.c_str(), passphrase.length());
-    Debug_printv("ssid[%s] pass[%s]", net_config.ssid, net_config.password);
+    Debug_printv("ssid[%s]", net_config.ssid);
 
     net_set_ssid(store, net_config);
 }
@@ -1020,7 +1020,7 @@ void iecFuji::net_set_ssid_raw(bool store)
     strncpy((char *)&net_config.ssid[0], (const char *) &payload[0], sent_ssid_len);
     std::string password = mstr::toPETSCII2((const char *) &payload[1 + sent_ssid_len]);
     strncpy((char *)&net_config.password[0], (const char *) &password[0], sent_pass_len);
-    Debug_printv("ssid[%s] pass[%s]", net_config.ssid, net_config.password);
+    Debug_printv("ssid[%s]", net_config.ssid);
 
     net_set_ssid(store, net_config);
 }
@@ -1642,7 +1642,7 @@ void iecFuji::write_app_key_raw()
     }
 
     std::vector<uint8_t> key_data(payload.begin(), payload.end());
-    Debug_printf("key_data: \r\n%s\r\n", util_hexdump(key_data.data(), key_data.size()).c_str());
+    Debug_printf("key_data: %u bytes\r\n", (unsigned) key_data.size());
     int count = write_app_key(std::move(key_data));
     if (count != write_size) {
         int e = errno;
@@ -1715,10 +1715,7 @@ void iecFuji::read_app_key_basic()
         return;
     }
 
-// use ifdef to guard against calling hexdump if we're not using debug
-#ifdef DEBUG
-	Debug_printf("appkey data:\r\n%s\r\n", util_hexdump(response_data.data(), response_data.size()).c_str());
-#endif
+    Debug_printf("appkey data: %u bytes\r\n", (unsigned) response_data.size());
 
     response.assign(response_data.begin(), response_data.end());
     set_fuji_iec_status(0, "ok");
@@ -1751,10 +1748,7 @@ void iecFuji::read_app_key_raw()
         return;
     }
 
-// use ifdef to guard against calling hexdump if we're not using debug
-#ifdef DEBUG
-	Debug_printf("appkey data:\r\n%s\r\n", util_hexdump(responseV.data(), responseV.size()).c_str());
-#endif
+    Debug_printf("appkey data: %u bytes\r\n", (unsigned) responseV.size());
 
     set_fuji_iec_status(0, "");
 }
@@ -2601,7 +2595,8 @@ std::string iecFuji::get_host_prefix(int host_slot)
 */
 std::vector<std::string> iecFuji::tokenize_basic_command(std::string command)
 {
-    Debug_printf("Tokenizing basic command: %s\r\n", command.c_str());
+    // The data may be a password or an app key
+    Debug_printf("Tokenizing basic command: %s\r\n", commandForLog(command).c_str());
 
     // Replace the first ":" with "," for easy tokenization.
     // Assume it is fine to change the payload at this point.

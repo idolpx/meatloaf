@@ -55,7 +55,7 @@ bool CSIPMSession::connect() {
     Debug_printv("Successfully connected to %s:%d", host.c_str(), port);
     // If username and password were provided in the URL, login
     if ( !user.empty() && !password.empty() ) {
-        Debug_printv("Logging in as %s:%s", user.c_str(), password.c_str());
+        Debug_printv("Logging in as %s", user.c_str());
         sendCommand("user " + user + ", " + password);
         bool ok = isOK();
         if (!ok) {
@@ -143,7 +143,9 @@ bool CSIPMSession::sendCommand(const std::string& command) {
     std::string c = mstr::toPETSCII2(command);
     // 13 (CR) sends the command
     if(establish()) {
-        Debug_printv("command[%s]", c.c_str());
+        // "user <name>, <password>" and "login <name>, <password>"
+        bool login = mstr::startsWith(command, "user ") || mstr::startsWith(command, "login ");
+        Debug_printv("command[%s]", login ? "login ..." : c.c_str());
         (*this) << (c+'\r');
         (*this).flush();
         (*this).sync();

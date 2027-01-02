@@ -25,6 +25,20 @@ void fnConfig::save()
         Debug_println("fnConfig::save not dirty, not saving");
         return;
     }
+    // Cleared first, set again on failure: another task may change something while this one saves
+    _dirty = false;
+
+    // Passwords go to the secrets store. config.ini holds them only when that fails.
+    // Only when the networks changed: a config.ini that was missing or empty lists none,
+    // and saving some other setting then must not empty the store.
+    bool stored = true;
+    if (_wifi_unsaved)
+    {
+        _wifi_unsaved = false;
+        stored = wifiSecretsPut(secrets(), _wifi_secrets(), _wifi_keep_unknown);
+        if (!stored)
+            _wifi_unsaved = true;
+    }
 
     // We're going to write a stringstream so that we have only one write to file at the end
     std::stringstream ss;
@@ -45,7 +59,7 @@ void fnConfig::save()
     ss << "fnconfig_on_spifs=" << _general.fnconfig_spifs << LINETERM;
     ss << "status_wait_enabled=" << _general.status_wait_enabled << LINETERM;
     ss << "printer_enabled=" << _general.printer_enabled << LINETERM;
-    ss << "encrypt_passphrase=" << _general.encrypt_passphrase << LINETERM;
+    ss << "encrypt_passphrase=0" LINETERM;
 
     // ss << LINETERM;
 
@@ -53,7 +67,7 @@ void fnConfig::save()
     ss << LINETERM << "[WiFi]" LINETERM;
     ss << "enabled=" << _wifi.enabled << LINETERM;
     ss << "SSID=" << _wifi.ssid << LINETERM;
-    ss << "passphrase=" << _wifi.passphrase << LINETERM;
+    ss << "passphrase=" << (stored ? "" : _wifi.passphrase) << LINETERM;
 
     // WIFI STORED
     for (i = 0; i < MAX_WIFI_STORED; i++)
@@ -62,10 +76,8 @@ void fnConfig::save()
         {
             ss << LINETERM << "[WiFiStored" << (i + 1) << "]" LINETERM;
             ss << "SSID=" << _wifi_stored[i].ssid << LINETERM;
-            ss << "passphrase=" << _wifi_stored[i].passphrase << LINETERM;
+            ss << "passphrase=" << (stored ? "" : _wifi_stored[i].passphrase) << LINETERM;
         }
-        else
-            break;
     }
 
     // BLUETOOTH
@@ -208,15 +220,38 @@ void fnConfig::save()
 #endif
 #endif
 
+    std::string result = ss.str();
+
 #ifdef ESP_PLATFORM
     // Write the results out
     FILE *fout = NULL;
-    if (fnConfig::get_general_fnconfig_spifs() == true) //only if spiffs is enabled
+
+    // The copy on flash isn't in use, but may still hold a password. It goes
+    // first: if this is cut short, the one on SD makes the next boot do it again.
+    if (stored && _wifi_clean_flash && !_wifi_keep_flash && !get_general_fnconfig_spifs() && fsFlash.exists(CONFIG_FILENAME))
+    {
+        fout = fsFlash.file_open(CONFIG_FILENAME, "w");
+        bool ok = fout && fwrite(result.c_str(), 1, result.length(), fout) == result.length();
+        if (fout && fclose(fout) != 0)
+            ok = false;
+        if (!ok)
+        {
+            // Not to SD either: without a password there, the next boot would not try again
+            Debug_println("Failed to take the passwords out of the config on FLASH");
+            _dirty = true;
+            return;
+        }
+        _wifi_clean_flash = false;
+    }
+
+    const bool to_flash = get_general_fnconfig_spifs() && !_wifi_keep_flash;
+    if (to_flash) //only if spiffs is enabled
     {
         Debug_println("FLASH Config Storage: Enabled. Saving config to FLASH");
         if ( !(fout = fsFlash.file_open(CONFIG_FILENAME, "w")))
         {
             Debug_println("Failed to Open config on FLASH");
+            _dirty = true;
             return;
         }
     }
@@ -226,6 +261,7 @@ void fnConfig::save()
         if ( !(fout = fnSDFAT.file_open(CONFIG_FILENAME, "w")))
         {
             Debug_println("Failed to Open config on SD");
+            _dirty = true;
             return;
         }
     }
@@ -236,20 +272,18 @@ void fnConfig::save()
     if (fout == nullptr)
     {
         Debug_printf("Failed to open config file\r\n");
+        _dirty = true;
         return;
     }
 #endif
-    std::string result = ss.str();
     size_t z = fwrite(result.c_str(), 1, result.length(), fout);
     (void)z; // Get around unused var
     Debug_printf("fnConfig::save wrote %u bytes\r\n", (unsigned)z);
     fclose(fout);
-    
-    _dirty = false;
 
 #ifdef ESP_PLATFORM
     // Copy to SD if possible, only when wrote FLASH first 
-    if (fnSDFAT.running() && fnConfig::get_general_fnconfig_spifs() == true)
+    if (fnSDFAT.running() && to_flash)
     {
         Debug_println("Attempting config copy to SD");
         if (0 == fnSystem.copy_file(&fsFlash, CONFIG_FILENAME, &fnSDFAT, CONFIG_FILENAME))

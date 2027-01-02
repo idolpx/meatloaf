@@ -47,10 +47,11 @@ Deprecate `fnConfig` (INI-based config) and replace with `mlConfig` (JSON-based 
 | `_general.boot_mode` | `preferences.boot_mode` | ⚠️ New field; fnConfig had 0/1 only |
 | `_general.fnconfig_spifs` | *(removed)* | Deprecated; SPI flash config no longer needed |
 | `_general.status_wait_enabled` | `settings.status_wait` | ⚠️ Rename for clarity |
-| `_general.encrypt_passphrase` | `wifi.active.passphrase_encrypted` | ⚠️ Move under wifi section |
+| `_general.encrypt_passphrase` | *(removed)* | Retired; always written as 0 |
 | `_general.printer_enabled` | `devices.printer.enabled` | ⚠️ Move under devices section |
-| `_wifi.ssid` / `_wifi.passphrase` | `wifi.active.ssid` / `wifi.active.passphrase` | ✓ Direct |
-| `_wifi_stored` | `wifi.known[]` | ✓ Direct |
+| `_wifi.ssid` | `wifi.active.ssid` | ✓ Direct |
+| `_wifi.passphrase` | *(not in `config.json`)* | Passwords stay in `/.sys/secrets/wifi.json`, by network name (see `docs/secrets.md`) |
+| `_wifi_stored` | `wifi.known[]` | Names only; the passwords stay in `/.sys/secrets/wifi.json` |
 | `_bt.*` | *(removed)* | Bluetooth deprecated; use BLE or remove entirely |
 | `_network.*` | `network.*` | ✓ Direct (udpstream_host, udpstream_port, udpstream_servermode) |
 | `_host_slots[num]` | `devices.hosts[num]` | ⚠️ Move under devices; rename `host` → `hosts` |
@@ -80,7 +81,6 @@ Deprecate `fnConfig` (INI-based config) and replace with `mlConfig` (JSON-based 
 1. **Add missing fields to `config.json` schema**
    - [ ] `preferences.boot_mode` (uint8, default 0)
    - [ ] `settings.status_wait` (bool, default 1)
-   - [ ] `wifi.known[].passphrase_encrypted` (bool, default 0)
    - [ ] `devices.hosts[]` (array with `name`, `type`, `url`)
    - [ ] `devices.mounts[]` (array with `host_slot`, `path`, `mode`, `type`)
    - [ ] `devices.printer_slots[]` (array with `type`, `port`)

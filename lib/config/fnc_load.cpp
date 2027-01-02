@@ -3,15 +3,34 @@
 
 #include "fsFlash.h"
 
+#include <algorithm>
 #include <cstring>
+#include <memory>
 #include <sstream>
 #include <sys/stat.h>
 
 #include "keys.h"
 #include "utils.h"
-#include "crypt.h"
 
 #include "../../include/debug.h"
+
+#ifdef ESP_PLATFORM
+// The config.ini on flash; empty when there is none. False: it could not be read.
+static bool readFlashConfig(std::string &text)
+{
+    if (!fsFlash.exists(CONFIG_FILENAME))
+        return true;
+    FILE *fin = fsFlash.file_open(CONFIG_FILENAME);
+    if (fin == nullptr)
+        return false;
+    text.resize(CONFIG_FILEBUFFSIZE - 1);
+    text.resize(fread(&text[0], 1, text.size(), fin));
+    bool ok = !ferror(fin);
+    fclose(fin);
+    Debug_printf("fnConfig::load read %u bytes from FLASH config file\r\n", (unsigned)text.size());
+    return ok;
+}
+#endif
 
 /* Load configuration data from FLASH. If no config file exists in FLASH,
    copy it from SD if a copy exists there.
@@ -71,11 +90,14 @@ Original behavior: read from FLASH first and only read from SD if nothing found 
 New behavior: copy from SD first if available, then read FLASH.
 */
     // See if we have a copy on SD load it to check if we should write to flash (only copy from SD if we don't have a local copy)
+    // An empty one is what a power cut during a save leaves: it counts as absent
     FILE *fin = NULL; //declare fin
-    if (fnSDFAT.running() && fnSDFAT.exists(CONFIG_FILENAME))
+    bool from_sd = false;
+    if (fnSDFAT.running() && fnSDFAT.filesize(CONFIG_FILENAME) > 0)
     {
         Debug_println("Load config.ini from SD");
         fin = fnSDFAT.file_open(CONFIG_FILENAME);
+        from_sd = true;
     }
     else
     {
@@ -123,7 +145,7 @@ New behavior: copy from SD first if available, then read FLASH.
 
     Debug_printf("fnConfig::load read %d bytes from config file\r\n", i);
 
-    if (i < 0)
+    if (i <= 0)
     {
         Debug_println("Failed to read data from configuration file");
         free(inibuffer);
@@ -208,52 +230,77 @@ New behavior: copy from SD first if available, then read FLASH.
 
     _dirty = false;
 
+    // Passwords are clear text from here on
+    bool was_encrypted = _general.encrypt_passphrase;
+    _decrypt_wifi();
+    std::vector<WifiSecret> nets = _wifi_secrets(), flash_nets;
+    auto has_password = [](const std::vector<WifiSecret> &list) {
+        return std::any_of(list.begin(), list.end(), [](const WifiSecret &n) { return !n.passphrase->empty(); });
+    };
+    bool in_file = has_password(nets), flash_read = true;
+
 #ifdef ESP_PLATFORM
-    if (fnConfig::get_general_fnconfig_spifs() == true) // Only if flash is enabled
+    // The one on flash may hold passwords the one on SD does not
+    std::string flash_config;
+    std::unique_ptr<fnConfig> flash; // flash_nets points into it
+    if (from_sd)
     {
-        if (true == fsFlash.exists(CONFIG_FILENAME))
+        flash_read = readFlashConfig(flash_config);
+        flash.reset(new fnConfig);
+        std::stringstream flash_ss(flash_config);
+        while (flash->_read_line(flash_ss, line) >= 0)
         {
-            Debug_println("FLASH Config Storage: Enabled");
-            FILE *fin = fsFlash.file_open(CONFIG_FILENAME);
-            char *inibuffer = (char *)malloc(CONFIG_FILEBUFFSIZE);
-            if (inibuffer == nullptr)
+            int index = 0;
+            switch (flash->_find_section_in_line(line, index))
             {
-                Debug_printf("Failed to allocate %d bytes to read config file from FLASH\r\n", CONFIG_FILEBUFFSIZE);
-                return;
+            case SECTION_GENERAL:
+                flash->_read_section_general(flash_ss);
+                break;
+            case SECTION_WIFI:
+                flash->_read_section_wifi(flash_ss);
+                break;
+            case SECTION_WIFI_STORED:
+                flash->_read_section_wifi_stored(flash_ss, index);
+                break;
+            default:
+                break;
             }
-            int i = fread(inibuffer, 1, CONFIG_FILEBUFFSIZE - 1, fin);
-            fclose(fin);
-            Debug_printf("fnConfig::load read %d bytes from FLASH config file\r\n", i);
-            if (i < 0)
-            {
-                Debug_println("Failed to read data from FLASH configuration file");
-                free(inibuffer);
-                return;
-            }
-            inibuffer[i] = '\0';
-            // Put the data in a stringstream
-            std::stringstream ss_ffs;
-            ss_ffs << inibuffer;
-            free(inibuffer);
-            if (ss.str() != ss_ffs.str()) {
-                Debug_println("Copying SD config file to FLASH");
-                if (0 == fnSystem.copy_file(&fnSDFAT, CONFIG_FILENAME, &fsFlash, CONFIG_FILENAME))
-                {
-                    Debug_println("Failed to copy config from SD");
-                }
-            }
-            ss_ffs.str("");
-            ss_ffs.clear(); // freeup some memory ;)
         }
-        else
+        flash->_decrypt_wifi();
+        flash_nets = flash->_wifi_secrets();
+    }
+#endif
+    bool in_flash = has_password(flash_nets);
+
+    WifiTake take = wifiSecretsTake(secrets(), nets, flash_nets);
+    _wifi_keep_unknown = take == WifiTake::Failed;
+    _wifi_unsaved = in_file && take == WifiTake::Failed;
+    _wifi_clean_flash = in_file || in_flash;
+    _wifi_keep_flash = !flash_read || (in_flash && take == WifiTake::Failed);
+
+#ifdef ESP_PLATFORM
+    if (from_sd && !_wifi_keep_flash)
+        _copy_sd_to_flash(ss.str(), flash_config);
+#endif
+
+    if (take == WifiTake::Moved || was_encrypted)
+    {
+        _dirty = true;
+        save();
+    }
+}
+
+#ifdef ESP_PLATFORM
+void fnConfig::_copy_sd_to_flash(const std::string &sd_config, const std::string &flash_config)
+{
+    // Only if flash is enabled
+    if (get_general_fnconfig_spifs() && sd_config != flash_config)
+    {
+        Debug_println("Copying SD config file to FLASH");
+        if (0 == fnSystem.copy_file(&fnSDFAT, CONFIG_FILENAME, &fsFlash, CONFIG_FILENAME))
         {
-            Debug_println("Config file dosn't exist on FLASH");
-            Debug_println("Copying SD config file to FLASH");
-            if (0 == fnSystem.copy_file(&fnSDFAT, CONFIG_FILENAME, &fsFlash, CONFIG_FILENAME))
-            {
-                    Debug_println("Failed to copy config from SD");
-            } 
+            Debug_println("Failed to copy config from SD");
         }
     }
-#endif // ESP_PLATFORM
 }
+#endif // ESP_PLATFORM

@@ -31,9 +31,33 @@ static void touch(const std::string &path)
     fclose(f);
 }
 
+extern std::string flashRoot;   // engine_sources.cpp
+
+// Parents before children, so that tearDown() can remove them backwards.
+static const char *SECRET_PATHS[] = {
+    "/.sys", "/.sys/secrets", "/.sys/secrets/ai.json",
+    "/secrets", "/secrets/ai.json",
+};
+
+static void makeSecrets()
+{
+    mkdir(SCRATCH.c_str(), 0755);
+    for (const char *p : SECRET_PATHS)
+    {
+        std::string path = SCRATCH + p;
+        if (path.find(".json") == std::string::npos)
+            TEST_ASSERT_EQUAL_INT_MESSAGE(0, mkdir(path.c_str(), 0755), p);
+        else
+            touch(path);
+    }
+}
+
 void setUp() {}
 void tearDown()
 {
+    flashRoot.clear();
+    for (int i = sizeof(SECRET_PATHS) / sizeof(*SECRET_PATHS) - 1; i >= 0; i--)
+        remove((SCRATCH + SECRET_PATHS[i]).c_str());
     for (const char *key : PRIVATE_KEY_FILES)
         remove(scratchFile(key).c_str());
     remove((SCRATCH + "/config.json").c_str());
@@ -327,6 +351,10 @@ static void test_private_key_paths()
         "/.sys/airplay.json/me/seed", "/.sys/airplay.json.tmp/me",
         "/x?/../.sys/adbkey", "/a#/../.sys/airplay.json", "/x?y/../.sys//airplay.json.tmp",
         "/.sys/*", "/.sys/air*", "/.sys/AIR*", "/.sys/*key",
+        "/.sys/secrets", "/.sys/secrets/", "/.sys/secrets/ai.json", "/.sys/secrets/ssh/id_rsa",
+        "/.sys/secrets/anything.new", "/.sys/secrets/*", "/.sys/x/../secrets/ai.json",
+        "//.sys//secrets//wifi.json", "\\.sys\\secrets\\wifi.json", "/.sys/:secrets/ai.json",
+        "/.sys/secrets/:ai.json", "/.sys/secrets?x", "/.sys/secrets/ai.json#y", "/sd/../.sys/secrets/ai.json",
     };
     for (const char *p : refused)
         TEST_ASSERT_TRUE_MESSAGE(isPrivateKeyPath(p), p);
@@ -337,6 +365,8 @@ static void test_private_key_paths()
         "/.sys/airplay", "/.sys/airplay.json.old", "/.sys/sub/airplay.json", "/x.sys/adbkey",
         "/.sys/airplay.json/..", "/.sys/../airplay.json", "/.SYS/airplay.json", "/.sys/Airplay.json",
         "/sd/*", "/games/a*",
+        "/.sys/secretsx", "/.sys/secret", "/sd/.sys/secrets/ai.json", "/secrets/ai.json",
+        "/.sys/ssh/known_hosts", "/.sys/secrets/../config.json",
     };
     for (const char *p : allowed)
         TEST_ASSERT_FALSE_MESSAGE(isPrivateKeyPath(p), p);
@@ -381,6 +411,32 @@ static void test_folder_move_without_a_key_is_allowed()
     const char *elsewhere[] = {"/games", "/sd/.sys", "/.sys/x", "/.syst", "/.sy", "/"};
     for (const char *to : elsewhere)
         TEST_ASSERT_FALSE_MESSAGE(folderMovePlantsPrivateKey(SCRATCH, to), to);
+}
+
+static void test_folder_holds_secrets()
+{
+    makeSecrets();
+    flashRoot = SCRATCH;   // the secrets folder, and none of the older key files
+    TEST_ASSERT_TRUE(folderHoldsPrivateKey("/.sys"));
+    TEST_ASSERT_TRUE(folderHoldsPrivateKey("/"));
+    TEST_ASSERT_FALSE(folderHoldsPrivateKey("/sd"));
+}
+
+static void test_folder_move_plants_secrets()
+{
+    makeSecrets();
+    // SCRATCH holds secrets/ai.json and .sys/secrets/ai.json
+    TEST_ASSERT_TRUE(folderMovePlantsPrivateKey(SCRATCH, "/.sys"));
+    TEST_ASSERT_TRUE(folderMovePlantsPrivateKey(SCRATCH, "/"));
+    TEST_ASSERT_FALSE(folderMovePlantsPrivateKey(SCRATCH, "/games"));
+    TEST_ASSERT_FALSE(folderMovePlantsPrivateKey(SCRATCH + "/secrets", "/.sys"));
+}
+
+static void test_fopen_refuses_secrets()
+{
+    errno = 0;
+    TEST_ASSERT_NULL(fopenUnlessPrivate("/.sys/secrets/ai.json", "r"));
+    TEST_ASSERT_EQUAL_INT(EACCES, errno);
 }
 
 static void test_private_key_open_is_refused()
@@ -487,6 +543,9 @@ int main(int, char **)
     RUN_TEST(test_folder_move_that_plants_a_key_is_refused);
     RUN_TEST(test_folder_move_without_a_key_is_allowed);
     RUN_TEST(test_private_key_open_is_refused);
+    RUN_TEST(test_folder_holds_secrets);
+    RUN_TEST(test_folder_move_plants_secrets);
+    RUN_TEST(test_fopen_refuses_secrets);
     RUN_TEST(test_paths_overlap);
     RUN_TEST(test_ended_input_hides_leftover_body);
     return UNITY_END();
