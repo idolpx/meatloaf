@@ -253,7 +253,7 @@ build_flags =
     -D DISABLE_RETROPIXELS     ;  75,494 - removes the retropixels: encoder
     ;                             (image conversion to C64 formats).
     -D DISABLE_ISCSI           ;  52,633 - libiscsi. Removes iscsi://.
-    ;-D DISABLE_AFP             ;  48,810 - afpfs-ng. Removes afp://.
+    ;-D DISABLE_AFP             ;  48,810 - afpfs-ng. Removes afp://, also on the N: device.
     ;-D DISABLE_ARCHIVE_7Z      ;  15,779 - libarchive's .7z reader.
     -D DISABLE_ARCHIVE_XAR      ;  12,071 - libarchive's .xar reader. A xar is
     ;                             an Apple installer container; nothing a
@@ -359,7 +359,7 @@ build_flags =
     -I components/libnfs/include
     ; test_nfs_session, test_smb_remove: fnFS.h, which nfs.h and smb.h include by name
     -I lib/FileSystem
-    ; test_afp: lib/afp, which afp.h includes by name
+    ; test_afp and test_n_afp: lib/afp, which afp.h and AFP.h include by name
     -I lib/afp
     ; test_qrcode: qrmanager.h, which codec/qr.h includes by name
     -I lib/qrcode

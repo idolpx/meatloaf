@@ -211,8 +211,10 @@ public:
         return new AFPMFile(path, _client);
     }
 
+    AFPClient& client() { return _client; }
+
 private:
-    // The library starts once per program, so every AFP file shares this one.
+    // The library starts once per program, so every AFP file and the N: device share this one.
     AFPClient _client;
 };
 
