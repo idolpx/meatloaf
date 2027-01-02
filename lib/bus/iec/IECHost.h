@@ -303,6 +303,14 @@ public:
     // answer: while ATN is held, the ATN line must read LOW.
     IECLineLevels atnTest(uint32_t holdMs = 500);
 
+    // The last transaction did not start: a transfer with the computer kept the bus.
+    bool refused() const { return m_refused; }
+
+    // Load the standard, JiffyDOS and host code into the shared region in turn,
+    // count times in all, and compare each copy with the one in flash. bad counts
+    // the copies that differ. Returns false when the bus stayed busy.
+    bool regionTest(uint32_t count, uint32_t &bad);
+
     // Why the last host-mode operation failed, and the line levels (bit 0 =
     // ATN low, bit 1 = CLK low, bit 2 = DATA low) read at that moment.
     // Both come from IECBusHandler, which records them where the byte
@@ -327,9 +335,12 @@ public:
 
 private:
     // -------------------------------------------------------------------------
-    // Host mode entry / exit (manages ATN interrupt and m_hostMode flag)
+    // Host mode entry / exit: keeps the bus task and the ATN interrupt off the
+    // bus and has the host's timed code in the shared region meanwhile.
+    // false: a transfer kept the bus for 2 s (lastError() says so), nothing was
+    // changed and exitHostMode() must not be called.
     // -------------------------------------------------------------------------
-    void enterHostMode();
+    [[nodiscard]] bool enterHostMode();
     void exitHostMode();
     bool waitForTransferEnd();  // false: another master still uses the bus
     bool waitForFreeBus();      // false: it is not free, lastError() says why
@@ -379,6 +390,7 @@ private:
     // switch is on. One gate for every read path.
     static bool wantJiffy(bool asked) { return asked && s_jiffyEnabled; }
     bool                             m_wasATNEnabled;  // saved interrupt state
+    bool    m_refused = false;
     uint32_t                         m_deadlineMs;     // per-transaction limit
     uint32_t                         m_startedUs;      // when host mode was entered
     bool                             m_busHeld = false; // the last idle wait expired with a line low

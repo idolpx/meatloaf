@@ -13,6 +13,10 @@
 #include "../../../lib/bus/iec/IECSrqTx.cpp"
 #include "../../../lib/bus/iec/fastload.cpp"
 
+// On the host all timed code is resident, so there is nothing to copy.
+void IECRegion::begin() { load(IECImage::Standard); }
+void IECRegion::load(IECImage image) { m_current = image; }
+
 // The fast loaders, which no test here starts
 bool IECBusHandler::receiveEpyxHeader() { return false; }
 bool IECBusHandler::transmitEpyxBlock() { return false; }

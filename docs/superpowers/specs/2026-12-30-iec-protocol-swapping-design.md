@@ -1,6 +1,8 @@
 # Swappable IEC protocols and CBM Fast Serial
 
-Status: draft for approval. Nothing is built yet.
+Status: merged on 2026-12-30, then extended to the ESP32-S3 on the same day at the owner's request.
+Nothing is built in the firmware yet. A throwaway build has shown that the overlay links and loads on
+both chips (see "What a trial build showed").
 
 Items marked **[decided]** were decided by the project owner. Items marked **[proposed]** are
 calls made while writing this design and can be corrected on review.
@@ -27,6 +29,8 @@ part of `IECBusHandler.cpp`.
    commands. **[decided]**
 7. `iec dump`, `iec write` and `iec copy` use burst commands when the physical drive supports them.
    **[decided]**
+8. It works on the ESP32-S3 as well as on the original ESP32. **[decided]** This is read as both the
+   swapping and the protocol files. On the S3 the IRAM that swapping frees becomes ordinary heap.
 
 **Secondary goal, if possible [decided]:** load protocols from files on SD or flash, so that a
 protocol can be added without a firmware build. The other goals do not wait for it, but the region
@@ -54,11 +58,12 @@ These would make the work a failure even if it runs:
   Serial. A second Meatloaf board is available, for the device side.
 - **IRAM writes on the original ESP32** must be aligned 32-bit words. The code's literals must be
   copied with it, and the instruction stream synchronised after the copy.
-- **ESP32-S3 and C3 boards** lock executable memory (`MEMPROT_FEATURE` and its lock are on in all 20
-  of their sdkconfigs), so code cannot be copied there.
+- **ESP32-S3 and C3 boards** protect executable memory from writes and lock that setting at start-up
+  (`MEMPROT_FEATURE` and its lock are on in all 20 of their sdkconfigs). On the S3 the protection is
+  set in areas, and the first 16 KB of IRAM is an area of its own. See "Memory protection on the S3".
 - **The image builder places code by its run address.** In esptool 4.8.1 (`bin_image.py`) several
   sections with the same run address cannot go into the app image as they are, so the build needs an
-  extra step.
+  extra step after the link. See "The build".
 - **Flash is off limits in timed code.** Tables are `DRAM_ATTR`. C++ virtual tables are in flash, so
   a virtual call must not happen in a timed path.
 - **`noInterrupts()` does not stop every stall.** See the fast-loader notes in `AGENTS.md`.
@@ -126,18 +131,49 @@ of the overlay.
 ### The region
 
 - Its size is the largest image, worked out by the build.
-- It starts at the same address in every build for the original ESP32, so that a protocol file built
-  once can run on any of them. A minimum size is published with it, and the build fails below that
-  size. **[proposed]** The proof step has to show that this is possible, and what it costs in IRAM.
+- It comes right after the interrupt vectors, so it starts at the same address in every build for one
+  chip (0x40080410 on the original ESP32 and 0x40374410 on the S3 in the trial build). A protocol file
+  built for a chip can then run on any board with that chip. A minimum size is published with it, and
+  the build fails below that size. **[proposed]**
 - A small block of data RAM is reserved with it in the same way, for the data of protocol files,
   because IRAM takes only aligned 32-bit accesses. It exists only in builds that can load protocol
   files. **[proposed]**
 - Each image is stored in flash and copied as aligned 32-bit words.
 - The build fails if an image does not fit the region, if an image calls or reads another image, or
   if resident code calls into the region other than through the interface below.
-- On the ESP32-S3 and C3, and on the S2 and P4 boards, all the images are linked permanently in IRAM
-  and the copy does nothing. They use the same interface. **[proposed]** Which of the two a build uses follows from the chip's
-  linker setup, not from board macros in protocol code.
+- The original ESP32 and the ESP32-S3 swap. On C3, S2 and P4 boards all the images are linked
+  permanently in IRAM and the copy does nothing. They use the same interface. **[proposed]** The
+  linker setup decides: without the overlay script the images fall into ordinary IRAM and the symbol
+  that marks the region does not exist. Protocol code needs no board macros.
+
+### The build
+
+All of this is **[proposed]**. It is what the trial build used.
+
+- Each timed function carries a section name that says which image it belongs to. The name is one that
+  ESP-IDF's own linker script already places in IRAM.
+- A small linker script puts those sections in an overlay right after the vectors. The linker rejects
+  a reference from one image to another, a reference from resident IRAM code into an image, and an
+  image that is larger than its slot in flash.
+- A script after the link copies each image's bytes into a table in flash, then marks the image
+  sections as empty, so the image builder skips them.
+- Flash code may refer to an image, because that is how the dispatcher calls it. The linker cannot
+  tell a correct call from flash from a wrong one, so all such calls stay in `task()` and in
+  `IECHost`, and a test lists them.
+
+### Memory protection on the S3
+
+All of this is **[proposed]**. Protection stays on, and it is still locked before any network service
+starts:
+
+- The S3 boards build with ESP-IDF's early lock turned off.
+- Early in start-up, before the bus starts, Meatloaf makes the first 16 KB of IRAM writable, and then
+  sets the same locks that ESP-IDF would have set.
+- The rest of IRAM stays read and execute only, and data RAM still cannot be executed.
+
+This weakens the protection a little. The 16 KB hold the interrupt vectors, the region and the first
+part of the resident code, so a stray write there is no longer caught. The original ESP32 has never
+had this protection. Turning protection off completely was rejected.
 
 ### The protocol interface
 
@@ -185,7 +221,8 @@ image is already loaded. **[decided]**
    `task()` reads on entry, so a pass already under way is not waited for. With a shared region that
    would overwrite running code. The bus task must therefore confirm that it has left the region
    before the host image is copied, and stay out until standard serial is loaded again. **[proposed]**
-   This handover is part of the proof step, since it shapes the switch operation.
+   This handover is part of the proof step, since it shapes the switch operation. If the bus task does
+   not leave within 2 seconds, the host command fails with a message and nothing is copied.
 6. The ATN interrupt may fire during a copy. It uses resident code only, so it is safe, but nothing
    may enter the region until the copy is complete.
 
@@ -193,21 +230,45 @@ A copy cannot fail at run time: the build has already checked that every image f
 
 ### First step: a proof
 
-Before any other protocol moves, build the region with standard and JiffyDOS only, on an original
-ESP32, and measure the copy time.
+Before any other protocol moves, build the region with standard, JiffyDOS and the host-mode routines
+only, on an original ESP32 and on an S3, and measure the copy time on both. The host routines are
+needed for the handover above.
 
 Answering ATN within 1 ms is not affected, because that code is resident. What the copy delays is the
 first data byte, while Meatloaf holds CLK (as talker) or DATA (as listener) and the computer waits.
 `handleATNSequence()` holds CLK for 80 us there today.
 
 **Pass mark [proposed]:** over 10,000 switches with Wi-Fi traffic running, the slowest copy takes at
-most 500 us, no transfer fails, and a standard and a JiffyDOS load each take at most 1% longer.
+most 500 us, no transfer fails, and a standard and a JiffyDOS load each take at most 1% longer. Each
+chip is judged on its own.
 
-**Fallback [decided]:** if it misses the mark, standard and JiffyDOS stay
-resident together and only the other protocols swap.
+**Fallback [decided]:** if it misses the mark, standard and JiffyDOS stay resident together and only
+the other protocols swap. If writing to the region does not work on a real S3, the S3 boards keep
+all the images resident, as the C3 does, and that is reported.
 
 If the overlay itself cannot be built reliably with PlatformIO's ESP-IDF builder, stop and report,
 rather than switch to approach B.
+
+### What a trial build showed
+
+A throwaway copy of the full firmware was built with the three images on 2026-12-30. Nothing from it
+is in the repository.
+
+| | lolin-d32-pro | esp32-s3-devkitc-1 |
+|---|---|---|
+| standard / JiffyDOS / host image | 968 / 2,640 / 3,848 bytes | 912 / 2,596 / 3,704 bytes |
+| Links with PlatformIO, app image valid | yes | yes |
+| Emulator: every image loads and matches, firmware starts | yes | yes |
+
+On the S3, opening the first 16 KB for writing and then setting the locks both succeeded, and every
+image still loaded afterwards. A build with an image over its limit failed, naming the image. A build
+without the overlay script linked, with the timed functions in ordinary IRAM.
+
+On lolin-d32-pro IRAM use fell from 127,759 to 124,276 bytes with only these three. The protocol
+functions take about 36 KB of IRAM today, so roughly 30 KB is expected when all of them have moved.
+
+The emulator has no IEC bus and its timing means nothing. It probably does not enforce the S3's memory
+protection either. Copy time, bus behaviour and writing to the region on an S3 need real boards.
 
 ### Fast Serial: bytes
 
@@ -342,11 +403,11 @@ them, and the capture shows what they do.
 
 ### Fast Serial: host test
 
-**[proposed]** `iec fast <id> <file>` reads a file from a drive with fast
-bytes, then with burst load, and compares both with a standard read. `iec fast <id>` reads one track
-with the burst sector read and compares it with `U1`. `iec fast <id> write` does the same for a burst
-write, on a scratch disk and only after asking. They are test commands, and they come before the disk
-commands below use any of it.
+**[proposed]** `iec fast <id> <file>` reads a file from a drive with fast bytes, then with burst
+load, and compares both with a standard read. `iec fast <id>` reads one track with the burst sector
+read and compares it with `U1`. `iec fast <id> write` does the same for a burst write, on a scratch
+disk and only after asking. They are test commands, and they come before the disk commands below use
+any of it.
 
 - Against the 1571 and 1581 it proves the host side and settles the burst handshake.
 - Against a second Meatloaf board, which is available, it then exercises the device side with live
@@ -393,8 +454,9 @@ A CMD drive has not been available for testing, so burst stays off for those unt
 
 A secondary goal. All of this section is **[proposed]**.
 
-**It is possible on the original ESP32, with limits.** The swap region already is executable memory
-that code is copied into, so a protocol file is one more image that comes from a file.
+**It is possible on the original ESP32 and the S3, with limits.** The swap region already is
+executable memory that code is copied into, so a protocol file is one more image that comes from a
+file.
 
 - **A protocol file** holds a header (a magic number, the interface version, the chip, sizes and a
   checksum), the code, its data, and the detection rows (upload CRCs and `M-E` addresses) that choose
@@ -402,6 +464,8 @@ that code is copied into, so a protocol file is one more image that comes from a
 - **Loading.** Files in `/.sys/protocols/` on flash and `/sd/.sys/protocols/` are read into PSRAM at
   boot and on `iec protocol load`. Reading a file at detection would be too slow. On detection the
   image is copied from PSRAM into the region like any other. Boards without PSRAM do not load files.
+- **One file per chip.** The two chips have different addresses and instructions, so a protocol is
+  built once for each, and the header's chip field makes the wrong one be refused.
 - **Its data** goes in the reserved data block. The file is linked for the two fixed addresses, and its
   header says how much of each it needs. A file that needs more is refused.
 - **All its code must fit in the region.** Built-in loaders keep their untimed session code in flash. A
@@ -413,9 +477,7 @@ that code is copied into, so a protocol file is one more image that comes from a
 - **Precedence.** A built-in protocol wins over a file that claims the same detection row, unless the
   file's name is given in the settings.
 
-**ESP32-S3 and C3 boards cannot do this as they are built today**, because their executable memory is
-locked. It would mean turning off memory protection on those boards and reserving a region there too.
-That is a separate decision, left out of this work.
+**C3, S2 and P4 boards cannot do this**, because they have no region.
 
 **Safety.** A protocol file is native code with full control of the board, and Meatloaf's web server
 takes uploads without a password. So:
@@ -432,14 +494,14 @@ takes uploads without a password. So:
   file is not loaded again until it is enabled by hand.
 
 **Proof first.** One small loader that is already built in, such as Nippon, is built as a file and
-must behave the same. If the region cannot have a fixed address, or the file does not fit, this goal
-is reported as not possible and dropped, and nothing else changes.
+must behave the same, on both chips. If the region cannot have a fixed address, or the file does not
+fit, this goal is reported as not possible and dropped, and nothing else changes.
 
 ## Order of work
 
 Each step leaves the firmware working and can be merged on its own.
 
-1. The proof: region, build step, standard and JiffyDOS.
+1. The proof: region, build step, standard, JiffyDOS and the host-mode image, on both chips.
 2. The interface, the per-protocol headers, and standard serial in its own file.
 3. The remaining protocols moved into images, a group at a time.
 4. The host test for Fast Serial, against the 1571 and 1581.
@@ -462,7 +524,7 @@ Each step leaves the firmware working and can be merged on its own.
   kind of session end, the burst block format, including empty, one-block and exact-multiple files,
   parsing of every burst command, and the header checks of protocol files (wrong version, chip, size
   and checksum).
-- **On a board:** standard and JiffyDOS loads and saves, switching between the two, RESET during a
+- **On a board of each chip:** standard and JiffyDOS loads and saves, switching between the two, RESET during a
   loader session, and `iec dump` and `iec write` compared by checksum with earlier results. Loaders
   that were verified on hardware before are run again after they move. Loaders that never were stay
   marked as unverified.
@@ -479,7 +541,6 @@ Each step leaves the firmware working and can be merged on its own.
 
 ## Left to the builder
 
-- How the linker script is changed under PlatformIO, and how the images reach flash.
 - The interface's exact names and signatures, and how protocol code reaches the pins.
 - The exact point in each path where the switch is made, within the rules above.
 - Which files move together in step 3.
@@ -487,8 +548,8 @@ Each step leaves the firmware working and can be merged on its own.
 ## Documents to update
 
 `AGENTS.md` (IRAM notes), `docs/loaders/README.md`, `docs/loaders/cbm-fast-serial.md`,
-`docs/iec-host.md` (the test command and the burst mover), and the README's claim that Fast Serial works today, which is
-wrong until step 7. A new page describes how to build a protocol file.
+`docs/iec-host.md` (the test command and the burst mover), and the README's claim that Fast Serial
+works today, which is wrong until step 7. A new page describes how to build a protocol file.
 
 ## Sources
 

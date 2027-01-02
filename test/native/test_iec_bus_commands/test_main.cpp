@@ -42,6 +42,8 @@ IECDevice::IECDevice(uint8_t devnr) : m_isActive(true), m_devnr(devnr) {}
 uint8_t IECDevice::write(uint8_t *, uint8_t, bool) { return 0; }
 uint8_t IECDevice::read(uint8_t *, uint8_t) { return 0; }
 
+bool IECRegion::swaps() { return false; }
+
 IECBusHandler::IECBusHandler(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t) {}
 IECDevice *IECBusHandler::findDevice(uint8_t devnr, bool)
 {

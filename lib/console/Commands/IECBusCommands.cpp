@@ -234,7 +234,10 @@ int iecState(IECBusHandler &bus, IecPrint print, int argc, char **argv)
 {
     // "iec state reset" zeroes the counters before it prints them
     if (argc > 2 && strcmp(argv[2], "reset") == 0)
+    {
         bus.debugReset();
+        bus.region().resetStats();
+    }
 
     char buf[256];
     bus.debugState(buf, sizeof(buf));
@@ -249,6 +252,16 @@ int iecState(IECBusHandler &bus, IecPrint print, int argc, char **argv)
           (unsigned long)js.rxAnchorMiss, (unsigned long)js.txNoAck,
           (unsigned long)js.rxLate, (unsigned long)js.txLate,
           (unsigned long)js.stdTxLate);
+    if (IECRegion::swaps())
+    {
+        static const char *const names[] = { "none", "standard", "jiffydos", "host" };
+        const auto &rs = bus.region().stats();
+        print("region[%s, %lu loads, last %lu us, worst %lu us]\r\n",
+              names[(uint8_t)bus.region().current()], (unsigned long)rs.loads,
+              (unsigned long)rs.lastUs, (unsigned long)rs.worstUs);
+    }
+    else
+        print("region[resident]\r\n");
     return EXIT_SUCCESS;
 }
 

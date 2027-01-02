@@ -15,6 +15,10 @@ CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y
 CONFIG_MBEDTLS_ROM_MD5=n
 CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
 
+# lib/bus/iec/iec_region_s3.cpp opens the first 16 KB of IRAM for the shared IEC
+# code region and then sets this lock itself
+# CONFIG_ESP_SYSTEM_MEMPROT_FEATURE_LOCK is not set
+
 # HAGL display pins — set to -1 so boards without a wired display don't get GPIO conflicts
 # Boards with a display override these in their board-specific sdkconfig
 CONFIG_MIPI_DISPLAY_PIN_MOSI=-1

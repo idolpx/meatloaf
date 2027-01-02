@@ -735,13 +735,21 @@ a failed transfer.
 | `iec jiffy [id] t` | the same read with the receive trace on |
 | `iec jiffy enable\|disable` | the host-wide Jiffy switch |
 | `iec atn [ms]` | hold ATN and read the lines |
-| `iec state [reset]` | host stage, line levels, timeouts |
+| `iec state [reset]` | host stage, line levels, timeouts, the code region |
+| `iec region [count]` | copy the shared code region `count` times (default 10000) and check each copy |
 | `iec send {text\|0xXX}` | send bytes to the computer as SRQ pulses (§8, "Progress over SRQ") |
 | `iec progress [on\|off]` | whether dump/write/copy send their progress over SRQ |
 | `iec reset` | pulse RESET when wired; on this board (input only) free a held bus |
 
 `iec state` prints `stage[...]`, `bytes`, live ATN/CLK/DATA, `last[...]` and the
 hand-over timing. Use it after a failure; it says which wait expired.
+
+The timed code of standard serial, JiffyDOS and host mode shares one region of IRAM
+(`lib/bus/iec/iec_region.h`) and is copied in when it is needed. `iec state` shows
+what is loaded and how long the copies took: `region[...]`. `iec region` fails when
+a copy is wrong or takes more than 500 us. It runs on core 1, where the bus task
+copies, and stops with a message when there is no memory for its task. A host command waits up to 2 s for a
+transfer with the computer to end, then fails with "the bus is busy".
 
 The registered command help also names `exclusive [id]`, but this build's
 parser has no handler for it.

@@ -69,7 +69,7 @@ IECHost::IECHost(IECBusHandler& bus)
 // Host mode entry / exit
 // ---------------------------------------------------------------------------
 
-void IECHost::enterHostMode()
+bool IECHost::enterHostMode()
 {
     // A drive that is still reading or writing a sector holds DATA (and often
     // CLK) low. Its ATN acknowledge still arrives, so the command looks fine,
@@ -90,10 +90,29 @@ void IECHost::enterHostMode()
     }
     m_busHeld = !idle;
 
-    m_startedUs = micros();   // this transaction's deadline starts here
+    // Keep the bus task out and wait until it has left the bus. It is in there for
+    // the whole of a fast loader's session, and the ATN interrupt is its own until
+    // it is out: a command that gives up here must not disturb the transfer.
+    m_bus.m_gate.requestHost();
+    const uint32_t asked = micros();
+    while (!m_bus.m_gate.enterHost())
+    {
+        if ((uint32_t)micros() - asked >= 2000000)
+        {
+            m_bus.m_gate.releaseHost();
+            m_bus.fail("the bus is busy");
+            m_refused = true;
+            return false;
+        }
+        vTaskDelay(1);
+    }
+
+    m_refused = false;
     m_wasATNEnabled = m_bus.isATNInterruptEnabled();
     m_bus.setATNInterruptEnabled(false);
-    m_bus.setHostMode(true);
+    m_startedUs = micros();   // this transaction's deadline starts here
+    m_bus.m_region.load(IECImage::Host);
+    return true;
 }
 
 // The lines at one moment do not tell whether another master is in the middle
@@ -125,8 +144,36 @@ void IECHost::exitHostMode()
     // which loads the bus until the C64 happens to use it again.
     m_bus.writePinCLK(true);
     m_bus.writePinDATA(true);
-    m_bus.setHostMode(false);
+    m_bus.m_region.load(IECImage::Standard);
+    m_bus.m_gate.releaseHost();
     m_bus.setATNInterruptEnabled(m_wasATNEnabled);
+}
+
+// ---------------------------------------------------------------------------
+// regionTest: only in host mode is nobody else using the region
+// ---------------------------------------------------------------------------
+
+bool IECHost::regionTest(uint32_t count, uint32_t &bad)
+{
+    static const IECImage images[] = { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host };
+    IECRegion &region = m_bus.m_region;
+    bad = 0;
+
+    // Host mode starts with the host image and ends with the standard one, so a
+    // round starts with Standard and every load in it copies.
+    while (count > 0)
+    {
+        if (!enterHostMode()) return false;
+        for (uint32_t i = 0; i < 100 && count > 0; i++, count--)
+        {
+            IECImage image = images[i % 3];
+            region.load(image);
+            if (!region.verify(image)) bad++;
+        }
+        exitHostMode();
+        vTaskDelay(1);      // let the bus task and the network run
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -142,8 +189,9 @@ IECLineLevels IECHost::atnTest(uint32_t holdMs)
     IECLineLevels levels;
     levels.idle = false;
     levels.atn = levels.clk = levels.data = false;
+    levels.ackUs = 0xFFFFFFFFu;
 
-    enterHostMode();
+    if (!enterHostMode()) return levels;
     levels.idle = m_bus.readPinATN() && m_bus.readPinCLK();
 
     m_bus.writePinATN(false);
@@ -155,7 +203,6 @@ IECLineLevels IECHost::atnTest(uint32_t holdMs)
     // 1 ms, so anything slower means the acknowledge is late or missing.
     // waitPinDATA() takes a 16-bit timeout, so poll in 1 ms steps.
     uint32_t t0 = micros();
-    levels.ackUs = 0xFFFFFFFFu;
     for (uint32_t waited = 0; waited < holdMs * 1000u; waited += 1000)
         if (m_bus.waitPinDATA(LOW, 1000))
         {
@@ -246,7 +293,7 @@ bool IECHost::talkTurnaround(uint8_t devnr)
 
 bool IECHost::probeDevice(uint8_t devnr)
 {
-    enterHostMode();
+    if (!enterHostMode()) return false;
 
     // Assert ATN; if no device responds within 1 ms the bus is empty
     if (!m_bus.beginATNSequenceHost()) {
@@ -480,6 +527,7 @@ int IECHost::probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool& stopped)
         info.statusCode = 0xFF;
 
         if (!probeDevice(d)) {
+            if (m_refused) { stopped = true; break; }   // not probed, so no entry
             m_devices.insert(std::make_pair(d, info));  // keeps answeredOnce
             continue;
         }
@@ -508,7 +556,7 @@ int IECHost::probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool& stopped)
                 strncpy(entry.error, m_bus.lastError(), sizeof(entry.error) - 1);
                 entry.errorLevels = m_bus.lastLevels();
             }
-            if (stopped) break;
+            if (stopped || m_refused) { stopped = true; break; }
         }
         if (entry.present) found++;
     }
@@ -558,7 +606,7 @@ bool IECHost::sendCommand(uint8_t devnr, const char* cmd, uint8_t len)
 {
     if (len == 0) len = (uint8_t)strlen(cmd);
 
-    enterHostMode();
+    if (!enterHostMode()) return false;
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
@@ -693,7 +741,7 @@ IECDriveType IECHost::detectDrive(uint8_t devnr)
 // the TALK the drive answers a single byte, with both before it the whole line.
 void IECHost::resetStatusChannel(uint8_t devnr)
 {
-    enterHostMode();
+    if (!enterHostMode()) return;
 
     if (m_bus.beginATNSequenceHost())
     {
@@ -742,7 +790,7 @@ uint8_t IECHost::readStatus(uint8_t devnr, char* buf, uint8_t bufSize, bool forc
     if (forceJiffy)
         resetStatusChannel(devnr);
 
-    enterHostMode();
+    if (!enterHostMode()) return 0;
 
     // A drive can still be busy with the command it just got (U1/U2 read or
     // write a sector, about 20 ms) and holds CLK low until it is done. The ATN
@@ -896,7 +944,7 @@ bool IECHost::readJiffyBlock(uint8_t devnr, uint8_t* buffer, uint16_t& numBytes)
 {
     numBytes = 0;
 
-    enterHostMode();
+    if (!enterHostMode()) return false;
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
     // Follow the host-wide switch like every other read.
@@ -974,7 +1022,7 @@ void IECHost::waitListenerIdle(bool jiffy)
 bool IECHost::cmdOpen(uint8_t devnr, uint8_t channel,
                       const char* filename, uint8_t nameLen)
 {
-    enterHostMode();
+    if (!enterHostMode()) return false;
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
@@ -1012,7 +1060,7 @@ bool IECHost::cmdOpen(uint8_t devnr, uint8_t channel,
 
 bool IECHost::cmdClose(uint8_t devnr, uint8_t channel)
 {
-    enterHostMode();
+    if (!enterHostMode()) return false;
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
@@ -1050,7 +1098,7 @@ bool IECHost::writeChannel(uint8_t devnr, uint8_t channel,
     if (len == 0) return true;
 
     m_lastWriteJiffy = false;
-    enterHostMode();
+    if (!enterHostMode()) return false;
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return false; }
 
@@ -1113,7 +1161,7 @@ uint16_t IECHost::readChannel(uint8_t devnr, uint8_t channel, uint8_t* buf,
     if (want == 0 || buf == nullptr) return 0;
     detectJiffy = wantJiffy(detectJiffy);
 
-    enterHostMode();
+    if (!enterHostMode()) return 0;
 
     if (!m_bus.beginATNSequenceHost()) { exitHostMode(); return 0; }
 
@@ -1237,7 +1285,11 @@ uint8_t* IECHost::readFileToPsram(uint8_t devnr, uint8_t channel, uint32_t& leng
         return nullptr;
     }
 
-    enterHostMode();
+    if (!enterHostMode())
+    {
+        heap_caps_free(buffer);
+        return nullptr;
+    }
 
     if (!m_bus.beginATNSequenceHost())
     {

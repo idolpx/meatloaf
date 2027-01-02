@@ -20,6 +20,7 @@
 #define IECBUSHANDLER_H
 
 #include "IECConfig.h"
+#include "iec_region.h"
 #include <stdint.h>
 
 #if defined(MEATLOAF_VICE)
@@ -184,9 +185,8 @@ class IECBusHandler
   bool sendSRQByte(uint8_t data);
   void setATNInterruptEnabled(bool enable);
   bool isATNInterruptEnabled() const { return m_atnInterruptEnabled; }
-  void setHostMode(bool enable) { m_hostMode = enable; }
-  bool isHostMode() const { return m_hostMode; }
   bool isEnabled() const { return m_enabled; }
+  IECRegion &region() { return m_region; }
 
   // Diagnostic for the "iec state" console command: where the TALK send path
   // is (m_dbgStage) and the live line levels, so a stuck transfer can be read
@@ -291,6 +291,8 @@ class IECBusHandler
   bool receiveIECByteATN(uint8_t &data, uint8_t bytenum);
   bool receiveIECByte(bool canWriteOk);
   bool transmitIECByte(uint8_t numData);
+  void busPass();
+  void loadTransferImage(uint8_t protocol);
   void handleFastLoadProtocols();
   void handleATNSequence();
 
@@ -349,7 +351,6 @@ class IECBusHandler
   // Shared ATN glitch filter state (IEC_ATN_FILTER_US).
   uint32_t m_atnLowStart = 0;
   bool m_atnLowActive = false;
-  volatile bool m_hostMode;
   bool m_atnInterruptEnabled;
   volatile uint8_t m_flags;
   uint8_t m_primary, m_secondary;
@@ -811,6 +812,10 @@ class IECBusHandler
   uint8_t *m_buffer;
 #endif
 #endif
+
+  // Last, so that the members above keep their offsets and the timed code its bytes
+  IECRegion m_region;
+  IECRegionGate m_gate;     // who may use m_region: task() or IECHost
 
   static IECBusHandler *s_bushandler;
   static void atnInterruptFcn(INTERRUPT_FCN_ARG);

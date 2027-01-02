@@ -235,6 +235,11 @@ static int iecAtnTest(int argc, char **argv)
 
     IECHost host(IEC);
     IECLineLevels levels = host.atnTest(ms);
+    if (host.refused())
+    {
+        Serial.printf("No test: %s.\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
 
     Serial.printf("Held ATN for %u ms. Lines as read back:\r\n", (unsigned) ms);
     Serial.printf("  ATN  %s\r\n", levels.atn ? "low" : "high");
@@ -255,6 +260,57 @@ static int iecAtnTest(int argc, char **argv)
         Serial.printf("ATN stayed high: this board cannot pull ATN low.\r\n");
 
     return levels.atn ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+// Copy the shared IEC code region over and over (IECHost::regionTest()). A device
+// has to answer ATN within 1 ms, so a copy may take half of that at most.
+static int iecRegionTestBody(int argc, char **argv)
+{
+    const uint32_t markUs = 500;
+    uint32_t count = 10000;
+    if (argc >= 3)
+    {
+        char *end;
+        long value = strtol(argv[2], &end, 10);
+        if (*end != '\0' || value < 1 || value > 1000000)
+        {
+            Serial.printf("Usage: iec region [count 1-1000000]\r\n");
+            return EXIT_FAILURE;
+        }
+        count = static_cast<uint32_t>(value);
+    }
+
+    if (!IECRegion::swaps())
+    {
+        Serial.printf("region: this board keeps all protocols resident\r\n");
+        return EXIT_SUCCESS;
+    }
+
+    IECHost host(IEC);
+    uint32_t bad;
+    IEC.region().resetStats();
+    if (!host.regionTest(count, bad))
+    {
+        Serial.printf("region: stopped, %s\r\n", host.lastError());
+        return EXIT_FAILURE;
+    }
+
+    uint32_t worst = IEC.region().stats().worstUs;
+    bool pass = bad == 0 && worst <= markUs;
+    Serial.printf("region: %lu loads, %lu bad, worst %lu us, mark %lu us: %s\r\n",
+                  (unsigned long)count, (unsigned long)bad, (unsigned long)worst,
+                  (unsigned long)markUs, pass ? "pass" : "FAIL");
+    return pass ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+// The bus task copies on core 1. On core 0 Wi-Fi interrupts a copy for up to
+// 33 ms (fujiloaf-rev0, 2026-12-31), so a time measured there says nothing.
+static int iecRegionTest(int argc, char **argv)
+{
+    int rc;
+    if (iecTryOnHostCore(iecRegionTestBody, argc, argv, 4096, rc)) return rc;
+    Serial.printf("region: not enough memory to run on the bus core, try again later\r\n");
+    return EXIT_FAILURE;
 }
 
 // Test the JiffyDOS host byte receive against one device: read the status line
@@ -802,6 +858,10 @@ static int iec(int argc, char **argv)
     {
         return iecState(IEC, consolePrint, argc, argv);
     }
+    else if (strcmp(argv[1], "region") == 0)
+    {
+        return iecRegionTest(argc, argv);
+    }
     else if (strcmp(argv[1], "progress") == 0)
     {
         if (argc >= 3)
@@ -825,7 +885,7 @@ static int iec(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|send {text|0xXX}|progress [on|off]|reset]\r\n");
+    Serial.printf("Usage: iec [<id>|sleep|wake [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count]|send {text|0xXX}|progress [on|off]|reset]\r\n");
     return EXIT_FAILURE;
 }
 #else
@@ -1366,7 +1426,7 @@ namespace ESP32Console::Commands
     const ConsoleCommand getIECCommand()
     {
         return ConsoleCommand("iec", &iec,
-            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|send {text|0xXX}|progress [on|off]|reset]");
+            "Show/control the IEC bus. Usage: iec [<id>|sleep|wake|exclusive [id]|scan [start] [end]|dir [id]|load [id] {file}|save [id] {file}|dump <id> [p<n>] {file}|write <id> [p<n>] {file}|copy <src> [p<n>] <dst> [p<n>]|jiffy [id]|jiffy enable|jiffy disable|atn [ms]|state [reset]|region [count]|send {text|0xXX}|progress [on|off]|reset]");
     }
     const ConsoleCommand getEnableCommand()
     {
