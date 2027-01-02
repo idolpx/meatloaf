@@ -63,9 +63,13 @@ bool IECBusHandler::sendSRQByte(uint8_t data)
 }
 
 IECHost::IECHost(IECBusHandler &bus) : m_bus(bus) {}
-int IECHost::scanBus(uint8_t, uint8_t, bool *truncated)
+int IECHost::scanBus(uint8_t first, uint8_t last, bool *truncated)
 {
+    // The real one has an entry for every number that it probed.
     m_devices = onBus;
+    if (!scanTruncated && scanResult != SCAN_REFUSED)
+        for (uint8_t devnr = first; devnr <= last; devnr++)
+            m_devices.insert({devnr, IECDeviceInfo{}});
     *truncated = scanTruncated;
     if (scanResult == SCAN_REFUSED) m_bus.fail("the bus is not idle (CLK is held low)");
     return scanResult;
@@ -236,13 +240,68 @@ static void test_scan_does_not_claim_to_save()
     TEST_ASSERT_NULL(strstr(out.c_str(), "saved"));
 }
 
-static void test_scan_cut_short_fails()
+static void test_scan_cut_short_keeps_what_it_did_not_probe()
 {
     scanTruncated = true;
-    TEST_ASSERT_EQUAL(EXIT_FAILURE, scan("8", "8"));
-    TEST_ASSERT_EQUAL_STRING("Scanning IEC devices in range 8-8 ...\r\n"
-                             "{forget 8}{save}"
+    scanResult = 1;
+    onBus[8] = {};
+    onBus[9] = device(IEC_KIND_PRINTER, "");
+    TEST_ASSERT_EQUAL(EXIT_FAILURE, scan("8", "11"));
+    TEST_ASSERT_EQUAL_STRING("Scanning IEC devices in range 8-11 ...\r\n"
+                             "{forget 8}{forget 9}"
+                             "Discovered 1 physical IEC device(s):\r\n"
+                             " #9 :  printer  \r\n"
+                             "{physical 9 printer }"
+                             "{save}"
                              "Scan stopped early: the bus became busy. Results are partial.\r\n", out.c_str());
+}
+
+// A drive that hangs, or the computer that began to use the bus: nobody knows.
+static IECDeviceInfo answeredOnce()
+{
+    IECDeviceInfo info = {};
+    info.answeredOnce = true;
+    strcpy(info.error, "no status");
+    info.errorLevels = 4;
+    return info;
+}
+
+static void test_answered_once_changes_nothing()
+{
+    IECDevice virt(8);
+    virtualDevice = &virt;
+    scanResult = 1;
+    onBus[8] = answeredOnce();
+    onBus[9] = device(IEC_KIND_PRINTER, "");
+
+    TEST_ASSERT_EQUAL(EXIT_SUCCESS, scan("8", "9"));
+    TEST_ASSERT_EQUAL_STRING("Scanning IEC devices in range 8-9 ...\r\n"
+                             "{forget 9}"
+                             "Discovered 1 physical IEC device(s):\r\n"
+                             " #9 :  printer  \r\n"
+                             "{physical 9 printer }"
+                             " #8 : answered once, then not again\r\n"
+                             "          no status. Lines at the failure: ATN[1] CLK[1] DATA[0]\r\n"
+                             "{save}", out.c_str());
+    TEST_ASSERT_TRUE(virt.isActive());
+}
+
+static void test_answered_once_and_nothing_else()
+{
+    onBus[8] = answeredOnce();
+    TEST_ASSERT_EQUAL(EXIT_SUCCESS, scan("8", "9"));
+    TEST_ASSERT_NOT_NULL(strstr(out.c_str(), "{forget 9}No physical IEC devices discovered.\r\n"
+                                             " #8 : answered once, then not again\r\n"));
+    TEST_ASSERT_NULL(strstr(out.c_str(), "{forget 8}"));
+}
+
+static void test_refused_scan_shows_what_answered_once()
+{
+    scanResult = IECHost::SCAN_REFUSED;
+    onBus[8] = answeredOnce();
+    TEST_ASSERT_EQUAL(EXIT_FAILURE, scan("8", "9"));
+    TEST_ASSERT_NOT_NULL(strstr(out.c_str(), "DATA[1]\r\n #8 : answered once, then not again\r\n"));
+    TEST_ASSERT_NULL(strstr(out.c_str(), "{"));
 }
 
 static void test_state_prints_three_lines()
@@ -285,7 +344,10 @@ int main()
     RUN_TEST(test_scan_that_found_nothing_forgets_what_is_stored);
     RUN_TEST(test_scan_records_devices_and_disables_the_virtual_one);
     RUN_TEST(test_scan_does_not_claim_to_save);
-    RUN_TEST(test_scan_cut_short_fails);
+    RUN_TEST(test_scan_cut_short_keeps_what_it_did_not_probe);
+    RUN_TEST(test_answered_once_changes_nothing);
+    RUN_TEST(test_answered_once_and_nothing_else);
+    RUN_TEST(test_refused_scan_shows_what_answered_once);
     RUN_TEST(test_state_prints_three_lines);
     RUN_TEST(test_state_reset_zeroes_first);
     RUN_TEST(test_send_joins_its_arguments);

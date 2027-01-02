@@ -86,6 +86,28 @@ bool iecParseScanRange(int argc, char **argv, uint8_t &first, uint8_t &last, con
     return true;
 }
 
+static void printFailure(IecPrint print, const IECDeviceInfo &device)
+{
+    print("          %s. Lines at the failure: ATN%s CLK%s DATA%s\r\n",
+          device.error,
+          (device.errorLevels & 1) ? "[0]" : "[1]",
+          (device.errorLevels & 2) ? "[0]" : "[1]",
+          (device.errorLevels & 4) ? "[0]" : "[1]");
+}
+
+// A drive that hangs, or a computer that began to use the bus. Nobody knows, so
+// it is only shown: what is stored for the ID stays, and so does a virtual device.
+static void printAnsweredOnce(IecPrint print, const IECHost &host)
+{
+    for (const auto &entry : host.getDevices())
+    {
+        if (!entry.second.answeredOnce)
+            continue;
+        print(" #%-2d: answered once, then not again\r\n", entry.first);
+        printFailure(print, entry.second);
+    }
+}
+
 int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, char **argv)
 {
     uint8_t first, last;
@@ -110,6 +132,7 @@ int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, c
               (host.lastLevels() & 1) ? "[0]" : "[1]",
               (host.lastLevels() & 2) ? "[0]" : "[1]",
               (host.lastLevels() & 4) ? "[0]" : "[1]");
+        printAnsweredOnce(print, host);
         return EXIT_FAILURE;
     }
 
@@ -120,12 +143,18 @@ int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, c
     }
 
     // Forget what an earlier scan found in this range; record what this one finds.
+    // An ID that a scan cut short did not reach has no entry, and keeps its record.
     for (uint8_t devnr = first; devnr <= last && devnr <= 30; devnr++)
-        store.forgetPhysical(devnr);
+    {
+        auto it = host.getDevices().find(devnr);
+        if (it != host.getDevices().end() && !it->second.answeredOnce)
+            store.forgetPhysical(devnr);
+    }
 
     if (found == 0 && !truncated)
     {
         print("No physical IEC devices discovered.\r\n");
+        printAnsweredOnce(print, host);
         print("Last host error: %s. Lines then: ATN%s CLK%s DATA%s\r\n",
               host.lastError(),
               (host.lastLevels() & 1) ? "[0]" : "[1]",
@@ -137,8 +166,8 @@ int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, c
         return EXIT_SUCCESS;
     }
 
-    // scanBus() pre-populates an entry for every ID in the scanned range, whether
-    // or not anything responded, so only entries with present==true are real.
+    // scanBus() leaves an entry for every ID that it probed, whether or not
+    // anything responded, so only entries with present==true are real.
     if (found > 0)
         print("Discovered %d physical IEC device(s):\r\n", found);
 
@@ -158,11 +187,7 @@ int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, c
         if (device.error[0] != '\0' && device.byTalk)
             print("          found by the talker turn-around; it did not keep DATA low after LISTEN\r\n");
         if (device.error[0] != '\0')
-            print("          %s. Lines at the failure: ATN%s CLK%s DATA%s\r\n",
-                  device.error,
-                  (device.errorLevels & 1) ? "[0]" : "[1]",
-                  (device.errorLevels & 2) ? "[0]" : "[1]",
-                  (device.errorLevels & 4) ? "[0]" : "[1]");
+            printFailure(print, device);
 
         // After the error report above: detection runs its own transactions.
         const char *type = "";
@@ -185,6 +210,8 @@ int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, c
             disabledAny = true;
         }
     }
+
+    printAnsweredOnce(print, host);
 
     // The physical devices found, and any virtual device disabled for them:
     // restoreActiveFromConfig() reads devices.iec.<id>.enabled back on every

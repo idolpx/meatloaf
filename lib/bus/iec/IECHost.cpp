@@ -431,24 +431,34 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
     if (!isBusConnected())
         return -1;
 
+    m_devices.clear();
+
     if (!waitForFreeBus())
         return SCAN_REFUSED;
 
-    int found = probeRange(fromDevnr, toDevnr, truncated);
+    bool stopped = false;
+    int found = probeRange(fromDevnr, toDevnr, stopped);
 
     // A computer that starts to use the bus while a drive is probed can hide
     // that drive, and the caller forgets the devices that are not found. So
     // believe that there is nothing only after a second look. On an empty bus
     // it takes milliseconds.
-    if (found == 0) {
+    if (found == 0 && !stopped) {
+        // A drive that hung in the first look may not answer at all now.
+        for (auto it = m_devices.begin(); it != m_devices.end(); )
+            it = it->second.answeredOnce ? std::next(it) : m_devices.erase(it);
         if (!waitForFreeBus())
             return SCAN_REFUSED;
-        found = probeRange(fromDevnr, toDevnr, truncated);
+        found = probeRange(fromDevnr, toDevnr, stopped);
     }
+    if (found == 0 && stopped)
+        return SCAN_REFUSED;
+
+    if (truncated) *truncated = stopped;
     return found;
 }
 
-int IECHost::probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
+int IECHost::probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool& stopped)
 {
     int found = 0;
     for (uint8_t d = fromDevnr; d <= toDevnr; d++)
@@ -459,37 +469,48 @@ int IECHost::probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
         // bus with nothing on it has no pull-ups and can read low on its own.
         if (found > 0 && !m_bus.readPinATN())
         {
-            if (truncated) *truncated = true;
+            stopped = true;
             break;
         }
 
-        // Pre-populate entry so probeDevice can update protocol field
         IECDeviceInfo info;
         memset(&info, 0, sizeof(info));
         info.present   = false;
         info.protocol  = IEC_HOST_PROT_NONE;
         info.statusCode = 0xFF;
-        m_devices[d] = info;
 
-        if (probeDevice(d)) {
-            IECDeviceInfo& entry = m_devices[d];
-            entry.present = true;
-            entry.byTalk  = m_probeByTalk;
-            // lastError()/lastLevels() describe the LAST transaction on the
-            // bus, which by the end of the scan is another ID's probe. Keep
-            // this device's own failure with its entry.
-            if (!identify(d) && m_bus.hasLastError()) {
+        if (!probeDevice(d)) {
+            m_devices.insert(std::make_pair(d, info));  // keeps answeredOnce
+            continue;
+        }
+
+        m_devices[d] = info;
+        IECDeviceInfo& entry = m_devices[d];
+        entry.present = true;
+        entry.byTalk  = m_probeByTalk;
+        // lastError()/lastLevels() describe the LAST transaction on the
+        // bus, which by the end of the scan is another ID's probe. Keep
+        // this device's own failure with its entry.
+        if (!identify(d) && m_bus.hasLastError()) {
+            strncpy(entry.error, m_bus.lastError(), sizeof(entry.error) - 1);
+            entry.errorLevels = m_bus.lastLevels();
+        }
+        // A computer that starts to use the bus during the probe pulls
+        // DATA low too, and that looks like an answer. A status line
+        // proves that there is a device. Without one, as from a printer,
+        // it must answer a second time, when the bus is free again. If it is
+        // not, more probes would only end the computer's transfer.
+        if (entry.statusCode == 0xFF) {
+            stopped = !waitForFreeBus();
+            entry.present = !stopped && probeDevice(d);
+            entry.answeredOnce = !entry.present;
+            if (entry.answeredOnce && entry.error[0] == '\0') {
                 strncpy(entry.error, m_bus.lastError(), sizeof(entry.error) - 1);
                 entry.errorLevels = m_bus.lastLevels();
             }
-            // A computer that starts to use the bus during the probe pulls
-            // DATA low too, and that looks like an answer. A status line
-            // proves that there is a device. Without one, as from a printer,
-            // it must answer a second time, when the bus is free again.
-            if (entry.statusCode == 0xFF)
-                entry.present = waitForFreeBus() && probeDevice(d);
-            if (entry.present) found++;
+            if (stopped) break;
         }
+        if (entry.present) found++;
     }
     return found;
 }

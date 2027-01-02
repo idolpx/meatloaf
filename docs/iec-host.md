@@ -254,9 +254,17 @@ is known about any ID then, and `iec scan` keeps what earlier scans stored.
 A computer that starts to use the bus while the scan runs pulls DATA low too, and
 that looks like an answer from the ID that is being probed. So a device that
 gives no status line, such as a printer, counts only if it answers a second time
-when the bus is free again. The computer can hide a device too, so a range in
-which nothing was found is probed a second time. Such a scan can still stop early
-(`*truncated`), and it can end the computer's transfer.
+when the bus is free again. If it does not, `answeredOnce` is set: it is a drive
+that hangs, or the computer. `iec scan` shows it as "answered once, then not
+again" with the failure, and changes neither its stored record nor a virtual
+device with that ID. The computer can hide a device too, so a range in which
+nothing was found is probed a second time.
+
+If the bus does not become free again between two probes, the scan stops: with
+`*truncated` when it found something, else with `SCAN_REFUSED`. IDs that it did
+not probe have no entry in `getDevices()` and keep their stored record. A scan
+can still end a transfer that the computer begins while an ID is probed.
+
 `probeDevice(id)` answers "is this ID present"; it sets `protocol = NONE` and does not negotiate.
 `identify(id)` sends `UI` and fills the status. The live protocol choice is the
 per-session `m_atnJiffy`, not `IECDeviceInfo::protocol`, so do not read that

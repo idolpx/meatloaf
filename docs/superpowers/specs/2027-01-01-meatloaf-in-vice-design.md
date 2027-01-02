@@ -160,6 +160,7 @@ if it covers Windows, Linux and macOS on both Intel and ARM.
   2 seconds count as no transfer. The scan is then refused if ATN, CLK or DATA is still low. A C64 that starts to
   use the bus while a scan runs can still end the scan early, and its own transfer can fail. A device without a
   status line counts only if it answers twice, so that the C64 is not taken for a device.
+  One that answered only once is shown, and nothing is changed for its number.
 - **With Meatloaf on, VICE uses the general bus path**, a variant of `conf3`. With it off, the function
   pointers are the ones used today, so there is no cost.
 - **RESET:** resetting the machine gives Meatloaf a RESET pulse. Meatloaf pulling RESET resets VICE's

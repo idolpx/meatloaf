@@ -96,6 +96,7 @@ struct IECDeviceInfo {
     char     status[256];       // last status string from channel 15
     uint8_t  statusCode;        // numeric part of status (e.g. 00, 73, ...)
     bool     byTalk;            // scanBus: found by the talker turn-around
+    bool     answeredOnce;      // scanBus: not present, but it answered once
     char     error[96];         // scanBus: why identifying it failed, else ""
     uint8_t  errorLevels;       // scanBus: lines at that failure (lastLevels() bits)
 };
@@ -125,10 +126,12 @@ public:
     // lastError() says why.
     // A device without a status line counts only if it answers twice, and a
     // range without any device is probed twice: a computer that starts to use
-    // the bus can look like a device, or hide one.
+    // the bus can look like a device, or hide one. One that answered only once
+    // has answeredOnce set: a drive that hangs, or the computer.
+    // getDevices() then has an entry for each ID that was probed, and no other.
     // Defaults to the full disk-drive range (8-15).
-    // *truncated is set when the scan stopped early because another master
-    // started using the bus (a C64 mid-transfer).
+    // *truncated is set when the scan stopped early because the bus did not
+    // become free again (a C64 mid-transfer, or a device that hangs).
     static constexpr int SCAN_REFUSED = -2;
     int scanBus(uint8_t fromDevnr = IEC_DEV_DISK_MIN,
                 uint8_t toDevnr  = IEC_DEV_DISK_MAX,
@@ -332,7 +335,7 @@ private:
     bool waitForFreeBus();      // false: it is not free, lastError() says why
 
     // One pass of scanBus()
-    int probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated);
+    int probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool& stopped);
 
     // True when the current host-mode transaction has run past m_deadlineMs.
     bool deadlineExpired() const;
