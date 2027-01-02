@@ -40,7 +40,9 @@
 #include "IECDevice.h"
 #include "fastload.h"
 
-#if defined(ARDUINO)
+#if defined(MEATLOAF_VICE)
+#include "ml_arduino.h"
+#elif defined(ARDUINO)
 #include <Arduino.h>
 #elif defined(ESP_PLATFORM)
 #include "../../../include/esp-idf-arduino.h"
@@ -185,9 +187,18 @@ IEC_GLOBAL DRAM_ATTR esp_cpu_cycle_count_t timer_start_cycles, timer_cycles_per_
 #define timer_start()        timer_start_cycles = esp_cpu_get_cycle_count()
 #define timer_stop()         while(0)
 #define timer_less_than(us)  ((esp_cpu_get_cycle_count()-timer_start_cycles) < ((uint32_t((us)*2)*timer_cycles_per_us_div2)))
+#if defined(MEATLOAF_VICE)
+// real waits instead of counting loops: VICE runs on until the time is there
+#define spend_cycles(n)      mlSpendNs(((uint64_t) (n) * 1000 + ML_CPU_MHZ - 1) / ML_CPU_MHZ)
+#define timer_wait_until(us) \
+  { const uint32_t to = uint32_t((us)*2) * timer_cycles_per_us_div2; \
+    const uint32_t passed = mlCycleCount()-timer_start_cycles; \
+    if( passed < to ) spend_cycles(to-passed); }
+#else
 #define timer_wait_until(us) \
   { esp_cpu_cycle_count_t to = uint32_t((us)*2) * timer_cycles_per_us_div2; \
     while( (esp_cpu_get_cycle_count()-timer_start_cycles) < to ); }
+#endif
 
 // interval in which we need to feed the interrupt WDT to stop it from re-booting the system
 #if defined(CONFIG_ESP_INT_WDT_TIMEOUT_MS) && CONFIG_ESP_INT_WDT_TIMEOUT_MS < 600
@@ -233,13 +244,29 @@ IEC_GLOBAL unsigned long timer_start_us;
 
 #endif
 
+// Around a wait for the computer that has no timeout and must be left with
+// interrupts off. In VICE they are on meanwhile: all tasks share one thread
+// there, and none would run while the computer is stopped. The end of the wait
+// is still seen in its cycle, and m_inTask keeps the ATN interrupt out.
+#if defined(MEATLOAF_VICE)
+#define beginLongWait() interrupts()
+#define endLongWait()   noInterrupts()
+#else
+#define beginLongWait() while(0)
+#define endLongWait()   while(0)
+#endif
+
 #ifndef JDEBUG
 #define JDEBUGI()
 #define JDEBUG0()
 #define JDEBUG1()
 #endif
 
-#if defined(__SAM3X8E__)
+#if defined(MEATLOAF_VICE)
+// A pin number is the line's bit in clock.h. Open collector: output is low.
+#define pinModeFastExt(pin, reg, bit, dir)    { mlSetPull(pin, (dir)==OUTPUT); }
+#define digitalReadFastExt(pin, reg, bit)     (!(mlReadLines() & (pin)))
+#elif defined(__SAM3X8E__)
 // Arduino Due
 #define pinModeFastExt(pin, reg, bit, dir)    { if( (dir)==OUTPUT ) digitalPinToPort(pin)->PIO_OER |= bit; else digitalPinToPort(pin)->PIO_ODR |= bit; }
 #define digitalReadFastExt(pin, reg, bit)     (*(reg) & (bit))

@@ -25,6 +25,7 @@
 #include "../../device/iec/meatloaf.h"
 #include "../../config-ml/mlConfig.h"
 #include "../console_cancel.h"
+#include "IECBusCommands.h"
 #include "IECDiskCommands.h"
 #include "../dos_encode.h"
 #include "../dos_transfer.h"
@@ -32,6 +33,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -52,18 +55,6 @@ static const char *deviceTypeLabel(uint8_t devnr)
     if (devnr < BUS_DEVICEID_OTHER)   return "network";
     if (devnr < BUS_DEVICEID_SYSTEM)  return "other";
     return "meatloaf";
-}
-
-// What a probe found, in one word. A device at a printer address is never sent
-// a command (it would print it), so that is all that can be said about it.
-static const char *deviceKindLabel(uint8_t kind)
-{
-    switch (kind)
-    {
-    case IEC_KIND_DRIVE:   return "drive";
-    case IEC_KIND_PRINTER: return "printer";
-    default:               return "unknown";
-    }
 }
 
 // Switch a virtual device off at an ID where a physical device answered, and
@@ -198,134 +189,34 @@ static int iecDeviceStatus(const char *arg)
     return EXIT_SUCCESS;
 }
 
-static int iecScan(int argc, char **argv)
+// Where "iec scan" keeps what it finds.
+struct DevicesJsonStore : IecScanStore
 {
-    uint8_t first = BUS_DEVICEID_PRINTER;
-    uint8_t last = BUS_DEVICEID_SYSTEM;
-
-    if (argc >= 3)
+    void forgetPhysical(uint8_t devnr) override { ::forgetPhysical(devnr); }
+    void recordPhysical(uint8_t devnr, const char *kind, const char *type) override
     {
-        int value = atoi(argv[2]);
-        if (value < 0 || value > 30)
-        {
-            Serial.printf("Invalid start device ID. Must be 0-30.\r\n");
-            return EXIT_FAILURE;
-        }
-        first = static_cast<uint8_t>(value);
+        ::recordPhysical(devnr, kind, type);
     }
-
-    if (argc >= 4)
+    void recordVirtualDisabled(uint8_t devnr) override
     {
-        int value = atoi(argv[3]);
-        if (value < 0 || value > 30)
-        {
-            Serial.printf("Invalid end device ID. Must be 0-30.\r\n");
-            return EXIT_FAILURE;
-        }
-        last = static_cast<uint8_t>(value);
+        notify_activity("device" + std::to_string(devnr), "disabled", "conflicting physical device detected");
+        ::recordVirtualDisabled(devnr);
     }
+    const char *virtualTypeLabel(uint8_t devnr) override { return deviceTypeLabel(devnr); }
+    bool save() override { mlConfig.save(); return true; }
+};
 
-    if (first > last)
-    {
-        Serial.printf("Invalid range: start device ID must be <= end device ID.\r\n");
-        return EXIT_FAILURE;
-    }
-
-    Serial.printf("Scanning IEC devices in range %u-%u ...\r\n", first, last);
-
-    IECHost host(IEC);
-    bool truncated = false;
-    int found = host.scanBus(first, last, &truncated);
-
-    if (found < 0)
-    {
-        Serial.printf("IEC bus not connected (RESET line is low) -- aborting scan.\r\n");
-        return EXIT_FAILURE;
-    }
-
-    // Forget what an earlier scan found in this range; record what this one finds.
-    for (uint8_t devnr = first; devnr <= last && devnr <= 30; devnr++)
-        forgetPhysical(devnr);
-
-    if (found == 0 && !truncated)
-    {
-        Serial.printf("No physical IEC devices discovered.\r\n");
-        Serial.printf("Last host error: %s. Lines then: ATN%s CLK%s DATA%s\r\n",
-                      host.lastError(),
-                      (host.lastLevels() & 1) ? "[0]" : "[1]",
-                      (host.lastLevels() & 2) ? "[0]" : "[1]",
-                      (host.lastLevels() & 4) ? "[0]" : "[1]");
-        Serial.printf("ATN ack %lu us. DATA trace 0x%02X (bit 0 = 300 us after ATN, then every 150 us; 1 = DATA low).\r\n",
-                      (unsigned long)host.lastAtnAckUs(), host.lastDataTrace());
-        mlConfig.save();    // drops devices an earlier scan found here
-        return EXIT_SUCCESS;
-    }
-
-    // scanBus() pre-populates an entry for every ID in the scanned range, whether
-    // or not anything responded, so only entries with present==true are real.
-    if (found > 0)
-        Serial.printf("Discovered %d physical IEC device(s):\r\n", found);
-
-    bool disabledAny = false;
-    for (const auto &entry : host.getDevices())
-    {
-        if (!entry.second.present)
-            continue;
-
-        uint8_t devnr = entry.first;
-        const auto &device = entry.second;
-        Serial.printf(" #%-2d:  %-8s %s\r\n", devnr, deviceKindLabel(device.kind), device.status);
-        // The device's own failure, recorded by scanBus(). host.lastError()
-        // would be the last ID probed, usually an empty one. How it was found
-        // only matters next to a failure: many drives (a JiffyDOS 1541, a
-        // 1571) never hold DATA after LISTEN and are found by TALK as normal.
-        if (device.error[0] != '\0' && device.byTalk)
-            Serial.printf("          found by the talker turn-around; it did not keep DATA low after LISTEN\r\n");
-        if (device.error[0] != '\0')
-            Serial.printf("          %s. Lines at the failure: ATN%s CLK%s DATA%s\r\n",
-                          device.error,
-                          (device.errorLevels & 1) ? "[0]" : "[1]",
-                          (device.errorLevels & 2) ? "[0]" : "[1]",
-                          (device.errorLevels & 4) ? "[0]" : "[1]");
-
-        // After the error report above: detection runs its own transactions.
-        const char *type = "";
-        if (device.kind == IEC_KIND_DRIVE)
-        {
-            type = iecDriveName(host.detectDrive(devnr));
-            Serial.printf("          type[%s]\r\n", type);
-        }
-        if (devnr <= 30)
-            recordPhysical(devnr, deviceKindLabel(device.kind), type);
-
-        // Only disable a virtual device if a physical device with the same ID
-        // actually responded on the wire.
-        IECDevice *virt = IEC.findDevice(devnr);
-        if (virt != nullptr && virt->isActive())
-        {
-            virt->setActive(false);
-            notify_activity("device" + std::to_string(devnr), "disabled", "conflicting physical device detected");
-            Serial.printf(" #%-2d: disabled conflicting virtual %s device\r\n", devnr, deviceTypeLabel(devnr));
-            recordVirtualDisabled(devnr);
-            disabledAny = true;
-        }
-    }
-
-    // The physical devices found, and any virtual device disabled for them:
-    // restoreActiveFromConfig() reads devices.iec.<id>.enabled back on every
-    // bus RESET, so a disable that is not saved lasts only until the C64
-    // resets. save() writes only when something changed.
-    mlConfig.save();
-    if (disabledAny)
-        Serial.printf("Conflict fix saved to devices.json.\r\n");
-
-    if (truncated)
-    {
-        Serial.printf("Scan stopped early: the bus became busy. Results are partial.\r\n");
-        return EXIT_FAILURE;
-    }
-
-    return EXIT_SUCCESS;
+static void consolePrint(const char *format, ...)
+{
+    char *text = nullptr;
+    va_list args;
+    va_start(args, format);
+    int length = vasprintf(&text, format, args);
+    va_end(args);
+    if (length < 0)
+        return;
+    Serial.printf("%s", text);
+    free(text);
 }
 
 static int iecAtnTest(int argc, char **argv)
@@ -804,8 +695,6 @@ static int iecSave(int argc, char **argv)
 
 
 
-static std::string joinArgs(int argc, char **argv, int from);
-
 static int iec(int argc, char **argv)
 {
     if (argc < 2)
@@ -874,7 +763,8 @@ static int iec(int argc, char **argv)
     }
     else if (strcmp(argv[1], "scan") == 0)
     {
-        return iecScan(argc, argv);
+        DevicesJsonStore store;
+        return iecScan(IEC, store, consolePrint, argc, argv);
     }
     else if (strcmp(argv[1], "jiffy") == 0)
     {
@@ -910,24 +800,7 @@ static int iec(int argc, char **argv)
     }
     else if (strcmp(argv[1], "state") == 0)
     {
-        // "iec state reset" zeroes the counters before it prints them
-        if (argc > 2 && strcmp(argv[2], "reset") == 0)
-            IEC.debugReset();
-
-        char buf[256];
-        IEC.debugState(buf, sizeof(buf));
-        Serial.printf("%s\r\n", buf);
-        Serial.printf("hand[last %lu us, delay %lu us, max %lu us, %lu of %lu over 60 us]\r\n",
-                      (unsigned long)IEC.handLastUs(), (unsigned long)IEC.handDelayUs(),
-                      (unsigned long)IEC.handMaxUs(), (unsigned long)IEC.handSlow(),
-                      (unsigned long)IEC.handCount());
-        const auto &js = IEC.jiffyStats();
-        Serial.printf("jiffy[rx %lu, tx %lu, rx anchor miss %lu, tx no ack %lu, rx late %lu, tx late %lu] standard tx late %lu\r\n",
-                      (unsigned long)js.rxBytes, (unsigned long)js.txBytes,
-                      (unsigned long)js.rxAnchorMiss, (unsigned long)js.txNoAck,
-                      (unsigned long)js.rxLate, (unsigned long)js.txLate,
-                      (unsigned long)js.stdTxLate);
-        return EXIT_SUCCESS;
+        return iecState(IEC, consolePrint, argc, argv);
     }
     else if (strcmp(argv[1], "progress") == 0)
     {
@@ -938,25 +811,7 @@ static int iec(int argc, char **argv)
     }
     else if (strcmp(argv[1], "send") == 0)
     {
-        // Send bytes to the computer as SRQ pulses (IECSrqTx.h). Text is
-        // PETSCII-encoded as "exec" does (type it lowercase); 0x.. runs are
-        // raw bytes.
-        if (argc < 3)
-        {
-            Serial.printf("Usage: iec send {text or 0xXX bytes}\r\n");
-            return EXIT_FAILURE;
-        }
-        std::string data = ESP32Console::encodeDosCommand(joinArgs(argc, argv, 2));
-        for (size_t i = 0; i < data.size(); i++)
-        {
-            if (!IEC.sendSRQByte((uint8_t) data[i]))
-            {
-                Serial.printf("FAIL: could not queue byte %u (no SRQ output, or queue full)\r\n", (unsigned) i);
-                return EXIT_FAILURE;
-            }
-        }
-        Serial.printf("queued %u byte(s)\r\n", (unsigned) data.size());
-        return EXIT_SUCCESS;
+        return iecSend(IEC, consolePrint, argc, argv);
     }
     else if (strcmp(argv[1], "reset") == 0)
     {
@@ -1226,20 +1081,6 @@ static bool parseChannel(const char *arg, uint8_t *out)
 
     *out = (uint8_t) value;
     return true;
-}
-
-// Rejoin the tokens the console split on whitespace.  Runs of whitespace
-// collapse to one space, because that is all the splitter leaves behind -- put
-// the text in quotes when the exact spacing matters.
-static std::string joinArgs(int argc, char **argv, int from)
-{
-    std::string line;
-    for (int i = from; i < argc; i++)
-    {
-        if (i > from) line += ' ';
-        line += argv[i];
-    }
-    return line;
 }
 
 // Print the status the drive is left holding, and report whether it is an error.

@@ -22,7 +22,9 @@
 #include "IECConfig.h"
 #include <stdint.h>
 
-#if defined(__AVR__)
+#if defined(MEATLOAF_VICE)
+// no pin registers: the pins are lines of the emulated bus
+#elif defined(__AVR__)
 #define IOREG_TYPE uint8_t
 #elif defined(ARDUINO_UNOR4_MINIMA) || defined(ARDUINO_UNOR4_WIFI)
 #define IOREG_TYPE uint16_t
@@ -157,6 +159,12 @@ class IECBusHandler
   IECDevice *findDevice(uint8_t devnr, bool includeInactive = false);
   bool canServeATN();
   bool inTransaction();
+
+#if defined(MEATLOAF_VICE)
+  // True when task() has nothing to do before ATN or RESET changes, so that
+  // the bus task can sleep instead of reading the lines again and again
+  bool isIdle();
+#endif
 
   // True if the RESET pin currently reads idle (not asserted), or if this
   // board has no RESET pin wired at all. On ESP32 boards without split lines a

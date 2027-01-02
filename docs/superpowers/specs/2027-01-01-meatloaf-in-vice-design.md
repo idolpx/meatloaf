@@ -1,7 +1,10 @@
 # Meatloaf in VICE: design
 
-Status: waiting for approval. Items marked **[proposed]** are calls made while writing this, not
-things Jaime asked for. Findings come from reading both repositories; nothing was built or measured.
+Status: approved by Jaime, 2027-01-01. Items marked **[proposed]** are calls made while writing this, not
+things Jaime asked for. Findings come from reading both repositories.
+
+Stage 1 is built (2027-01-01). Where it showed something the design did not have, the text says "Stage 1:".
+Everything else is still a plan. How to build and use it is in `vice/src/meatloaf/README.md` of `idolpx/vice-emu`.
 
 ## What and why
 
@@ -17,7 +20,7 @@ It is for two groups:
 ## Goals
 
 1. A switch in VICE puts Meatloaf on the emulated serial bus. Off means VICE behaves exactly as now.
-2. Meatloaf talks through ATN, CLK, DATA and RESET on VICE's clock, using its own bus and fast loader
+2. Meatloaf talks through ATN, CLK, DATA, SRQ and RESET on VICE's clock, using its own bus and fast loader
    code, not a rewrite of it.
 3. Meatloaf can drive the bus as a computer does. `iec scan` finds VICE's drives.
 4. Meatloaf brings all its devices, on any number from 4 to 30 and many at once, as on a board (Jaime,
@@ -34,13 +37,14 @@ It is for two groups:
    firmware as well for use there with a DISABLE_WIC64 guard in platformio.ini").
 10. Meatloaf's web server and WebDAV work in VICE too, and the settings page has a button that opens them in the
    browser (Jaime, 2027-01-01).
+11. With the user port in serial mode, a C64 terminal program reaches Meatloaf's console as it would a modem, and
+   `AT` starts modem mode (Jaime, 2027-01-01).
 
 ## Not goals
 
 - Delays caused by the ESP32 itself: flash stalls, interrupts, Wi-Fi load. A loader that works here
   still needs a board test.
-- Wi-Fi setup, display, LEDs, buttons, Bluetooth, sound, firmware update, modem mode
-  on a serial port.
+- Wi-Fi setup, display, LEDs, buttons, Bluetooth, sound, firmware update.
 - Devices that VICE itself answers by intercepting Kernal calls (VICE calls them "virtual devices"). They are not on the
   wires, so a scan cannot see them.
 
@@ -103,6 +107,10 @@ This is the core of the design.
   run forward together, one C64 cycle at a time, which 3.11 already does. VICE's drives
   stop at the end of a 6502 instruction, so they can overshoot by a few cycles, as they do today for
   the C64. That is the accuracy limit of Meatloaf against a VICE drive.
+- **Stage 1: the library is called only when it has something to do.** It names the next time it must run. VICE runs
+  its drives after every C64 instruction, and a call each time was most of the cost of an idle Meatloaf.
+- **Stage 1: switching between PAL and NTSC restarts Meatloaf** with the new number of cycles per second, because its
+  nanoseconds are counted from them.
 - **Only waiting, and touching a pin, takes time.** `timer_wait_until()`, `micros()`, `delay()` and the
   cycle counter use the Meatloaf clock. Each pin access or clock read costs a small fixed amount, so
   that polling loops move forward. All other code takes no time. The fast loaders time their bits from
@@ -132,8 +140,8 @@ if it covers Windows, Linux and macOS on both Intel and ARM.
 
 ## The bus in VICE
 
-- **Meatloaf is another party on the bus** that can pull ATN, CLK and DATA. Each line is low if anyone
-  pulls it. Today `cpu_bus` is the only source of ATN.
+- **Meatloaf is another party on the bus** that can read and pull all five lines: ATN, CLK, DATA, SRQ
+  and RESET. Each line is low if anyone pulls it. Today `cpu_bus` is the only source of ATN.
 - **Every place that computes the lines must include Meatloaf's pulls.** That is not only
   `iec_update_ports()`: the port code of each emulated drive computes them again (`via1d1541.c`,
   `cia1581d.c`, `via4000.c`, `cmdhd.c` in `src/drive/iec/`). Fold the pulls into the fields those files
@@ -142,15 +150,32 @@ if it covers Windows, Linux and macOS on both Intel and ARM.
   code repeated in `iecbus_cpu_write_conf1` to `conf3` today) and recomputes the drives' automatic ATN
   answer, which also depends on ATN.
 - **"IEC devices" in VICE** (`serial-iec-device.c`) are run up to the same moment and see the same ATN,
-  so a scan finds them too.
+  so a scan finds them too. Stage 1: they go one step each time they are run, so Meatloaf runs them only while it is
+  the one that talks to them. Run more often than the C64 looks, they lose bits of the C64's `LOAD`.
 - **A scan right after power-on is refused, as on real hardware.** The C64 holds CLK low from reset until
   its first serial access, and Meatloaf answers `the bus is not idle (CLK is held low)`. After any disk
   command, such as `LOAD"$",8`, the scan works. This is kept, and the user help says so **[proposed]**.
+  Stage 1: a refused scan keeps the devices found before. A scan also waits up to 10 seconds for the end of a
+  transfer between the C64 and another device, and is then refused. Both apply to boards too. Lines that do not move for
+  2 seconds count as no transfer. The scan is then refused if ATN, CLK or DATA is still low. A C64 that starts to
+  use the bus while a scan runs can still end the scan early, and its own transfer can fail. A device without a
+  status line counts only if it answers twice, so that the C64 is not taken for a device.
+  One that answered only once is shown, and nothing is changed for its number.
 - **With Meatloaf on, VICE uses the general bus path**, a variant of `conf3`. With it off, the function
   pointers are the ones used today, so there is no cost.
 - **RESET:** resetting the machine gives Meatloaf a RESET pulse. Meatloaf pulling RESET resets VICE's
   drives and the machine, as the shared line does on a C64.
-- **SRQ** is held high in the first version.
+- **SRQ** is a new line in VICE, which has none on the C64 today. It is there from stage 1:
+  - On a C64, each time SRQ goes low, CIA 1's FLAG input gets it, the input the datasette also uses. A C64
+    can neither pull SRQ nor read its level, as on the real machine. So Meatloaf's SRQ interrupt (`sendSRQ()`) and the
+    bytes it sends as SRQ pulses (`sendSRQByte()`, for example the progress of `iec dump`) reach a C64 program.
+  - Fast Serial uses SRQ as the clock and DATA for the bits. VICE passes those bytes whole between computer and
+    drive, without pulses (`iec_fast_drive_write()`, `c128fastiec_fast_cpu_write()`). Meatloaf needs the pulses, so
+    VICE's side translates **[proposed]**. Pulses from Meatloaf go to the 1571's and 1581's CIA, which already
+    accepts single edges (`ciacore_set_cnt()`, `ciacore_set_sp()`); the CMD drives get the whole byte after eight
+    pulses. A byte from a VICE drive is played to Meatloaf as eight pulses on SRQ with its bits on DATA.
+  - The pulses made from a VICE drive's byte follow the speed the drive has set, but are not its exact edges,
+    because VICE does not emulate those. This is the one place where the wire timing is not the drive's own.
 
 **Meatloaf's devices.** The library attaches what the firmware attaches, with the same code
 (`iecFuji::setup()`): today printer 4, drives 8-15, network device 16, clock 29 and the Meatloaf device 30.
@@ -161,7 +186,8 @@ party on the wires however many devices it answers for. VICE must not assume a l
 that VICE already uses (drive, IEC device, virtual device or printer) is kept off in Meatloaf and the
 settings page shows it as VICE's **[proposed]**. Every other number is Meatloaf's to use. Meatloaf's saved
 settings are not changed by this, and its device comes back when VICE's is removed. The page can hand any
-number over to Meatloaf, which turns VICE's device on it off.
+number over to Meatloaf, which turns VICE's device on it off. Stage 1: VICE takes a number, or gives it back, in
+several places, so the bridge compares the numbers in use each time before it runs the library.
 
 **On first use** the settings are the board's: 4, 8, 16 and 30 on. VICE has its own drive 8 by default, so the
 files shipped for VICE also turn on 9 **[proposed]**. Otherwise a new user would have no Meatloaf drive.
@@ -193,6 +219,7 @@ files shipped for VICE also turn on 9 **[proposed]**. Otherwise a new user would
 - **DolphinDOS and SpeedDOS** run Meatloaf's existing code (`dolphindos.cpp`, `speeddos.cpp`, `parallel.cpp`).
   The C64 needs the matching ROM, which the user supplies.
 - **WiC64** uses the same cable and is described next.
+- **The user port can be in serial mode instead,** see "The user port as a modem". It is serial or parallel, never both.
 
 ## WiC64
 
@@ -265,8 +292,9 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
  [x] Enable Meatloaf
  SD card folder   [ ~/Meatloaf/sd          ] [Browse]
 
- [ ] Parallel cable on the user port (DolphinDOS, SpeedDOS)
-     [ ] WiC64 on the cable
+ User port   (x) Off
+             ( ) Parallel cable (DolphinDOS, SpeedDOS)     [ ] WiC64 on the cable
+             ( ) Serial, as a modem     Speed [ 2400 ]   [ ] UP9600
 
  Nr   Device            Used by
   4   Printer           [x] Meatloaf
@@ -280,6 +308,7 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
  Serial console   [ Open window ]   [ ] Save to file [ ~/Meatloaf/console.log ] [Browse]
  TCP console      [ ] On   Port [ 2323 ]   127.0.0.1:2323   [Copy address]
  Web and WebDAV   [x] On   Port [ 8064 ]   http://127.0.0.1:8064/   [Open in browser]   [Copy address]
+ Consoles and web [ ] Allow remote access
 ```
 
 - The SD folder appears as `/sd`. Meatloaf's internal flash (`/`) is a folder in VICE's user data
@@ -296,15 +325,20 @@ Settings > Peripheral devices > Meatloaf **[proposed]**:
 Both are Meatloaf's own consoles, with a board's commands, `iec scan` included. Both can be open at once, and
 commands then run one at a time, as on a board.
 
+Stage 1: a command typed while the C64 loads from Meatloaf is answered after the load. On a board the console runs on the
+ESP32's other core and answers during it. Stage 2 adds that second core.
+
 - **Serial console:** what the USB port shows on a board: the prompt, the boot messages and the debug log.
   "Open window" opens it in a terminal window in the GTK3 version. Text from before it was opened is kept and
   shown (the last 64 KB **[proposed]**). Closing the window does not stop Meatloaf. There is no baud rate, so
   `baud` answers that, as it does on boards with native USB.
 - **Save to file** writes the serial console's output to a file as it happens, with or without the window.
-- **TCP console:** what port 23 gives on a board, for any telnet or terminal program. Off at first, on this
-  computer only (127.0.0.1), port 2323 **[proposed]**, because port 23 often needs administrator rights.
-  There is no password, so the page does not offer other addresses. If the port is taken, the page says so.
+- **TCP console:** what port 23 gives on a board, for any telnet or terminal program. Off at first, port 2323
+  **[proposed]**, because port 23 often needs administrator rights. Only this computer (127.0.0.1) can reach it, unless
+  "Allow remote access" is on (see "The web server and WebDAV"). If the port is taken, the page says so.
   It works in every version of VICE, SDL and headless included.
+- **Web sites cannot type into it.** A page in the browser can send a web request to any port of this computer, and its
+  lines would run as commands. So a connection whose first line is a web request is closed **[proposed]**.
 - **They run on VICE's clock.** While VICE is paused or stopped in its monitor, a command waits until it
   continues. The page and the help say so.
 
@@ -312,6 +346,29 @@ commands then run one at a time, as on a board.
 folders, the TCP port and the log file, and connects to the port. Port 0 picks a free one, so several VICEs can run side
 by side; the port in use is written to VICE's log. The port opens once Meatloaf is ready for commands, so connecting is the
 "ready" signal. VICE's own binary monitor controls the C64 side at the same time.
+
+## The user port as a modem
+
+With the user port in serial mode (`mode: serial` in the same `userport` setting), Meatloaf is where a modem would be.
+A C64 terminal program gets Meatloaf's console prompt and can type its commands, `iec scan` included. Typing `AT` starts
+modem mode, `AT+SHELL` goes back to the prompt. Both are Meatloaf's existing code (`lib/console`, `lib/modem`).
+
+- **In VICE** this uses VICE's own "Userport RS232/Modem" device (`rsuser.c`), which turns the bits on the port into
+  bytes. Those bytes now go to Meatloaf instead of to a network address or a serial port of the PC. The Kernal's
+  serial speeds and the faster UP9600 wiring both work, as VICE already emulates them.
+- **The speed** is VICE's setting and must match the terminal program's. Meatloaf has no speed of its own here, so
+  `baud` and `AT+IPR` answer that they cannot set it.
+- **It is the serial console,** as on a board, whose user port switch (`PIN_MODEM_ENABLE`) is there to put the board's serial
+  line on the port. So the C64 and the serial window show the same session, and either can type. The debug log
+  goes only to the window and the file, because it would fill a C64 screen **[proposed]**.
+- **Carrier:** the C64 sees the carrier line (DCD) on while a call is connected **[proposed]**, as terminal programs
+  expect.
+- **PETSCII:** bytes pass unchanged, as through a modem. `AT` commands work from a PETSCII or an ASCII terminal. Console
+  commands are lower case, so they need the terminal in ASCII mode; the help says so.
+- **Dialling** (`ATD`) needs the network, so it works from stage 3. Until then it answers `NO DIALTONE`, as a
+  board without Wi-Fi does.
+- **On a board,** nothing changes in this design. The firmware has the `userport` setting and the pins on some
+  boards, but always leaves the switch off (`src/main.cpp`).
 
 ## The web server and WebDAV
 
@@ -322,11 +379,25 @@ two folders. WebDAV can be mounted in Finder, Explorer or any WebDAV program wit
   greyed out while Meatloaf or the web server is off. The SDL version has no such button; the address is in VICE's log.
 - **On with Meatloaf, on port 8064 [proposed].** Port 80 often needs administrator rights or is taken. Port 0 picks a
   free one, for tests. If the port is taken, the page says so.
-- **This computer only (127.0.0.1) [proposed]**, as for the TCP console, because there is no password. So a
-  player on the network, such as a Chromecast, cannot fetch a local file from Meatloaf in VICE.
+- **"Allow remote access"** (Jaime, 2027-01-01) is one setting that opens the web server, WebDAV and the TCP console to
+  other computers. Each still has its own on/off switch. It is also a VICE resource (`MeatloafRemoteAccess`) and command
+  line option (`-meatloafremote`).
+  - **Off at first [proposed]**, so only this computer (127.0.0.1) can reach them. There is no password, as on a
+    board, and anyone who can connect can run console commands and change the files in Meatloaf's two folders. The
+    switch's tooltip and the help say so.
+  - **On,** both servers listen on all of this computer's IPv4 addresses. The settings page then also shows the addresses to
+    type on another computer, such as `http://192.168.1.20:8064/` and `192.168.1.20:2323`, and "Copy address" copies those. With several
+    network connections it shows the one with the default route; VICE's log lists them all **[proposed]**.
+  - Changing it restarts only the two servers, not Meatloaf. Open connections are closed. In stage 1, which has no settings
+    page yet, it applies the next time Meatloaf is switched on, like the TCP port.
+  - The computer's own firewall may ask or block; the help says what to allow. VICE does not change the firewall.
+  - A player on the network, such as a Chromecast, can fetch a local file from Meatloaf only while this is on. With it
+    off, playing a local file answers with an error that says so (stage 3).
 - **Other web sites are kept out.** The pages can run console commands and change files, and a board lets any site call
   it. On a PC, any site open in the browser could then reach the SD folder. In VICE, a request that
-  comes from another site, or uses a host name other than `127.0.0.1` or `localhost`, is refused. Boards stay as they are **[proposed]**.
+  comes from another site, or uses a host name other than `127.0.0.1` or `localhost`, is refused. With "Allow remote access" on,
+  this computer's own addresses and its name (also with `.local`) are accepted too, and other sites are still
+  refused. Boards stay as they are **[proposed]**.
 - **The pages come from `/.www` in Meatloaf's own file system, the same as on the ESP32** (Jaime, 2027-01-01). They are
   part of the files copied to the flash folder on first use, taken from `data/BUILD_IEC.16m/.www`, and a `.www` folder on
   the SD card is used instead when there is one, as on a board.
@@ -363,17 +434,18 @@ space limit. Some of this code already builds for the PC in the native tests.
 
 Each stage is usable and gets its own plan and pull requests.
 
-1. **Bus and scan.** VICE's bus change, the clock and tasks, the library, both consoles without the
+1. **Bus and scan.** VICE's bus change with all five lines (SRQ as far as the C64 sees it), the clock and tasks, the library, both consoles without the
    settings page (TCP port and log file, set on the command line). Minimal devices on several numbers at once. Done when `iec scan` finds VICE's drives and the C64
    finds every Meatloaf device that is on.
 2. **Local files.** All devices except the network device: printer, drives, clock and 30. Disk
-   images, fast loaders, the parallel cable with DolphinDOS and SpeedDOS, the settings page with the serial
+   images, fast loaders, a second core so that the console answers during a transfer, the parallel cable with DolphinDOS and SpeedDOS, the user port as a modem (without dialling), the settings page with the serial
    console window, the web server and WebDAV with "Open in browser", and Windows,
-   Linux and macOS downloads. This is the first release for ordinary users.
-3. **Network.** HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
+   Linux and macOS downloads. Fast Serial between Meatloaf and VICE's 1571 and 1581 (`iec fast`), once
+   that command (pull request 245) is merged **[proposed]**. This is the first release for ordinary users.
+3. **Network.** Dialling with `ATD`, HTTP and HTTPS first, then the other file servers, using the PC's own connection, and
    Meatloaf's network device (16), and WiC64 in VICE.
-4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and the C128's Fast
-   Serial, which VICE passes as whole bytes rather than pulses on SRQ.
+4. **Other machines.** VIC-20 (own bus code), Plus/4, C128 in its native mode, and Fast Serial
+   between a C128 and Meatloaf (`ES+`, pull request 248), using the same translation. The VIC-20's SRQ goes to VIA 2's CB1.
 
 **WiC64 in the firmware** is a separate piece of work with its own plan and pull request into Meatloaf. It needs
 nothing from VICE, so it can be built before, between or beside stages 1 and 2, and must be done before stage 3's
@@ -395,15 +467,20 @@ Automatic tests, run with headless VICE:
   gives the "bus is not idle" answer a board gives.
 - Meatloaf devices on 4, 9-15, 29 and 30 all answer at once, next to a VICE drive 8.
 - The C64 loads, saves and lists from Meatloaf with the standard Kernal, comparing every byte.
+- SRQ: the C64 program `apps/srq/srqrecv.s` receives every byte Meatloaf sends as SRQ pulses, and with Meatloaf
+  on and quiet the datasette still loads. From stage 2, `iec fast` exchanges bytes with VICE's 1571 and 1581.
 - Parallel cable: a small C64 test program exchanges bytes with Meatloaf both ways, and sees each handshake, without any ROM.
   Off, the user port behaves as if nothing of Meatloaf's is there.
+- User port as a modem: a small C64 test program, at a Kernal speed and with UP9600, gets the prompt, runs a command, gets `OK` to
+  `AT` and returns with `AT+SHELL`. From stage 3 it dials a server on the test computer, and every byte arrives both ways.
 - The automatic tests use the TCP console themselves. Two VICEs at once get different ports, and a second
   program cannot reach the port from another computer.
 - WiC64: the command handling is tested on the PC without VICE, including cut-off and oversized commands. In VICE, the
   WiC64 team's own test suite (`WiC64-Team/wic64-testsuite`) gives the same results with Meatloaf as with VICE's own
   WiC64, apart from the differences listed above. Web and TCP tests use a server on the test computer.
 - Web server: a page loads, a file put over WebDAV is in the SD folder and loads on the C64, and the console page runs
-  `iec scan`. A request from another site, and one from another computer, are refused.
+  `iec scan`. A request from another site is refused, with the network setting on or off. Off, the port cannot be reached
+  on the computer's network address; on, a page loads and a file is put over WebDAV through that address.
 - `iec dump` of an emulated 1541 equals its disk image.
 - Two identical runs give identical line changes at identical cycles. VICE gets a log of line changes
   for this.
@@ -416,6 +493,12 @@ SpeedDOS need the user's own ROMs, so their tests do not run on GitHub.
 
 Speed target **[proposed]**: on a current PC, VICE still runs at full speed during a JiffyDOS load, and
 an idle Meatloaf adds under 5% of one core. Stage 1 measures this before stage 2 starts.
+
+Measured in stage 1, on a virtual machine with a Xeon at 2.10 GHz and without picture and sound: an idle Meatloaf adds 1.1
+points of one core (1.3 with a VICE IEC device), so the target is met. A standard `LOAD` from Meatloaf runs at full speed, but adds
+about 50 points: Meatloaf reads the lines up to once per cycle then, and each read switches tasks twice. JiffyDOS was
+not measured, because its ROM is not at hand. If stage 2 needs a cheaper load, fewer switches per
+cycle is where to look.
 
 Board builds must still compile after every change to shared files.
 

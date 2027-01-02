@@ -19,7 +19,9 @@
 #include "IECFileDevice.h"
 #include "IECBusHandler.h"
 
-#if defined(ARDUINO)
+#if defined(MEATLOAF_VICE)
+#include "ml_arduino.h"
+#elif defined(ARDUINO)
 #include <Arduino.h>
 #elif defined(ESP_PLATFORM)
 #include "../../../include/esp-idf-arduino.h"

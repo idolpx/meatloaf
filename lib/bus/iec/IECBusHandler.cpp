@@ -24,7 +24,9 @@
 #include "IECBusHandlerInternal.h"
 #include "IECSrqTx.h"
 
-#if defined(ARDUINO)
+#if defined(MEATLOAF_VICE)
+#include "ml_arduino.h"
+#elif defined(ARDUINO)
 #include <Arduino.h>
 #elif defined(ESP_PLATFORM)
 #include "../../../include/esp-idf-arduino.h"
@@ -629,13 +631,16 @@ bool RAMFUNC(IECBusHandler::endATNSequenceReceiveHost)(uint16_t waitTalkerUs)
 #endif
 #else
   if( m_pinATN!=0xFF )
-#ifdef IOREG_TYPE
+#if defined(IOREG_TYPE) || defined(MEATLOAF_VICE)
     pinModeFastExt(m_pinATN, m_regATNmode, m_bitATN, INPUT);
 #else
     digitalWrite(m_pinATN, HIGH);
 #endif
 #endif
   esp_cpu_cycle_count_t c1 = esp_cpu_get_cycle_count();
+  // as writePinATN() does: with P_ATN set and ATN high, every wait below and
+  // in the byte functions gives up at once ("ATN changed state")
+  m_flags &= ~P_ATN;
 #else
   uint32_t c0 = micros();
   writePinATN(true);
@@ -984,6 +989,9 @@ void IECBusHandler::sendSRQ()
 
   if( pinSRQ!=0xFF )
     {
+#if defined(MEATLOAF_VICE)
+      mlPrecise(true);
+#endif
 #if !defined(IEC_USE_SRQ_LINE_DRIVER)
       digitalWrite(pinSRQ, LOW);
       pinMode(pinSRQ, OUTPUT);
@@ -997,6 +1005,9 @@ void IECBusHandler::sendSRQ()
       digitalWrite(pinSRQ, LOW);
       delayMicrosecondsISafe(1);
       digitalWrite(pinSRQ, HIGH);
+#endif
+#if defined(MEATLOAF_VICE)
+      mlPrecise(false);
 #endif
     }
 }
@@ -1186,7 +1197,7 @@ void IECBusHandler::begin()
   pinMode(m_pinDATAout, OUTPUT);
   writePinCLK(HIGH);
   writePinDATA(HIGH);
-#else
+#elif !defined(MEATLOAF_VICE)   // there an output pin is a line pulled low
   // set pins to output 0 (when in output mode)
   pinMode(m_pinCLK,  OUTPUT); digitalWrite(m_pinCLK, LOW);
   pinMode(m_pinDATA, OUTPUT); digitalWrite(m_pinDATA, LOW);
@@ -1333,6 +1344,15 @@ bool IECBusHandler::inTransaction()
 {
   return (m_flags & (P_LISTENING|P_TALKING))!=0;
 }
+
+
+#if defined(MEATLOAF_VICE)
+bool IECBusHandler::isIdle()
+{
+  return (m_flags & (P_ATN|P_LISTENING|P_TALKING))==0 && !m_atnStuck &&
+    (m_currentDevice==NULL || m_currentDevice->m_flProtocol==IEC_FL_PROT_NONE);
+}
+#endif
 
 
 void IECBusHandler::setATNInterruptEnabled(bool enable)
@@ -1916,7 +1936,10 @@ bool RAMFUNC(IECBusHandler::transmitIECByte)(uint8_t numData)
   // up the EOI timeout immediately after setting DATA HIGH. If we had exited the 
   // "task" function then it might be more than 200us until we get back here
   // to pull CLK low and the receiver will interpret that delay as EOI.
-  if( !waitPinDATA(HIGH, 0) ) { interrupts(); return false; }
+  beginLongWait();
+  bool dataReleased = waitPinDATA(HIGH, 0);
+  endLongWait();
+  if( !dataReleased ) { interrupts(); return false; }
   
   if( numData==1 || verifyError )
     {
@@ -1925,7 +1948,10 @@ bool RAMFUNC(IECBusHandler::transmitIECByte)(uint8_t numData)
       // if we got here by "verifyError" then wait indefinitely because we
       // didn't enter the "wait for DATA high" state above
       m_dbgStage = 2;
-      if( !waitPinDATA(LOW, verifyError ? 0 : 1000) ) { interrupts(); return false; }
+      if( verifyError ) beginLongWait();
+      bool acknowledged = waitPinDATA(LOW, verifyError ? 0 : 1000);
+      if( verifyError ) endLongWait();
+      if( !acknowledged ) { interrupts(); return false; }
       m_dbgStage = 3;
       if( !waitPinDATA(HIGH) ) { interrupts(); return false; }
     }

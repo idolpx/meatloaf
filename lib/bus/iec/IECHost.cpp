@@ -26,7 +26,9 @@
 #include "IECHost.h"
 #include "IECBusHandlerInternal.h"   // inline pin accessors
 
-#if defined(ARDUINO)
+#if defined(MEATLOAF_VICE)
+#include "ml_arduino.h"
+#elif defined(ARDUINO)
 #include <Arduino.h>
 #elif defined(ESP_PLATFORM)
 #include "../../../include/esp-idf-arduino.h"
@@ -92,6 +94,29 @@ void IECHost::enterHostMode()
     m_wasATNEnabled = m_bus.isATNInterruptEnabled();
     m_bus.setATNInterruptEnabled(false);
     m_bus.setHostMode(true);
+}
+
+// The lines at one moment do not tell whether another master is in the middle
+// of a transfer. All are high for a moment in every byte, and between the
+// UNTALK and the CLOSE of a LOAD; and CLK is low while a drive looks for its
+// next sector, where clearBusHold() would end the C64's LOAD. So wait until they
+// stay high for 20 ms, 10 s in all as in enterHostMode(). Lines that do not
+// move for 2 s count as no transfer: a C64 after power-on, or a device that
+// hangs. waitForFreeBus() deals with those. A drive that retries a bad sector
+// may be quiet for that long too, and then the scan can end that transfer.
+bool IECHost::waitForTransferEnd()
+{
+    const uint32_t start = micros();
+    uint32_t changed = start;
+    uint8_t levels = currentLevels();
+    while ((uint32_t)(micros() - changed) < (levels == 0 ? 20000UL : 2000000UL))
+    {
+        if ((uint32_t)(micros() - start) > 10000000UL) return false;
+        if (levels != 0) vTaskDelay(pdMS_TO_TICKS(10));
+        uint8_t now = currentLevels();
+        if (now != levels) { levels = now; changed = micros(); }
+    }
+    return true;
 }
 
 void IECHost::exitHostMode()
@@ -373,6 +398,32 @@ bool IECHost::isBusConnected()
 // scanBus
 // ---------------------------------------------------------------------------
 
+// Take the bus only while it is idle. CLK and DATA count here: a C64 holds CLK
+// low after reset, no transfer can clock until it releases the line, and with
+// DATA low no device can be told from another.
+bool IECHost::waitForFreeBus()
+{
+    if (!waitForTransferEnd()) {
+        m_bus.fail("the bus is not idle (a transfer is running)");
+        return false;
+    }
+    // A device left mid-handshake by a failed transfer holds CLK or DATA. One
+    // ATN pulse restarts its serial code, which is better than reporting every
+    // later scan as "bus is not idle". It does nothing while ATN is low.
+    if (!m_bus.readPinCLK() || !m_bus.readPinDATA())
+        m_bus.clearBusHold();
+
+    if (!m_bus.readPinATN())
+        m_bus.fail("the bus is not idle (ATN is held low by another master)");
+    else if (!m_bus.readPinCLK())
+        m_bus.fail("the bus is not idle (CLK is held low)");
+    else if (!m_bus.readPinDATA())
+        m_bus.fail("the bus is not idle (DATA is held low)");
+    else
+        return true;
+    return false;
+}
+
 int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
 {
     if (truncated) *truncated = false;
@@ -380,23 +431,35 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
     if (!isBusConnected())
         return -1;
 
-    // Take the bus only while it is idle. CLK counts here: a C64 holds it low
-    // after reset and no transfer can clock until it releases the line.
-    if (!m_bus.readPinATN()) {
-        m_bus.fail("the bus is not idle (ATN is held low by another master)");
-        return 0;
-    }
-    if (!m_bus.readPinCLK()) {
-        // A device left mid-handshake by a failed transfer holds CLK. One ATN
-        // pulse restarts its serial code, which is better than reporting every
-        // later scan as "bus is not idle".
-        m_bus.clearBusHold();
-        if (!m_bus.readPinCLK()) {
-            m_bus.fail("the bus is not idle (CLK is held low)");
-            return 0;
-        }
-    }
+    m_devices.clear();
 
+    if (!waitForFreeBus())
+        return SCAN_REFUSED;
+
+    bool stopped = false;
+    int found = probeRange(fromDevnr, toDevnr, stopped);
+
+    // A computer that starts to use the bus while a drive is probed can hide
+    // that drive, and the caller forgets the devices that are not found. So
+    // believe that there is nothing only after a second look. On an empty bus
+    // it takes milliseconds.
+    if (found == 0 && !stopped) {
+        // A drive that hung in the first look may not answer at all now.
+        for (auto it = m_devices.begin(); it != m_devices.end(); )
+            it = it->second.answeredOnce ? std::next(it) : m_devices.erase(it);
+        if (!waitForFreeBus())
+            return SCAN_REFUSED;
+        found = probeRange(fromDevnr, toDevnr, stopped);
+    }
+    if (found == 0 && stopped)
+        return SCAN_REFUSED;
+
+    if (truncated) *truncated = stopped;
+    return found;
+}
+
+int IECHost::probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool& stopped)
+{
     int found = 0;
     for (uint8_t d = fromDevnr; d <= toDevnr; d++)
     {
@@ -406,31 +469,48 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
         // bus with nothing on it has no pull-ups and can read low on its own.
         if (found > 0 && !m_bus.readPinATN())
         {
-            if (truncated) *truncated = true;
+            stopped = true;
             break;
         }
 
-        // Pre-populate entry so probeDevice can update protocol field
         IECDeviceInfo info;
         memset(&info, 0, sizeof(info));
         info.present   = false;
         info.protocol  = IEC_HOST_PROT_NONE;
         info.statusCode = 0xFF;
-        m_devices[d] = info;
 
-        if (probeDevice(d)) {
-            IECDeviceInfo& entry = m_devices[d];
-            entry.present = true;
-            entry.byTalk  = m_probeByTalk;
-            // lastError()/lastLevels() describe the LAST transaction on the
-            // bus, which by the end of the scan is another ID's probe. Keep
-            // this device's own failure with its entry.
-            if (!identify(d) && m_bus.hasLastError()) {
+        if (!probeDevice(d)) {
+            m_devices.insert(std::make_pair(d, info));  // keeps answeredOnce
+            continue;
+        }
+
+        m_devices[d] = info;
+        IECDeviceInfo& entry = m_devices[d];
+        entry.present = true;
+        entry.byTalk  = m_probeByTalk;
+        // lastError()/lastLevels() describe the LAST transaction on the
+        // bus, which by the end of the scan is another ID's probe. Keep
+        // this device's own failure with its entry.
+        if (!identify(d) && m_bus.hasLastError()) {
+            strncpy(entry.error, m_bus.lastError(), sizeof(entry.error) - 1);
+            entry.errorLevels = m_bus.lastLevels();
+        }
+        // A computer that starts to use the bus during the probe pulls
+        // DATA low too, and that looks like an answer. A status line
+        // proves that there is a device. Without one, as from a printer,
+        // it must answer a second time, when the bus is free again. If it is
+        // not, more probes would only end the computer's transfer.
+        if (entry.statusCode == 0xFF) {
+            stopped = !waitForFreeBus();
+            entry.present = !stopped && probeDevice(d);
+            entry.answeredOnce = !entry.present;
+            if (entry.answeredOnce && entry.error[0] == '\0') {
                 strncpy(entry.error, m_bus.lastError(), sizeof(entry.error) - 1);
                 entry.errorLevels = m_bus.lastLevels();
             }
-            found++;
+            if (stopped) break;
         }
+        if (entry.present) found++;
     }
     return found;
 }

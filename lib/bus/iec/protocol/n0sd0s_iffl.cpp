@@ -65,7 +65,9 @@
 #include "../IECBusHandlerInternal.h"
 
 #if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+#if !defined(MEATLOAF_VICE)
 #include "../../../../include/debug.h"
+#endif
 
 #define N0S_FILES         128
 #define N0S_BLOCKS        800      // more than a disk can hold

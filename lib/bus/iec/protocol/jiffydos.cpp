@@ -99,8 +99,9 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByte)(bool canWriteOk)
   // NOTE: this must be in a blocking loop since the sender starts transmitting
   // the byte immediately after setting CLK high. If we exit the "task" function then
   // we may not get back here in time to receive.
+  beginLongWait();
   while( !digitalReadFastExtIEC(m_pinCLK, m_regCLKread, m_bitCLK) && digitalReadFastExtIEC(m_pinATN, m_regATNread, m_bitATN) )
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(MEATLOAF_VICE)
     if( !timer_less_than(IWDT_FEED_TIME) )
       {
         // briefly enable interrupts to "feed" the WDT, otherwise we'll get re-booted
@@ -110,6 +111,7 @@ bool RAMFUNC(IECBusHandler::receiveJiffyByte)(bool canWriteOk)
 #else
     {}
 #endif
+  endLongWait();
 
   // start timer (on AVR, lag from CLK high to timer start is between 700...1700ns)
   timer_start();
@@ -209,8 +211,9 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByte)(uint8_t numData)
   // NOTE: this must be in a blocking loop since the receiver receives the data
   // immediately after setting DATA high. If we exit the "task" function then
   // we may not get back here in time to transmit.
+  beginLongWait();
   while( !digitalReadFastExtIEC(m_pinDATA, m_regDATAread, m_bitDATA) && digitalReadFastExtIEC(m_pinATN, m_regATNread, m_bitATN) )
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(MEATLOAF_VICE)
     if( !timer_less_than(IWDT_FEED_TIME) )
       {
         // briefly enable interrupts to "feed" the WDT, otherwise we'll get re-booted
@@ -220,6 +223,7 @@ bool RAMFUNC(IECBusHandler::transmitJiffyByte)(uint8_t numData)
 #else
     {}
 #endif
+  endLongWait();
 
   // start timer (on AVR, lag from DATA high to timer start is between 700...1700ns)
   timer_start();
@@ -383,8 +387,9 @@ bool RAMFUNC(IECBusHandler::transmitJiffyBlock)(uint8_t *buffer, uint8_t numByte
       // NOTE: this must be in a blocking loop since the receiver receives the data
       // immediately after setting DATA high. If we exit the "task" function then
       // we may not get back here in time to transmit.
+      beginLongWait();
       while( digitalReadFastExtIEC(m_pinDATA, m_regDATAread, m_bitDATA) && digitalReadFastExtIEC(m_pinATN, m_regATNread, m_bitATN) )
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(MEATLOAF_VICE)
         if( !timer_less_than(IWDT_FEED_TIME) )
           {
             // briefly enable interrupts to "feed" the WDT, otherwise we'll get re-booted
@@ -394,6 +399,7 @@ bool RAMFUNC(IECBusHandler::transmitJiffyBlock)(uint8_t *buffer, uint8_t numByte
 #else
         {}
 #endif
+      endLongWait();
 
       // start timer (on AVR, lag from DATA low to timer start is between 700...1700ns)
       timer_start();
