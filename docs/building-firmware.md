@@ -103,12 +103,19 @@ builds in `.pio/build` and the zips in `firmware` to choose from, and takes the 
 python emulate.py                      # choose from a list
 python emulate.py -e lolin-d32-pro     # the last build of an environment
 python emulate.py firmware/meatloaf.lolin-d32-pro.20261230.10.zip
+python emulate.py --build              # build firmware for the emulator and start it
 ```
 
-The terminal becomes the board's serial console; Ctrl-A then X quits. There is no Wi-Fi, web server,
-SD card or C64 bus in there, and `esp32-s3-super-mini` cannot be used this way. ESP32-S3 boards with
-a USB console (such as `esp32-s3-devkitc-1`) show no crash report. `.claude/skills/esp32-emulator`
-makes a special build that does have a network, an SD card and crash reports on every board.
+The terminal becomes the board's serial console; Ctrl-A then X quits. Firmware made for a board has no
+Wi-Fi, web server, SD card or C64 bus in there, and `esp32-s3-super-mini` cannot be used this way.
+ESP32-S3 boards with a USB console (such as `esp32-s3-devkitc-1`) show no crash report.
+
+`--build` compiles the files in this folder for the emulator, in a copy under `.emulator`. That firmware
+has a wired network in place of Wi-Fi, a 256 MB SD card, and crash reports. The web server is at
+`http://127.0.0.1:18080/`, the TCP console at port 18230, and this computer is `10.0.2.2` from inside.
+It can be made for `fujiloaf-rev0`, `lolin-d32-pro` and `esp32-s3-devkitc-1` (`--build -e lolin-d32-pro`);
+without `-e` it takes the environment in `platformio.ini`, or one of these with the same chip. Build flags
+come from `platformio.ini.sample`, not from your `platformio.ini`. The first build takes 10 minutes or more.
 
 ---
 

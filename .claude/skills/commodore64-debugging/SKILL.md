@@ -568,8 +568,7 @@ wants to be the bus master, i.e. Meatloaf's host commands (`iec scan`,
 exactly like a wedged drive:
 
 - `iec state` shows `ATN[1] CLK[0] DATA[1]` with nothing addressed
-- `iec scan`: `No physical IEC devices discovered.` /
-  `the bus is not idle (CLK is held low)`
+- `iec scan`: `The scan was not run: the bus is not idle (CLK is held low)`
 - `iec dump`: `cannot open the block channel: listener did not release DATA`,
   `unknown drive`, and the hint to power-cycle the drive
 

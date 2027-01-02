@@ -23,10 +23,6 @@
 
 #include <unity.h>
 
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -35,59 +31,13 @@
 
 #include "fnSystem.h"
 
-#include "../../../lib/FileSystem/fnFileCache.h"
 #include "../../../lib/FileSystem/fnFsFTP.h"
 #include "../../../lib/meatloaf/network/ftp.h"
 
+#include "../test_ftp_download/ftp_test_server.h"
+#include "../test_ftp_download/memory_file_cache.h"
+
 MlStubSystem fnSystem;
-
-// ------------------------------------------------------------ the file cache
-
-class MemoryFile : public FileHandler
-{
-    std::string _data;
-    size_t _pos = 0;
-
-public:
-    explicit MemoryFile(const std::string &data) : _data(data) {}
-    int close(bool destroy) override
-    {
-        if (destroy)
-            delete this;
-        return 0;
-    }
-    int seek(long int, int) override { return -1; }
-    long int tell() override { return _pos; }
-    size_t read(void *ptr, size_t size, size_t n) override
-    {
-        size_t len = _data.copy((char *)ptr, size * n, _pos);
-        _pos += len;
-        return len / size;
-    }
-    size_t write(const void *, size_t, size_t) override { return 0; }
-    int flush() override { return 0; }
-};
-
-static std::string cached;
-
-FileHandler *FileCache::open(const char *, const char *, const char *) { return nullptr; }
-fc_handle *FileCache::create(const char *, const char *, int, int)
-{
-    cached.clear();
-    return new fc_handle();
-}
-size_t FileCache::write(fc_handle *, const void *data, size_t len)
-{
-    cached.append((const char *)data, len);
-    return len;
-}
-FileHandler *FileCache::reopen(fc_handle *fc, const char *)
-{
-    delete fc;
-    return new MemoryFile(cached);
-}
-void FileCache::remove(fc_handle *fc) { delete fc; }
-void FileCache::discard(const char *, const char *) {}
 
 // ---------------------------------------------------------------- the server
 
@@ -108,93 +58,48 @@ static bool has_size;             // answers SIZE and REST
 static std::atomic<bool> has_rest;
 static std::atomic<int> failures; // how many more downloads to break off
 
-static int listen_on_loopback(unsigned short &port)
-{
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in addr = {};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(addr);
-    TEST_ASSERT_EQUAL(0, bind(fd, (struct sockaddr *)&addr, len));
-    TEST_ASSERT_EQUAL(0, listen(fd, 1));
-    getsockname(fd, (struct sockaddr *)&addr, &len);
-    port = ntohs(addr.sin_port);
-    return fd;
-}
-
-static void send_all(int fd, const std::string &data)
-{
-    for (size_t sent = 0; sent < data.size();)
-    {
-        ssize_t n = send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
-        if (n <= 0)
-            return;
-        sent += n;
-    }
-}
-
-static void serve_login(int control, int data_listener, unsigned short data_port)
-{
-    send_all(control, "220 ready\r\n");
-    size_t offset = 0;
-    std::string line;
-    for (char c; recv(control, &c, 1, 0) == 1;)
-    {
-        line += c;
-        if (c != '\n')
-            continue;
-        std::string command = line.substr(0, 4);
-        std::string argument = line.size() > 5 ? line.substr(5) : "";
-        line.clear();
-
-        if (command == "USER")
-            send_all(control, "331 password\r\n");
-        else if (command == "PASS")
-            send_all(control, "230 logged in\r\n");
-        else if (command == "TYPE")
-            send_all(control, "200 ok\r\n");
-        else if (command == "EPSV")
-            send_all(control, "229 ok (|||" + std::to_string(data_port) + "|)\r\n");
-        else if (command == "SIZE" && has_size)
-            send_all(control, "213 " + std::to_string(contents.size()) + "\r\n");
-        else if (command == "REST" && has_rest)
-        {
-            offset = std::stoul(argument);
-            send_all(control, "350 ok\r\n");
-        }
-        else if (command == "REST" && failure == HANG_UP_FOR_GOOD)
-        {
-            close(accept(data_listener, nullptr, nullptr)); // opened for the RETR that won't come
-            send_all(control, "502 not implemented\r\n");
-        }
-        else if (command == "RETR")
-        {
-            bool fail = failures > 0;
-            send_all(control, "150 sending\r\n");
-            int data = accept(data_listener, nullptr, nullptr);
-            send_all(data, contents.substr(offset, fail ? SENT : std::string::npos));
-            while (fail && failure == STALL && recv(control, &c, 1, 0) == 1)
-                ;
-            close(data);
-            offset = 0;
-            if (fail)
-                failures--;
-            if (fail && failure == HANG_UP_FOR_GOOD)
-                has_rest = false;
-            if (fail && failure != REPLY_426)
-                return;
-            send_all(control, fail ? "426 aborted\r\n" : "226 done\r\n");
-        }
-        else
-            send_all(control, "502 not implemented\r\n");
-    }
-}
-
 static void serve(int control_listener, int data_listener, unsigned short data_port)
 {
     for (int control; (control = accept(control_listener, nullptr, nullptr)) >= 0;)
     {
-        serve_login(control, data_listener, data_port);
+        size_t offset = 0;
+        serve_login(control, data_port, [&](const std::string &command, const std::string &argument) {
+            if (command == "SIZE" && has_size)
+                send_all(control, "213 " + std::to_string(contents.size()) + "\r\n");
+            else if (command == "REST" && has_rest)
+            {
+                offset = std::stoul(argument);
+                send_all(control, "350 ok\r\n");
+            }
+            else if (command == "REST" && failure == HANG_UP_FOR_GOOD)
+            {
+                close(accept(data_listener, nullptr, nullptr)); // opened for the RETR that won't come
+                send_all(control, "502 not implemented\r\n");
+            }
+            else if (command == "RETR")
+            {
+                bool fail = failures > 0;
+                send_all(control, "150 sending\r\n");
+                int data = accept(data_listener, nullptr, nullptr);
+                send_all(data, contents.substr(offset, fail ? SENT : std::string::npos));
+                char letter;
+                while (fail && failure == STALL && recv(control, &letter, 1, 0) == 1)
+                    ;
+                close(data);
+                offset = 0;
+                if (fail)
+                    failures--;
+                if (fail && failure == HANG_UP_FOR_GOOD)
+                    has_rest = false;
+                if (fail && failure != REPLY_426)
+                    shutdown(control, SHUT_RDWR);
+                else
+                    send_all(control, fail ? "426 aborted\r\n" : "226 done\r\n");
+            }
+            else
+                return false;
+            return true;
+        });
         close(control);
     }
 }

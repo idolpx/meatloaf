@@ -29,12 +29,15 @@ Pure logic in `lib/meatloaf` is faster to test with the native suites (`pio test
 
 ## Once per computer
 
-Linux (x86_64, ARM64) and macOS. Needs PlatformIO and `mkfs.fat`; on Linux also libslirp:
+Linux (x86_64, ARM64) and macOS. Needs PlatformIO; on Linux also libslirp:
 
 ```sh
-apt-get update && apt-get install -y dosfstools libslirp0      # macOS: brew install dosfstools
+apt-get update && apt-get install -y libslirp0      # Linux only
 python3 .claude/skills/esp32-emulator/scripts/emulator.py setup
 ```
+
+On Windows `start` and `send` do not work; `python emulate.py --build` in the repository root makes the
+same build and starts it with the console in the terminal.
 
 If `pio` is not on the PATH, set `PIO=/path/to/pio` for `build`. Without PlatformIO:
 

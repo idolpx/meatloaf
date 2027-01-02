@@ -242,8 +242,30 @@ the one ATN path that does not go through `atnByte()`.
 (`IEC_HOST_PROT_NONE`, `JIFFY`, `EPYX`, `FC3`, `AR6`, `DOLPHIN`, `SPEEDDOS`),
 `kind`, `status[256]`, `statusCode`.
 
-`scanBus(from, to)` probes a range and identifies each device. `probeDevice(id)`
-answers "is this ID present"; it sets `protocol = NONE` and does not negotiate.
+`scanBus(from, to)` probes a range and identifies each device. It first waits
+until all lines have been high for 20 ms, for up to 10 s: between two bytes, and
+while a drive looks for a sector, the lines of a running LOAD look idle or stuck,
+and a scan would end it. Lines that do not move for 2 s count as no transfer: a
+C64 after power-on, or a device that hangs. If CLK or DATA is low then, one ATN
+pulse (`clearBusHold()`) frees a device that hangs. If ATN, CLK or DATA is still
+low, `scanBus()` returns `SCAN_REFUSED` and `lastError()` names the line. Nothing
+is known about any ID then, and `iec scan` keeps what earlier scans stored.
+
+A computer that starts to use the bus while the scan runs pulls DATA low too, and
+that looks like an answer from the ID that is being probed. So a device that
+gives no status line, such as a printer, counts only if it answers a second time
+when the bus is free again. If it does not, `answeredOnce` is set: it is a drive
+that hangs, or the computer. `iec scan` shows it as "answered once, then not
+again" with the failure, and changes neither its stored record nor a virtual
+device with that ID. The computer can hide a device too, so a range in which
+nothing was found is probed a second time.
+
+If the bus does not become free again between two probes, the scan stops: with
+`*truncated` when it found something, else with `SCAN_REFUSED`. IDs that it did
+not probe have no entry in `getDevices()` and keep their stored record. A scan
+can still end a transfer that the computer begins while an ID is probed.
+
+`probeDevice(id)` answers "is this ID present"; it sets `protocol = NONE` and does not negotiate.
 `identify(id)` sends `UI` and fills the status. The live protocol choice is the
 per-session `m_atnJiffy`, not `IECDeviceInfo::protocol`, so do not read that
 field as a negotiated result.

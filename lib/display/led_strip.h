@@ -54,7 +54,7 @@ typedef struct {
         uint8_t raw[3];
         uint32_t num;
     };
-} CRGB;
+} LEDColor;
 
 
 typedef enum {
@@ -92,7 +92,7 @@ private:
     void show_activity();
     void blink();
     void rotate();
-    void fill_all(CRGB color);
+    void fill_all(LEDColor color);
 
     void meatloaf();
 
@@ -138,9 +138,9 @@ public:
     // Applied by the display task on its next pass
     void set_count(uint8_t count) override { m_pending_count = count; }
 
-    void set_pixel(uint16_t index, CRGB color);
+    void set_pixel(uint16_t index, LEDColor color);
     void set_pixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b) override;
-    void set_pixels(uint16_t index, CRGB *colors, uint16_t count);
+    void set_pixels(uint16_t index, LEDColor *colors, uint16_t count);
     void set_brightness(uint8_t value) override;
     void set_pixel_brightness(uint16_t index, uint8_t value) override;
     void set_all_pixel_brightness(uint8_t value) override;
@@ -151,7 +151,7 @@ public:
         return segments.size() - 1;
     }
     void clear_segments() { segments.clear(); }
-    void set_segment(uint16_t index, CRGB color);
+    void set_segment(uint16_t index, LEDColor color);
 };
 
 #endif // LED_STRIP_H

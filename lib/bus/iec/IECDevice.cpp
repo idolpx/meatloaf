@@ -19,10 +19,20 @@
 #include "IECDevice.h"
 #include "IECBusHandler.h"
 
-#if defined(ARDUINO)
+#if defined(MEATLOAF_VICE)
+#include "ml_arduino.h"
+#elif defined(ARDUINO)
 #include <Arduino.h>
 #elif defined(ESP_PLATFORM)
 #include "../../../include/esp-idf-arduino.h"
+#endif
+
+// In VICE time only passes where the code says so, so a loop that asks the
+// device again and again has to.
+#if defined(MEATLOAF_VICE)
+#define BUSY_PAUSE() mlSpendNs(1000)
+#else
+#define BUSY_PAUSE()
 #endif
 
 IECDevice::IECDevice(uint8_t devnr) 
@@ -110,7 +120,7 @@ uint8_t IECDevice::read(uint8_t *buffer, uint8_t bufferSize)
   for(i=0; i<bufferSize; i++)
     {
       int8_t n;
-      while( (n = canRead())<0 );
+      while( (n = canRead())<0 ) BUSY_PAUSE();
 
       if( n==0 )
         break;
@@ -132,7 +142,7 @@ uint8_t IECDevice::write(uint8_t *buffer, uint8_t bufferSize, bool eoi)
   for(i=0; i<bufferSize; i++)
     {
       int8_t n;
-      while( (n = canWrite())<0 );
+      while( (n = canWrite())<0 ) BUSY_PAUSE();
       
       if( n==0 )
         break;

@@ -73,6 +73,11 @@ public:
     bool open(std::ios_base::openmode mode) override;
     void close() override;
 
+    // A read that failed in the container is a read that failed here
+    size_t error() override {
+        return (_error == 0 && containerStream) ? containerStream->error() : _error;
+    }
+
     uint32_t read(uint8_t* buf, uint32_t size) override;
     // read = (size) => this.containerStream.read(size);
     virtual uint8_t read();
