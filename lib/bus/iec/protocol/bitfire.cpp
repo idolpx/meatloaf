@@ -119,7 +119,7 @@ static inline void bitfireFeedWatchdog()
 #if defined(CONFIG_IDF_TARGET_ESP32)
 #define BF_RECEIVE_FUNC(name) name
 #else
-#define BF_RECEIVE_FUNC(name) RAMFUNC(name)
+#define BF_RECEIVE_FUNC(name) IEC_IMAGE_CODE(clocked, name)
 #endif
 
 // One bit per edge of the request line, the other line carrying the data.
@@ -465,6 +465,7 @@ bool IECBusHandler::runBitfireLoader(uint8_t rxtx, uint8_t variant, uint8_t prot
 
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::Clocked);
 
   uint8_t dirBuf[256];
   BitfireSession s;

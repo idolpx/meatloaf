@@ -65,7 +65,9 @@
 #include "../IECBusHandlerInternal.h"
 
 #if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+#if !defined(MEATLOAF_VICE)
 #include "../../../../include/debug.h"
+#endif
 
 #define N0S_FILES         128
 #define N0S_BLOCKS        800      // more than a disk can hold
@@ -83,6 +85,17 @@
 #define N0S_BIT_FILTER    1
 #define N0S_PULSE_FILTER  3        // of the 8 us that start a byte
 #define N0S_RISE_TIME     15       // us, at most, for a line to go up
+
+// ms, from a command to the first byte. The computer turns its sprites, or its
+// screen, off just before a file, but the VIC goes on with the sprites it has
+// begun (up to 42 lines) and with the bad lines of the frame, and stops the CPU
+// in the middle of a byte: its bits are read too late. A 1541 has to find the
+// sector first, so it never answers that soon. We would. This is one frame
+#define N0S_ANSWER_TIME   20
+
+// pulses of DATA, while we wait for a command, that are not disturbances: the
+// computer is still reading bytes, so what it has of the last file is wrong
+#define N0S_LOST_PULSES   50
 
 // us from the edge of DATA. At 13, 21, 29 and 37 the computer read the next
 // pair, at 5, 13, 21 and 29 the one before
@@ -105,7 +118,7 @@ static bool s_n0sInBlock;          // the computer does not wait between the byt
 
 
 // Wait for DATA. False if the computer pulls ATN or was reset
-bool RAMFUNC(IECBusHandler::n0sWaitDATA)(bool state)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::n0sWaitDATA)(bool state)
 {
   timer_init();
   timer_reset();
@@ -127,12 +140,16 @@ bool RAMFUNC(IECBusHandler::n0sWaitDATA)(bool state)
 // Wait for the start of a command. False if the computer pulls ATN or was reset
 bool IECBusHandler::n0sWaitStart()
 {
+  uint16_t pulses = 0;
+
   while( n0sWaitDATA(LOW) )
     {
       timer_reset();
       while( !readPinDATA() && timer_less_than(N0S_START_FILTER) );
       if( !readPinDATA() ) return true;
       s_n0sBadStart++;
+      if( ++pulses==N0S_LOST_PULSES )
+        Debug_printv("n0sd0s iffl: the computer still wants bytes after the end of the file");
     }
 
   return false;
@@ -140,7 +157,7 @@ bool IECBusHandler::n0sWaitStart()
 
 
 // Leaves both lines released
-bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
 {
   uint8_t value = 0;
 
@@ -192,7 +209,7 @@ bool RAMFUNC(IECBusHandler::receiveN0SIfflByte)(uint8_t &data)
 // to 'start': LOW for this loader, HIGH for SNAPLOAD (n0sd0s_snapload.cpp). With
 // 'more' the interrupts stay off, for a computer that does not wait for CLK
 // before the next byte
-bool RAMFUNC(IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool more)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::transmitN0SIfflByte)(uint8_t value, bool start, bool more)
 {
   int8_t shift = start==LOW ? s_n0sShift : N0S_RELEASE_SHIFT;
 
@@ -303,7 +320,7 @@ bool IECBusHandler::n0sScanFile(uint8_t *sectors, uint8_t *tracks)
 
 // The buffer, from 'pos' to its end. In RAM: with a computer that does not wait
 // between the bytes, there is no time to read this from the flash
-bool RAMFUNC(IECBusHandler::n0sSendBuffer)(uint8_t pos)
+bool IEC_IMAGE_CODE(n0sd0s, IECBusHandler::n0sSendBuffer)(uint8_t pos)
 {
   uint16_t i;
   for(i=pos; i<256; i++)
@@ -444,6 +461,7 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
   // the blocks of the file instead CLK released means that a byte is ready
   writePinCLK(allFirst ? LOW : HIGH);
   writePinDATA(HIGH);
+  m_region.load(IECImage::N0SD0S);
 
   bool ok = m_currentDevice->readDriveRAM(N0S_TABLE_SECTOR, sectors, N0S_FILES) &&
             m_currentDevice->readDriveRAM(N0S_TABLE_TRACK,  tracks,  N0S_FILES) &&
@@ -469,7 +487,11 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
       Debug_printv("n0sd0s iffl: test, times moved by %d us", s_n0sShift);
     }
 
-  if( ok && allFirst ) ok = n0sSendBlocks();
+  if( ok && allFirst )
+    {
+      delay(N0S_ANSWER_TIME);
+      ok = n0sSendBlocks();
+    }
 
   // until the computer pulls ATN to talk to the drive
   while( ok )
@@ -491,6 +513,7 @@ bool IECBusHandler::runN0SD0SIfflLoader(uint8_t param)
 
       uint8_t file = cmd & 0x7F;
       Debug_printv("n0sd0s iffl: command %02X, ok %d", cmd, ok);
+      if( ok ) delay(N0S_ANSWER_TIME);
       if( ok && wholeBlocks )
         {
           bool next = file+1<files;

@@ -1456,41 +1456,34 @@ The NFS implementation follows the **session-based pooling pattern** with per-ex
 
 ## AFP (Apple Filing Protocol)
 
-The AFP implementation provides access to AFP file servers (macOS file sharing, Netatalk) using the **afpfs-ng** library via the session-based pooling pattern.
+The AFP implementation provides access to AFP file servers (macOS file sharing, Netatalk). The classes in `network/afp.h` sit on **[`lib/afp`](../afp/README.md)**, which does the logging in, attaching and file access through the **afpfs-ng** library. Nothing in `lib/meatloaf` includes an afpfs-ng header.
 
 ### Components
 
-- **`AFPMSession`** (`network/afp.h` lines 71-115): Manages one login to an AFP server (host:port and user)
-  - One-time global init of the afpfs-ng DSI event loop via `afp_main_quick_startup()` (lazy, first connect)
-  - `obtain()`: the only way to get a session. Reuses the open one for the same host, port and user, and replaces one the server ended. A password other than the open session's is refused, both here and in `connect()`: afpfs-ng finds an open login by server and user alone
-  - `connect()`: calls `afp_server_full_connect()`; the login reads the volume list (a second `afp_getsrvrparms()` leaks the first list)
-  - `isConnected()`: asks the library (`afp_server_session_state()`) and compares the server's `connection_id`, so a session the server ended reads as closed and SessionBroker drops it
-  - `getVolume(name)`: finds volume in server's array, mounts via `afp_connect_volume()`, caches in `_mounted_volumes` map
-  - `getVolumes()`: returns alphabetically sorted list from `_server->volumes[]`; cached after first call
-  - `disconnect()`: `afp_unmount_all_volumes()` → `afp_logout()` → `afp_server_remove()`; sends nothing when the server already ended the session
-  - `keep_alive_interval = 0`: AFP FPZzzzz keepalive handled by afpfs-ng if needed; SessionBroker keep-alive disabled to prevent concurrent socket access
+- **`AFPMFileSystem`**: Factory, and owner of the program's one `AFPClient`
+  - afpfs-ng starts once per program, so a second `AFPClient` could not log in. Get files from `afpFS` (as `service/mdns.cpp` does) instead of making another
+  - Empty host: redirects to `mdns://_afpovertcp._tcp` for service discovery
+  - Registered in `meatloaf.cpp` alongside other network filesystems
 
-- **`AFPMFile`** (`network/afp.h` lines 122-198): File/directory abstraction
-  - Obtains session from SessionBroker; calls `parseAFPPath()` to split URL into `volume_name` + `file_path`
-  - At server root (no volume): lists volumes via `_session->getVolumes()`
-  - In volume: uses `ml_readdir()` for directory listing (returns linked list of `afp_file_info*`)
-  - Directory listing freed with `afp_ml_filebase_free(&_dir_base)` in `closeDir()`
-  - `readEntry()`: searches parent directory via `ml_readdir()` for wildcard/glob name matching
-  - `isDirectory()`, `exists()`, `getLastWrite()`, `getCreationTime()`: via `ml_getattr()` → `struct stat`
-  - `getAvailableSpace()`: via `ml_statfs()` → `f_bavail * f_bsize`
-  - `mkDir()`, `remove()`, `rename()`: via `ml_mkdir()`, `ml_unlink()`/`ml_rmdir()`, `ml_rename()`
+- **`AFPMSession`**: One user's use of one server (host:port), pooled by SessionBroker
+  - `obtain()`: the only way to get a session. Reuses the open one for the same host, port and user, and replaces one the server ended. A password other than the open session's is refused
+  - `volume(name)`: the volume's `AFPSession`, opened on first use. lib/afp shares one login between all of them
+  - `volumeNames()`: sorted; the login reads them. A URL with no volume logs in, reads them and logs out again
+  - `isConnected()`: false once the server has ended the session, and it stays false, so SessionBroker drops it and the next `obtain()` logs in again
+  - `keep_alive_interval = 0`: the library answers the server's keep-alives itself
 
-- **`AFPMStream`** (`network/afp.h` lines 226-266): File I/O stream
-  - `open()`: resolves URL, obtains session, mounts volume, calls `ml_open()`, gets size via `ml_getattr()`
-  - `read()` / `write()`: `ml_read()` / `ml_write()` with explicit `_position` offset (AFP mid-level API is offset-based, not stateful)
-  - `seek()`: updates `_position` locally — no network call needed since ml_read/write take explicit offsets
-  - `close()`: calls `ml_close()` and frees the file handle when that worked (otherwise the library's open list frees it), releases session I/O lock
+- **`AFPMFile`**: File/directory abstraction
+  - `onVolume()`: every request goes through it. It takes the session again if the server ended it, and holds it so SessionBroker does not log out in the middle
+  - Directory entries come with their size and type, so listing makes no request per entry
+  - A wildcard in the last path component becomes the name of the first match
+
+- **`AFPMStream`**: File I/O stream on an `AFPFile`
+  - Modes as `std::filebuf`: `out` creates and truncates, `app` creates and appends, `in|out` opens an existing file only
+  - `seek()` makes no request; reads and writes carry their offset
+  - `error()` holds the errno of a failed open, read, write or close
   - After the server ended the session the stream reads as closed; open a new one
 
-- **`AFPMFileSystem`** (`network/afp.h` lines 273-293): Factory
-  - `handles("afp:")` returns true
-  - Empty host → redirects to `mdns://_afpovertcp._tcp` for mDNS service discovery
-  - Registered in `meatloaf.cpp` alongside other network filesystems
+The native suite is `test/native/test_afp`, which runs these classes and `lib/afp` against a fake server.
 
 ### Path Format
 
@@ -1499,16 +1492,6 @@ The AFP implementation provides access to AFP file servers (macOS file sharing, 
 - File access: `afp://host/VolumeName/path/to/file.prg`
 - With credentials: `afp://user:pass@host/VolumeName/path`
 - Default port: 548
-
-### afpfs-ng API
-
-- **Global init** (once): `init_uams()` → `libafpclient_register()` → `afp_main_quick_startup()` → `afp_wait_for_started_loop()`
-- **Connection**: `afp_default_url()` → fill `afp_connection_request` → `afp_server_full_connect()`
-- **Volume list**: the login's `afp_getsrvrparms()` populates `_server->volumes[]` / `_server->num_volumes`
-- **Volume mount**: `find_volume_by_name()` → `afp_connect_volume()`
-- **File ops**: `ml_open()`, `ml_read()`, `ml_write()`, `ml_close()`, `ml_readdir()`, `ml_getattr()`, `ml_statfs()`, `ml_mkdir()`, `ml_unlink()`, `ml_rmdir()`, `ml_rename()`
-- **Directory listing**: `ml_readdir()` returns `struct afp_file_info*` linked list (via `->next`); freed with `afp_ml_filebase_free(&base)`
-- **Callbacks**: `struct libafpclient` registered via `libafpclient_register()`; `log_for_client` bridges to `Debug_printv`
 
 ### ESP32 Compatibility Layer (`components/afpfs-ng/esp32/`)
 
@@ -1533,17 +1516,8 @@ Both afpfs-ng and libnfs define `struct statvfs` for ESP32. Resolved with `#ifnd
 - `components/afpfs-ng/include/afp.h`
 - `components/libnfs/include/nfsc/libnfs.h`
 
-### Context Ownership Model
-
-- **Server**: created in `connect()`, destroyed in `disconnect()` via `afp_server_remove()`, or by the library after the server ends the session. Never use `_server` or a volume pointer without `isConnected()` first
-- **Volumes**: mounted on-demand in `getVolume()`, unmounted in `disconnect()` via `afp_unmount_all_volumes()`
-- **Directory listing**: owned by `AFPMFile`, freed in `closeDir()` via `afp_ml_filebase_free()`
-- **File forks**: owned by `AFPMStream`, closed in `close()` via `ml_close()`
-
 ### Implementation Notes (March 2026)
 
-- `pthread_t s_afp_loop_thread` is file-local in `afp.cpp` (not a class member) — the `afp_global_init()` static function can't access private class members
-- AFP epoch (Jan 1 2000) offset `AFP_EPOCH_OFFSET 946684800` defined but not needed — `ml_getattr()` returns `struct stat` with Unix timestamps directly
 - `afp_protocol.h` had a Unicode en-dash (U+2013) in `#define kFPDiskQuotaExceeded –5047`; fixed to ASCII hyphen `-5047`
 - Build cache issue: if linker errors persist for `geteuid`/`getpwuid`/`pselect` etc. after editing CMakeLists.txt, delete `.pio/build/<env>/esp-idf/afpfs-ng/` and `CMakeCache.txt` to force cmake reconfiguration
 

@@ -94,7 +94,7 @@ static uint8_t sp3NextSector(const uint8_t cmd[3], uint8_t s)
 #if defined(CONFIG_IDF_TARGET_ESP32)
 #define SP3_WRITE_FUNC(name) name
 #else
-#define SP3_WRITE_FUNC(name) RAMFUNC(name)
+#define SP3_WRITE_FUNC(name) IEC_IMAGE_CODE(clocked, name)
 #endif
 
 bool SP3_WRITE_FUNC(IECBusHandler::spindleV3WriteByte)(uint8_t b, uint32_t timeoutMs)
@@ -303,6 +303,7 @@ bool IECBusHandler::runSpindleV3Loader()
   sp3FakeCommand(s.cmd, SP3_INIT_SECTOR);
 
   writePinDATA(LOW);
+  m_region.load(IECImage::Clocked);
   if( !fastWaitATN(LOW, 1000) ) goto done;
 
   while( true )

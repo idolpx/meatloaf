@@ -49,7 +49,7 @@
 // Set CLK low, wait for DATA low, release CLK, wait for DATA high. Returns
 // false without waiting if the computer asserts ATN, which is how it ends the
 // session.
-bool RAMFUNC(IECBusHandler::uload3Handshake)()
+bool IEC_IMAGE_CODE(uload3, IECBusHandler::uload3Handshake)()
 {
   writePinCLK(LOW);
 
@@ -77,7 +77,7 @@ bool RAMFUNC(IECBusHandler::uload3Handshake)()
 }
 
 
-bool RAMFUNC(IECBusHandler::receiveULoad3Byte)(uint8_t &data)
+bool IEC_IMAGE_CODE(uload3, IECBusHandler::receiveULoad3Byte)(uint8_t &data)
 {
   timer_init();
   timer_reset();
@@ -129,7 +129,7 @@ bool RAMFUNC(IECBusHandler::receiveULoad3Byte)(uint8_t &data)
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitULoad3Byte)(uint8_t value)
+bool IEC_IMAGE_CODE(uload3, IECBusHandler::transmitULoad3Byte)(uint8_t value)
 {
   writePinDATA(LOW);
 
@@ -265,6 +265,7 @@ bool IECBusHandler::runULoad3Loader()
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::ULoad3);
 
   while( true )
     {

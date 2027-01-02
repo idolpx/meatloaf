@@ -17,85 +17,26 @@
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
 #include "afp.h"
-#include "meatloaf.h"
-#include "../../../include/debug.h"
 
-#include <sys/stat.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <errno.h>
-#include <string.h>
-
-// Static member definitions
-bool AFPMSession::_afp_initialized = false;
-std::vector<std::string> AFPMFile::volumes;
-
-// File-local AFP background thread handle.
-static pthread_t s_afp_loop_thread;
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
 
 
 /********************************************************
- * AFP library global initialisation
- *
- * afpfs-ng requires a background DSI event loop running in
- * its own thread before any server connections are made.
- * We start it exactly once, lazily, on the first connect.
+ * Helper functions
  ********************************************************/
 
-static void afp_log_for_client(void* /*priv*/,
-                                enum loglevels /*level*/,
-                                int /*logtype*/,
-                                const char* message)
+// "/games/elite.prg" -> "/games", "/elite.prg" -> "/"
+static std::string parentOf(const std::string& path)
 {
-    Debug_printv("afpfs-ng: %s", message);
+    const size_t slash = path.rfind('/');
+    return slash == 0 ? "/" : path.substr(0, slash);
 }
 
-static struct libafpclient afp_client_callbacks = {
-    /* unmount_volume    */ nullptr,
-    /* log_for_client    */ afp_log_for_client,
-    /* forced_ending_hook*/ nullptr,
-    /* scan_extra_fds    */ nullptr,
-    /* loop_started      */ nullptr,
-};
-
-static bool afp_global_init()
+static bool isDotEntry(const AFPDirEntry& entry)
 {
-    init_uams();
-    libafpclient_register(&afp_client_callbacks);
-    if (afp_main_quick_startup(&s_afp_loop_thread) != 0) {
-        Debug_printv("AFP: failed to start afpfs-ng main loop");
-        return false;
-    }
-    afp_wait_for_started_loop();
-    Debug_printv("AFP: main loop started");
-    return true;
-}
-
-
-/********************************************************
- * Helper Functions
- ********************************************************/
-
-// Parse an AFP path of the form "/VolumeName[/rest/of/path]"
-// into volume_name and file_path (AFP-absolute, leading '/').
-bool parseAFPPath(const std::string& path,
-                  std::string& volume_name,
-                  std::string& file_path)
-{
-    // path arrives with a leading '/' from PeoplesUrlParser
-    size_t start = (path.size() > 0 && path[0] == '/') ? 1 : 0;
-    size_t sep   = path.find('/', start);
-
-    if (sep == std::string::npos) {
-        // Only volume name, no file path
-        volume_name = path.substr(start);
-        file_path   = "/";
-    } else {
-        volume_name = path.substr(start, sep - start);
-        file_path   = path.substr(sep);   // keeps leading '/'
-        if (file_path.empty()) file_path = "/";
-    }
-    return true;
+    return entry.name == "." || entry.name == "..";
 }
 
 
@@ -103,124 +44,19 @@ bool parseAFPPath(const std::string& path,
  * AFPMSession implementations
  ********************************************************/
 
-bool AFPMSession::connect()
+AFPMSession::AFPMSession(AFPClient& client, const std::string& host, uint16_t port,
+                         const std::string& user, const std::string& password)
+    : MSession(sessionKey(host, port, user), host, port), _client(client), _user(user),
+      _password(password)
 {
-    if (connected) return isConnected();
-
-    // One-time global init of the afpfs-ng DSI event loop.
-    if (!_afp_initialized) {
-        if (!afp_global_init()) {
-            connected = false;
-            return false;
-        }
-        _afp_initialized = true;
-    }
-
-    // Build connection request.
-    struct afp_connection_request req;
-    memset(&req, 0, sizeof(req));
-    afp_default_url(&req.url);
-
-    req.uam_mask            = default_uams_mask();
-    req.url.protocol        = TCPIP;
-    req.url.port            = (int)port;
-    req.url.requested_version = AFP_MAX_SUPPORTED_VERSION;
-
-    strncpy(req.url.servername, host.c_str(), sizeof(req.url.servername) - 1);
-    if (!_user.empty())
-        strncpy(req.url.username, _user.c_str(), sizeof(req.url.username) - 1);
-    if (!_password.empty())
-        strncpy(req.url.password, _password.c_str(), sizeof(req.url.password) - 1);
-
-    _server = afp_server_full_connect(nullptr, &req);
-    if (!_server) {
-        Debug_printv("AFP: failed to connect to %s:%d, %s", host.c_str(), (int)port,
-                     strerror(errno));
-        connected = false;
-        return false;
-    }
-
-    // The library finds an open login by server and user alone. It belongs to another session, so
-    // leave it open.
-    if (strcmp(_server->password, req.url.password) != 0) {
-        Debug_printv("AFP: wrong password for the open login to %s:%d", host.c_str(), (int)port);
-        _server = nullptr;
-        return false;
-    }
-
-    _connection_id = _server->connection_id;
-
-    connected = true;
-    updateActivity();
-    Debug_printv("AFP: connected to %s:%d (%d volumes)", host.c_str(), (int)port,
-                 (int)_server->num_volumes);
-    return true;
+    keep_alive_interval = 0;
+    Debug_printv("AFPMSession created for %s:%d", host.c_str(), port);
 }
 
-void AFPMSession::disconnect()
+AFPMSession::~AFPMSession()
 {
-    if (!_server) {
-        connected = false;
-        return;
-    }
-
-    // Drop our handle before doing anything that can free the server, so no
-    // later path here or in another thread can reach it through the member.
-    struct afp_server* server = _server;
-    _server = nullptr;
-    connected = false;
-    _mounted_volumes.clear();
-
-    switch (afp_server_session_state(server, _connection_id))
-    {
-        case AFP_SESSION_ENDED:
-            Debug_printv("AFP: %s:%d ended the session", host.c_str(), (int)port);
-            return;
-        case AFP_SESSION_DROPPED:
-            // Any request would reconnect, so leave the server to the next connect.
-            afp_server_closed_by_peer(server);
-            Debug_printv("AFP: lost the connection to %s:%d", host.c_str(), (int)port);
-            return;
-        case AFP_SESSION_OPEN:
-            break;
-    }
-
-    // Unmount all mounted volumes.  Note this CAN tear the server down:
-    // afp_unmount_volume() logs out and calls afp_server_remove() itself once
-    // it unmounts the last mounted volume, and then returns -1, which
-    // afp_unmount_all_volumes() reports as a failure rather than as "already
-    // gone".  Logging out again afterwards is a use-after-free -- it was the
-    // original source of the "CORRUPT HEAP: Bad head" abort at teardown.
-    afp_unmount_all_volumes(server);
-
-    // Only if the library has not already removed it.  server_still_valid()
-    // takes the server-list lock, and afp_logout() must NOT be called with
-    // that lock held -- it waits for the event-loop thread to deliver the
-    // reply, and that thread needs the same lock.
-    if (server_still_valid(server)) {
-        // afp_server_remove(), NOT afp_free_server(): the latter frees the
-        // server and its incoming_buffer while it is still LINKED into the
-        // list the event-loop thread walks.  afp_server_remove() unlinks and
-        // frees under the list lock, so the loop can never be inside
-        // dsi_recv() on a server that is being freed.
-        afp_logout(server, 1 /*wait*/);
-        afp_server_remove(server);
-    }
-
-    Debug_printv("AFP: disconnected from %s:%d", host.c_str(), (int)port);
-}
-
-bool AFPMSession::keep_alive()
-{
-    if (!isConnected()) return false;
-    updateActivity();
-    return true;
-}
-
-bool AFPMSession::isConnected() const
-{
-    return connected &&
-           afp_server_session_state(_server, _connection_id) == AFP_SESSION_OPEN;
+    Debug_printv("AFPMSession destroyed for %s:%d", host.c_str(), port);
+    disconnect();
 }
 
 std::string AFPMSession::sessionKey(const std::string& host, uint16_t port,
@@ -229,95 +65,108 @@ std::string AFPMSession::sessionKey(const std::string& host, uint16_t port,
     return "afp://" + (user.empty() ? "" : user + "@") + host + ":" + std::to_string(port);
 }
 
-std::shared_ptr<AFPMSession> AFPMSession::obtain(const std::string& host,
-                                                 const std::string& port,
-                                                 const std::string& user,
-                                                 const std::string& password)
+std::shared_ptr<AFPMSession> AFPMSession::obtain(AFPClient& client, PeoplesUrlParser& url,
+                                                 const std::string& volume)
 {
-    uint16_t afp_port = port.empty() ? AFP_DEFAULT_PORT : std::stoi(port);
-    std::string key = sessionKey(host, afp_port, user);
-
-    auto session = SessionBroker::find<AFPMSession>(key);
-    if (session)
+    const uint16_t afp_port = url.port.empty() ? AFP_DEFAULT_PORT : url.getPort();
+    if (afp_port == 0)
     {
-        if (session->isConnected())
-        {
-            if (session->_password == password) return session;
-            Debug_printv("AFP: wrong password for the open session %s", key.c_str());
-            return nullptr;
-        }
-        // The broker may be disposing of it at the same time.
-        if (SessionBroker::remove(session)) session->disconnect();
-    }
-
-    session = std::make_shared<AFPMSession>(host, afp_port, user, password);
-    if (!session->connect())
-    {
-        Debug_printv("Failed to obtain AFP session for %s:%d", host.c_str(), afp_port);
+        Debug_printv("AFP: bad port in %s", url.host.c_str());
         return nullptr;
     }
-    SessionBroker::add(key, session);
+
+    const std::string key = sessionKey(url.host, afp_port, url.user);
+    auto session = SessionBroker::find<AFPMSession>(key);
+    const bool found = session && session->isConnected();
+    if (found && session->_password != url.password)
+    {
+        Debug_printv("AFP: wrong password for the open session %s", key.c_str());
+        return nullptr;
+    }
+    if (!found)
+    {
+        // The broker may be disposing of it at the same time.
+        if (session && SessionBroker::remove(session)) session->disconnect();
+        session = std::make_shared<AFPMSession>(client, url.host, afp_port, url.user, url.password);
+    }
+
+    if (volume.empty() ? !session->connect() : !session->volume(volume)) return nullptr;
+    if (!found) SessionBroker::add(key, session);
     return session;
 }
 
-struct afp_volume* AFPMSession::getVolume(const std::string& volume_name)
+bool AFPMSession::connect()
 {
-    if (!isConnected() || volume_name.empty()) return nullptr;
+    {
+        std::lock_guard<std::mutex> guard(_lock);
+        if (!_volume_names.empty()) return true;
+    }
+    return login("") != nullptr;
+}
 
-    // Return cached, already-mounted volume.
-    auto it = _mounted_volumes.find(volume_name);
-    if (it != _mounted_volumes.end() && it->second != nullptr)
-        return it->second;
+void AFPMSession::disconnect()
+{
+    // Streams still point at the volumes, so they are closed but not deleted.
+    std::vector<AFPSession*> open_volumes;
+    {
+        std::lock_guard<std::mutex> guard(_lock);
+        connected = false;
+        for (auto& entry : _volumes) open_volumes.push_back(entry.second.get());
+    }
+    for (AFPSession* open_volume : open_volumes) open_volume->close();
+}
 
-    // Find volume by name in the server's volume array.
-    struct afp_volume* vol = find_volume_by_name(_server, volume_name.c_str());
-    if (!vol) {
-        Debug_printv("AFP: volume '%s' not found on %s", volume_name.c_str(), host.c_str());
+bool AFPMSession::keep_alive()
+{
+    return isConnected();
+}
+
+bool AFPMSession::isConnected() const
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    return connected && std::all_of(_volumes.begin(), _volumes.end(), [](const auto& entry) {
+        return entry.second->volume() != nullptr;
+    });
+}
+
+std::unique_ptr<AFPSession> AFPMSession::login(const std::string& volume_name)
+{
+    SessionHold hold(*this);
+    std::unique_ptr<AFPSession> session(new AFPSession(_client));
+    if (session->open(host, port, _user, _password, volume_name).is_error())
+    {
+        Debug_printv("AFP: can't open volume[%s] on %s:%d, %s", volume_name.c_str(), host.c_str(),
+                     port, strerror(-session->error()));
         return nullptr;
     }
 
-    // Mount the volume.
-    char mesg[256] = {};
-    unsigned int mesg_len = 0;
-    if (afp_connect_volume(vol, _server, mesg, &mesg_len, sizeof(mesg)) != 0) {
-        Debug_printv("AFP: failed to mount volume '%s': %s", volume_name.c_str(), mesg);
-        return nullptr;
-    }
-
-    // Turn OFF per-read byte-range locking. ll_read() takes a lock, reads, then
-    // unlocks around EVERY read. The locks buy nothing here: Meatloaf is a single
-    // reader of these volumes, and dropping them removes two DSI round trips per read.
-    vol->extra_flags |= VOLUME_EXTRA_FLAGS_NO_LOCKING;
-
-    _mounted_volumes[volume_name] = vol;
-    Debug_printv("AFP: mounted volume '%s'", volume_name.c_str());
-    return vol;
+    std::lock_guard<std::mutex> guard(_lock);
+    connected = true;
+    _volume_names = session->volume_names();
+    std::sort(_volume_names.begin(), _volume_names.end());
+    return session;
 }
 
-const std::vector<std::string>& AFPMSession::getVolumes()
+AFPSession* AFPMSession::volume(const std::string& name)
 {
-    if (!_volumes_enumerated)
-        enumerateVolumes();
-    return _volumes_list;
-}
-
-void AFPMSession::enumerateVolumes()
-{
-    _volumes_list.clear();
-    _volumes_enumerated = true;
-
-    if (!isConnected()) return;
-
-    for (int i = 0; i < (int)_server->num_volumes; i++) {
-        const char* vname = _server->volumes[i].volume_name_printable;
-        if (vname && vname[0] != '\0') {
-            Debug_printv("AFP: found volume: %s", vname);
-            _volumes_list.push_back(vname);
-        }
+    {
+        std::lock_guard<std::mutex> guard(_lock);
+        auto it = _volumes.find(name);
+        if (it != _volumes.end()) return it->second->volume() ? it->second.get() : nullptr;
     }
 
-    std::sort(_volumes_list.begin(), _volumes_list.end());
-    Debug_printv("AFP: enumerated %zu volumes", _volumes_list.size());
+    auto session = login(name);
+    if (!session) return nullptr;
+
+    // Another task may have opened it meanwhile; then that one stays.
+    std::lock_guard<std::mutex> guard(_lock);
+    return _volumes.emplace(name, std::move(session)).first->second.get();
+}
+
+std::vector<std::string> AFPMSession::volumeNames() const
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    return _volume_names;
 }
 
 
@@ -325,302 +174,198 @@ void AFPMSession::enumerateVolumes()
  * AFPMFile implementations
  ********************************************************/
 
+AFPMFile::AFPMFile(std::string path, AFPClient& client)
+    : MFile(path), _client(client), _location(afp_split_path(this->path))
+{
+    // Writable media: a read-only share or a missing permission
+    // surfaces as a failed open or write, not as this flag.
+    isWritable = true;
+    _session = AFPMSession::obtain(_client, *this, _location.volume);
+    m_isNull = !_session;
+    if (!m_isNull && !isRoot() && (mstr::contains(name, "?") || mstr::contains(name, "*")))
+        findMatch();
+}
+
+AFPMFile::AFPMFile(const AFPMFile& dir, const AFPDirEntry& entry)
+    : MFile(dir.url + "/" + entry.name), _client(dir._client),
+      _location(afp_split_path(this->path)), _session(dir._session)
+{
+    isWritable = true;
+    m_isNull = false;
+    name = entry.name;
+    size = entry.size;
+    is_dir = entry.is_dir;
+}
+
 success_is_true AFPMFile::openSession()
 {
-    if (_session && _session->isConnected() && (volume_name.empty() || _volume))
-    {
-        RETURN_SUCCESS_AS_TRUE();
-    }
-
-    _volume = nullptr;
-    auto session = AFPMSession::obtain(host, port, user, password);
+    if (m_isNull) RETURN_ERROR_AS_FALSE();
+    auto session = AFPMSession::obtain(_client, *this, _location.volume);
     if (!session) RETURN_ERROR_AS_FALSE();
     _session = session;
-
-    if (volume_name.empty()) RETURN_SUCCESS_AS_TRUE();
-    _volume = _session->getVolume(volume_name);
-    if (!_volume) Debug_printv("Failed to get AFP volume: %s", volume_name.c_str());
-    RETURN_SUCCESS_IF(_volume != nullptr);
+    RETURN_SUCCESS_AS_TRUE();
 }
 
-struct afp_volume* AFPMFile::getAFP()
+int AFPMFile::onVolume(const std::function<int(AFPSession&)>& request)
 {
-    // A file that never had a session stays without one.
-    if (!_session || openSession().is_error()) return nullptr;
-    return _volume;
+    if (_location.volume.empty() || openSession().is_error()) return -ENOTCONN;
+    SessionHold hold(*_session);
+    AFPSession* volume = _session->volume(_location.volume);
+    return volume ? request(*volume) : -ENOTCONN;
 }
 
-bool AFPMFile::pathValid(std::string /*path*/)
+int AFPMFile::stat(AFPDirEntry& entry)
 {
-    if (!_session || !_session->isConnected()) return false;
-    // If a volume name is present we need a valid volume context.
-    if (!volume_name.empty() && !_volume) return false;
-    return true;
+    return onVolume([&](AFPSession& volume) { return afp_path_stat(volume, _location.path, entry); });
 }
 
 bool AFPMFile::isDirectory()
 {
-    if (is_dir > -1) return (bool)is_dir;
+    if (m_isNull) return false;
+    if (is_dir > -1) return is_dir;
+    if (isRoot()) return true;
 
-    // Root of server or root of volume = directory.
-    if (file_path == "/" || file_path.empty()) return true;
-
-    auto vol = getAFP();
-    if (!vol) return false;
-
-    struct stat st;
-    int rc = ml_getattr(vol, file_path.c_str(), &st);
-    if (rc != 0) {
-        Debug_printv("AFP getattr failed vol[%s] path[%s] rc[%d]",
-                     volume_name.c_str(), file_path.c_str(), rc);
-        return false;
-    }
-
-    is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
-    return (bool)is_dir;
-}
-
-std::shared_ptr<MStream> AFPMFile::getSourceStream(std::ios_base::openmode mode)
-{
-    // The stream takes over this session; it cannot log in by itself.
-    getAFP();
-
-    std::string requestUrl = buildRequestUrl();
-    Debug_printv("AFP getSourceStream url[%s] mode[%d]", requestUrl.c_str(), (int)mode);
-    return openStreamWithCache(
-        requestUrl,
-        mode,
-        [](const std::string& openUrl, std::ios_base::openmode openMode) -> std::shared_ptr<MStream> {
-            std::string mutableUrl = openUrl;
-            auto stream = std::make_shared<AFPMStream>(mutableUrl);
-            stream->open(openMode);
-            return stream;
-        });
-}
-
-std::shared_ptr<MStream> AFPMFile::getDecodedStream(std::shared_ptr<MStream> src)
-{
-    return src;
-}
-
-std::shared_ptr<MStream> AFPMFile::createStream(std::ios_base::openmode mode)
-{
-    getAFP();
-    auto stream = std::make_shared<AFPMStream>(url);
-    stream->open(mode);
-    return stream;
-}
-
-time_t AFPMFile::getLastWrite()
-{
-    auto vol = getAFP();
-    if (!vol) return 0;
-    struct stat st;
-    if (ml_getattr(vol, file_path.c_str(), &st) != 0) return 0;
-    return st.st_mtime;
-}
-
-time_t AFPMFile::getCreationTime()
-{
-    auto vol = getAFP();
-    if (!vol) return 0;
-    struct stat st;
-    if (ml_getattr(vol, file_path.c_str(), &st) != 0) return 0;
-    return st.st_ctime;
-}
-
-uint64_t AFPMFile::getAvailableSpace()
-{
-    auto vol = getAFP();
-    if (!vol) return 0;
-
-    struct statvfs sv;
-    if (ml_statfs(vol, file_path.c_str(), &sv) != 0) {
-        Debug_printv("AFP: ml_statfs failed");
-        return 0;
-    }
-    return (uint64_t)sv.f_bavail * sv.f_bsize;
-}
-
-bool AFPMFile::mkDir()
-{
-    auto vol = getAFP();
-    if (!vol) return false;
-    return ml_mkdir(vol, file_path.c_str(), 0755) == 0;
-}
-
-bool AFPMFile::rmDir()
-{
-    auto vol = getAFP();
-    if (!vol) return false;
-    return ml_rmdir(vol, file_path.c_str()) == 0;
+    AFPDirEntry entry;
+    if (stat(entry) != 0) return false;
+    is_dir = entry.is_dir;
+    return is_dir;
 }
 
 bool AFPMFile::exists()
 {
     if (m_isNull) return false;
-    if (volume_name.empty()) return true;   // server root always exists
+    if (_location.volume.empty()) return true;   // server root always exists
 
-    auto vol = getAFP();
-    if (!vol) return false;
-    if (file_path == "/" || file_path.empty()) return true;
+    AFPDirEntry entry;
+    return stat(entry) == 0;
+}
 
-    struct stat st;
-    return ml_getattr(vol, file_path.c_str(), &st) == 0;
+time_t AFPMFile::getLastWrite()
+{
+    AFPDirEntry entry;
+    return stat(entry) == 0 ? entry.modified : 0;
+}
+
+time_t AFPMFile::getCreationTime()
+{
+    AFPDirEntry entry;
+    return stat(entry) == 0 ? entry.created : 0;
+}
+
+uint64_t AFPMFile::getAvailableSpace()
+{
+    uint64_t bytes = 0;
+    onVolume([&](AFPSession& volume) { return afp_volume_free_space(volume, bytes); });
+    return bytes;
+}
+
+std::shared_ptr<MStream> AFPMFile::getSourceStream(std::ios_base::openmode mode)
+{
+    std::string requestUrl = buildRequestUrl();
+    Debug_printv("AFP getSourceStream url[%s] mode[%d]", url.c_str(), (int)mode);
+    AFPClient& client = _client;
+    return openStreamWithCache(
+        requestUrl,
+        mode,
+        [&client](const std::string& openUrl, std::ios_base::openmode openMode) -> std::shared_ptr<MStream> {
+            auto stream = std::make_shared<AFPMStream>(openUrl, client);
+            stream->open(openMode);
+            return stream;
+        });
+}
+
+std::shared_ptr<MStream> AFPMFile::createStream(std::ios_base::openmode mode)
+{
+    auto stream = std::make_shared<AFPMStream>(url, _client);
+    stream->open(mode);
+    return stream;
+}
+
+bool AFPMFile::mkDir()
+{
+    return onVolume([&](AFPSession& volume) { return afp_path_mkdir(volume, _location.path); }) == 0;
+}
+
+bool AFPMFile::rmDir()
+{
+    return onVolume([&](AFPSession& volume) { return afp_path_rmdir(volume, _location.path); }) == 0;
 }
 
 bool AFPMFile::remove()
 {
-    auto vol = getAFP();
-    if (!vol) return false;
-
-    if (isDirectory())
-        return ml_rmdir(vol, file_path.c_str()) == 0;
-    return ml_unlink(vol, file_path.c_str()) == 0;
+    if (isDirectory()) return rmDir();
+    return onVolume([&](AFPSession& volume) { return afp_path_remove(volume, _location.path); }) == 0;
 }
 
+// dest is a name; the file stays in its directory.
 bool AFPMFile::rename(std::string dest)
 {
-    auto vol = getAFP();
-    if (!vol || dest.empty()) return false;
-    return ml_rename(vol, file_path.c_str(), dest.c_str()) == 0;
-}
-
-void AFPMFile::openDir(std::string apath)
-{
-    closeDir();
-
-    if (!volume_name.empty()) {
-        auto vol = getAFP();
-        if (!vol) { dirOpened = false; return; }
-
-        std::string dirPath = apath.empty() ? file_path : apath;
-        if (dirPath.empty()) dirPath = "/";
-
-        Debug_printv("AFP openDir: vol[%s] path[%s]", volume_name.c_str(), dirPath.c_str());
-        if (ml_readdir(vol, dirPath.c_str(), &_dir_base) != 0) {
-            Debug_printv("AFP: ml_readdir failed for %s", dirPath.c_str());
-            _dir_base = nullptr;
-        }
-        _dir_iter = _dir_base;
-        dirOpened = (_dir_base != nullptr);
-    } else {
-        // Server root — list volumes.
-        dirOpened = true;
-        entry_index = 0;
-        volumes = _session->getVolumes();
-    }
-}
-
-void AFPMFile::closeDir()
-{
-    if (_dir_base) {
-        afp_ml_filebase_free(&_dir_base);
-        _dir_base = nullptr;
-        _dir_iter = nullptr;
-    }
-    dirOpened = false;
+    if (isRoot() || dest.empty()) return false;
+    const std::string dir = parentOf(_location.path);
+    const std::string new_path = (dir == "/" ? "" : dir) + "/" + dest;
+    return onVolume([&](AFPSession& volume) {
+        return afp_path_rename(volume, _location.path, new_path);
+    }) == 0;
 }
 
 bool AFPMFile::rewindDirectory()
 {
-    if (!_session || openSession().is_error()) return false;
-    openDir(file_path);
-    return dirOpened;
+    _dir_opened = false;
+    _entries.clear();
+    _next_entry = 0;
+
+    if (_location.volume.empty())
+    {
+        if (openSession().is_error()) return false;
+        for (const std::string& volume_name : _session->volumeNames())
+        {
+            AFPDirEntry entry;
+            entry.name = volume_name;
+            entry.is_dir = true;
+            _entries.push_back(entry);
+        }
+    }
+    else if (onVolume([&](AFPSession& volume) {
+                 return afp_path_list(volume, _location.path, _entries);
+             }) != 0)
+    {
+        Debug_printv("AFP: can't list %s", _location.path.c_str());
+        return false;
+    }
+    _dir_opened = true;
+    return true;
 }
 
 MFile* AFPMFile::getNextFileInDir()
 {
-    if (!dirOpened)
-        rewindDirectory();
-    if (!dirOpened) return nullptr;
+    if (!_dir_opened && !rewindDirectory()) return nullptr;
 
-    std::string ent_name;
-    bool        ent_isdir = false;
-    uint64_t    ent_size  = 0;
-
-    if (!volume_name.empty()) {
-        // Skip dot-entries.
-        while (_dir_iter) {
-            if (_dir_iter->name[0] != '.' ||
-                (_dir_iter->name[1] != '\0' &&
-                 !(_dir_iter->name[1] == '.' && _dir_iter->name[2] == '\0')))
-                break;
-            _dir_iter = _dir_iter->next;
-        }
-
-        if (!_dir_iter) {
-            closeDir();
-            return nullptr;
-        }
-
-        ent_name   = _dir_iter->name;
-        ent_isdir  = (_dir_iter->isdir != 0);
-        ent_size   = ent_isdir ? 0 : _dir_iter->size;
-        _dir_iter  = _dir_iter->next;
-
-    } else {
-        // Volume enumeration at server root.
-        if (entry_index >= (int)volumes.size()) {
-            dirOpened = false;
-            return nullptr;
-        }
-        ent_name  = volumes[entry_index++];
-        ent_isdir = true;
-        ent_size  = 0;
+    while (_next_entry < _entries.size())
+    {
+        const AFPDirEntry& entry = _entries[_next_entry++];
+        if (!isDotEntry(entry)) return new AFPMFile(*this, entry);
     }
 
-    if (ent_name.empty()) {
-        closeDir();
-        return nullptr;
-    }
-
-    auto file = new AFPMFile(url + "/" + ent_name);
-    file->name      = ent_name;
-    file->size      = (uint32_t)ent_size;
-    file->is_dir    = ent_isdir ? 1 : 0;
-
-    return file;
+    _dir_opened = false;
+    _entries.clear();
+    return nullptr;
 }
 
-bool AFPMFile::readEntry(std::string filename)
+void AFPMFile::findMatch()
 {
-    auto vol = getAFP();
-    if (!vol || filename.empty()) return false;
+    std::vector<AFPDirEntry> entries;
+    onVolume([&](AFPSession& volume) {
+        return afp_path_list(volume, parentOf(_location.path), entries);
+    });
 
-    // Search in parent directory.
-    std::string searchPath = file_path;
-    size_t slash = searchPath.rfind('/');
-    if (slash != std::string::npos && slash > 0)
-        searchPath = searchPath.substr(0, slash);
-    if (searchPath.empty()) searchPath = "/";
-
-    Debug_printv("AFP readEntry: path[%s] filename[%s]", searchPath.c_str(), filename.c_str());
-
-    struct afp_file_info* base = nullptr;
-    if (ml_readdir(vol, searchPath.c_str(), &base) != 0 || !base)
-        return false;
-
-    bool found = false;
-    for (struct afp_file_info* e = base; e; e = e->next) {
-        std::string ename = e->name;
-        if (filename == "*") {
-            name = ename;
-            rebuildUrl();
-            found = true;
-            break;
-        } else if (mstr::compare(ename, filename)) {
-            Debug_printv("AFP readEntry: matched '%s' -> '%s'", filename.c_str(), ename.c_str());
-            name = ename;
-            rebuildUrl();
-            found = true;
-            break;
-        }
+    for (const AFPDirEntry& entry : entries)
+    {
+        if (isDotEntry(entry) || !mstr::compare(entry.name, name)) continue;
+        resetURL(url.substr(0, url.rfind('/') + 1) + entry.name);
+        _location = afp_split_path(path);
+        return;
     }
-
-    afp_ml_filebase_free(&base);
-    if (!found) Debug_printv("AFP readEntry: not found '%s'", filename.c_str());
-    return found;
+    Debug_printv("AFP: nothing matches %s", name.c_str());
 }
 
 
@@ -631,223 +376,107 @@ bool AFPMFile::readEntry(std::string filename)
 bool AFPMStream::open(std::ios_base::openmode mode)
 {
     if (isOpen()) return true;
-
-    if (url.empty()) { _error = EINVAL; return false; }
+    close();
+    _error = 0;
 
     auto parser = PeoplesUrlParser::parseURL(url);
-    if (!parser || parser->scheme != "afp") {
-        Debug_printv("AFP: invalid URL '%s'", url.c_str());
+    const AFPPath location = afp_split_path(parser->path);
+    if (parser->scheme != "afp" || location.volume.empty())
+    {
+        Debug_printv("AFP open: no volume in URL");
         _error = EINVAL;
         return false;
     }
+    if (location.path == "/")
+    {
+        Debug_printv("AFP open: path resolves to the volume root, not a file");
+        _error = EISDIR;
+        return false;
+    }
 
-    _session = AFPMSession::obtain(parser->host, parser->port, parser->user, parser->password);
-    if (!_session)
+    _session = AFPMSession::obtain(_client, *parser, location.volume);
+    AFPSession* volume = _session ? _session->volume(location.volume) : nullptr;
+    if (!volume)
     {
         _error = EACCES;
         return false;
     }
 
-    parseAFPPath(parser->path, _volume_name, _file_path);
-
-    if (_volume_name.empty()) {
-        Debug_printv("AFP open: no volume in URL");
-        _error = EINVAL;
-        return false;
-    }
-    if (_file_path == "/" || _file_path.empty()) {
-        Debug_printv("AFP open: path resolves to volume root — not a file");
-        _error = EISDIR;
-        return false;
-    }
-
-    _volume = _session->getVolume(_volume_name);
-    if (!_volume) {
-        Debug_printv("AFP open: failed to get volume '%s'", _volume_name.c_str());
-        _error = ENOENT;
-        return false;
-    }
-
-    // Map openmode to POSIX flags.
-    int flags = 0;
+    // As std::filebuf: plain out creates and truncates, app appends.
+    AFPOpenMode open_mode = AFPOpenMode::Read;
     if ((mode & std::ios_base::in) && (mode & std::ios_base::out))
-        flags = O_RDWR;
-    else if (mode & std::ios_base::out) {
-        // As std::filebuf: plain out creates and truncates, app appends.
-        flags = O_WRONLY | O_CREAT;
-        flags |= (mode & std::ios_base::app) ? O_APPEND : O_TRUNC;
-    } else {
-        flags = O_RDONLY;
-    }
+        open_mode = AFPOpenMode::Update;
+    else if (mode & std::ios_base::app)
+        open_mode = AFPOpenMode::Append;
+    else if (mode & std::ios_base::out)
+        open_mode = AFPOpenMode::Write;
 
-    Debug_printv("AFP open: vol[%s] path[%s] flags[%d]", _volume_name.c_str(), _file_path.c_str(), flags);
-
-    if (ml_open(_volume, _file_path.c_str(), flags, &_fp) != 0 || !_fp) {
-        Debug_printv("AFP: ml_open failed for '%s'", _file_path.c_str());
-        _error = EACCES;
-        _fp = nullptr;
+    SessionHold hold(*_session);
+    std::unique_ptr<AFPFile> file(new AFPFile(*volume));
+    if (file->open(location.path, open_mode).is_error())
+    {
+        _error = -file->error();
+        Debug_printv("AFP open: %s failed, %s", location.path.c_str(), strerror(_error));
         return false;
     }
 
-    // Get file size via stat.
-    struct stat st;
-    if (ml_getattr(_volume, _file_path.c_str(), &st) == 0)
-        _size = (uint32_t)st.st_size;
-    else
-        _size = 0;
-
-    _position = 0;
-    _eof      = 0;
-    if (_session) _session->acquireIO();
+    _file = std::move(file);
+    _position = _file->tell();
+    _size = _file->size();
+    _session->acquireIO();
     return true;
 }
 
 void AFPMStream::close()
 {
-    if (!_fp) return;
+    if (!_file) return;
 
-    // What the server did not close stays in the library's list, which frees it.
-    if (isOpen() && ml_close(_volume, _file_path.c_str(), _fp) == 0) free(_fp);
-    _fp     = nullptr;
-    _volume = nullptr;
+    if (_file->close().is_error()) _error = -_file->error();
+    _file.reset();
     _position = 0;
-    _size     = 0;
-    _eof      = 0;
-
-    if (_session) _session->releaseIO();
+    _size = 0;
+    _session->releaseIO();
 }
 
 bool AFPMStream::isOpen()
 {
-    return _session && _session->isConnected() && _volume && _fp;
+    return _file && _session->isConnected();
 }
 
 uint32_t AFPMStream::read(uint8_t* buf, uint32_t size)
 {
     if (!buf || size == 0) return 0;
-    if (!isOpen()) { _error = EBADF; return 0; }
-    if (_eof) return 0;
-
-    char* cbuf = reinterpret_cast<char*>(buf);
-    int rc = ml_read(_volume, _file_path.c_str(), cbuf, size, (off_t)_position, _fp, &_eof);
-
-    if (rc < 0) {
-        Debug_printv("AFP: ml_read error %d size[%lu] pos[%lu] fsize[%lu] quantum[%lu]",
-                     rc, (unsigned long)size, (unsigned long)_position, (unsigned long)_size,
-                     (unsigned long)(_volume && _volume->server ? _volume->server->rx_quantum : 0));
-        _error = EIO;
-        return 0;
-    }
-
-    _position += (uint32_t)rc;
-    return (uint32_t)rc;
+    return finish(_file ? _file->read(buf, size) : -EBADF, size);
 }
 
 uint32_t AFPMStream::write(const uint8_t* buf, uint32_t size)
 {
     if (!buf || size == 0) return 0;
-    if (!isOpen()) { _error = EBADF; return 0; }
+    return finish(_file ? _file->write(buf, size) : -EBADF, size);
+}
 
-    const char* cbuf = reinterpret_cast<const char*>(buf);
-    int rc = ml_write(_volume, _file_path.c_str(), cbuf, size, (off_t)_position,
-                      _fp, 0, 0);
-    if (rc < 0) {
-        Debug_printv("AFP: ml_write error %d", rc);
-        _error = EIO;
+uint32_t AFPMStream::finish(int count, uint32_t requested)
+{
+    if (count < 0)
+    {
+        _error = -count;
+        Debug_printv("AFP: request for %lu bytes at pos[%lu] of size[%lu] failed, %s",
+                     (unsigned long)requested, (unsigned long)_position, (unsigned long)_size,
+                     strerror(_error));
         return 0;
     }
-
-    _position += (uint32_t)rc;
-    if (_position > _size) _size = _position;
-    return (uint32_t)rc;
+    _position = _file->tell();
+    _size = _file->size();
+    return count;
 }
 
 bool AFPMStream::seek(uint32_t pos)
 {
     if (!isOpen()) { _error = EBADF; return false; }
     if (pos > _size) return false;
+    _file->seek(pos);
     _position = pos;
-    _eof = 0;
     return true;
-}
-
-bool AFPMStream::seek(uint32_t pos, int mode)
-{
-    if (!isOpen()) { _error = EBADF; return false; }
-
-    uint32_t newpos;
-    if (mode == SEEK_SET) {
-        newpos = pos;
-    } else if (mode == SEEK_CUR) {
-        newpos = _position + pos;
-    } else if (mode == SEEK_END) {
-        newpos = _size + pos;
-    } else {
-        return false;
-    }
-
-    if (newpos > _size) return false;
-    _position = newpos;
-    _eof = 0;
-    return true;
-}
-
-
-/********************************************************
- * AFPHandle implementations
- ********************************************************/
-
-AFPHandle::~AFPHandle()
-{
-    dispose();
-}
-
-void AFPHandle::dispose()
-{
-    if (_fp && _session && _session->isConnected()) {
-        auto vol = getVolume();
-        if (vol && ml_close(vol, _file_path.c_str(), _fp) == 0) free(_fp);
-    }
-    _fp = nullptr;
-    _session.reset();
-}
-
-struct afp_volume* AFPHandle::getVolume()
-{
-    if (!_session || !_session->isConnected() || _volume_name.empty()) return nullptr;
-    return _session->getVolume(_volume_name);
-}
-
-void AFPHandle::obtain(std::string m_path, int flags)
-{
-    auto parser = PeoplesUrlParser::parseURL(m_path);
-    if (!parser || parser->scheme != "afp") {
-        Debug_printv("AFP: invalid URL '%s'", m_path.c_str());
-        dispose();
-        return;
-    }
-
-    _session = AFPMSession::obtain(parser->host, parser->port, parser->user, parser->password);
-    if (!_session)
-    {
-        dispose();
-        return;
-    }
-
-    parseAFPPath(parser->path, _volume_name, _file_path);
-
-    auto vol = getVolume();
-    if (!vol) {
-        Debug_printv("AFP: failed to get volume '%s'", _volume_name.c_str());
-        dispose();
-        return;
-    }
-
-    if (ml_open(vol, _file_path.c_str(), flags, &_fp) != 0 || !_fp) {
-        Debug_printv("AFP: ml_open failed for '%s'", _file_path.c_str());
-        _fp = nullptr;
-        dispose();
-    }
 }
 
 #endif // !DISABLE_AFP  MEATLOAF-GATE

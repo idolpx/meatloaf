@@ -40,14 +40,16 @@
 // -----------------------------------------------------------------------------
 
 #include "../IECBusHandlerInternal.h"
+#if !defined(MEATLOAF_VICE)
 #include "../../../../include/debug.h"
+#endif
 
-// The block loops below run between the timed bytes, so they are RAMFUNC too:
+// The block loops below run between the timed bytes, so they are in the image too:
 // a flash cache miss here delays the wait for the next byte's start edge.
 
 #if defined(IEC_FP_GEOS) && defined(IEC_IMPL_SOFTLOAD)
 
-bool RAMFUNC(IECBusHandler::geosWaitCLK)(bool state)
+bool IEC_IMAGE_CODE(geos, IECBusHandler::geosWaitCLK)(bool state)
 {
   while( readPinCLK()!=state )
     {
@@ -68,7 +70,7 @@ bool RAMFUNC(IECBusHandler::geosWaitCLK)(bool state)
 
 
 // Send one byte after waiting for CLK high, leaving DATA asserted ("busy").
-bool RAMFUNC(IECBusHandler::geosTransmitByteWait)(uint8_t rxtx, uint8_t byte)
+bool IEC_IMAGE_CODE(geos, IECBusHandler::geosTransmitByteWait)(uint8_t rxtx, uint8_t byte)
 {
   if( !geosWaitCLK(HIGH) ) return false;
   writePinDATA(HIGH);
@@ -84,7 +86,7 @@ bool RAMFUNC(IECBusHandler::geosTransmitByteWait)(uint8_t rxtx, uint8_t byte)
 
 
 // Blocks travel backwards: the LAST byte of the buffer goes out first.
-bool RAMFUNC(IECBusHandler::geosTransmitBuffer)(uint8_t rxtx, const uint8_t *data, uint16_t len)
+bool IEC_IMAGE_CODE(geos, IECBusHandler::geosTransmitBuffer)(uint8_t rxtx, const uint8_t *data, uint16_t len)
 {
   if( !geosWaitCLK(HIGH) ) return false;
   writePinDATA(HIGH);
@@ -101,7 +103,7 @@ bool RAMFUNC(IECBusHandler::geosTransmitBuffer)(uint8_t rxtx, const uint8_t *dat
 }
 
 
-bool RAMFUNC(IECBusHandler::geosReceiveBuffer)(uint8_t rxtx, uint8_t *data, uint16_t len)
+bool IEC_IMAGE_CODE(geos, IECBusHandler::geosReceiveBuffer)(uint8_t rxtx, uint8_t *data, uint16_t len)
 {
   if( !geosWaitCLK(HIGH) ) return false;
   writePinDATA(HIGH);
@@ -116,7 +118,7 @@ bool RAMFUNC(IECBusHandler::geosReceiveBuffer)(uint8_t rxtx, uint8_t *data, uint
 
 
 // A length byte followed by that many data bytes. A length of 0 means 256.
-bool RAMFUNC(IECBusHandler::geosReceiveLenBlock)(uint8_t rxtx, uint8_t *data)
+bool IEC_IMAGE_CODE(geos, IECBusHandler::geosReceiveLenBlock)(uint8_t rxtx, uint8_t *data)
 {
   if( !geosWaitCLK(HIGH) ) { data[0] = 0; data[1] = 0; return false; }
 
@@ -144,6 +146,7 @@ bool IECBusHandler::runGeosLoader(uint8_t rxtx, uint8_t variant)
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::GEOS);
 
   uint8_t cmd[256];
   bool    lastOk = true;
@@ -326,6 +329,7 @@ bool IECBusHandler::runGeosStage1Loader(uint8_t rxtx, uint8_t variant, const uin
 
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::GEOS);
 
   delay(1);
   writePinDATA(LOW);
@@ -424,6 +428,7 @@ bool IECBusHandler::runWheelsStage1Loader(uint8_t rxtx, uint8_t variant)
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::GEOS);
 
   delay(2);
   if( !geosWaitCLK(LOW) ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }
@@ -501,6 +506,7 @@ bool IECBusHandler::runWheelsStage2Loader(uint8_t rxtx, uint8_t variant)
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::GEOS);
 
   delay(1);
   if( !geosWaitCLK(LOW) ) { setATNInterruptEnabled(atnInterruptWasEnabled); return true; }

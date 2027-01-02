@@ -6,10 +6,6 @@
 
 #include <unity.h>
 
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <cerrno>
 #include <cstdio>
 #include <string>
@@ -20,6 +16,8 @@
 #include "../../../lib/FileSystem/fnFileCache.h"
 #include "../../../lib/FileSystem/fnFileMem.h"
 #include "../../../lib/FileSystem/fnFsFTP.h"
+
+#include "../test_ftp_download/ftp_test_server.h"
 
 MlStubSystem fnSystem;
 
@@ -46,35 +44,16 @@ static Behaviour behaviour;
 static std::string stored;
 static bool is_stored;
 
-static int listen_on_loopback(unsigned short &port)
-{
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in addr = {};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(addr);
-    TEST_ASSERT_EQUAL(0, bind(fd, (struct sockaddr *)&addr, len));
-    TEST_ASSERT_EQUAL(0, listen(fd, 1));
-    getsockname(fd, (struct sockaddr *)&addr, &len);
-    port = ntohs(addr.sin_port);
-    return fd;
-}
-
-static void reply(int fd, const std::string &text)
-{
-    send(fd, text.data(), text.size(), MSG_NOSIGNAL);
-}
-
 static void serve_stor(int control, int data_listener)
 {
     if (behaviour == REFUSE)
     {
-        reply(control, "550 no\r\n");
+        send_all(control, "550 no\r\n");
         return;
     }
     stored.clear();
     is_stored = true;
-    reply(control, "150 send it\r\n");
+    send_all(control, "150 send it\r\n");
     int data = accept(data_listener, nullptr, nullptr);
     char buf[4096];
     for (ssize_t n; (n = recv(data, buf, sizeof(buf), 0)) > 0;)
@@ -84,45 +63,29 @@ static void serve_stor(int control, int data_listener)
             break;
     }
     close(data);
-    reply(control, behaviour == FAIL_AT_END ? "452 no room\r\n" : "226 done\r\n");
+    send_all(control, behaviour == FAIL_AT_END ? "452 no room\r\n" : "226 done\r\n");
 }
 
 static void serve(int listener, int data_listener, unsigned short data_port)
 {
     int control = accept(listener, nullptr, nullptr);
-    reply(control, "220 ready\r\n");
-    std::string line;
-    for (char c; recv(control, &c, 1, 0) == 1;)
-    {
-        line += c;
-        if (c != '\n')
-            continue;
-        std::string command = line.substr(0, 4);
-        line.clear();
-
-        if (command == "USER")
-            reply(control, "331 password\r\n");
-        else if (command == "PASS")
-            reply(control, "230 logged in\r\n");
-        else if (command == "TYPE")
-            reply(control, "200 ok\r\n");
-        else if (command == "EPSV")
-            reply(control, "229 ok (|||" + std::to_string(data_port) + "|)\r\n");
-        else if (command == "LIST")
+    serve_login(control, data_port, [&](const std::string &command, const std::string &) {
+        if (command == "LIST")
         {
-            reply(control, "150 list\r\n");
+            send_all(control, "150 list\r\n");
             int data = accept(data_listener, nullptr, nullptr);
-            reply(data, "-rw-r--r-- 1 u g 5 Jan 01 2026 old.prg\r\n");
+            send_all(data, "-rw-r--r-- 1 u g 5 Jan 01 2026 old.prg\r\n");
             if (is_stored)
-                reply(data, "-rw-r--r-- 1 u g 5 Jan 01 2026 new.prg\r\n");
+                send_all(data, "-rw-r--r-- 1 u g 5 Jan 01 2026 new.prg\r\n");
             close(data);
-            reply(control, "226 done\r\n");
+            send_all(control, "226 done\r\n");
         }
         else if (command == "STOR")
             serve_stor(control, data_listener);
         else
-            reply(control, "502 not implemented\r\n");
-    }
+            return false;
+        return true;
+    });
     close(control);
 }
 

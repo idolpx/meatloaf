@@ -245,6 +245,7 @@ bool IECBusHandler::runBoozeLoader()
   setATNInterruptEnabled(false);
 
   writePinDATA(LOW);   // busy
+  m_region.load(IECImage::Clocked);
 
   // The directory sector, if there is one, has to stay resident for the whole
   // session; m_buffer is needed for the blocks being sent.

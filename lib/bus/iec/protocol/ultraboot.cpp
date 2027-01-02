@@ -66,7 +66,7 @@ void IECBusHandler::ultrabootMapSector(uint8_t &track, uint8_t &sector, uint8_t 
 
 
 // One byte, drive-clocked. Returns false if the computer did not acknowledge.
-bool RAMFUNC(IECBusHandler::transmitUltrabootByte)(uint8_t value)
+bool IEC_IMAGE_CODE(ultraboot, IECBusHandler::transmitUltrabootByte)(uint8_t value)
 {
   timer_init();
   timer_reset();
@@ -165,6 +165,7 @@ bool IECBusHandler::runUltrabootLoader(const uint8_t *cmd, uint8_t cmdLen)
 
   writePinCLK(LOW);
   writePinDATA(HIGH);
+  m_region.load(IECImage::Ultraboot);
 
   // wait for the computer to release DATA
   while( !readPinDATA() )

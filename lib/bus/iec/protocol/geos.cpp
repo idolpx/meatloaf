@@ -113,7 +113,7 @@ static const DRAM_ATTR GeosSample s_geos2MHz[4] = {
 
 
 // Wait for the CLK high-then-low edge that starts a byte.
-bool RAMFUNC(IECBusHandler::geosWaitByteStart)()
+bool IEC_IMAGE_CODE(geos, IECBusHandler::geosWaitByteStart)()
 {
   while( !readPinCLK() )
     {
@@ -137,7 +137,7 @@ bool RAMFUNC(IECBusHandler::geosWaitByteStart)()
 }
 
 
-bool RAMFUNC(IECBusHandler::receiveGeosByte)(uint8_t rxtx, uint8_t &data)
+bool IEC_IMAGE_CODE(geos, IECBusHandler::receiveGeosByte)(uint8_t rxtx, uint8_t &data)
 {
   timer_init();
   timer_reset();
@@ -250,7 +250,7 @@ bool RAMFUNC(IECBusHandler::receiveGeosByte)(uint8_t rxtx, uint8_t &data)
 
 // Release both lines, then wait for the computer to pull CLK low. That edge
 // is what every send cadence below is measured from.
-bool RAMFUNC(IECBusHandler::geosSendByteCommon)()
+bool IEC_IMAGE_CODE(geos, IECBusHandler::geosSendByteCommon)()
 {
   writePinCLK(HIGH);
   writePinDATA(HIGH);
@@ -275,7 +275,7 @@ bool RAMFUNC(IECBusHandler::geosSendByteCommon)()
 }
 
 
-bool RAMFUNC(IECBusHandler::transmitGeosByte)(uint8_t rxtx, uint8_t value)
+bool IEC_IMAGE_CODE(geos, IECBusHandler::transmitGeosByte)(uint8_t rxtx, uint8_t value)
 {
   if( !geosSendByteCommon() ) return false;
 

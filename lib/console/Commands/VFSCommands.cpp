@@ -1270,8 +1270,17 @@ static int wget(Display &display, int argc, char **argv)
             total_written += bytes_written;
 
             // Show percentage complete in stdout
-            uint8_t percent = (f->size > 0) ? (static_cast<uint64_t>(s->position()) * 100) / f->size : 0;
-            display.progress(percent);
+            uint8_t percent = 0;
+            // The size of a chunked download may be missing, or only that of its first part
+            if (f->size > 0 && s->position() <= f->size)
+            {
+                percent = (static_cast<uint64_t>(s->position()) * 100) / f->size;
+                display.progress(percent);
+            }
+            else
+            {
+                display.activity();
+            }
             Serial.printf("Downloading '%s' %d%% [%lu]\r", outname.c_str(), percent, s->position());
             count++;
         }

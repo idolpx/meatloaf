@@ -2147,6 +2147,8 @@ uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
             }
             if (bytesRead < 0) {
                 Debug_printv("Reopen failed, returning 0");
+                if (_error == 0)
+                    _error = 1;
                 return 0;
             }
         }
@@ -2220,8 +2222,17 @@ uint32_t MeatHttpClient::read(uint8_t* buf, uint32_t size) {
         if (bytesRead < 0)
             return 0;
 
+        // Not the end of the file: the rest of it cannot be had
+        uint32_t fileSize = (_range_size > 0) ? _range_size : _size;
+        if (bytesRead == 0 && size > 0 && _position < fileSize && _error == 0)
+            _error = 1;
+
         return bytesRead;
     }
+
+    // The server did not answer, which does not always raise an error event
+    if (_error == 0)
+        _error = 1;
     return 0;
 };
 

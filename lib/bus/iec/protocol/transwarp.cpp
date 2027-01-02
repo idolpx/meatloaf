@@ -43,7 +43,7 @@
 
 // The boot loader sends one C64 byte as four 2-bit pairs.  A set bit pulls the
 // line low; C64 getblock() inverts the sampled CLK/DATA inputs.
-TW_SIZE_OPT void RAMFUNC(IECBusHandler::twBootPair)(uint8_t pair)
+TW_SIZE_OPT void IEC_IMAGE_CODE(transwarp, IECBusHandler::twBootPair)(uint8_t pair)
 {
   writePinCLK(((pair & 1) == 0));
   writePinDATA(((pair & 2) == 0));
@@ -52,7 +52,7 @@ TW_SIZE_OPT void RAMFUNC(IECBusHandler::twBootPair)(uint8_t pair)
 #ifdef ESP_PLATFORM
 // Wait until halfUs half-microseconds after t0.  All the Transwarp timings
 // below are whole half-microseconds, so no runtime floating point is involved.
-static void RAMFUNC(twDelayHalf)(uint32_t t0, uint32_t halfUs, uint32_t cps)
+static void IEC_IMAGE_CODE(transwarp, twDelayHalf)(uint32_t t0, uint32_t halfUs, uint32_t cps)
 {
   uint32_t cycles = (halfUs * cps) >> 1;
   while( (uint32_t)(esp_cpu_get_cycle_count() - t0) < cycles ) ;
@@ -112,7 +112,7 @@ bool IECBusHandler::twFindBootTS(uint8_t &bootT, uint8_t &bootS)
 
 // Send one 254-byte boot block.  Called with interrupts off and CLK high (the
 // C64 is held at TKATN1 until we pull CLK low here).
-TW_SIZE_OPT uint16_t RAMFUNC(IECBusHandler::twSendBootBlock)(const uint8_t *data, uint32_t readyTimeoutUs)
+TW_SIZE_OPT uint16_t IEC_IMAGE_CODE(transwarp, IECBusHandler::twSendBootBlock)(const uint8_t *data, uint32_t readyTimeoutUs)
 {
   // Let the C64 pass TKATN1.  At block start it has already pulled DATA low
   // with DATALO; wait for the first byte's release below.
@@ -201,7 +201,7 @@ done:
 // 1 if ATN never went low, 2 if it never went high.  The interrupt watchdog is
 // fed only after the bus has been quiet for 2 ms, so an active transfer never
 // lets an interrupt into the middle of a bit pair.
-TW_SIZE_OPT uint8_t RAMFUNC(IECBusHandler::twWaitATNRise)(uint32_t timeoutUs, uint32_t cps, uint32_t &tHigh)
+TW_SIZE_OPT uint8_t IEC_IMAGE_CODE(transwarp, IECBusHandler::twWaitATNRise)(uint32_t timeoutUs, uint32_t cps, uint32_t &tHigh)
 {
 #ifdef ESP_PLATFORM
   uint32_t timeoutCycles = timeoutUs * cps;
@@ -227,7 +227,7 @@ TW_SIZE_OPT uint8_t RAMFUNC(IECBusHandler::twWaitATNRise)(uint32_t timeoutUs, ui
 // Receive one byte per ATN low/high sequence: four two-bit pairs sampled
 // `firstHalfUs` half-microseconds after the ATN rising edge and every 10 us
 // after that.  Stage B uses firstHalfUs=6 (3 us), stage C uses 46 (23 us).
-uint8_t RAMFUNC(IECBusHandler::twReceivePairs)(uint8_t *out, uint16_t len, uint32_t timeoutUs,
+uint8_t IEC_IMAGE_CODE(transwarp, IECBusHandler::twReceivePairs)(uint8_t *out, uint16_t len, uint32_t timeoutUs,
     uint32_t cps, uint16_t *progress, uint32_t firstHalfUs, uint8_t errBase)
 {
 #ifdef ESP_PLATFORM
@@ -259,7 +259,7 @@ uint8_t RAMFUNC(IECBusHandler::twReceivePairs)(uint8_t *out, uint16_t len, uint3
 // Stage A: the trampoline toggles CLK+DATA once per bit and puts the data bit
 // on ATN.  Send 60 bytes, LSB first, before the drive's upload routine takes
 // over.
-uint8_t RAMFUNC(IECBusHandler::twReceiveStageA)(uint8_t *out, uint32_t timeoutUs, uint32_t cps, uint16_t *progress)
+uint8_t IEC_IMAGE_CODE(transwarp, IECBusHandler::twReceiveStageA)(uint8_t *out, uint32_t timeoutUs, uint32_t cps, uint16_t *progress)
 {
 #ifdef ESP_PLATFORM
   *progress = 0;
@@ -302,7 +302,7 @@ uint8_t RAMFUNC(IECBusHandler::twReceiveStageA)(uint8_t *out, uint32_t timeoutUs
 
 // Stage B: four two-bit pairs per byte, 10 C64 cycles apart, synchronized by
 // the ATN low pulse at the start of each byte.
-uint8_t RAMFUNC(IECBusHandler::twReceiveStageB)(uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress)
+uint8_t IEC_IMAGE_CODE(transwarp, IECBusHandler::twReceiveStageB)(uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress)
 {
 #ifdef ESP_PLATFORM
   *progress = 0;
@@ -322,7 +322,7 @@ uint8_t RAMFUNC(IECBusHandler::twReceiveStageB)(uint8_t *out, uint16_t len, uint
 
 // Send the 8-byte directory response (status + 7 metadata bytes) with the
 // getbyteex pair encoding, then receive the 813-byte stage C upload.
-uint8_t RAMFUNC(IECBusHandler::twSendDirAndReceiveStageC)(const uint8_t *dir, uint8_t dirLen,
+uint8_t IEC_IMAGE_CODE(transwarp, IECBusHandler::twSendDirAndReceiveStageC)(const uint8_t *dir, uint8_t dirLen,
     uint8_t *out, uint16_t len, uint32_t timeoutUs, uint32_t cps, uint16_t *progress)
 {
 #ifdef ESP_PLATFORM
@@ -620,7 +620,7 @@ static void twPackBufferBlock(const uint8_t plain[31], uint8_t *packed, uint8_t 
   *carry = C;
 }
 
-TW_SIZE_OPT void RAMFUNC(IECBusHandler::twSendGetByte)(IECBusHandler *h, uint8_t b, uint32_t t0, uint32_t cps)
+TW_SIZE_OPT void IEC_IMAGE_CODE(transwarp, IECBusHandler::twSendGetByte)(IECBusHandler *h, uint8_t b, uint32_t t0, uint32_t cps)
 {
   (void)b;
   const uint16_t *d = twPlayDelay;
@@ -633,7 +633,7 @@ TW_SIZE_OPT void RAMFUNC(IECBusHandler::twSendGetByte)(IECBusHandler *h, uint8_t
     }
 }
 
-TW_SIZE_OPT uint8_t RAMFUNC(IECBusHandler::twSendBaseBlock)(IECBusHandler *h, const uint8_t *packed, uint8_t driveChk,
+TW_SIZE_OPT uint8_t IEC_IMAGE_CODE(transwarp, IECBusHandler::twSendBaseBlock)(IECBusHandler *h, const uint8_t *packed, uint8_t driveChk,
     uint8_t lastInTrack, uint32_t cps, uint32_t timeoutUs)
 {
   twPlayDelay = twBaseDelay;
@@ -670,7 +670,7 @@ TW_SIZE_OPT uint8_t RAMFUNC(IECBusHandler::twSendBaseBlock)(IECBusHandler *h, co
   return 0;
 }
 
-TW_SIZE_OPT void RAMFUNC(IECBusHandler::twSendBufferBlock)(IECBusHandler *h, const uint8_t *packed, uint32_t t0High, uint32_t cps)
+TW_SIZE_OPT void IEC_IMAGE_CODE(transwarp, IECBusHandler::twSendBufferBlock)(IECBusHandler *h, const uint8_t *packed, uint32_t t0High, uint32_t cps)
 {
   for(uint8_t n=0; n<31; n++)
     {
@@ -905,6 +905,7 @@ bool IECBusHandler::runTranswarpLoader(const uint8_t *cmd, uint8_t cmdLen)
       setATNInterruptEnabled(false);
       writePinCLK(HIGH);
       writePinDATA(HIGH);
+      m_region.load(IECImage::Transwarp);
       uint32_t cps = 1;
 #ifdef ESP_PLATFORM
       timer_init();
@@ -1034,6 +1035,7 @@ bool IECBusHandler::runTranswarpLoader(const uint8_t *cmd, uint8_t cmdLen)
   // Hold CLK high so the C64 waits at TKATN1 while we prepare each sector.
   writePinCLK(HIGH);
   writePinDATA(HIGH);
+  m_region.load(IECImage::Transwarp);
 
   bool ok = true;
   uint8_t sec[256];

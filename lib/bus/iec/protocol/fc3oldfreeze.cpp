@@ -40,7 +40,7 @@
 
 #if defined(IEC_FP_FC3) && defined(IEC_IMPL_SOFTLOAD)
 
-bool RAMFUNC(IECBusHandler::transmitFC3OldFreezeByte)(uint8_t value, bool ntsc)
+bool IEC_IMAGE_CODE(fc3old, IECBusHandler::transmitFC3OldFreezeByte)(uint8_t value, bool ntsc)
 {
   // clear the busy signal
   writePinDATA(HIGH);
@@ -107,6 +107,7 @@ bool IECBusHandler::runFC3OldFreezeLoader(uint8_t rxtx)
   // board wires it, so that part is left out.
   writePinCLK(HIGH);
   writePinDATA(LOW);
+  m_region.load(IECImage::FC3OldFreeze);
 
   // wait up to 100us for the computer to finish its UNLISTEN
   delayMicrosecondsISafe(1);

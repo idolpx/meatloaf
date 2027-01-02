@@ -24,7 +24,9 @@
 #include "IECBusHandlerInternal.h"
 #include "IECSrqTx.h"
 
-#if defined(ARDUINO)
+#if defined(MEATLOAF_VICE)
+#include "ml_arduino.h"
+#elif defined(ARDUINO)
 #include <Arduino.h>
 #elif defined(ESP_PLATFORM)
 #include "../../../include/esp-idf-arduino.h"
@@ -629,13 +631,16 @@ bool IEC_IMAGE_CODE(host, IECBusHandler::endATNSequenceReceiveHost)(uint16_t wai
 #endif
 #else
   if( m_pinATN!=0xFF )
-#ifdef IOREG_TYPE
+#if defined(IOREG_TYPE) || defined(MEATLOAF_VICE)
     pinModeFastExt(m_pinATN, m_regATNmode, m_bitATN, INPUT);
 #else
     digitalWrite(m_pinATN, HIGH);
 #endif
 #endif
   esp_cpu_cycle_count_t c1 = esp_cpu_get_cycle_count();
+  // as writePinATN() does: with P_ATN set and ATN high, every wait below and
+  // in the byte functions gives up at once ("ATN changed state")
+  m_flags &= ~P_ATN;
 #else
   uint32_t c0 = micros();
   writePinATN(true);
@@ -984,6 +989,9 @@ void IECBusHandler::sendSRQ()
 
   if( pinSRQ!=0xFF )
     {
+#if defined(MEATLOAF_VICE)
+      mlPrecise(true);
+#endif
 #if !defined(IEC_USE_SRQ_LINE_DRIVER)
       digitalWrite(pinSRQ, LOW);
       pinMode(pinSRQ, OUTPUT);
@@ -997,6 +1005,9 @@ void IECBusHandler::sendSRQ()
       digitalWrite(pinSRQ, LOW);
       delayMicrosecondsISafe(1);
       digitalWrite(pinSRQ, HIGH);
+#endif
+#if defined(MEATLOAF_VICE)
+      mlPrecise(false);
 #endif
     }
 }
@@ -1185,7 +1196,7 @@ void IECBusHandler::begin()
   pinMode(m_pinDATAout, OUTPUT);
   writePinCLK(HIGH);
   writePinDATA(HIGH);
-#else
+#elif !defined(MEATLOAF_VICE)   // there an output pin is a line pulled low
   // set pins to output 0 (when in output mode)
   pinMode(m_pinCLK,  OUTPUT); digitalWrite(m_pinCLK, LOW);
   pinMode(m_pinDATA, OUTPUT); digitalWrite(m_pinDATA, LOW);
@@ -1334,6 +1345,15 @@ bool IECBusHandler::inTransaction()
 {
   return (m_flags & (P_LISTENING|P_TALKING))!=0;
 }
+
+
+#if defined(MEATLOAF_VICE)
+bool IECBusHandler::isIdle()
+{
+  return (m_flags & (P_ATN|P_LISTENING|P_TALKING))==0 && !m_atnStuck &&
+    (m_currentDevice==NULL || m_currentDevice->m_flProtocol==IEC_FL_PROT_NONE);
+}
+#endif
 
 
 void IECBusHandler::setATNInterruptEnabled(bool enable)
@@ -1602,6 +1622,32 @@ bool IECBusHandler::enableFastLoader(IECDevice *dev, uint8_t loader, bool enable
 }
 
 
+// The timed code of the loaders that handleFastLoadProtocols() serves. DolphinDOS
+// burst code is resident.
+static IECImage loaderImage(uint8_t loader)
+{
+  switch( loader )
+    {
+#ifdef IEC_FP_EPYX
+    case IEC_FP_EPYX:      return IECImage::Epyx;
+#endif
+#ifdef IEC_FP_FC3
+    case IEC_FP_FC3:       return IECImage::FC3;
+#endif
+#ifdef IEC_FP_AR6
+    case IEC_FP_AR6:       return IECImage::AR6;
+#endif
+#ifdef IEC_FP_HYPRALOAD
+    case IEC_FP_HYPRALOAD: return IECImage::HypraLoad;
+#endif
+#ifdef IEC_FP_TURBODISK
+    case IEC_FP_TURBODISK: return IECImage::Turbodisk;
+#endif
+    default:               return IECImage::None;
+    }
+}
+
+
 void IECBusHandler::fastLoadRequest(IECDevice *dev, uint8_t protocol, uint8_t request)
 {
   selectCurrentDevice(dev);
@@ -1667,6 +1713,9 @@ void IECBusHandler::fastLoadRequest(IECDevice *dev, uint8_t protocol, uint8_t re
     default:
       break;
     }
+
+  // after the "not ready" signals above: the computer may already look for them
+  m_region.load(loaderImage(protocol));
 }
 
 
@@ -1917,7 +1966,10 @@ bool IEC_IMAGE_CODE(std, IECBusHandler::transmitIECByte)(uint8_t numData)
   // up the EOI timeout immediately after setting DATA HIGH. If we had exited the 
   // "task" function then it might be more than 200us until we get back here
   // to pull CLK low and the receiver will interpret that delay as EOI.
-  if( !waitPinDATA(HIGH, 0) ) { interrupts(); return false; }
+  beginLongWait();
+  bool dataReleased = waitPinDATA(HIGH, 0);
+  endLongWait();
+  if( !dataReleased ) { interrupts(); return false; }
   
   if( numData==1 || verifyError )
     {
@@ -1926,7 +1978,10 @@ bool IEC_IMAGE_CODE(std, IECBusHandler::transmitIECByte)(uint8_t numData)
       // if we got here by "verifyError" then wait indefinitely because we
       // didn't enter the "wait for DATA high" state above
       m_dbgStage = 2;
-      if( !waitPinDATA(LOW, verifyError ? 0 : 1000) ) { interrupts(); return false; }
+      if( verifyError ) beginLongWait();
+      bool acknowledged = waitPinDATA(LOW, verifyError ? 0 : 1000);
+      if( verifyError ) endLongWait();
+      if( !acknowledged ) { interrupts(); return false; }
       m_dbgStage = 3;
       if( !waitPinDATA(HIGH) ) { interrupts(); return false; }
     }
@@ -2300,6 +2355,7 @@ void IECBusHandler::handleFastLoadProtocols()
         {
           uint8_t loader = protocol >> 3;
           protocol &= 0x07;
+          m_region.load(loaderImage(loader));
 
 #ifdef IEC_FP_DOLPHIN
           // ------------------ DolphinDos burst transmit handling -------------------
@@ -2575,7 +2631,8 @@ bool IECBusHandler::atnHostReady()
 void IECBusHandler::loadTransferImage(uint8_t protocol)
 {
   m_region.load(iecTransferImage((protocol & (S_JIFFY_DETECTED|S_JIFFY_BLOCK))!=0,
-                                 (protocol & (S_DOLPHIN_DETECTED|S_SPEEDDOS_DETECTED))!=0));
+                                 (protocol & S_DOLPHIN_DETECTED)!=0,
+                                 (protocol & S_SPEEDDOS_DETECTED)!=0));
 }
 
 
@@ -2590,6 +2647,12 @@ void IECBusHandler::task()
   if( m_enabled )
     for(uint8_t i=0; i<m_numDevices; i++)
       m_devices[i]->task();
+
+  // A loader's code stays only as long as its transfer does: ATN, an error or the
+  // end of a session brings standard serial back.
+  if( iecIsLoaderImage(m_region.current()) &&
+      (m_currentDevice==NULL || m_currentDevice->m_flProtocol==IEC_FL_PROT_NONE) )
+    m_region.load(IECImage::Standard);
 
   m_gate.leaveBus();
 }
@@ -2715,14 +2778,17 @@ void IECBusHandler::busPass()
       // ATN was released before handleATNSequence() ran, i.e. no address byte
       // was received (e.g. ATN glitched low while the host powers up, or we
       // missed the sequence entirely). atnRequest() pulled DATA low ("I am
-      // here") and disabled the hardware ATN->DATA path; if no transaction is
-      // in progress nothing else will release DATA, leaving it latched low on
-      // an idle bus and wedging hosts that poll for bus-free before starting
-      // a transfer => restore the idle bus state
-      if( (m_flags & (P_LISTENING|P_TALKING))==0 )
+      // here") and disabled the hardware ATN->DATA path; unless we are listening
+      // (a listener holds DATA low between bytes) nothing else will release DATA,
+      // leaving it latched low on an idle bus and wedging hosts that poll for
+      // bus-free before starting a transfer => restore the idle bus state
+      if( (m_flags & P_LISTENING)==0 )
         {
           writePinCLK(HIGH);
           writePinDATA(HIGH);
+
+          // atnRequest() cut a talker off in the middle, so it must not go on
+          if( (m_flags & P_TALKING)!=0 ) m_flags |= P_DONE;
         }
 
       // allow ATN to pull DATA low in hardware

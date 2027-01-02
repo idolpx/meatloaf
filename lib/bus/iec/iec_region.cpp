@@ -24,14 +24,11 @@
 #include <stdlib.h>
 
 extern "C" {
-// From iec_overlay.ld. They do not exist in a build without it.
+// From iec_overlay.ld. It does not exist in a build without it.
 extern uint32_t _iec_region_start[] __attribute__((weak));
-extern char _iec_std_size[] __attribute__((weak));
-extern char _iec_jiffy_size[] __attribute__((weak));
-extern char _iec_host_size[] __attribute__((weak));
 
-// From iec_region_store.cpp, in the order std, jiffy, host
-extern const uint32_t iec_image_store[3][1024];
+// From iec_region_store.cpp
+extern const uint32_t iec_image_store[];
 }
 
 __attribute__((weak)) bool iecRegionUnlock()
@@ -39,15 +36,7 @@ __attribute__((weak)) bool iecRegionUnlock()
   return true;
 }
 
-static uint32_t IRAM_ATTR imageWords(IECImage image)
-{
-  const char *size = image == IECImage::Standard ? _iec_std_size
-                   : image == IECImage::JiffyDOS ? _iec_jiffy_size
-                                                 : _iec_host_size;
-  return (uint32_t) size / 4;
-}
-
-static IRAM_ATTR const uint32_t *imageSlot(IECImage image)
+static uint32_t IRAM_ATTR imageEntry(IECImage image)
 {
   return iec_image_store[(uint8_t) image - 1];
 }
@@ -67,7 +56,7 @@ void IECRegion::begin()
   {
     const char *problem = ready ? nullptr : "memory is locked";
     for(IECImage image : { IECImage::Standard, IECImage::JiffyDOS, IECImage::Host })
-      if( !iecImageStored(imageSlot(image)) )
+      if( !iecImageStored(imageEntry(image)) )
         problem = "images are not in this build";
 
     if( problem )
@@ -93,8 +82,9 @@ void IRAM_ATTR IECRegion::load(IECImage image)
 
     // IRAM takes only whole words
     volatile uint32_t *to = _iec_region_start;
-    const uint32_t *from = imageSlot(image);
-    for(uint32_t words = imageWords(image); words > 0; words--) *to++ = *from++;
+    const uint32_t entry = imageEntry(image);
+    const uint32_t *from = iec_image_store + iecImageStart(entry);
+    for(uint32_t words = iecImageWords(entry); words > 0; words--) *to++ = *from++;
     __asm__ __volatile__("memw\nisync");
 
     m_stats.lastUs = (uint32_t) (esp_timer_get_time() - start);
@@ -111,8 +101,9 @@ bool IECRegion::verify(IECImage image) const
   if( !swaps() ) return true;
 
   const volatile uint32_t *loaded = _iec_region_start;
-  const uint32_t *stored = imageSlot(image);
-  for(uint32_t i = 0; i < imageWords(image); i++)
+  const uint32_t entry = imageEntry(image);
+  const uint32_t *stored = iec_image_store + iecImageStart(entry);
+  for(uint32_t i = 0; i < iecImageWords(entry); i++)
     if( loaded[i] != stored[i] ) return false;
 
   return true;

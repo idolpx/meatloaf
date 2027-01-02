@@ -38,9 +38,7 @@ static_assert(CONFIG_ESP32S3_INSTRUCTION_CACHE_SIZE == 0x4000, "the IEC region n
 
 extern "C" {
 extern char _iec_region_start[] __attribute__((weak));
-extern char _iec_std_size[] __attribute__((weak));
-extern char _iec_jiffy_size[] __attribute__((weak));
-extern char _iec_host_size[] __attribute__((weak));
+extern const uint32_t iec_image_store[];
 }
 
 static bool lockProtection()
@@ -65,8 +63,8 @@ static bool lockProtection()
 
 static bool openRegion()
 {
-  for(const char *size : { _iec_std_size, _iec_jiffy_size, _iec_host_size })
-    if( (uint32_t) _iec_region_start + (uint32_t) size > AREA_END ) return false;
+  for(uint8_t i = 0; i < IEC_IMAGE_COUNT; i++)
+    if( (uint32_t) _iec_region_start + 4 * iecImageWords(iec_image_store[i]) > AREA_END ) return false;
 
   const uint32_t wanted = MEMPROT_OP_READ | MEMPROT_OP_WRITE | MEMPROT_OP_EXEC;
   uint32_t set = 0;

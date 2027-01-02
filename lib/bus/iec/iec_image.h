@@ -20,22 +20,76 @@
 
 #include <stdint.h>
 
-// The timed IEC code that is loaded into the shared IRAM region (iec_region.h).
-enum class IECImage : uint8_t { None, Standard, JiffyDOS, Host };
+// The timed IEC code that is loaded into the shared IRAM region (iec_region.h):
+// value, linker section .iec_img.<name>, name for people. iec_overlay.ld lists the
+// sections in the same order. A loader is one image with everything its byte
+// routines call; loaders that share a byte routine share an image.
+#define IEC_IMAGES(X) \
+  X(Standard,     std,       "standard")        \
+  X(JiffyDOS,     jiffy,     "jiffydos")        \
+  X(Host,         host,      "host")            \
+  X(DolphinDOS,   dolphin,   "dolphindos")      \
+  X(Epyx,         epyx,      "epyx")            \
+  X(FC3,          fc3,       "fc3")             \
+  X(FC3OldFreeze, fc3old,    "fc3 old freezer") \
+  X(AR6,          ar6,       "ar6")             \
+  X(HypraLoad,    hypraload, "hypra-load")      \
+  X(Turbodisk,    turbodisk, "turbodisk")       \
+  X(GEOS,         geos,      "geos/wheels")     \
+  X(ULoad3,       uload3,    "uload3/eload1")   \
+  X(Clocked,      clocked,   "atn-clocked")     \
+  X(N0SD0S,       n0sd0s,    "n0sd0s")          \
+  X(DreamLoad,    dreamload, "dreamload")       \
+  X(GIJoe,        gijoe,     "gi joe")          \
+  X(Nippon,       nippon,    "nippon")          \
+  X(MMZak,        mmzak,     "mmzak")           \
+  X(Nostalgia,    nostalgia, "nostalgia")       \
+  X(NecIffl,      neciffl,   "nec iffl")        \
+  X(BKSLoad,      bksload,   "bksload")         \
+  X(SamsJourney,  sams,      "sam's journey")   \
+  X(Transwarp,    transwarp, "transwarp")       \
+  X(Ultraboot,    ultraboot, "ultraboot")
 
-// Which image a transfer with the computer needs. parallel: DolphinDOS or
-// SpeedDOS, whose code is resident. None means: leave the region as it is.
-constexpr IECImage iecTransferImage(bool jiffy, bool parallel)
+#define IEC_IMAGE_VALUE(value, section, name) value,
+#define IEC_IMAGE_NAME(value, section, name) name,
+#define IEC_IMAGE_ONE(value, section, name) +1
+
+enum class IECImage : uint8_t { None, IEC_IMAGES(IEC_IMAGE_VALUE) };
+
+constexpr uint8_t IEC_IMAGE_COUNT = 0 IEC_IMAGES(IEC_IMAGE_ONE);   // without None
+
+inline const char *iecImageName(IECImage image)
 {
-  return jiffy ? IECImage::JiffyDOS : parallel ? IECImage::None : IECImage::Standard;
+  static const char *const names[] = { "none", IEC_IMAGES(IEC_IMAGE_NAME) };
+  return names[(uint8_t) image];
 }
 
-// Did the build put an image in this slot of the flash table? The marker is the
-// one in iec_region_store.cpp. No image starts with 0: its first word is a literal
-// or an entry instruction, and tools/iec_image_store.py checks that.
-constexpr bool iecImageStored(const uint32_t *slot)
+// Which image a transfer with the computer needs. SpeedDOS code is resident:
+// None means leave the region as it is.
+constexpr IECImage iecTransferImage(bool jiffy, bool dolphin, bool speeddos)
 {
-  return slot[0] != 0x1ECCA5E5 && slot[0] != 0;
+  return jiffy    ? IECImage::JiffyDOS
+       : dolphin  ? IECImage::DolphinDOS
+       : speeddos ? IECImage::None
+                  : IECImage::Standard;
+}
+
+// The images that only a fast loader's session or transfer uses
+constexpr bool iecIsLoaderImage(IECImage image)
+{
+  return image > IECImage::DolphinDOS;
+}
+
+// The flash table starts with one word for each image: where it starts in the table
+// (high half) and its length (low half), both in words. tools/iec_image_store.py
+// fills it. 0 words: the build has no code for this image. In a table that was not
+// filled the first word is a marker, which reads as an impossible length.
+constexpr uint32_t IEC_IMAGE_MAX_WORDS = 1024;
+constexpr uint32_t iecImageStart(uint32_t entry) { return entry >> 16; }
+constexpr uint32_t iecImageWords(uint32_t entry) { return entry & 0xFFFF; }
+constexpr bool iecImageStored(uint32_t entry)
+{
+  return iecImageWords(entry) > 0 && iecImageWords(entry) <= IEC_IMAGE_MAX_WORDS;
 }
 
 // Keeps the bus task and host mode from using the region at the same time. Each side

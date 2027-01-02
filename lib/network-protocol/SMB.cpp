@@ -362,19 +362,9 @@ fujiError_t NetworkProtocolSMB::mkdir(PeoplesUrlParser *url)
     return path_command(url, smb2_mkdir);
 }
 
-// Samba answers success for a folder that is not empty, and keeps it.
-static int remove_folder(struct smb2_context *smb, const char *path)
-{
-    int ret = smb2_rmdir(smb, path);
-    struct smb2_stat_64 info;
-    if (ret == 0 && smb2_stat(smb, path, &info) == 0)
-        return -ENOTEMPTY;
-    return ret;
-}
-
 fujiError_t NetworkProtocolSMB::rmdir(PeoplesUrlParser *url)
 {
-    return path_command(url, remove_folder);
+    return path_command(url, smb2_rmdir);
 }
 
 fujiError_t NetworkProtocolSMB::stat()

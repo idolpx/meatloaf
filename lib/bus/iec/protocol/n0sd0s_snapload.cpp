@@ -51,7 +51,9 @@
 #include "../IECBusHandlerInternal.h"
 
 #if defined(IEC_FP_N0SD0S) && defined(IEC_IMPL_SOFTLOAD)
+#if !defined(MEATLOAF_VICE)
 #include "../../../../include/debug.h"
+#endif
 
 #define SNAP_TABLE         0x35
 #define SNAP_FILES         ((256-SNAP_TABLE-1)/2)
@@ -159,6 +161,7 @@ bool IECBusHandler::runN0SD0SSnapLoader()
   // the computer waits for both lines released before it sends a command
   writePinCLK(LOW);
   writePinDATA(HIGH);
+  m_region.load(IECImage::N0SD0S);
 
   uint8_t files = snapScanFile(tracks, sectors, offsets);
   delayMicrosecondsISafe(SNAP_BUSY_TIME);

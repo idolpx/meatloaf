@@ -33,7 +33,7 @@
 
 #if (defined(IEC_FP_BOOZE) || defined(IEC_FP_BITFIRE) || defined(IEC_FP_SPINDLE) || defined(IEC_FP_SPARKLE) || defined(IEC_FP_KRILL)) && defined(IEC_IMPL_SOFTLOAD)
 
-bool RAMFUNC(IECBusHandler::fastWaitATN)(bool state, uint32_t timeoutMs)
+bool IEC_IMAGE_CODE(clocked, IECBusHandler::fastWaitATN)(bool state, uint32_t timeoutMs)
 {
 #ifdef ESP_PLATFORM
   // The receiver samples the bus about 10 us after each ATN edge, so the
@@ -77,7 +77,7 @@ bool RAMFUNC(IECBusHandler::fastWaitATN)(bool state, uint32_t timeoutMs)
 }
 
 
-bool RAMFUNC(IECBusHandler::clockedWriteByte)(uint8_t b, uint32_t timeoutMs)
+bool IEC_IMAGE_CODE(clocked, IECBusHandler::clockedWriteByte)(uint8_t b, uint32_t timeoutMs)
 {
   for(uint8_t i=0; i<8; i+=2)
     {

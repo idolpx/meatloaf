@@ -68,7 +68,7 @@ void IECBusHandler::holdDATA()
 
 // Wait for the computer to pull ATN, with the lines released. False if it was
 // reset
-bool RAMFUNC(IECBusHandler::nosWaitATNLow)()
+bool IEC_IMAGE_CODE(nostalgia, IECBusHandler::nosWaitATNLow)()
 {
   timer_reset();
   timer_start();
@@ -103,7 +103,7 @@ bool RAMFUNC(IECBusHandler::nosWaitATNLow)()
 
 
 // Leaves both lines low, that is busy
-bool RAMFUNC(IECBusHandler::transmitNostalgiaByte)(uint8_t value)
+bool IEC_IMAGE_CODE(nostalgia, IECBusHandler::transmitNostalgiaByte)(uint8_t value)
 {
   timer_init();
 
@@ -157,6 +157,7 @@ bool IECBusHandler::runNostalgiaLoader()
   // busy. The computer may have pulled ATN already: it waits for DATA
   writePinCLK(LOW);
   writePinDATA(LOW);
+  m_region.load(IECImage::Nostalgia);
 
   uint8_t track, sector;
   bool ok = m_currentDevice->lastFileStart(track, sector);

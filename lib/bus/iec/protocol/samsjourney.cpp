@@ -47,7 +47,7 @@ static const char s_hexchars[17] = "0123456789ABCDEF";
 #define SAMS_ATN_LOW_FILTER_US 4
 
 
-bool RAMFUNC(IECBusHandler::samsWaitATN)(bool state)
+bool IEC_IMAGE_CODE(sams, IECBusHandler::samsWaitATN)(bool state)
 {
   while( true )
     {
@@ -76,7 +76,7 @@ bool RAMFUNC(IECBusHandler::samsWaitATN)(bool state)
 
 // Receive one byte, least significant bit first. Returns false when the
 // computer asserts ATN, which ends the session.
-bool RAMFUNC(IECBusHandler::receiveSamsByte)(uint8_t &data)
+bool IEC_IMAGE_CODE(sams, IECBusHandler::receiveSamsByte)(uint8_t &data)
 {
   uint8_t value = 0;
 
@@ -128,7 +128,7 @@ bool RAMFUNC(IECBusHandler::receiveSamsByte)(uint8_t &data)
 
 // Four ATN transitions carry eight bits. The byte is inverted first, so a set
 // bit leaves its line released.
-bool RAMFUNC(IECBusHandler::transmitSamsByte)(uint8_t value)
+bool IEC_IMAGE_CODE(sams, IECBusHandler::transmitSamsByte)(uint8_t value)
 {
   uint8_t v = ~value;
 
@@ -388,6 +388,7 @@ bool IECBusHandler::runSamsJourneyLoader()
 {
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::SamsJourney);
 
   // let the preceding IEC transaction finish before touching the lines
   delay(1);

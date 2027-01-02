@@ -15,16 +15,22 @@
 // You should have received a copy of the GNU General Public License
 // along with Meatloaf. If not, see <http://www.gnu.org/licenses/>.
 
-#include <stdint.h>
+#include "iec_image.h"
+#include "IECConfig.h"
 
-// The images of the shared IRAM region (iec_region.h), one slot each: standard,
-// JiffyDOS, host. tools/iec_image_store.py fills them after the link. This table
-// has a file of its own so that the compiler cannot use the marker's value elsewhere.
+// The images of the shared IRAM region (iec_region.h). It starts with a directory,
+// see iec_image.h. tools/iec_image_store.py fills it after the link, and fails the
+// build if the images need more room. The table has a file of its own so that the
+// compiler cannot use the marker's value elsewhere.
 #define NOT_STORED 0x1ECCA5E5
 
+#ifdef IEC_IMPL_SOFTLOAD
+#define STORE_WORDS 9216
+#else
+#define STORE_WORDS 4608
+#endif
+
 extern "C" {
-extern const uint32_t iec_image_store[3][1024];
-__attribute__((used, aligned(4))) const uint32_t iec_image_store[3][1024] = {
-    { NOT_STORED }, { NOT_STORED }, { NOT_STORED }
-};
+extern const uint32_t iec_image_store[STORE_WORDS];
+__attribute__((used, aligned(4))) const uint32_t iec_image_store[STORE_WORDS] = { NOT_STORED };
 }

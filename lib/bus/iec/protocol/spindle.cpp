@@ -209,6 +209,7 @@ bool IECBusHandler::runSpindleLoader(const uint8_t *cmd, uint8_t cmdLen)
 
   bool atnInterruptWasEnabled = isATNInterruptEnabled();
   setATNInterruptEnabled(false);
+  m_region.load(IECImage::Clocked);
 
   uint8_t curCmd[3], nextCmd[3], nextId[SP_SIDE_ID_LEN];
   memset(nextCmd, 0, sizeof(nextCmd));

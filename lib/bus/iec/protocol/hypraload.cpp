@@ -32,7 +32,7 @@
 
 #ifdef IEC_FP_HYPRALOAD
 
-bool RAMFUNC(IECBusHandler::transmitHypraLoadByte)(uint8_t data)
+bool IEC_IMAGE_CODE(hypraload, IECBusHandler::transmitHypraLoadByte)(uint8_t data)
 {
   // invert data byte
   data = ~data;

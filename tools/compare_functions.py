@@ -79,7 +79,7 @@ def read_function(objdump, elf, function):
     plain, shown = (subprocess.check_output([objdump, option, elf], text=True).splitlines()
                     for option in ("-t", "-tC"))
     found = [line for line, name in zip(plain, shown)
-             if re.search(rf"\s{re.escape(function)}\(", name)]
+             if " F " in line and re.search(rf"\s{re.escape(function)}\(", name)]
     if len(found) != 1:
         sys.exit(f"{elf}: {function} found {len(found)} times")
     before, after = found[0].split("\t")

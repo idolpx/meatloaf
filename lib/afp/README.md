@@ -4,7 +4,7 @@ Logs in to AFP servers, attaches volumes and reads and writes files on them thro
 
 ## How it fits
 - Uses the afpfs-ng library in [components/afpfs-ng/](../../components/afpfs-ng/).
-- No consumer yet: neither an N: protocol nor a host slot type uses it. The `afp://` filesystem in `lib/meatloaf/network/afp.cpp` uses the library directly and keeps its own sessions.
+- Used by the `afp://` filesystem in [lib/meatloaf/network/afp.cpp](../meatloaf/network/afp.cpp), whose `AFPMFileSystem` owns the `AFPClient`. Neither an N: protocol nor a host slot type uses it yet.
 - Kept the same as FujiNet's `lib/afp`, apart from this file.
 
 ## Build
@@ -13,8 +13,9 @@ Logs in to AFP servers, attaches volumes and reads and writes files on them thro
 ## Notes
 - `AFPBridge.c` is the only file here that may include an afpfs-ng header. On Windows those headers need a compatibility layer that must not reach other code.
 - afpfs-ng keeps one login per server and user and logs a server out with its last volume. `AFPSession` counts the holders of each volume so that happens only when the last one closes.
-- When the server ends a session, afpfs-ng unmounts its volumes and frees their open files. `AFPSession::volume()` then returns `nullptr` and an `AFPFile` opened on that attachment refuses further use; a call already in the library at that moment is not protected.
+- When the server ends a session or the connection is lost, afpfs-ng unmounts its volumes and frees their open files. `AFPSession::volume()` then returns `nullptr` and an `AFPFile` opened on that attachment refuses further use; a call already in the library at that moment is not protected.
 - A read may return fewer bytes than asked for without being at the end of the file; only 0 means the end.
+- A volume is read and written without locking the bytes first. Each lock costs two more round trips, and nothing here relies on one.
 - A failed login reports its cause: the name did not resolve, the connection failed, or the server refused the login.
 - An existing login is reused only when the password matches the one it was made with.
 - Whatever starts AFP owns one `AFPClient`, which holds everything the sessions share and must outlive them. afpfs-ng starts once and cannot be stopped, so a second client in the same program cannot log in, even after the first is gone.
