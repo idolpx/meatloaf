@@ -104,7 +104,7 @@ int iecScan(IECBusHandler &bus, IecScanStore &store, IecPrint print, int argc, c
 
     if (found == IECHost::SCAN_REFUSED)
     {
-        // No ID was probed, so what an earlier scan stored still counts.
+        // Nothing is known, so what an earlier scan stored still counts.
         print("The scan was not run: %s. Lines: ATN%s CLK%s DATA%s\r\n",
               host.lastError(),
               (host.lastLevels() & 1) ? "[0]" : "[1]",

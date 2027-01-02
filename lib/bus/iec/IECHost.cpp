@@ -102,8 +102,8 @@ void IECHost::enterHostMode()
 // next sector, where clearBusHold() would end the C64's LOAD. So wait until they
 // stay high for 20 ms, 10 s in all as in enterHostMode(). Lines that do not
 // move for 2 s count as no transfer: a C64 after power-on, or a device that
-// hangs. scanBus() deals with those. A drive that retries a bad sector may be
-// quiet for that long too, and then the scan can end that transfer.
+// hangs. waitForFreeBus() deals with those. A drive that retries a bad sector
+// may be quiet for that long too, and then the scan can end that transfer.
 bool IECHost::waitForTransferEnd()
 {
     const uint32_t start = micros();
@@ -398,6 +398,32 @@ bool IECHost::isBusConnected()
 // scanBus
 // ---------------------------------------------------------------------------
 
+// Take the bus only while it is idle. CLK and DATA count here: a C64 holds CLK
+// low after reset, no transfer can clock until it releases the line, and with
+// DATA low no device can be told from another.
+bool IECHost::waitForFreeBus()
+{
+    if (!waitForTransferEnd()) {
+        m_bus.fail("the bus is not idle (a transfer is running)");
+        return false;
+    }
+    // A device left mid-handshake by a failed transfer holds CLK or DATA. One
+    // ATN pulse restarts its serial code, which is better than reporting every
+    // later scan as "bus is not idle". It does nothing while ATN is low.
+    if (!m_bus.readPinCLK() || !m_bus.readPinDATA())
+        m_bus.clearBusHold();
+
+    if (!m_bus.readPinATN())
+        m_bus.fail("the bus is not idle (ATN is held low by another master)");
+    else if (!m_bus.readPinCLK())
+        m_bus.fail("the bus is not idle (CLK is held low)");
+    else if (!m_bus.readPinDATA())
+        m_bus.fail("the bus is not idle (DATA is held low)");
+    else
+        return true;
+    return false;
+}
+
 int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
 {
     if (truncated) *truncated = false;
@@ -405,28 +431,25 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
     if (!isBusConnected())
         return -1;
 
-    if (!waitForTransferEnd()) {
-        m_bus.fail("the bus is not idle (a transfer is running)");
+    if (!waitForFreeBus())
         return SCAN_REFUSED;
-    }
 
-    // Take the bus only while it is idle. CLK counts here: a C64 holds it low
-    // after reset and no transfer can clock until it releases the line.
-    if (!m_bus.readPinATN()) {
-        m_bus.fail("the bus is not idle (ATN is held low by another master)");
-        return SCAN_REFUSED;
-    }
-    if (!m_bus.readPinCLK()) {
-        // A device left mid-handshake by a failed transfer holds CLK. One ATN
-        // pulse restarts its serial code, which is better than reporting every
-        // later scan as "bus is not idle".
-        m_bus.clearBusHold();
-        if (!m_bus.readPinCLK()) {
-            m_bus.fail("the bus is not idle (CLK is held low)");
+    int found = probeRange(fromDevnr, toDevnr, truncated);
+
+    // A computer that starts to use the bus while a drive is probed can hide
+    // that drive, and the caller forgets the devices that are not found. So
+    // believe that there is nothing only after a second look. On an empty bus
+    // it takes milliseconds.
+    if (found == 0) {
+        if (!waitForFreeBus())
             return SCAN_REFUSED;
-        }
+        found = probeRange(fromDevnr, toDevnr, truncated);
     }
+    return found;
+}
 
+int IECHost::probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
+{
     int found = 0;
     for (uint8_t d = fromDevnr; d <= toDevnr; d++)
     {
@@ -459,7 +482,13 @@ int IECHost::scanBus(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated)
                 strncpy(entry.error, m_bus.lastError(), sizeof(entry.error) - 1);
                 entry.errorLevels = m_bus.lastLevels();
             }
-            found++;
+            // A computer that starts to use the bus during the probe pulls
+            // DATA low too, and that looks like an answer. A status line
+            // proves that there is a device. Without one, as from a printer,
+            // it must answer a second time, when the bus is free again.
+            if (entry.statusCode == 0xFF)
+                entry.present = waitForFreeBus() && probeDevice(d);
+            if (entry.present) found++;
         }
     }
     return found;

@@ -157,8 +157,9 @@ if it covers Windows, Linux and macOS on both Intel and ARM.
   command, such as `LOAD"$",8`, the scan works. This is kept, and the user help says so **[proposed]**.
   Stage 1: a refused scan keeps the devices found before. A scan also waits up to 10 seconds for the end of a
   transfer between the C64 and another device, and is then refused. Both apply to boards too. Lines that do not move for
-  2 seconds count as no transfer, so a scan still disturbs a drive that is silent for longer, such as one
-  without a disk.
+  2 seconds count as no transfer. The scan is then refused if ATN, CLK or DATA is still low. A C64 that starts to
+  use the bus while a scan runs can still end the scan early, and its own transfer can fail. A device without a
+  status line counts only if it answers twice, so that the C64 is not taken for a device.
 - **With Meatloaf on, VICE uses the general bus path**, a variant of `conf3`. With it off, the function
   pointers are the ones used today, so there is no cost.
 - **RESET:** resetting the machine gives Meatloaf a RESET pulse. Meatloaf pulling RESET resets VICE's

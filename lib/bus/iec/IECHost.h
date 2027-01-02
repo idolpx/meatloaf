@@ -121,8 +121,11 @@ public:
     // Probe a range of device IDs.  Detected devices are added to m_devices and
     // identified.  Returns the number of devices found, or -1 if
     // isBusConnected() is false (scan is aborted without touching the bus), or
-    // SCAN_REFUSED if the bus was not free: no ID was probed, nothing is known
-    // about any of them, and lastError() says why.
+    // SCAN_REFUSED if the bus was not free: nothing is known about any ID, and
+    // lastError() says why.
+    // A device without a status line counts only if it answers twice, and a
+    // range without any device is probed twice: a computer that starts to use
+    // the bus can look like a device, or hide one.
     // Defaults to the full disk-drive range (8-15).
     // *truncated is set when the scan stopped early because another master
     // started using the bus (a C64 mid-transfer).
@@ -326,6 +329,10 @@ private:
     void enterHostMode();
     void exitHostMode();
     bool waitForTransferEnd();  // false: another master still uses the bus
+    bool waitForFreeBus();      // false: it is not free, lastError() says why
+
+    // One pass of scanBus()
+    int probeRange(uint8_t fromDevnr, uint8_t toDevnr, bool* truncated);
 
     // True when the current host-mode transaction has run past m_deadlineMs.
     bool deadlineExpired() const;
