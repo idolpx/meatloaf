@@ -348,16 +348,16 @@ void DisplayLEDs::show_activity()
     // Number of leds to light up
     ws28xx_pixels[curr_led] = (LEDColor){.r=0, .g=100, .b=0};
 
-    if ( direction)
+    // Turn around before moving: idle() resets the direction, not the position
+    if (curr_led == 0)
+        direction = 1;
+    else if (curr_led == (n_of_leds - 1))
+        direction = 0;
+
+    if (direction)
         curr_led++;
     else
         curr_led--;
-
-    if ( (curr_led == 0) )
-        direction = 1;
-
-    if (curr_led == (n_of_leds - 1))
-        direction = 0;
 }
 
 void DisplayLEDs::show_progress()

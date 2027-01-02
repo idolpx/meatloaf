@@ -382,6 +382,9 @@ build_flags =
     ; test_http_download: a stand-in for the ESP-IDF web client. Last, so that
     ; the other suites keep their own headers
     -I test/native/test_http_download/host
+    ; test_display_leds: the ESP-IDF and LED strip driver headers that led_strip.cpp names
+    -I test/native/test_display_leds/host
+    -I components/led_strip/include
     -include test/native/test_archive_extract/host/host_posix_compat.h
     ;-lgcov
     ;--coverage
